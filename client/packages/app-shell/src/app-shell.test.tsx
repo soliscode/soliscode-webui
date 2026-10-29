@@ -760,19 +760,14 @@ describe('AppShell', () => {
 
   it('opens defaultViews on a fresh session (no saved workspace)', async () => {
     const { client, subscribeSpecs } = makeConnection(); // no savedDocument ⇒ load resolves undefined
-    render(
-      <AppShell
-        model={firstRun(METADATA, ['panel.prices'])}
-        connection={client}
-      />
-    );
+    render(<AppShell model={firstRun(METADATA, ['panel.prices'])} connection={client} />);
     // The prices view opens automatically (no click) once the load settles with no saved workspace.
     await waitFor(() => {
       expect(subscribeSpecs.some((s) => s.tableRef === 'prices')).toBe(true);
     });
   });
 
-  it('seeds first-run LINKS for defaultLinks, with no audit (ADR-0031, replacing #92)', async () => {
+  it('seeds first-run LINKS from defaultWorkspace.links, with no audit (ADR-0031, ADR-0049)', async () => {
     // The channel form of this shipped as #92 and would simply have stopped working; the edge form
     // has to resolve panel ids to INSTANCE ids, which is only possible because every opened panel is
     // minted one. A source that is not itself among the opened defaults is skipped rather than
@@ -809,10 +804,14 @@ describe('AppShell', () => {
     expect(conn.recordedActions.some((a) => a.action === 'panel.link')).toBe(false);
   });
 
-  it('the event log is the APPLICATION\'s choice (chrome.eventLog, ADR-0049): absent, then on and off by refresh', async () => {
+  it("the event log is the APPLICATION's choice (chrome.eventLog, ADR-0049): absent, then on and off by refresh", async () => {
     const base = JSON.parse(METADATA) as Record<string, unknown>;
     const withLog = (on: boolean): string =>
-      JSON.stringify({ ...base, metadataVersion: '1.24', ...(on ? { chrome: { eventLog: {} } } : {}) });
+      JSON.stringify({
+        ...base,
+        metadataVersion: '1.24',
+        ...(on ? { chrome: { eventLog: {} } } : {}),
+      });
     const catalogTitles = async (): Promise<string[]> => {
       if (!document.querySelector('.sc-catalog-dialog')) {
         fireEvent.click(screen.getByRole('button', { name: 'Add Panel' }));
@@ -831,14 +830,30 @@ describe('AppShell', () => {
     // A refresh turning it ON adds it (the mutation "inject at boot only" turns this red).
     conn.setDefinition(withLog(true));
     conn.emitMetadataUpdate();
-    await waitFor(async () => {
-      expect((await catalogTitles()).some((t) => t.includes('Panel Events'))).toBe(true);
-    });
+    await waitFor(
+      async () => {
+        expect((await catalogTitles()).some((t) => t.includes('Panel Events'))).toBe(true);
+      },
+      { timeout: 10_000 }
+    );
     // And a refresh turning it OFF removes it.
     conn.setDefinition(withLog(false));
     conn.emitMetadataUpdate();
-    await waitFor(async () => {
-      expect((await catalogTitles()).some((t) => t.includes('Panel Events'))).toBe(false);
+    await waitFor(
+      async () => {
+        expect((await catalogTitles()).some((t) => t.includes('Panel Events'))).toBe(false);
+      },
+      { timeout: 10_000 }
+    );
+  });
+
+  it('a first-run panel id that names no panel is skipped; the rest still open (ADR-0049 D1)', async () => {
+    const { client, subscribeSpecs } = makeConnection();
+    render(
+      <AppShell model={firstRun(METADATA, ['panel.nope', 'panel.prices'])} connection={client} />
+    );
+    await waitFor(() => {
+      expect(subscribeSpecs.some((s) => s.tableRef === 'prices')).toBe(true);
     });
   });
 
@@ -866,7 +881,9 @@ describe('AppShell', () => {
   });
 
   it('a saved document that does not parse is not a first run: nothing opens (ADR-0049 D1)', async () => {
-    const { client, loadCount, subscribeSpecs } = makeConnection('{"version": 99, "garbage": true}');
+    const { client, loadCount, subscribeSpecs } = makeConnection(
+      '{"version": 99, "garbage": true}'
+    );
     render(<AppShell model={firstRun(METADATA, ['panel.prices'])} connection={client} />);
     await waitFor(() => {
       expect(loadCount()).toBeGreaterThanOrEqual(1);
@@ -879,12 +896,7 @@ describe('AppShell', () => {
     const { client, loadCount, subscribeSpecs } = makeConnection(
       '{"version":1,"layout":{},"viewState":{}}'
     );
-    render(
-      <AppShell
-        model={firstRun(METADATA, ['panel.prices'])}
-        connection={client}
-      />
-    );
+    render(<AppShell model={firstRun(METADATA, ['panel.prices'])} connection={client} />);
     await waitFor(() => {
       expect(loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
@@ -1588,12 +1600,7 @@ describe('AppShell', () => {
 
   it('does NOT record panel.open for the first-run default-panel opens (non-interactive)', async () => {
     const conn = makeConnection(); // no saved workspace → defaultPanels open via openWith, not openView
-    render(
-      <AppShell
-        model={firstRun(METADATA, ['panel.prices'])}
-        connection={conn.client}
-      />
-    );
+    render(<AppShell model={firstRun(METADATA, ['panel.prices'])} connection={conn.client} />);
     await waitFor(() => {
       expect(conn.subscribeSpecs.map((s) => s.tableRef)).toContain('prices');
     });
@@ -1936,12 +1943,7 @@ describe('AppShell — multi-window restore (OQ5)', () => {
     window.location.hash = '#swpRestoreKey=w-abc';
     try {
       const second = makeConnection(JSON.stringify(doc));
-      render(
-        <AppShell
-          model={firstRun(METADATA, ['panel.prices'])}
-          connection={second.client}
-        />
-      );
+      render(<AppShell model={firstRun(METADATA, ['panel.prices'])} connection={second.client} />);
       await waitFor(
         () => {
           expect(second.subscribeSpecs.length).toBeGreaterThan(0);

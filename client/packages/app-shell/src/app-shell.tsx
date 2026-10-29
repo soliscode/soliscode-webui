@@ -172,11 +172,11 @@ import { TopbarPins } from './topbar-pins.js';
 import {
   createLinkCoordinator,
   wireViewLinking,
-  PANEL_SELECTION_EVENT,
   type LinkCoordinator,
 } from './link-coordinator.js';
 
 import { inertReasonFor, linkCandidates } from './link-candidates.js';
+import { panelConsumeTypes, panelEmitTypes } from './panel-link-types.js';
 import {
   EVENT_LOG_VIEW_TYPE,
   mountEventLogView,
@@ -463,65 +463,6 @@ function pickCandidates(
 
 /** One shared empty set, so "this panel is not in the model" allocates nothing per candidate row. */
 const EMPTY_TYPES: ReadonlySet<string> = new Set<string>();
-
-/**
- * The context types a panel EMITS — declared `emits` across its views, plus the framework panel
- * event for any view that emits one (ADR-0032).
- *
- * This replaced a `panelEmitsContext: boolean`, which could not survive framework events: read as
- * "declared emits" it disables every plain table, so the event log could follow nothing it exists
- * to observe; read as "emits anything" it is true of every table and stops discriminating at all.
- */
-function panelEmitTypes(panel: PanelModel): ReadonlySet<string> {
-  const types = new Set<string>();
-  const walk = (node: LayoutNode): void => {
-    if (node.kind === 'view') {
-      for (const rule of node.view.linking?.emits ?? []) {
-        types.add(rule.type);
-      }
-      if (viewEmitsPanelEvents(node.view)) {
-        types.add(PANEL_SELECTION_EVENT);
-      }
-      return;
-    }
-    for (const child of node.children) {
-      walk(child.node);
-    }
-  };
-  walk(panel.layout);
-  return types;
-}
-
-/**
- * The context types a panel CONSUMES — declared `consumes` across its views, plus what a BUILTIN
- * view consumes by construction (ADR-0032 §4/§5).
- *
- * The event log has no `linking` block and cannot have one: `ConsumeRule.reaction` is required and
- * enumerated (`filter | resubscribe | highlight`), all three grid overlays the log does not perform,
- * so "consumes-only, reacts by listing" is not expressible in metadata. It does not need to be —
- * capability is a function the SHELL supplies, and for a framework panel the shell answers from the
- * panel's own definition. This is that answer, and the reason it is one line here rather than a
- * synthetic declaration the interpreter would have to invent and the validator to tolerate.
- */
-function panelConsumeTypes(panel: PanelModel): ReadonlySet<string> {
-  const types = new Set<string>();
-  const walk = (node: LayoutNode): void => {
-    if (node.kind === 'view') {
-      for (const rule of node.view.linking?.consumes ?? []) {
-        types.add(rule.type);
-      }
-      if (node.view.type === EVENT_LOG_VIEW_TYPE) {
-        types.add(PANEL_SELECTION_EVENT);
-      }
-      return;
-    }
-    for (const child of node.children) {
-      walk(child.node);
-    }
-  };
-  walk(panel.layout);
-  return types;
-}
 
 /**
  * True when a panel's layout tree contains a view with panel-linking. Such panels open keep-alive: a
@@ -818,7 +759,9 @@ function packCommandServices(editing: TableEditingServices, viewKey: string): Pa
       editing.raiseNotification(n);
     },
     liveMountKey: () => editing.liveMountKey?.(viewKey),
-    pendingReload: () => editing.pendingReload?.(viewKey) ?? true,
+    // No live badge set to consult: fail closed (stale) rather than send blind.
+    pendingReload: () =>
+      editing.pendingReload === undefined ? true : editing.pendingReload(viewKey),
   };
 }
 
@@ -3465,7 +3408,10 @@ function MainShell({
         });
         return;
       }
-      const panel = model.panels.get(panelId);
+      // The NEWEST model first (design round 5): the first run reads `modelRef.current.defaultWorkspace`,
+      // while this callback may be the closure dockview captured once at ready, so a refresh landing in
+      // between must not make the first run name panels this lookup cannot find.
+      const panel = modelRef.current.panels.get(panelId) ?? model.panels.get(panelId);
       if (!panel) {
         return;
       }
@@ -5166,7 +5112,11 @@ function MainShell({
                 // halving the anchor (a 5th default left the anchor at 1/8 height — #124 review).
                 // The application's first run (ADR-0049), from the model as it stands now.
                 const firstRun = modelRef.current.defaultWorkspace;
-                const defaultPanels = firstRun?.panels;
+                // Only ids this model has: the rest are placed RELATIVE to the first, so an unknown
+                // first id (a client reading an unvalidated document) used to open nothing at all.
+                const defaultPanels = firstRun?.panels.filter(
+                  (id) => id === NOTIFICATIONS_PANEL_ID || modelRef.current.panels.has(id)
+                );
                 const defaultLinks = firstRun?.links;
                 if (defaultPanels && defaultPanels.length > 0) {
                   restoringRef.current = true;

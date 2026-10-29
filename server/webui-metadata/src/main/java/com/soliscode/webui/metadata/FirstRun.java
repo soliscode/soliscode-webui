@@ -179,11 +179,15 @@ final class FirstRun {
         if (!node.isObject() || depth > MAX_DEPTH) {
             return;
         }
-        if (node.path("view").isObject()) {
+        // The validator's and the client's rule (MetadataValidator.validateLayout, interpreter.ts): a node
+        // with `children` is a SPLIT and only its children count; a stray `view` on it is never read, so
+        // it must not make a link look useful here either (design round 5).
+        if (node.path("children").isArray()) {
+            for (final JsonNode child : node.path("children")) {
+                layout(child, each, depth + 1);
+            }
+        } else if (node.path("view").isObject()) {
             each.accept(node.path("view"));
-        }
-        for (final JsonNode child : node.path("children")) {
-            layout(child, each, depth + 1);
         }
     }
 

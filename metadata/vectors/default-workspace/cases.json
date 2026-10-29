@@ -1,5 +1,5 @@
 {
-  "description": "defaultWorkspace and chrome.eventLog (metadataVersion 1.24, ADR-0049, #282). `server` is the publish expectation (Java DefaultWorkspaceVectorTest, the whole MetadataValidator); `client` is what the TS interpreter keeps (lenient: strings it finds; null when the app declares no defaultWorkspace). Below 1.24 both keys are ignored on both sides.",
+  "description": "defaultWorkspace and chrome.eventLog (metadataVersion 1.24, ADR-0049, #282). `server` is the publish expectation (Java DefaultWorkspaceVectorTest, the whole MetadataValidator); `client` is what the TS interpreter keeps (lenient: strings it finds; null when the app declares no defaultWorkspace). Below 1.24 both keys are ignored on both sides. `inertLinks` lists the [sink, source] first-run links that would carry nothing: the server refuses exactly those (\"emits nothing … consumes\"), and the client computes the same set with the link picker's own panelEmitTypes/panelConsumeTypes + inertReasonFor.",
   "cases": [
     {
       "name": "a first run with panels and a useful link, and the event log",
@@ -119,7 +119,8 @@
           }
         },
         "eventLog": true
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "the event log with requiredRoles",
@@ -230,7 +231,8 @@
       "client": {
         "defaultWorkspace": null,
         "eventLog": true
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "neither key: no first run, no event log",
@@ -336,7 +338,8 @@
       "client": {
         "defaultWorkspace": null,
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "panels only, no links",
@@ -448,7 +451,8 @@
           "links": {}
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "below 1.24 both keys are IGNORED (they always were): publishes, and the client reads neither",
@@ -561,7 +565,8 @@
       "client": {
         "defaultWorkspace": null,
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "below 1.24 an app panel may still be called chrome.event-log",
@@ -615,7 +620,8 @@
       "client": {
         "defaultWorkspace": null,
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "at 1.24 an app panel chrome.event-log WITHOUT chrome.eventLog is unaffected (1.24 is additive)",
@@ -669,7 +675,8 @@
       "client": {
         "defaultWorkspace": null,
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "chrome.eventLog with an app panel of the log's own id is refused (it would shadow the log)",
@@ -727,7 +734,8 @@
       "client": {
         "defaultWorkspace": null,
         "eventLog": true
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "defaultWorkspace not an object",
@@ -835,7 +843,8 @@
       "client": {
         "defaultWorkspace": null,
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "an unknown defaultWorkspace key",
@@ -949,7 +958,8 @@
           "links": {}
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "panels not an array",
@@ -1062,7 +1072,8 @@
           "links": {}
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "a first-run panel that is not a string",
@@ -1175,7 +1186,8 @@
           "links": {}
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "an unknown first-run panel",
@@ -1288,7 +1300,8 @@
           "links": {}
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "a duplicate first-run panel",
@@ -1401,7 +1414,8 @@
           "links": {}
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "seventeen first-run panels",
@@ -1738,7 +1752,8 @@
           "links": {}
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "sixteen first-run panels",
@@ -2072,7 +2087,8 @@
           "links": {}
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "links not an object",
@@ -2186,7 +2202,8 @@
           "links": {}
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "a sink's sources not an array",
@@ -2302,7 +2319,8 @@
           "links": {}
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "a link sink that is not a first-run panel",
@@ -2420,7 +2438,8 @@
           }
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "a link source that is not a first-run panel",
@@ -2538,7 +2557,8 @@
           }
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "a panel following itself",
@@ -2656,7 +2676,8 @@
           }
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "a duplicate link source",
@@ -2774,7 +2795,8 @@
           }
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "a link that could carry nothing (the source emits nothing the sink consumes)",
@@ -2892,7 +2914,8 @@
           }
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": [["sink", "plain"]]
     },
     {
       "name": "a link the wrong way round (the sink emits, the source only consumes)",
@@ -3010,7 +3033,8 @@
           }
         },
         "eventLog": false
-      }
+      },
+      "inertLinks": [["src", "sink"]]
     },
     {
       "name": "chrome.eventLog not an object",
@@ -3120,7 +3144,8 @@
       "client": {
         "defaultWorkspace": null,
         "eventLog": false
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "chrome.eventLog with an unknown key",
@@ -3232,7 +3257,8 @@
       "client": {
         "defaultWorkspace": null,
         "eventLog": true
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "chrome.eventLog requiredRoles not an array",
@@ -3344,7 +3370,8 @@
       "client": {
         "defaultWorkspace": null,
         "eventLog": true
-      }
+      },
+      "inertLinks": []
     },
     {
       "name": "chrome.eventLog requiredRoles with a non-string",
@@ -3456,7 +3483,256 @@
       "client": {
         "defaultWorkspace": null,
         "eventLog": true
-      }
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "a split node's stray view is never read, so its linking cannot make a link look useful (design round 5)",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "layout": {
+              "direction": "row",
+              "view": {
+                "type": "table",
+                "table": "t",
+                "config": {
+                  "columns": [
+                    {
+                      "ref": "sym"
+                    }
+                  ]
+                },
+                "linking": {
+                  "emits": [
+                    {
+                      "trigger": "selection",
+                      "type": "fdc3.instrument",
+                      "fields": {
+                        "id.ticker": "sym"
+                      }
+                    }
+                  ]
+                }
+              },
+              "children": [
+                {
+                  "size": 1,
+                  "view": {
+                    "type": "table",
+                    "table": "t",
+                    "config": {
+                      "columns": [
+                        {
+                          "ref": "sym"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "sink"],
+          "links": {
+            "sink": ["src"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'src' emits nothing 'sink' consumes"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "sink"],
+          "links": {
+            "sink": ["src"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": [["sink", "src"]]
+    },
+    {
+      "name": "below 1.24 a well-formed chrome.eventLog {} is still ignored by the client (round 3's compatibility promise)",
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "chrome": {
+          "eventLog": {}
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "defaultWorkspace": null,
+        "eventLog": false
+      },
+      "inertLinks": []
     }
   ]
 }

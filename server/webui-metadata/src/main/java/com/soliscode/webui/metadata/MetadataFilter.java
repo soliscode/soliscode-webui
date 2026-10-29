@@ -18,8 +18,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 /**
  * Entitlement-filtered metadata delivery (doc 09 / metadata-service.md §{@code filteredFor}, #68). A masked
  * traversal of a compiled Application Definition that prunes the UI AFFORDANCES a session's roles do not
- * entitle — panels, actions (at every scope), menu items, and command-target actions whose target command is
- * itself role-gated — so the client hides them simply because they are absent (no client role state, no
+ * entitle — panels, actions (at every scope), menu items, command-target actions whose target command is
+ * itself role-gated, pack-view command mappings to such a command (ADR-0048), and since 1.24 the first-run
+ * entries naming a pruned panel and a role-gated {@code chrome.eventLog} (ADR-0049) — so the client hides them simply because they are absent (no client role state, no
  * security theatre).
  *
  * <p><b>Visibility rule</b> (matches {@code CommandRouter}): a resource is visible iff its {@code

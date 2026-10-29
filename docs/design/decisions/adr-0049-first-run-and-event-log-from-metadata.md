@@ -91,8 +91,13 @@ Each fact names its source; the commands that prove them are in #282's notes.
 
 - **What a first run is, exactly** (Fact 1, unchanged): the user's saved workspace document for the
   app is MISSING, or present with no document body (`!entry || !entry.document`). A saved document
-  holding a valid but EMPTY layout is a user's choice and is never re-seeded. A document that does
-  not parse is not a first run either: today it opens nothing and seeds nothing.
+  holding a valid but EMPTY layout is a user's choice and is never re-seeded. Not a first run either,
+  and none of them seeds anything:
+  - a document that does not parse;
+  - a document whose layout fails to restore;
+  - a workspace LOAD that fails (a timeout, say): the user's first change then saves a document, so
+    that user never gets the first run. Seeding there is unsafe: the save would write with no parsed
+    document to merge (`lastParsedRef` null), over whatever the server holds.
 - **`panels`**: the panels a user's FIRST RUN of the app opens, in order, placed exactly as today's
   defaults are (the first is the anchor, the second right of it, the rest below the panel two before).
   Declaring geometry is not in this release: a split layout, sizes and several windows are a later
@@ -150,7 +155,7 @@ are skipped at open time, as today.
   non-empty `requiredRoles`. A support role can have the log and traders not.
 - **Publish refuses** a non-object, an unknown key, or a `requiredRoles` the panel rule refuses
   (1.24+). Below 1.24 the key is IGNORED, like any unknown `chrome` key today (Fact 5).
-- **The client** adds the panel exactly as `withEventLog` does today when `model.chrome.eventLog` is
+- **The client** adds the panel exactly as `withEventLog` does today when `model.eventLog` is
   set (Fact 3), on boot and on every refresh. A refresh that turns it off removes the panel from the
   model, so an open log is badged for reload like any removed panel.
 
@@ -192,9 +197,16 @@ they refuse is fixed in the document.
 
 ### D4. Tests
 
-- **Shared vectors** in `metadata/vectors/panels/` (or a new `metadata/vectors/default-workspace/`):
-  each refusal in D1 and D2 with its accepting neighbour. Java validates; the TS interpreter pins what
-  the client keeps (the lenient reads).
+- **Shared vectors** in `metadata/vectors/default-workspace/cases.json`: each refusal in D1 and D2
+  with its accepting neighbour. Java validates; the TS interpreter pins what the client keeps (the
+  lenient reads, including a well-formed `chrome.eventLog: {}` below 1.24, which stays off).
+  - Each case also lists its `inertLinks`: the first-run links that carry nothing. The Java runner
+    asserts publish refuses exactly those, and the TS runner computes the same set with the link
+    picker's own `panelEmitTypes`/`panelConsumeTypes` and `inertReasonFor`, so the two halves of the
+    usefulness rule cannot drift (design round 5 found them disagreeing on a split node's stray
+    `view`, which the validator and the client never read).
+- **The app schema** describes `defaultWorkspace` and `chrome.eventLog`, and its corpus test (every
+  key in every valid vector and bundled document is described) covers them.
 - **`MetadataFilterTest`**:
   - a forbidden panel dropped from `panels` and from `links`, as a sink and as a source;
   - `chrome.eventLog` removed for a session without its role, and kept for one with it;
@@ -202,9 +214,14 @@ they refuse is fixed in the document.
 - **app-shell unit tests**, which today drive the props, are ported to metadata:
   - a first run opens `defaultWorkspace.panels` in order and seeds its links;
   - a saved workspace (even empty) wins;
+  - a first-run id that names no panel is skipped and the rest still open (design round 5 found that
+    an unknown FIRST id opened nothing, since the rest are placed relative to it; it is now dropped
+    before the opens);
   - a saved document that does NOT parse opens nothing and seeds nothing (today's
     `app-shell.tsx:5234-5237`, pinned now): the mutation "seed after a parse failure" turns it red.
-    Seeding there would let the user's next change overwrite the unrecovered document;
+    Seeding there would hide the failure behind a normal-looking layout. (It would not protect the
+    document either way: today the user's first change overwrites an unreadable document whether or
+    not anything was seeded. That is the gap the future recovery-copy work closes.);
   - a saved document whose layout fails to RESTORE seeds nothing either;
   - below 1.24, a document carrying `defaultWorkspace` or `chrome.eventLog` publishes and the client
     ignores both (a vector each);
@@ -242,8 +259,8 @@ future work:
     Either way the default path is never reached, because defaults run only when there is no document.
 
   Both stay so in 1.24, and both are tested. The fallback is future work: it needs the "keep the
-  broken one under a recovery name" half designed with it, or the user's next change overwrites the
-  unrecovered document.
+  broken one under a recovery name" half designed with it. Today the user's first change overwrites
+  the unrecovered document either way.
 - **`features/panel-linking.md`** prescribed the `builtinEventLog` and `defaultLinks` props, and said
   links are "not the Application Definition". It now names `chrome.eventLog` and
   `defaultWorkspace.links`, the one place an application declares links, and only for a first run.

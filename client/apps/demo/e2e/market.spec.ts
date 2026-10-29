@@ -138,7 +138,7 @@ test('same-window linking: a watchlist selection highlights the linked blotter o
   // symbols-chart mechanism), the blotter via `highlight`. Under colour channels this was a join
   // per panel INCLUDING the emitter's; the direct model configures only the sinks.
   //
-  // The demo seeds exactly these two edges on first run (#92, `DEFAULT_LINKS_BY_APP`), so they are
+  // The demo seeds exactly these two edges on first run (demo.json `defaultWorkspace.links`, ADR-0049), so they are
   // asserted as a PRECONDITION rather than re-drawn here — the picker would refuse a source the
   // panel already follows, and asserting it pins the seeding that a first-run user depends on. The
   // control itself is driven by the cross-window test below and by dev-harness/linking.spec.ts.

@@ -123,12 +123,7 @@ async function bootShell(): Promise<void> {
       return;
     }
     root = createRoot(rootEl);
-    root.render(
-      <AppShell
-        model={model}
-        connection={client}
-      />
-    );
+    root.render(<AppShell model={model} connection={client} />);
     rootEl.dataset['ready'] = 'true';
   } catch (error) {
     rootEl.textContent = `Failed to load application definition: ${String(error)}`;

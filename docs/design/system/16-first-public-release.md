@@ -47,13 +47,12 @@
   from metadata and the finance pack, served by the **stock** shell entry. It ships as a document
   file under `examples/<app>/metadata/`, run with `webui.metadata.bundled=file:…` and the finance pack
   installed in `webui.packs.dir`: a bundled document never names a pack type (ADR-0046 D5), and
-  `ExampleDocumentsTest` checks it publishes. Today two things a served
-  app needs are app code, and both move into metadata as release work:
-  - the first-run layout (`DEFAULT_PANELS_BY_APP`, `apps/demo/src/shell.tsx:35`; doc 07 already
-    names `defaultWorkspace`);
-  - enabling the event log (the `builtinEventLog` prop, `apps/demo/src/shell.tsx:187`). ADR-0032 §5
-    made this an app-code gate on purpose, so moving it is an amendment of ADR-0032, designed with
-    that work.
+  `ExampleDocumentsTest` checks it publishes. Two things a served app needed were app code, and
+  both moved into metadata in 1.24 (ADR-0049, #282):
+  - **done:** the first-run layout and links (`defaultWorkspace`; the demo client's app-id maps are
+    gone);
+  - **done:** enabling the event log (`chrome.eventLog`, role-gated; the `builtinEventLog` prop is
+    gone, amending ADR-0032 §5).
 - **G6. Public distribution.** All of the following:
   - a license;
   - the packages on npmjs and Maven Central;

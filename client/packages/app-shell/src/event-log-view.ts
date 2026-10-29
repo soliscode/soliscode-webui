@@ -92,8 +92,8 @@ export function eventLogPanel(): PanelModel {
  * BOTH halves, and the panel half is the one that matters. `sc-event-log` is a type the shell
  * injects and never parses, but nothing physically stops a document from naming it, and the client
  * has no publish step to refuse one — the same gap the `chrome.` context reservation exists for. On
- * the view type alone, an app could mount the log inside its own panel with `builtinEventLog` off,
- * reaching a flag-gated framework surface by writing a string.
+ * the view type alone, an app could mount the log inside its own panel without asking for it
+ * (`chrome.eventLog`, ADR-0049), reaching a gated framework surface by writing a string.
  *
  * A predicate rather than an inline `&&`, because the rule is the thing worth pinning: the call site
  * is one line of wiring, and a test that reconstructs the wiring pins the wiring, not the rule.

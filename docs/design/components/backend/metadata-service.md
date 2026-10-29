@@ -92,7 +92,9 @@ and at `METADATA_UPDATE` push; ETag = content hash + role-set hash for client ca
 > (`SwpEndpoint.onMetadataGet(session.roles())`): it prunes **panels**, **actions at every scope**
 > (including a `command`-target action whose target command's `requiredRoles` the session lacks, an
 > `openPanel`/`intent` action whose target/handler panels were all pruned), and **menu items**
-> referencing a pruned panel (collapsing empty menus + normalizing separators), plus an **app gate**
+> referencing a pruned panel (collapsing empty menus + normalizing separators), **`defaultWorkspace`
+> entries** naming a pruned panel (as a first-run panel, a link sink or a link source) and a
+> **`chrome.eventLog`** whose `requiredRoles` the session lacks (1.24, ADR-0049), plus an **app gate**
 > (an unentitled app yields a minimal, interpreter-valid doc). Note (ADR-0022): from
 > metadataVersion 1.1 no menu item can reference a panel (`open-panel` removed), so the
 > menu-item half of `pruneMenus` applies only to stored 1.0 documents and goes with them when

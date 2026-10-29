@@ -438,8 +438,9 @@ wins.
 
 **`defaultWorkspace`** is what a user's FIRST RUN of the app opens: when their saved workspace for the
 app (`<appId>:default`) is missing, or present with no document body, in the window that won the
-main-window claim. A saved document with an empty layout, one that does not parse, and one whose
-layout fails to restore are not a first run: none of them seeds anything.
+main-window claim. A saved document with an empty layout, one that does not parse, one whose layout
+fails to restore, and a workspace load that fails (a timeout) are not a first run: none of them seeds
+anything.
 
 ```json
 "defaultWorkspace": {
@@ -452,8 +453,9 @@ layout fails to restore are not a first run: none of them seeds anything.
   below the panel two before.
 - **`links`**: ADR-0031 direct links, `{ sink: [source, …] }`, seeded between panels that opened. Seeding
   is not audited.
-- A saved workspace document, even one holding an empty layout, always wins. The seed is not saved
-  until the user's first change. One window, fixed placement; "Reset to default", geometry and several
+- A saved workspace document, even one holding an empty layout, always wins. The seed runs with
+  autosave suppressed, so it is meant to be saved on the user's first change (intent, not pinned by a
+  test). One window, fixed placement; "Reset to default", geometry and several
   windows are future work (ADR-0049 D5).
 
 Below 1.24 both keys are IGNORED (they always were), by the validator and the client.
@@ -472,6 +474,8 @@ Below 1.24 both keys are IGNORED (they always were), by the validator and the cl
 **`chrome.eventLog`** gives the app the framework's panel-event log, as a catalog entry (ADR-0032 §5):
 `"chrome": { "eventLog": {} }`, optionally `{ "requiredRoles": ["support"] }`.
 - Absent means no event log.
+- `defaultWorkspace.panels` cannot name the log (`chrome.event-log` is not an app panel, so it is an
+  unknown panel there): the log never opens on a first run, only from the catalog.
 - Publish refuses `chrome.eventLog` when the app also declares its own panel `chrome.event-log`, which
   would shadow the log. A document with such a panel and no `chrome.eventLog` is unaffected.
 - `MetadataFilter` removes it for a session whose roles miss a non-empty `requiredRoles`.
@@ -1020,7 +1024,8 @@ menu tree.
 `chrome.<container>.labelStyle` (`icon` | `text` | `both`) sets each UI container's **default** label
 style; the framework owns the canonical container set — `topbar`, `menubar`, `panel-header`,
 `view-toolbar`, `row` (this set is fixed in BOTH the client interpreter and the server validator; an
-unknown container is ignored, forward-compatibly) — and **emits a
+unknown container is ignored, forward-compatibly; `chrome.eventLog`, 1.24, is the one key that is not a
+container, ADR-0049) — and **emits a
 `chrome.<container>.labelStyle` setting** (enum, `[global, app]` scope) so the value resolves
 **user-setting → this app default → framework default**. `chrome.*` setting ids are reserved (app
 `settings[]` may not declare them). Icons resolve through the inline-SVG registry (no

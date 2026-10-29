@@ -988,7 +988,7 @@ export interface AppModel {
 }
 
 /** A first run's panels (in order) and its direct links, `{ sink: [source, …] }` (ADR-0049 D1). */
-export interface DefaultWorkspace {
+interface DefaultWorkspace {
   readonly panels: readonly string[];
   readonly links: Readonly<Record<string, readonly string[]>>;
 }

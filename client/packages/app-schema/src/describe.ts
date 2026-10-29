@@ -38,6 +38,11 @@ const map = (description: string, value: Described): Described => ({
   description,
   additionalProperties: value,
 });
+/** One chrome container (ADR-0023, ADR-0029). */
+const CHROME_CONTAINER: Described = obj('A chrome container.', {
+  labelStyle: leaf('How action labels show.', ['icon', 'text', 'both']),
+  pins: arr('Settings and actions pinned to it.', leaf('An id.')),
+});
 const opaque = (description: string, why: string): Described => ({
   description,
   $comment: `opaque: ${why}`,
@@ -486,13 +491,39 @@ const document: Described = obj(
         ),
       })
     ),
-    chrome: map(
-      "The shell's chrome, per container (`topbar`, `menubar`, `view-toolbar`, `panel-header`, `row`) (ADR-0023, ADR-0029).",
-      obj('A chrome container.', {
-        labelStyle: leaf('How action labels show.', ['icon', 'text', 'both']),
-        pins: arr('Settings and actions pinned to it.', leaf('An id.')),
-      })
-    ),
+    chrome: {
+      ...obj(
+        "The shell's chrome: each container (ADR-0023, ADR-0029), and the event log (1.24, ADR-0049).",
+        {
+          eventLog: obj(
+            "1.24: the framework's panel-event log, as a catalog entry (ADR-0049). Present means on.",
+            {
+              requiredRoles: arr(
+                'The roles that see it; absent or empty means everyone.',
+                leaf('A role.')
+              ),
+            }
+          ),
+        }
+      ),
+      // Any other key is a chrome CONTAINER (`topbar`, `menubar`, …); an unknown one is ignored.
+      additionalProperties: CHROME_CONTAINER,
+    },
+    defaultWorkspace: {
+      ...obj(
+        "1.24: what a user's FIRST RUN opens, in one window (ADR-0049). A saved workspace always wins.",
+        {
+          panels: arr('The panels opened, in order (at most 16).', leaf('A panel id.')),
+          links: map(
+            'First-run direct links (ADR-0031), sink panel id → its source panel ids.',
+            arr('The sources the sink follows.', leaf('A panel id.'))
+          ),
+        }
+      ),
+      additionalProperties: leaf(
+        'Below 1.24 the key is ignored; from 1.24 publish refuses any other key.'
+      ),
+    },
     dialogs: map(
       'Dialog presentation, per dialog id (`dialog.sc-settings`, …) (ADR-0022).',
       obj('A dialog.', {

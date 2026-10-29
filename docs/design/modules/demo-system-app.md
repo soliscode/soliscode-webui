@@ -276,8 +276,9 @@ issue-#45 subscription-layer STALE path for schema changes — is the recorded f
 
 No new packages. Two changes:
 
-- **`client/apps/demo` becomes app-aware in its defaults only**:
-  `DEFAULT_PANELS`/`DEFAULT_LINK_CHANNELS` become maps keyed by
+- **`client/apps/demo` defaults** *(superseded by ADR-0049, #282: the client has no app-id maps;
+  each definition declares its own `defaultWorkspace` and `chrome.eventLog`, 1.24)*: originally
+  `DEFAULT_PANELS`/`DEFAULT_LINK_CHANNELS` became maps keyed by
   `metadata.definition.app.id` — `demo` → the Market first-run layout + its first-run links
   (unchanged); `demo-system` → `['panel.processes']`, no link seeding; **unknown app id** (e.g.
   the dev-harness definition) → no defaults, empty layout + catalog. The HELLO

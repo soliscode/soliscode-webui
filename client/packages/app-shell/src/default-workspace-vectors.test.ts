@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { parseAppModel } from './interpreter.js';
+import { inertReasonFor } from './link-candidates.js';
+import { panelConsumeTypes, panelEmitTypes } from './panel-link-types.js';
 
 interface Case {
   readonly name: string;
@@ -18,6 +20,7 @@ interface Case {
     readonly defaultWorkspace: { panels: string[]; links: Record<string, string[]> } | null;
     readonly eventLog: boolean;
   };
+  readonly inertLinks: readonly (readonly [string, string])[];
 }
 
 const FILE = join(
@@ -35,6 +38,24 @@ describe('defaultWorkspace and chrome.eventLog vectors (shared with Java)', () =
       const model = parseAppModel(JSON.stringify(c.metadata));
       expect(model.defaultWorkspace ?? null).toEqual(c.client.defaultWorkspace);
       expect(model.eventLog).toBe(c.client.eventLog);
+      // The server refuses exactly the links the LINK PICKER would call inert (ADR-0049 D1): computed
+      // here with the shell's own helpers, so the two halves of the rule cannot drift.
+      const inert: [string, string][] = [];
+      for (const [sink, sources] of Object.entries(model.defaultWorkspace?.links ?? {})) {
+        const sinkPanel = model.panels.get(sink);
+        for (const source of new Set(sources)) {
+          const sourcePanel = model.panels.get(source);
+          if (sinkPanel === undefined || sourcePanel === undefined || source === sink) {
+            continue; // refused for another reason (or not a panel): not the usefulness rule's case
+          }
+          if (
+            inertReasonFor(panelEmitTypes(sourcePanel), panelConsumeTypes(sinkPanel)) !== undefined
+          ) {
+            inert.push([sink, source]);
+          }
+        }
+      }
+      expect(inert).toEqual(c.inertLinks);
     });
   }
 });
