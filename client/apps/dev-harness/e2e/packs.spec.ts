@@ -157,9 +157,10 @@ for (const [name, answer, title] of [
     'a bundle for another contract',
     {
       status: 200,
-      body: "export default { id: 'probe', version: '1.0.0', contract: 2, views: {} };",
+      // 99, not 2: since #299 this shell implements contracts 1 and 2 (ADR-0048).
+      body: "export default { id: 'probe', version: '1.0.0', contract: 99, views: {} };",
     },
-    "The panel pack 'probe' is built for contract 2.",
+    "The panel pack 'probe' is built for contract 99.",
   ],
   [
     'a bundle of another version (a rolling deploy)',
