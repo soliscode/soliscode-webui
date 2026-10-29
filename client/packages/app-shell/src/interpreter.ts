@@ -523,6 +523,19 @@ export interface ViewModel {
   options?: Readonly<Record<string, unknown>>;
   /** 1.22 (D7): the author's defaults for settings this view consumes; resolved per PANEL. */
   settingDefaults?: Readonly<Record<string, unknown>>;
+  /**
+   * 1.23 (ADR-0048 D2, #299): a PACK view's command mappings, by intent. Each maps one of the view
+   * type's declared intents to an application command, binding the command's params with expressions
+   * over the one root `intent`. A malformed entry is dropped (that intent is then unavailable).
+   */
+  commands?: Readonly<Record<string, PackCommandMapping>>;
+}
+
+/** One intent's mapping onto an application command (ADR-0048 D2). */
+export interface PackCommandMapping {
+  readonly command: string;
+  /** Command param → expression over `intent`. */
+  readonly bind: Readonly<Record<string, CompiledExpr>>;
 }
 
 /**
@@ -1937,6 +1950,8 @@ interface SchemaGates {
   v120: boolean;
   /** 1.22+: pack view types, `bind`, and `settingDefaults` (ADR-0045, #273). */
   v122: boolean;
+  /** 1.23+: a pack view's `commands` (ADR-0048, #299). */
+  v123: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -2080,6 +2095,7 @@ export function parseAppModel(json: string): AppModel {
     // column vanish from a view that has rendered it for a year.
     v120: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 20,
     v122: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 22,
+    v123: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 23,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -3563,7 +3579,69 @@ function interpretView(
         : chartHistoryBinding(chartConfig, tables.get(table ?? '')),
     linking: interpretLinking(v['linking']),
     ...(gates.v122 ? interpretPackKeys(v, type) : {}),
+    ...(gates.v123 && isPackViewType(type) ? interpretPackCommands(v, id) : {}),
   };
+}
+
+/**
+ * 1.23 (ADR-0048 D2): a pack view's `commands`. Lenient per ADR-0015: publish refuses a malformed
+ * mapping; should one reach the client anyway it is DROPPED, with a warning, so its intent is unavailable
+ * and the panel still mounts. Whether a key is a declared intent is the pack view's to decide, since only
+ * it has the declaration.
+ */
+function interpretPackCommands(v: Json, viewId: string): Pick<ViewModel, 'commands'> {
+  const raw = v['commands'];
+  if (raw === undefined) {
+    return {};
+  }
+  const out: Record<string, PackCommandMapping> = Object.create(null) as Record<
+    string,
+    PackCommandMapping
+  >;
+  const drop = (intent: string, why: string): void => {
+    console.warn(`[sc] view '${viewId}': command mapping '${intent}' dropped: ${why}`);
+  };
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    drop('*', "'commands' must be an object");
+    return {};
+  }
+  for (const [intent, entry] of Object.entries(raw as Json)) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      drop(intent, 'not an object');
+      continue;
+    }
+    const e = entry as Json;
+    const command = e['command'];
+    const bindNode = e['bind'];
+    if (typeof command !== 'string' || command === '') {
+      drop(intent, "'command' must be a non-empty string");
+      continue;
+    }
+    if (typeof bindNode !== 'object' || bindNode === null || Array.isArray(bindNode)) {
+      drop(intent, "'bind' must be an object");
+      continue;
+    }
+    const bind: Record<string, CompiledExpr> = {};
+    let ok = true;
+    for (const [param, source] of Object.entries(bindNode as Json)) {
+      if (typeof source !== 'string') {
+        ok = false;
+        break;
+      }
+      try {
+        bind[param] = compile(source);
+      } catch {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) {
+      drop(intent, 'a bind value is not an expression string');
+      continue;
+    }
+    out[intent] = { command, bind };
+  }
+  return { commands: out };
 }
 
 /**

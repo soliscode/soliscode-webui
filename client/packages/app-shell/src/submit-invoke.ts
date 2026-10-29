@@ -42,36 +42,78 @@ export function submitAndReport(
   values: Record<string, unknown>,
   deps: SubmitReportDeps
 ): boolean {
+  const started = submitCommand(command, values, deps.tracker);
+  if (!started.sent) {
+    deps.onFailure?.(started.message);
+    return false;
+  }
+  void started.settled.then((terminal) => {
+    if (terminal.kind !== 'done') {
+      deps.onFailure?.(terminal.message);
+    }
+  });
+  return true;
+}
+
+/** How a sent command ended: its result, a rejection (one line), or an unknown outcome (the guidance). */
+export type SubmitTerminal =
+  | { readonly kind: 'done' }
+  | { readonly kind: 'refused'; readonly message: string }
+  | { readonly kind: 'unknown'; readonly message: string };
+
+/** Whether a command went out, and if so how it will end (never a rejected promise). */
+export type SubmitStart =
+  | { readonly sent: false; readonly message: string }
+  | { readonly sent: true; readonly settled: Promise<SubmitTerminal> };
+
+/**
+ * The one form-less send (#148 slice 4; ADR-0048 D3): convert `values` through the command's own
+ * declaration, refuse to send what it rejects, submit through the tracker, and describe the terminal.
+ * `submitAndReport` and a pack panel's `ctx.commands.send` both run it, so a fix here reaches both.
+ */
+export function submitCommand(
+  command: CommandDefinition,
+  values: Record<string, unknown>,
+  tracker: Pick<CommandTracker, 'submit'>
+): SubmitStart {
   const built = buildCommandParams(command.params, values);
   if (built.errors.length > 0) {
     const first = built.errors[0];
-    deps.onFailure?.(
-      first
+    return {
+      sent: false,
+      message: first
         ? `${first.field}: ${first.message}`
-        : 'the command could not be built from this context'
-    );
-    return false;
+        : 'the command could not be built from this context',
+    };
   }
   let handle;
   try {
-    handle = deps.tracker.submit(command.id, built.params, { timeoutMs: command.timeoutMs });
+    handle = tracker.submit(command.id, built.params, { timeoutMs: command.timeoutMs });
   } catch (error) {
-    deps.onFailure?.(error instanceof Error ? error.message : 'The command could not be sent.');
-    return false;
+    return {
+      sent: false,
+      message: error instanceof Error ? error.message : 'The command could not be sent.',
+    };
   }
-  const unknownOutcome = (): void => {
-    deps.onFailure?.(command.unknownOutcomeGuidance ?? 'The outcome of this command is unknown.');
+  const unknown: SubmitTerminal = {
+    kind: 'unknown',
+    message: command.unknownOutcomeGuidance ?? 'The outcome of this command is unknown.',
   };
   // One chain, rejection as `then`'s second argument — a separate `.catch` would leave the `.then`'s
   // own derived promise unhandled, which is an unhandled rejection reported nowhere near its cause.
-  void handle.settled.then((state) => {
-    if (state.phase === 'reject') {
-      deps.onFailure?.(rejectionText(state));
-    } else if (state.phase === 'timeout') {
-      unknownOutcome();
-    }
-  }, unknownOutcome);
-  return true;
+  const settled = handle.settled.then(
+    (state): SubmitTerminal => {
+      if (state.phase === 'reject') {
+        return { kind: 'refused', message: rejectionText(state) };
+      }
+      if (state.phase === 'timeout') {
+        return unknown;
+      }
+      return { kind: 'done' };
+    },
+    () => unknown
+  );
+  return { sent: true, settled };
 }
 
 /**

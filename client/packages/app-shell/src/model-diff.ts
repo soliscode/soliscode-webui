@@ -138,6 +138,16 @@ function viewBroke(
   if (after.type === 'form' && after.command !== undefined) {
     return commandBroke(oldModel.commands.get(after.command), newModel.commands.get(after.command));
   }
+  // A pack view's mapped commands (ADR-0048): the mount checks its key on every send, so any change
+  // fences it; classifying the change as breaking also badges the panel, so the user is told why.
+  for (const mapping of Object.values(after.commands ?? {})) {
+    if (
+      JSON.stringify(oldModel.commands.get(mapping.command) ?? null) !==
+      JSON.stringify(newModel.commands.get(mapping.command) ?? null)
+    ) {
+      return true;
+    }
+  }
   if (after.type === 'table') {
     // A contract change to a command an editable column binds is breaking — the binding was preflighted
     // at mount and the mounted grid keeps running against it, so it must reload to re-preflight.
@@ -181,11 +191,20 @@ function linkingBroke(before: LinkBinding | undefined, after: LinkBinding | unde
   return JSON.stringify(before ?? null) !== JSON.stringify(after ?? null);
 }
 
-/** JSON of a form view's bound command definition (undefined when unbound), for additive detection. */
+/**
+ * JSON of the command definitions a view binds, for change detection: a form's command, and every
+ * command a pack view's `commands` maps (ADR-0048 D2), so a republish that changes one reaches the view.
+ */
 function commandJson(view: ViewModel, model: AppModel): string {
-  return view.type === 'form' && view.command !== undefined
-    ? JSON.stringify(model.commands.get(view.command))
-    : '';
+  if (view.type === 'form' && view.command !== undefined) {
+    return JSON.stringify(model.commands.get(view.command));
+  }
+  if (view.commands !== undefined) {
+    return JSON.stringify(
+      Object.values(view.commands).map((m) => [m.command, model.commands.get(m.command) ?? null])
+    );
+  }
+  return '';
 }
 
 /**

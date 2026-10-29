@@ -63,6 +63,15 @@ export interface TableEditingServices {
   getCommand(id: string): CommandDefinition | undefined;
   getTracker(): CommandTracker | null;
   raiseNotification(notification: ClientNotification): void;
+  /**
+   * A pack view's mount key against the LIVE model (ADR-0048 D2), by its `<panelId>/<viewId>` key, or
+   * undefined when no live panel has that view. Absent: the host has no live model to fence against.
+   */
+  liveMountKey?(viewKey: string): string | undefined;
+  /** The mount key of `view` against the live model's commands and tables (ADR-0048 D2). */
+  mountKeyOf?(view: ViewModel): string;
+  /** Whether the panel holding `viewKey` is badged for reload. */
+  pendingReload?(viewKey: string): boolean;
 }
 
 const INITIAL_VIEWPORT_ROWS = 50;

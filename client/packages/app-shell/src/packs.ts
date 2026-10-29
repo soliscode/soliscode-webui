@@ -16,6 +16,7 @@ import {
   parsePackDeclaration,
   toSettingDeclaration,
   type MountPanel,
+  type MountPanel2,
   type PackDeclaration,
   type PackModule,
   type PanelProblem,
@@ -25,7 +26,14 @@ import type { SettingDeclaration } from '@soliscode/settings';
 
 import { BUNDLE_URL, PACK_INDEX_URL, fetchPackIndex, type IndexResult } from './pack-index.js';
 
-type LoadedView = { readonly mount: MountPanel } | { readonly problem: PanelProblem };
+/**
+ * A loaded view's mount, with the contract `checkModule` accepted for its pack (ADR-0048 D3): the pack
+ * view builds contract 2's context (with `commands`) only for a contract-2 mount, without a cast.
+ */
+export type LoadedView =
+  | { readonly contract: 1; readonly mount: MountPanel }
+  | { readonly contract: 2; readonly mount: MountPanel2 }
+  | { readonly problem: PanelProblem };
 
 /** Where the registry stands on the window's pack index. */
 type IndexState =
@@ -189,14 +197,19 @@ export function createPackRegistry(options: RegistryOptions = {}): PackRegistry 
       if (!('views' in loaded)) {
         return { problem: loaded };
       }
-      const mount = loaded.views[known.declaration.name];
-      return mount === undefined
-        ? {
-            problem: {
-              title: `The panel pack '${known.pack}' has no mount for '${known.declaration.name}'.`,
-            },
-          }
-        : { mount };
+      const name = known.declaration.name;
+      const missing = {
+        problem: { title: `The panel pack '${known.pack}' has no mount for '${name}'.` },
+      };
+      if (!Object.hasOwn(loaded.views, name)) {
+        return missing;
+      }
+      if (loaded.contract === 2) {
+        const mount = loaded.views[name];
+        return mount === undefined ? missing : { contract: 2, mount };
+      }
+      const mount = loaded.views[name];
+      return mount === undefined ? missing : { contract: 1, mount };
     },
     settingDeclarations: () =>
       [...packs.values()].flatMap(({ declaration }) =>
@@ -299,6 +312,12 @@ function checkModule(module: PackModule, declaration: PackDeclaration): PackModu
     return {
       title: `The panel pack '${declaration.id}' is built for contract ${String(module.contract)}.`,
       detail: `This shell implements contract ${SUPPORTED_CONTRACTS.join(', ')}.`,
+    };
+  }
+  if (module.contract !== declaration.contract) {
+    return {
+      title: `The panel pack '${declaration.id}' does not match its declaration.`,
+      detail: `Declared contract ${String(declaration.contract)}, loaded contract ${String(module.contract)}.`,
     };
   }
   if (module.id !== declaration.id || module.version !== declaration.version) {
