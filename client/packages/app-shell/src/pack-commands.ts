@@ -142,7 +142,9 @@ export function mountCommands(
     for (const p of declaration.params) {
       intentValues[p.id] = copy[p.id];
     }
-    const values: Record<string, unknown> = {};
+    // No prototype (Codex review of !490): the builder reads `values[param.id]`, so an omitted optional
+    // param named like an Object member (`toString`) would read the inherited function and fail.
+    const values: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const [param, expr] of Object.entries(mapping.bind)) {
       let value: unknown;
       try {

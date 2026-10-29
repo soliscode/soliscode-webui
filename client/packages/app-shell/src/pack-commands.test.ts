@@ -330,6 +330,23 @@ describe('mountKeyOf: what a mount depends on', () => {
 });
 
 describe('code review of !490', () => {
+  it('an omitted optional param named like an Object member (toString) does not break the send', async () => {
+    const withToString: CommandDefinition = {
+      ...ORDER,
+      params: [...ORDER.params, { id: 'toString', type: 'string' }],
+    };
+    const t = tracker({ phase: 'result', payload: {} } as unknown as CommandState);
+    const mounted = mountCommands(VIEW_TYPE, VIEW, 'K', {
+      getCommand: () => withToString,
+      getTracker: () => t,
+      raiseNotification: () => undefined,
+      liveMountKey: () => 'K',
+      pendingReload: () => false,
+    });
+    expect(await mounted.commands.send('buy', PARAMS)).toEqual({ status: 'done' });
+    expect(t.submit).toHaveBeenCalledTimes(1);
+  });
+
   it('a params object whose getter throws: one not-sent outcome, never a throw, nothing sent', async () => {
     const { mounted, submit } = setup();
     const hostile = Object.defineProperty({ symbol: 'S', price: '1' }, 'quantity', {
