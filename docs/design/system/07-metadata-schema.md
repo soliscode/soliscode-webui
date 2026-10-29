@@ -472,8 +472,8 @@ Below 1.24 both keys are IGNORED (they always were), by the validator and the cl
 **`chrome.eventLog`** gives the app the framework's panel-event log, as a catalog entry (ADR-0032 §5):
 `"chrome": { "eventLog": {} }`, optionally `{ "requiredRoles": ["support"] }`.
 - Absent means no event log.
-- From 1.24 an app panel id may not start with `chrome.` (the framework's namespace), so no app panel
-  can shadow the log.
+- Publish refuses `chrome.eventLog` when the app also declares its own panel `chrome.event-log`, which
+  would shadow the log. A document with such a panel and no `chrome.eventLog` is unaffected.
 - `MetadataFilter` removes it for a session whose roles miss a non-empty `requiredRoles`.
 - Publish refuses a non-object, an unknown key, or a `requiredRoles` the panel rule refuses (the
   same check as a panel's `requiredRoles`: an array of role strings) (1.24+).
@@ -1172,10 +1172,8 @@ theme whose name or value breaks the rule above is rejected, naming the token
   binding — and its relaxation of the xAxis/series requirement for that type — from 1.3;
   `titlePosition` from 1.5; the `min`/`max`/`last` aggregate functions from 1.6; the
   pie binding likewise from 1.4).
-- **1.9 removes rather than adds**, so a document cannot adopt it by changing the version string
-  alone. **1.24 reserves** the `chrome.` panel-id namespace for the framework (ADR-0049), so a document
-  with a `chrome.*` panel id renames it to move to 1.24; no bundled or example document has one. Every
-  other minor is additive. 1.9 lands across two slices of ADR-0029 —
+- **1.9 is the only minor so far that REMOVES rather than adds**, so it is the only one an existing
+  document cannot adopt by changing the version string alone. It lands across two slices of ADR-0029 —
   the pin model, then required `menuLocation` — which is why a document may satisfy the first and not
   yet the second; the bundled definitions move only when both are in.
 - `app.version` is semver. **Additive** changes (new panels/tables/commands, new optional config)

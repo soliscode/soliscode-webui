@@ -12,16 +12,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 
 /**
  * The 1.24 keys of ADR-0049 (#282): {@code defaultWorkspace} (a user's first-run panels and links),
- * {@code chrome.eventLog} (the framework's panel-event log, role-gated), and the {@code chrome.} panel-id
- * namespace reserved for the framework. Its own class because the validator sits at Checkstyle's file
+ * {@code chrome.eventLog} (the framework's panel-event log, role-gated), and the one conflict between them
+ * and an app's own panel id. Its own class because the validator sits at Checkstyle's file
  * length; it reads only the document root, so it needs nothing of the validator's context.
  */
 final class FirstRun {
 
     /** The most first-run panels a document may name. */
     static final int MAX_PANELS = 16;
-    /** The framework's namespace: from 1.24 no application panel id may take it. */
-    static final String RESERVED_PREFIX = "chrome.";
+    /** The framework's event-log panel id (client `event-log-view.ts` EVENT_LOG_PANEL_ID). */
+    static final String EVENT_LOG_PANEL_ID = "chrome.event-log";
     private static final int MAX_DEPTH = 64;
 
     private FirstRun() { }
@@ -37,12 +37,12 @@ final class FirstRun {
             return;
         }
         final Map<String, JsonNode> panels = panelsById(root);
-        for (final JsonNode panel : root.path("panels")) {
-            final String id = panel.path("id").asText("");
-            if (id.startsWith(RESERVED_PREFIX)) {
-                err.accept("/panels/" + id, "panel id '" + id + "' is in the framework's reserved '"
-                        + RESERVED_PREFIX + "' namespace");
-            }
+        // Asking for the log while declaring a panel with ITS id would let the app's panel silently shadow
+        // it (withEventLog keeps the app's). Refused only in that combination, a rule on the NEW key, so
+        // 1.24 stays additive: a document with such a panel and no chrome.eventLog is unaffected.
+        if (!eventLog.isMissingNode() && panels.containsKey(EVENT_LOG_PANEL_ID)) {
+            err.accept("/chrome/eventLog", "chrome.eventLog conflicts with the app's own panel '"
+                    + EVENT_LOG_PANEL_ID + "': rename the panel, or drop the key");
         }
         if (!workspace.isMissingNode()) {
             workspace(workspace, panels, err);

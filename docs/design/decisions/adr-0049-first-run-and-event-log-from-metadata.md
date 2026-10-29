@@ -141,15 +141,11 @@ are skipped at open time, as today.
   `requiredRoles` (optional; empty or absent means everyone). It is checked by the SAME
   `requireRoles` rule a panel's is (`MetadataValidator.requireRoles`), not a stricter copy: one rule
   in one place.
-- **The id is reserved.** From 1.24, publish refuses an application panel whose id starts with
-  `chrome.` (the framework's namespace, as it already is for context types, action ids and settings).
-  So `chrome.event-log` can never be an app panel that silently shadows the log (Fact 3). Below 1.24 a
-  document keeps today's behaviour: the app's panel wins, as `withEventLog` pins. A vector holds the
-  1.24 refusal and the 1.23 acceptance.
-  - **This is a migration rule:** a 1.23 document with a `chrome.*` panel id must rename it to move to
-    1.24. Doc 07's versioning section records it beside 1.9's. Inventory: no bundled document, example
-    or vector declares a `chrome.*` PANEL id (`git grep -n '"id": "chrome\.'` finds only an action id,
-    in `metadata/vectors/pins/pins.json`).
+- **No shadowing.** Publish refuses `chrome.eventLog` when the app also declares a panel with the log's
+  id, `chrome.event-log`: `withEventLog` would keep the app's panel and the requested log would silently
+  never appear (Fact 3). The rule is on the NEW key only, so 1.24 is purely additive (ADR-0015): a
+  document with such a panel and no `chrome.eventLog` publishes and behaves exactly as before. A
+  vector holds the refusal and both neighbours.
 - **Roles.** `MetadataFilter` removes `chrome.eventLog` for a session whose roles do not intersect a
   non-empty `requiredRoles`. A support role can have the log and traders not.
 - **Publish refuses** a non-object, an unknown key, or a `requiredRoles` the panel rule refuses
@@ -242,8 +238,8 @@ future work:
   - a document that does not PARSE opens nothing (`app-shell.tsx`, the `parseWorkspace` early
     return);
   - a document that parses but whose layout fails to RESTORE is rolled back by the controller
-    (`layout-controller.ts`, `restore`: "a failed restore is a no-op, not state loss"), and the default
-    path is never reached, because defaults run only when there is no document.
+    (`layout-controller.ts`, `restore`; its rollback is best-effort, and swallows a rollback failure).
+    Either way the default path is never reached, because defaults run only when there is no document.
 
   Both stay so in 1.24, and both are tested. The fallback is future work: it needs the "keep the
   broken one under a recovery name" half designed with it, or the user's next change overwrites the
