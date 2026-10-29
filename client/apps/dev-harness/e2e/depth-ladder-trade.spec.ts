@@ -16,7 +16,7 @@ const mapping = (side: 'BUY' | 'SELL') => ({
     side: `'${side}'`,
   },
 });
-const panel = (levels: number) => ({
+const panel = (levels: number, autoCenter = true) => ({
   id: 'panel.depth-ladder-trade',
   title: 'Depth ladder (trade)',
   view: {
@@ -30,7 +30,7 @@ const panel = (levels: number) => ({
       volume: 'volume',
       last: 'last',
     },
-    config: { levels, quantity: '2' },
+    config: { levels, quantity: '2', autoCenter },
     commands: { buy: mapping('BUY'), sell: mapping('SELL') },
   },
 });
@@ -48,10 +48,11 @@ async function open(page: Page): Promise<Locator> {
 async function published(
   request: APIRequestContext,
   levels: number,
-  run: () => Promise<void>
+  run: () => Promise<void>,
+  autoCenter = true
 ): Promise<void> {
   const res = await request.post(`${MONOLITH_BASE}/dev/metadata/extend`, {
-    data: { panels: [panel(levels)] },
+    data: { panels: [panel(levels, autoCenter)] },
   });
   expect(res.status(), await res.text()).toBe(200);
   try {
@@ -120,5 +121,32 @@ test('re-centering stops while the pointer rests over the ladder, and resumes af
     await expect(ladder).not.toHaveAttribute('data-paused', '');
     const resumed = await sample();
     expect(new Set(resumed).size).toBeGreaterThanOrEqual(2);
+  });
+});
+
+test.describe('on a touch screen (round 6: the pointer leaves BEFORE the click)', () => {
+  test.use({ hasTouch: true });
+
+  test('a tap on a bid cell trades', async ({ page, request }) => {
+    test.setTimeout(60_000);
+    // Auto-center off: a tap has no hover to pause re-centering before it lands, so the ladder is
+    // kept still and the tap waits out the backstop's window of the first paint.
+    await published(
+      request,
+      25,
+      async () => {
+        const ladder = await open(page);
+        const row = ladder.locator('tbody .sc-fin-dl__row').nth(12);
+        await page.waitForTimeout(700);
+        const price = await row.getAttribute('data-price');
+        expect(price).toMatch(/^\d+\.\d+$/);
+        await row.locator('td[data-trade="buy"]').tap();
+        await expect(ladder.locator('.sc-fin-dl__status')).toHaveText(
+          `Buy 2 @ ${String(price)}: done`,
+          { timeout: 10_000 }
+        );
+      },
+      false
+    );
   });
 });

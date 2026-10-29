@@ -308,6 +308,19 @@ function mount(
   let pressed:
     | { cell: Element; price: string | null; symbol: string | undefined; recent: boolean }
     | undefined;
+  /**
+   * The release (round 6): the gesture is judged as it stood at `pointerup`. A pointer that cannot
+   * hover (a touch) gets `pointerleave` AFTER `pointerup` and BEFORE `click`, and the leave re-arms; so
+   * whether the ladder was armed is taken here, and a disarm during the hold survives the leave.
+   */
+  let released:
+    | {
+        cell: Element | undefined;
+        price: string | null;
+        symbol: string | undefined;
+        armed: boolean;
+      }
+    | undefined;
   /** The latest send: an older one settling later does not overwrite the status line. */
   let sends = 0;
 
@@ -419,9 +432,10 @@ function mount(
         anchor: undefined,
         n: 0,
         rowHeight,
-        width: root.clientWidth,
+        width: 0,
         columns: columns.join(','),
-        ...rowsPosition(),
+        top: 0,
+        left: 0,
       };
       if (book.kind === 'empty') {
         show('empty', EMPTY_TEXT);
@@ -457,6 +471,9 @@ function mount(
           };
         }
       }
+      // Geometry is read AFTER show() and render() have laid the rows out (round 6): read before, a
+      // table coming out of display:none records a zero box, and the next paint sees a move.
+      layoutNow = { ...layoutNow, width: root.clientWidth, ...rowsPosition() };
       // A paint that re-laid the rows without the user: while paused it disarms trading (#299); paused
       // or not, it starts the backstop's clock (a first paint is a re-lay: the rows just appeared).
       const relaid = laidOut === undefined || disarms(laidOut, layoutNow, userAnchor);
@@ -564,7 +581,6 @@ function mount(
       // Leaving re-arms; the next enter starts armed, on rows the user can now see. The paint
       // re-centers at once if the focus left the band meanwhile.
       armed = true;
-      pressed = undefined;
       setAttr(root, 'data-disarmed', undefined);
       schedule();
     }
@@ -590,14 +606,21 @@ function mount(
       setAttr(root, 'data-outcome', outcome);
     }
   };
-  const onPress = (event: PointerEvent): void => {
-    // A move with no resize schedules no paint (round 5): re-check the position here, at the press.
+  /** A move with no resize schedules no paint (round 5): re-checked at the press and the release. */
+  const checkPosition = (): void => {
     if (paused && laidOut !== undefined) {
       const at = rowsPosition();
       if (at.top !== laidOut.top || at.left !== laidOut.left) {
         disarm();
       }
     }
+  };
+  const onPress = (event: PointerEvent): void => {
+    checkPosition();
+    released = undefined;
+    // When the press HAPPENED, not when its handler ran (round 6): a stalled main thread must not let
+    // a press made right after a re-lay through. No later than now, on the same timeline.
+    const at = Math.min(event.timeStamp, performance.now());
     const cell = event.button === 0 && event.isPrimary ? tradeCell(event.target) : undefined;
     pressed =
       cell === undefined
@@ -606,12 +629,28 @@ function mount(
             cell,
             price: cell.parentElement?.getAttribute('data-price') ?? null,
             symbol: shownSymbol,
-            recent: performance.now() - relaidAt < RELAY_GUARD_MS,
+            recent: at - relaidAt < RELAY_GUARD_MS,
           };
+  };
+  const onRelease = (event: PointerEvent): void => {
+    if (pressed === undefined || event.button !== 0 || !event.isPrimary) {
+      released = undefined;
+      return;
+    }
+    checkPosition();
+    const cell = tradeCell(event.target);
+    released = {
+      cell,
+      price: cell?.parentElement?.getAttribute('data-price') ?? null,
+      symbol: shownSymbol,
+      armed,
+    };
   };
   const onClick = (event: MouseEvent): void => {
     const press = pressed;
+    const release = released;
     pressed = undefined;
+    released = undefined;
     if (
       disposed ||
       commands === undefined ||
@@ -629,7 +668,7 @@ function mount(
     if (cell === undefined || (side !== 'buy' && side !== 'sell') || state !== 'book') {
       return;
     }
-    if (!armed) {
+    if (release !== undefined && !release.armed) {
       say(DISARMED_TEXT);
       return;
     }
@@ -637,7 +676,11 @@ function mount(
     const symbol = shownSymbol;
     if (
       press === undefined ||
+      release === undefined ||
       press.recent ||
+      release.cell !== cell ||
+      release.price !== price ||
+      release.symbol !== symbol ||
       press.cell !== cell ||
       press.price !== price ||
       press.symbol !== symbol ||
@@ -669,6 +712,7 @@ function mount(
   center.addEventListener('click', onCenter);
   if (trading) {
     body.addEventListener('pointerdown', onPress);
+    body.addEventListener('pointerup', onRelease);
     body.addEventListener('click', onClick);
   }
 
@@ -690,6 +734,10 @@ function mount(
       visible = now;
       if (!now) {
         setPaused(false); // a hidden panel has no pointer over it, whether or not a leave arrived
+      }
+      if (now) {
+        // Shown again: the rows just appeared under wherever the pointer is (round 6, N11).
+        relaidAt = performance.now();
       }
       if (now && stale) {
         schedule();
@@ -715,6 +763,7 @@ function mount(
       center.removeEventListener('click', onCenter);
       if (trading) {
         body.removeEventListener('pointerdown', onPress);
+        body.removeEventListener('pointerup', onRelease);
         body.removeEventListener('click', onClick);
       }
       root.remove();

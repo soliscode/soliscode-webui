@@ -400,6 +400,26 @@ describe('pack view: failures of the pack itself are problems, not a broken pane
     expect(problem()).toContain('built for contract 99');
   });
 
+  it('a contract-1 module for a contract-2 declaration (the reverse mismatch, round 6)', async () => {
+    const decl2 = { ...DECLARATION, contract: 2 };
+    await ready([
+      {
+        declaration: decl2,
+        load: () =>
+          Promise.resolve(
+            definePack({
+              id: 'probe',
+              version: '1.0.0',
+              contract: 1,
+              views: { list: () => ({ dispose: () => undefined }) },
+            })
+          ),
+      },
+    ]);
+    expect(problem()).toContain('does not match its declaration');
+    expect(container.textContent).toContain('Declared contract 2, loaded contract 1.');
+  });
+
   it('a module whose contract is not its declaration’s (ADR-0048 D3)', async () => {
     await ready(registry({ list: () => ({ dispose: () => undefined }) }, { contract: 2 }));
     expect(problem()).toContain('does not match its declaration');

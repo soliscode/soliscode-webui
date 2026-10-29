@@ -134,8 +134,14 @@ export type CommandOutcome =
  * The command intents a view type declared, as the application mapped them for this view (ADR-0048). A
  * pack never sees the application's command or its params, only its own intents and their outcomes.
  *
- * Send only in response to the user's gesture on the panel: a command is a user's act. The shell cannot
- * enforce that (a pack is code in the page), and the server's role and param checks still apply.
+ * Send only in response to the user's gesture on the panel: a command is a user's act. The shell checks
+ * it only partly (where the browser reports user activation), the kit fails a pack that sends with no
+ * gesture, and the server's role and param checks still apply.
+ *
+ * Declaring intents: prefer ONE INTENT PER CHOICE THE USER MAKES over an enum param (the finance ladder
+ * declares `buy` and `sell`, not `order` with a `side`). The application's mapping binds each command
+ * param with an expression, and the expression language has no conditional, so a `side` the application
+ * spells `BUY`/`SELL` is a literal per intent (`"'BUY'"`), never a value map.
  */
 export interface PanelCommands {
   /**

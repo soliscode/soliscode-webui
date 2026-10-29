@@ -278,7 +278,7 @@ The kit test (#276) stays as it is.
 ### D4. Versions
 
 - **The artifact version (0.1.N)** says which release built the pack.
-- **The declaration version** (`pack.json` `version`, currently `1.0.0`) is the pack's own. It is what
+- **The declaration version** (`pack.json` `version`, `1.0.0` when this was written, `1.1.0` since ADR-0048) is the pack's own. It is what
   `pack-index.json` and `definePack` must equal, which the server and `checkModule` already check.
 - **The policy:** install the finance artifact from the **same release** as the monolith, or within
   ADR-0015's N±1. Mismatches beyond the declaration are caught by the contract major (`checkModule`)

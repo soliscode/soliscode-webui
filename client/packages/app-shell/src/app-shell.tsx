@@ -203,7 +203,12 @@ import { submitChoice } from './choice-invoke.js';
 import { TogglePendingStore } from './toggle-pending.js';
 
 import { hostedViewTypes } from './view-settings.js';
-import { mountKeyOf, type PackCommandServices } from './pack-commands.js';
+import {
+  liveMountKey,
+  mountKeyOf,
+  pendingReloadOf,
+  type PackCommandServices,
+} from './pack-commands.js';
 import { mountPackView, renderProblem } from './pack-view.js';
 import { PortalOutlet } from './portal-boundary.js';
 import { followPackSettings, startPackIndex, windowPacks, withPackSettings } from './packs.js';
@@ -827,21 +832,6 @@ function mountViewCaption(
  * separator, splitting would hand `view` scope a truncated id that still looked plausible, and a
  * settings key that is quietly wrong is worse than one that is absent.
  */
-/** The live view a `<panelId>/<viewId>` key names, matched exactly against every panel's leaves. */
-function liveViewOf(
-  model: AppModel,
-  viewKey: string
-): { readonly panelId: string; readonly view: ViewModel } | undefined {
-  for (const panel of model.panels.values()) {
-    for (const view of panelViews(panel)) {
-      if (`${panel.id}/${view.id}` === viewKey) {
-        return { panelId: panel.id, view };
-      }
-    }
-  }
-  return undefined;
-}
-
 /** A pack view's command services (ADR-0048), over the shell's live accessors. */
 function packCommandServices(editing: TableEditingServices, viewKey: string): PackCommandServices {
   return {
@@ -3477,16 +3467,10 @@ function MainShell({
         notificationRef.current?.center.raise(notification);
       },
       // ADR-0048 D2: the fences a pack view's `ctx.commands` checks on every call.
-      liveMountKey: (viewKey) => {
-        const found = liveViewOf(modelRef.current, viewKey);
-        return found === undefined ? undefined : mountKeyOf(found.view, modelRef.current);
-      },
+      liveMountKey: (viewKey) => liveMountKey(modelRef.current, viewKey),
       mountKeyOf: (view) => mountKeyOf(view, modelRef.current),
-      pendingReload: (viewKey) => {
-        const found = liveViewOf(modelRef.current, viewKey);
-        // A view gone from the live model is stale anyway (its key is undefined); say pending too.
-        return found === undefined || pendingReloadRef.current.has(found.panelId);
-      },
+      pendingReload: (viewKey) =>
+        pendingReloadOf(modelRef.current, pendingReloadRef.current, viewKey),
     }),
     []
   );

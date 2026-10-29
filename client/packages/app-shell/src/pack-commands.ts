@@ -27,12 +27,13 @@ import type { CommandTracker } from '@soliscode/data';
 import {
   intentParamsProblem,
   type CommandOutcome,
+  type IntentValue,
   type IntentDeclaration,
   type PanelCommands,
   type ViewTypeDeclaration,
 } from '@soliscode/panel-sdk';
 
-import type { ViewModel } from './interpreter.js';
+import { panelViews, type AppModel, type ViewModel } from './interpreter.js';
 import { submitCommand } from './submit-invoke.js';
 
 export const CLOSED_TEXT = 'This panel is closed.';
@@ -109,7 +110,17 @@ export function mountCommands(
     if (declaration === undefined || mapping === undefined || !mapped.has(intent)) {
       return { status: 'not-sent', message: `'${intent}' is not available` };
     }
-    const problem = intentParamsProblem(declaration.params, params as never);
+    // COPIED first, own enumerable keys only, each read exactly once; then the copy is checked and the
+    // copy is bound (round 6, N3): a getter cannot pass the check with one value and bind another.
+    const raw: unknown = params;
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      return { status: 'not-sent', message: 'params must be an object' };
+    }
+    const copy: Record<string, IntentValue> = Object.create(null) as Record<string, IntentValue>;
+    for (const k of Object.keys(raw)) {
+      copy[k] = (raw as Record<string, IntentValue>)[k] as IntentValue;
+    }
+    const problem = intentParamsProblem(declaration.params, copy);
     if (problem !== undefined) {
       return { status: 'not-sent', message: problem };
     }
@@ -118,11 +129,9 @@ export function mountCommands(
     if (command === undefined || tracker === null) {
       return { status: 'not-sent', message: 'Not connected.' };
     }
-    // Own properties only, copied, so a getter on the pack's object runs once, here, and never inside
-    // an application expression.
     const intentValues: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const p of declaration.params) {
-      intentValues[p.id] = params[p.id];
+      intentValues[p.id] = copy[p.id];
     }
     const values: Record<string, unknown> = {};
     for (const [param, expr] of Object.entries(mapping.bind)) {
@@ -194,4 +203,41 @@ export function mountKeyOf(
     model.commands.get(m.command) ?? null,
   ]);
   return JSON.stringify({ view: { ...view, title: undefined }, commands });
+}
+
+/** The live view a `<panelId>/<viewId>` key names, matched exactly against every panel's leaves. */
+function liveViewOf(
+  model: Pick<AppModel, 'panels'>,
+  viewKey: string
+): { readonly panelId: string; readonly view: ViewModel } | undefined {
+  for (const panel of model.panels.values()) {
+    for (const view of panelViews(panel)) {
+      if (`${panel.id}/${view.id}` === viewKey) {
+        return { panelId: panel.id, view };
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The live half of the mount-key fence (ADR-0048 D2): the key of the view `viewKey` names in the LIVE
+ * model, or undefined when no live panel has it. The shell passes `modelRef.current` on every call.
+ */
+export function liveMountKey(model: AppModel, viewKey: string): string | undefined {
+  const found = liveViewOf(model, viewKey);
+  return found === undefined ? undefined : mountKeyOf(found.view, model);
+}
+
+/**
+ * The pending-reload fence (ADR-0048 D2): whether the panel holding `viewKey` is in the set the reload
+ * badge shows from. A view gone from the live model counts as pending (its key is undefined anyway).
+ */
+export function pendingReloadOf(
+  model: Pick<AppModel, 'panels'>,
+  pending: ReadonlySet<string>,
+  viewKey: string
+): boolean {
+  const found = liveViewOf(model, viewKey);
+  return found === undefined || pending.has(found.panelId);
 }

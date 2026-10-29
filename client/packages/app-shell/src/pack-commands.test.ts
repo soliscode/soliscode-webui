@@ -5,13 +5,15 @@ import type { CommandState, CommandTracker } from '@soliscode/data';
 import { compile } from '@soliscode/expr';
 import type { ViewTypeDeclaration } from '@soliscode/panel-sdk';
 
-import type { ViewModel } from './interpreter.js';
+import { parseAppModel, type AppModel, type ViewModel } from './interpreter.js';
 import {
   CLOSED_TEXT,
   GESTURE_TEXT,
   STALE_TEXT,
+  liveMountKey,
   mountCommands,
   mountKeyOf,
+  pendingReloadOf,
   type PackCommandServices,
 } from './pack-commands.js';
 
@@ -156,7 +158,7 @@ describe('send: the binding and the submit', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it('reads each param once, as an own property, before any expression runs', async () => {
+  it('reads each param exactly once, so the value checked is the value bound', async () => {
     const { mounted } = setup();
     let reads = 0;
     const params = {
@@ -168,8 +170,8 @@ describe('send: the binding and the submit', () => {
       },
     };
     await mounted.commands.send('buy', params);
-    // Once by the params check and once by the copy: never by an application expression.
-    expect(reads).toBe(2);
+    // Once, by the copy; the check and the bind both read the copy (round 6, N3).
+    expect(reads).toBe(1);
   });
 
   it('a bind that resolves to undefined is not sent', async () => {
@@ -343,5 +345,108 @@ describe('a send outside a user gesture (round 5, N8)', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+/**
+ * The shell's fence wiring (design round 6, m3): `liveMountKey` and `pendingReloadOf` over REAL
+ * interpreted models, through the whole send, with the panel left mounted while the model changes.
+ */
+describe('the live fences over real models', () => {
+  const ORDER2 = { ...ORDER, id: 'cmd.other' };
+  const doc = (o: {
+    bind?: Record<string, string>;
+    command?: string;
+    priceType?: string;
+    extraColumn?: boolean;
+    noPanel?: boolean;
+  }): AppModel =>
+    parseAppModel(
+      JSON.stringify({
+        metadataVersion: '1.23',
+        app: { id: 'a', version: '1.0.0', title: 'A' },
+        tables: [
+          {
+            id: 'book',
+            type: 'source',
+            key: ['price'],
+            columns: [
+              { id: 'symbol', type: 'string' },
+              { id: 'price', type: o.priceType ?? 'decimal' },
+              ...(o.extraColumn === true ? [{ id: 'extra', type: 'string' }] : []),
+            ],
+          },
+        ],
+        commands: [ORDER, ORDER2].map((c) => ({ ...c, source: 's' })),
+        panels:
+          o.noPanel === true
+            ? []
+            : [
+                {
+                  id: 'p',
+                  title: 'P',
+                  view: {
+                    id: 'v',
+                    type: 'probe.ladder',
+                    table: 'book',
+                    bind: o.bind ?? { symbol: 'symbol', price: 'price' },
+                    commands: {
+                      buy: {
+                        command: o.command ?? 'cmd.limitOrder',
+                        bind: {
+                          symbol: 'intent.symbol',
+                          price: 'intent.price',
+                          qty: 'intent.quantity',
+                          side: "'BUY'",
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+      })
+    );
+  const viewOf = (m: AppModel): ViewModel => {
+    const layout = m.panels.get('p')?.layout;
+    if (layout?.kind !== 'view') throw new Error('no view');
+    return layout.view;
+  };
+
+  /** Mounted against `start`; then the live model becomes `next` (and `pending`, the badge set). */
+  async function sendAfter(next: AppModel, badged: ReadonlySet<string> = new Set()) {
+    const start = doc({});
+    let live = start;
+    let pending: ReadonlySet<string> = new Set();
+    const t = tracker({ phase: 'result', payload: {} } as unknown as CommandState);
+    const mounted = mountCommands(VIEW_TYPE, viewOf(start), mountKeyOf(viewOf(start), start), {
+      getCommand: (id) => live.commands.get(id),
+      getTracker: () => t,
+      raiseNotification: () => undefined,
+      liveMountKey: () => liveMountKey(live, 'p/v'),
+      pendingReload: () => pendingReloadOf(live, pending, 'p/v'),
+    });
+    expect(mounted.commands.available('buy')).toBe(true);
+    // The model swap and the badge land in one synchronous turn, as in the shell.
+    live = next;
+    pending = badged;
+    return mounted.commands.send('buy', PARAMS);
+  }
+
+  it('an unchanged republish, and an added column, still send', async () => {
+    expect(await sendAfter(doc({}))).toEqual({ status: 'done' });
+    expect(await sendAfter(doc({ extraColumn: true }))).toEqual({ status: 'done' });
+  });
+
+  it.each<[string, () => AppModel, ReadonlySet<string>]>([
+    ['a bind change', () => doc({ bind: { symbol: 'symbol', price: 'symbol' } }), new Set()],
+    ['a remap', () => doc({ command: 'cmd.other' }), new Set()],
+    [
+      'a column retype (the panel badged: pending)',
+      () => doc({ priceType: 'float64' }),
+      new Set(['p']),
+    ],
+    ['the panel removed', () => doc({ noPanel: true }), new Set()],
+  ])('%s: the mounted panel sends nothing', async (_what, next, pending) => {
+    expect(await sendAfter(next(), pending)).toEqual({ status: 'not-sent', message: STALE_TEXT });
   });
 });

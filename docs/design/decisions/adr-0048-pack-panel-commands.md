@@ -4,7 +4,7 @@
 **Issue**: #299 (click-to-trade on the finance depth ladder, #298)
 
 **Amends** [ADR-0045](adr-0045-panel-packs-and-metadata-only-panels.md): D3 (the declaration gains
-`commands`), D4 (`PanelContext` gains `commands`; contract 2) and D5 (a pack view's metadata gains
+`commands`), D4 (contract 2's `PanelContext2` adds `commands`; the contract number is redefined) and D5 (a pack view's metadata gains
 `commands`).
 
 ## Context
@@ -22,7 +22,9 @@ Each fact names the command that proves it.
      The correlation rides on the envelope.
    - Every client send goes through `CommandTracker.submit` (`data/src/command-tracker.ts:103`), and
      its only caller of `connection.submitCommand` is `command-tracker.ts:120`. Proof:
-     `grep -rn "submitCommand(" client/packages --include='*.ts' | grep -v test`.
+     `grep -rn "\.submitCommand(" client/packages --include='*.ts' | grep -v test` (the dot: the
+     shell's own `submitCommand` helper in `submit-invoke.ts`, added here, wraps the tracker).
+   - Line citations in this ADR are to `main` at the time of writing; the branch shifts some.
    - So a panel command needs **no protocol change**: it reuses the tracker and the frame.
 2. **The server gates a command per command, never per view.** `CommandRouter.submit`
    (`server/webui-command/.../CommandRouter.java:115-135`) checks, in order:
@@ -71,7 +73,7 @@ Each fact names the command that proves it.
      is the view's JSON (`model-diff.ts:247`) plus, for a form only, its bound command's JSON
      (`commandJson`, `:185-189`).
    - On a breaking or needs-reload change the shell BADGES the panel and keeps the mount running
-     (`app-shell.tsx:5918-5955`: "running on a STALE definition … until the user reloads it").
+     (`app-shell.tsx:5918-5955 on main, :5947-6001 on the branch`: "running on a STALE definition … until the user reloads it").
    - So a reload badge does not stop a stale mount from acting. A send must check the live model
      itself (D3).
    - The live model is `modelRef.current` (`app-shell.tsx:1437-1439`), which the form's
@@ -128,7 +130,7 @@ the application decides what that is in its domain.
 **Why `buy` and `sell` rather than one intent with a `side` param:** the expression language has no
 conditional (Fact 4). An application whose order command takes `side: "BUY" | "SELL"` would otherwise
 need a value map in the mapping. With one intent per side, each mapping binds a literal (`"'BUY'"`).
-This is a convention for pack authors, written in the SDK docs, not a rule.
+This is a convention for pack authors, written in the SDK's TSDoc on `PanelCommands`, not a rule.
 
 ### D2. The application maps each intent it wants to one of its commands
 
@@ -241,9 +243,9 @@ mount send through a mapping the application has since changed.
   - The bound TABLE is deliberately not in the key (round 5). An ADDED column badges nothing
     (additive by doc 07), so a key that included the table would refuse every click with no badge.
   - A column RETYPE is breaking, so it is fenced by the pending set below, in the same synchronous
-    turn that swaps the model (`app-shell.tsx:5984` → `:6010`, with no `await` between them).
+    turn that swaps the model (`app-shell.tsx:6013` → `:6039` on the branch, with no `await` between them).
   - Each key component has a test for the fence and for the badge.
-- **The badge itself is also consulted.** The shell's pending-reload set (`app-shell.tsx:5918-5955`,
+- **The badge itself is also consulted.** The shell's pending-reload set (`app-shell.tsx:5918-5955 on main, :5947-6001 on the branch`,
   the set the badge shows from) is exposed to the pack view as `pendingReload(viewKey)`. A mount whose
   panel is in it is stale whatever the key says.
 - `available` and `send` recompute that key from the live model (`modelRef.current`: the same panel
@@ -318,7 +320,8 @@ export function definePack(pack: { id; version; contract: 2; views: Record<strin
 - The shell builds a context with `commands` only for a module whose contract is 2. A contract-1
   module's context object has no `commands` key at all; a test pins that.
 - `checkModule` (`packs.ts`) also refuses a module whose `contract` differs from its declaration's
-  (Fact 6), as it refuses a mismatched id or version. That is tested both ways.
+  (Fact 6), as it refuses a mismatched id or version. That is tested both ways (module 2 against
+  declaration 1, and module 1 against declaration 2).
 - A contract-2 pack may still type a mount as `MountPanel`, since `PanelContext2` is a
   `PanelContext`. That is how a panel that must not send declares so (D4).
 
@@ -326,7 +329,7 @@ export function definePack(pack: { id; version; contract: 2; views: Record<strin
 `ctx.commands` after unmount, while its view still exists unchanged.
 - `PanelCommands` has an ACTIVE latch. `available` answers false and `send` answers `not-sent`
   ("This panel is closed.") once it is off.
-- `unmountPack` (`pack-view.ts:245-255`), through which every teardown path runs, turns the latch off
+- `unmountPack` (`pack-view.ts:262-276` on the branch), through which every teardown path runs, turns the latch off
   BEFORE it calls the pack's `dispose`. Today it calls `dispose` before `live = false`, so a send from
   inside `dispose` would otherwise go out.
 - Tests:
@@ -376,7 +379,8 @@ param names (D1), so a per-field map would name fields the pack has never heard 
   ("unsupported panel contract: 2"), instead of by an unknown key, and so an older shell refuses the
   module rather than mounting a pack that calls a member it lacks.
 - `definePack` is overloaded by contract (above).
-- The pack template moves to 2, so `tools/pack-template/verify.sh` runs.
+- The pack template moves to 2 (its list sends nothing, so it keeps a `MountPanel`), and
+  `tools/pack-template/verify.sh` passes against the packed SDK.
 - The shared-module set is unchanged.
 
 **What a pack may do with it.** Sending is a user's act. The SDK documents that a pack sends only in
@@ -393,8 +397,10 @@ The ladder declares `buy` and `sell` (D1's example) and becomes contract 2 with 
 **Only the ladder can reach `commands`, by construction, not by a name scan.** The finance pack
 becomes contract 2, so the shell hands EVERY finance mount a `PanelContext2` (Fact 9).
 - The pack's registration (`index.ts`) wraps every other mount in a narrowing that drops `commands`:
-  - the depth chart and time and sales keep `narrowContext` (read-only), which never copied it;
-  - the candlestick and the order book get a new `withoutCommands(ctx)`. It COPIES exactly contract
+  - all four (the candlestick, the order book, the depth chart, time and sales) are registered
+    through a new `withoutCommands(ctx)`; the depth chart and time and sales still narrow further
+    with `narrowContext` inside their own mounts;
+  - `withoutCommands(ctx)`. It COPIES exactly contract
     1's members, listed one by one, as `narrowContext` does, including the order book's `selection`.
     A member a later contract adds cannot pass through it unnoticed. It lives in its own module
     (`commandless-context.ts`), apart from `read-only-context.ts`, whose importers' scans ban the word
@@ -501,6 +507,13 @@ major bump of a shared module a contract major. This ADR replaces that with:
 
 ## Consequences
 
+- **The first public release.** The issue left open whether click-to-trade ships in the first public
+  release or follows it. It ships in it: the owner asked for #299 to proceed, with the hover pause, and
+  a trading ladder without it is the read-only one #298 shipped.
+- **Future restrictions go inside a mapping entry.** The client drops an entry carrying a key it does
+  not know (D2), which fails closed. A send-restricting key at the VIEW level (beside `commands`) would
+  be ignored by an older client and fail open, so a later minor puts any such restriction inside the
+  entry.
 - **Installing across releases (amends ADR-0046 D4).**
   - A contract-2 pack installed on a server whose release only knows contract 1 is refused as a
     whole: "unsupported panel contract: 2". Every panel of that pack is off, not just its commands.

@@ -310,10 +310,20 @@ event's target is the root, so typing in the field never scrolls the ladder.
 1. The `click` is the primary button, with no modifier key (Ctrl-click is the context menu on macOS),
    and it is the first click of its sequence (`detail` 1). A double click sends one order, not two.
 2. The ladder is in the book state, and the clicked cell is a trading cell of an available side.
-3. **The ladder is ARMED** (below), and the row did not change between press and release.
+3. **The ladder was ARMED at the release** (below), and the row did not change between press and
+   release.
    - On `pointerdown` (primary, `isPrimary`) on a trading cell, the ladder records the cell, its
-     row's price key and the symbol.
-   - The `click` must land on the same cell, with the same price key and symbol.
+     row's price key, the symbol, and whether the press fell inside the backstop's window (judged at
+     the event's `timeStamp`, when the press HAPPENED, not when its handler ran: a stalled main thread
+     must not let a press made just after a re-lay through, round 6).
+   - On `pointerup` it records the RELEASE: the cell, its price key, the symbol, and whether the
+     ladder is armed. The gesture is judged as it stood at the release (round 6). A pointer that
+     cannot hover (a touch) gets `pointerleave` AFTER `pointerup` and BEFORE `click` (Pointer Events),
+     and leaving re-arms; so a disarm during the hold survives the leave, and the leave does not
+     discard the gesture.
+   - The `click` must land on the same cell as the press and the release, with the same price key and
+     symbol.
+   - The position check (below) runs at the press and at the release.
 4. The quantity field holds a positive plain decimal of at most 64 characters.
 
 A refused click sends nothing and says why in the status line:
@@ -324,7 +334,8 @@ A refused click sends nothing and says why in the status line:
 Conditions 1 and 2 are silent: they are not a trading gesture.
 
 **Sending.** `ctx.commands.send(side, { symbol, price, quantity })`:
-- `price` is the row's exact price text (`toText` of the grid price), never a number;
+- `price` is the row's painted `data-price` (the grid price at the book's scale, `priceLabel`), never a
+  number;
 - `quantity` is the field's text, trimmed;
 - `symbol` is the book's symbol.
 
@@ -359,7 +370,8 @@ pointer that has not moved, and a click then lands on a price the user did not a
     the rows' position against the last paint's.
 
   The column set cannot change within a mount: `volumeColumn` is an option, and an option or `bind`
-  change remounts a pack view (round 5).
+  change makes a pack view answer `needs-reload` and badges the panel; the mounted ladder keeps the
+  options it read at mount (round 5).
 
   Each one, while PAUSED, DISARMS trading: `data-disarmed` on the root, and a click says "Prices
   moved: move off the ladder and back to trade" and sends nothing.
@@ -371,7 +383,9 @@ pointer that has not moved, and a click then lands on a price the user did not a
   theme changes share one frame (`depth-ladder.ts:361`), so a frame has no single cause.
   - Each paint records what it LAID OUT: the state, the symbol, the grid (tick and origin), the
     anchor, `n`, the row height, the root's width, the column set, and the rows' position on screen
-    (the top and left of their box).
+    (the top and left of their box). The width and the position are read at the END of the paint,
+    after the rows are shown and drawn (round 6): read before, a table coming out of `display:none`
+    records a zero box, and the next paint or press sees a move that never happened.
   - User input (wheel, keys, Center) records the USER ANCHOR: the anchor the user's last action since
     the previous paint put in place. The paint compares against it and then clears it.
   - While PAUSED, a paint DISARMS unless every laid-out field equals the previous paint's, except the
@@ -391,7 +405,7 @@ pointer that has not moved, and a click then lands on a price the user did not a
     tap is not held back.
   - A fast entry, and an overlay lifting off a resting pointer, are the mouse's versions.
   - So every paint that re-laid the rows without the user starts a clock, paused or not. The first
-    paint counts too: the rows just appeared.
+    paint counts too, and so does the panel being shown again: the rows just appeared.
   - A press within `RELAY_GUARD_MS` (500 ms) of it is refused with "Prices moved, click again".
   - The window is a deliberate trade-off: longer than the time it takes a person to see a price and
     press, short enough not to block deliberate trading.
@@ -464,6 +478,10 @@ only the wiring.
     status line through every outcome, as text, a late older outcome not overwriting a newer one; no
     quantity field, status line or `data-trade` with trading off; a stale mount's click reports the
     reload message;
+  - a touch tap in the real event order (enter, down, up, LEAVE, click) trades; one within the
+    backstop's window is refused; a re-lay during the hold is refused though the leave re-arms; the
+    first press over a quiet book that came out of `display:none` is armed (geometry read after
+    layout); the backstop judges a press by its `timeStamp`; a panel shown again starts the backstop;
   - the pause, with trading on AND off: pointerenter sets `data-paused`, and a focus leaving the band does not move the anchor
     (the same frame without the pause does); wheel, keys and Center still move it; pointerleave, hidden
     and dispose clear it and re-center at once; a focus leaving the band while paused leaves the anchor;
