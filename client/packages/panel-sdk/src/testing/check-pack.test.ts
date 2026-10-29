@@ -2,7 +2,13 @@ import { createElement, useEffect, useState, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { definePack, type MountPanel, type PackModule, type SeriesPoint } from '../contract.js';
+import {
+  definePack,
+  type MountPanel,
+  type MountPanel2,
+  type PackModule,
+  type SeriesPoint,
+} from '../contract.js';
 import { parsePackDeclaration } from '../declaration.js';
 
 import { assertPack, checkPack } from './check-pack.js';
@@ -158,9 +164,16 @@ describe('the module against its declaration (the shell refuses each)', () => {
   });
 
   it('another contract', async () => {
-    const pack = { ...good(), contract: 2 };
+    const pack = { ...good(), contract: 99 } as unknown as PackModule;
     expect((await checkPack(entry(pack), DECLARATION)).failures).toContain(
-      'the module is built for contract 2; shells implement 1'
+      'the module is built for contract 99; shells implement 1, 2'
+    );
+  });
+
+  it('a module whose contract is not its declaration’s (ADR-0048 D3)', async () => {
+    const pack = { ...good(), contract: 2 } as unknown as PackModule;
+    expect((await checkPack(entry(pack), DECLARATION)).failures).toContain(
+      'the module is built for contract 2 but pack.json declares contract 1'
     );
   });
 
@@ -406,6 +419,84 @@ describe('the fake context is the shell’s, where it matters', () => {
     panel.ctx.render(createElement('b'));
     expect(panel.problems).toEqual([]);
     expect(panel.rendered).toBeNull();
+    await panel.close();
+  });
+});
+
+describe('contract 2: commands (ADR-0048, #299)', () => {
+  const TRADE = {
+    ...LIST,
+    commands: [
+      {
+        id: 'buy',
+        title: 'Buy',
+        params: [
+          { id: 'symbol', type: 'string' },
+          { id: 'price', type: 'decimal' },
+        ],
+      },
+    ],
+  };
+  const DECL2 = { id: 'kit', version: '1.0.0', contract: 2, viewTypes: [TRADE] };
+  const pack2 = (mount: MountPanel2): PackModule =>
+    definePack({ id: 'kit', version: '1.0.0', contract: 2, views: { list: mount } });
+
+  it('a contract-2 pack that sends only on a gesture passes', async () => {
+    const quiet: MountPanel2 = (el, ctx) => {
+      el.addEventListener('click', () => {
+        void ctx.commands.send('buy', { symbol: 'S', price: '1' });
+      });
+      return list(el, ctx);
+    };
+    const report = await checkPack(entry(pack2(quiet)), DECL2);
+    expect(report.failures).toEqual([]);
+  });
+
+  it('a pack that sends with no user gesture fails', async () => {
+    const eager: MountPanel2 = (el, ctx) => {
+      void ctx.commands.send('buy', { symbol: 'S', price: '1' });
+      return list(el, ctx);
+    };
+    const report = await checkPack(entry(pack2(eager)), DECL2);
+    expect(report.failures).toContain(
+      "kit.list (every slot bound): sent 'buy' with no user gesture"
+    );
+  });
+
+  it('a contract-1 mount receives no commands key at all, as in the shell', async () => {
+    const seen: boolean[] = [];
+    const probe: MountPanel = (el, ctx) => {
+      seen.push('commands' in ctx);
+      return list(el, ctx);
+    };
+    await checkPack(entry(good({ list: probe })), DECLARATION);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((has) => !has)).toBe(true);
+  });
+
+  it('the fake checks a send against the declaration, and goes dead on retire', async () => {
+    const decl = parsePackDeclaration(DECL2).declaration;
+    const vt = decl?.viewTypes.get('kit.list');
+    if (vt === undefined) {
+      throw new Error('no view type');
+    }
+    const panel = fakePanel(vt, { mapped: ['buy'] });
+    expect(panel.ctx.commands.available('buy')).toBe(true);
+    expect(panel.ctx.commands.available('sell')).toBe(false);
+    expect(await panel.ctx.commands.send('buy', { symbol: 'S', price: '1.5' })).toEqual({
+      status: 'done',
+    });
+    expect(await panel.ctx.commands.send('buy', { symbol: 'S', price: 1.5 })).toEqual({
+      status: 'not-sent',
+      message: "'price' must be a plain decimal string of at most 64 characters",
+    });
+    panel.retire();
+    expect(panel.ctx.commands.available('buy')).toBe(false);
+    expect(await panel.ctx.commands.send('buy', { symbol: 'S', price: '1' })).toEqual({
+      status: 'not-sent',
+      message: 'This panel is closed.',
+    });
+    expect(panel.sent.map((s) => s.outcome.status)).toEqual(['done', 'not-sent', 'not-sent']);
     await panel.close();
   });
 });

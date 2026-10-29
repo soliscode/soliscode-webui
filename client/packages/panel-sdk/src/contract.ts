@@ -1,5 +1,6 @@
 /**
- * The panel contract, major 1 (ADR-0045 D4, #273). What a pack's view type receives and returns.
+ * The panel contract (ADR-0045 D4, #273; contract 2 adds `commands`, ADR-0048, #299). What a pack's
+ * view type receives and returns.
  *
  * A pack never sees the connection, the subscription or the column names: the shell owns those and hands
  * the panel its data by SLOT, as the application's `bind` maps it. That is what lets an application use a
@@ -13,8 +14,11 @@ import type { ReactNode } from 'react';
 
 import type { SettingsAccessor } from '@soliscode/settings';
 
-/** The contract major this package describes. */
-export const CONTRACT = 1;
+/**
+ * The newest contract this package describes. Contract 2 is contract 1 plus `commands` (ADR-0048): a
+ * shell implementing 2 still mounts contract-1 packs, with contract 1's context.
+ */
+export const CONTRACT = 2;
 
 /** A slot value as decoded: decimals arrive as strings, int64 and timestamps (epoch MICROS) as numbers. */
 export type SlotValue = string | number | boolean | Uint8Array;
@@ -113,25 +117,81 @@ export interface PanelContext {
   reportProblem(problem: PanelProblem): void;
 }
 
+/** An intent param's value, per its declared type: a decimal as a plain string, an integer as a number. */
+export type IntentValue = string | number | boolean;
+
+/** The terminal outcome of one send. Exactly one per send; the promise never rejects (ADR-0048 D3). */
+export type CommandOutcome =
+  | { readonly status: 'done' }
+  /** Rejected by the server or the plugin; field errors are flattened into the message. */
+  | { readonly status: 'refused'; readonly message: string }
+  /** Sent, but timed out or disconnected: the command may or may not have been applied. */
+  | { readonly status: 'unknown'; readonly message: string }
+  /** Never sent: unavailable, a closed or stale panel, params that do not match the intent, or a bind failure. */
+  | { readonly status: 'not-sent'; readonly message: string };
+
+/**
+ * The command intents a view type declared, as the application mapped them for this view (ADR-0048). A
+ * pack never sees the application's command or its params, only its own intents and their outcomes.
+ *
+ * Send only in response to the user's gesture on the panel: a command is a user's act. The shell cannot
+ * enforce that (a pack is code in the page), and the server's role and param checks still apply.
+ */
+export interface PanelCommands {
+  /**
+   * Whether `intent` can be sent now: the application mapped it for this view at mount, and the panel is
+   * neither closed nor stale. It never turns true after mount, so a panel may build its UI from it at
+   * mount; `send` is the fence, and a panel that skips `available` is still refused.
+   */
+  available(intent: string): boolean;
+  /**
+   * Send `intent`. Every declared param must be present with its declared type. A failure other than
+   * `done` is also shown to the user by the shell as a notification.
+   */
+  send(intent: string, params: Readonly<Record<string, IntentValue>>): Promise<CommandOutcome>;
+}
+
+/** Contract 2's context: contract 1's, plus `commands`. */
+export interface PanelContext2 extends PanelContext {
+  readonly commands: PanelCommands;
+}
+
 export interface PanelInstance {
   dispose(): void;
 }
 
+/** A contract-1 mount: its context has no `commands`, so its source cannot name them. */
 export type MountPanel = (element: HTMLElement, ctx: PanelContext) => PanelInstance;
+/**
+ * A contract-2 mount. A contract-2 pack may still type a view's mount as `MountPanel`, which is how a
+ * panel that must not send says so.
+ */
+export type MountPanel2 = (element: HTMLElement, ctx: PanelContext2) => PanelInstance;
 
-export interface PackModule {
-  readonly id: string;
-  readonly version: string;
-  readonly contract: number;
-  readonly views: Readonly<Record<string, MountPanel>>;
-}
+/** A pack's module, discriminated by contract, so the shell builds the matching context without a cast. */
+export type PackModule =
+  | {
+      readonly id: string;
+      readonly version: string;
+      readonly contract: 1;
+      readonly views: Readonly<Record<string, MountPanel>>;
+    }
+  | {
+      readonly id: string;
+      readonly version: string;
+      readonly contract: 2;
+      readonly views: Readonly<Record<string, MountPanel2>>;
+    };
 
 /** A pack's module: its id, version, contract and one mount per declared view-type NAME. */
-export function definePack(pack: {
-  id: string;
-  version: string;
-  contract: 1;
-  views: Record<string, MountPanel>;
-}): PackModule {
+export function definePack(
+  pack:
+    | { id: string; version: string; contract: 1; views: Record<string, MountPanel> }
+    | { id: string; version: string; contract: 2; views: Record<string, MountPanel2> }
+): PackModule {
+  // Narrowed per contract, so each branch's views keep their own mount type (no cast).
+  if (pack.contract === 1) {
+    return Object.freeze({ ...pack, views: Object.freeze({ ...pack.views }) });
+  }
   return Object.freeze({ ...pack, views: Object.freeze({ ...pack.views }) });
 }

@@ -1,10 +1,15 @@
 export {
   CONTRACT,
   definePack,
+  type CommandOutcome,
+  type IntentValue,
   type MountPanel,
+  type MountPanel2,
   type OptionValue,
   type PackModule,
+  type PanelCommands,
   type PanelContext,
+  type PanelContext2,
   type PanelInstance,
   type PanelProblem,
   type PanelTheme,
@@ -17,12 +22,17 @@ export {
 } from './contract.js';
 export {
   COLUMN_TYPES,
+  COMMANDS_CONTRACT,
+  INTENT_PARAM_TYPES,
   SUPPORTED_CONTRACTS,
   asValueRule,
   parsePackDeclaration,
   type ColumnType,
   type DataDeclaration,
   type DeclarationError,
+  type IntentDeclaration,
+  type IntentParamDeclaration,
+  type IntentParamType,
   type PackDeclaration,
   type ParsedDeclaration,
   type SlotDeclaration,
@@ -30,5 +40,6 @@ export {
   type ViewTypeDeclaration,
 } from './declaration.js';
 export { bindingProblem } from './bindings.js';
+export { intentParamsProblem, MAX_DECIMAL_LENGTH } from './intents.js';
 export { own, slotRow, toNumber } from './slots.js';
 export { resolveOptions, toSettingDeclaration } from './values.js';

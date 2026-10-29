@@ -14,7 +14,10 @@ import { valueMatchesDeclaration, type SettingDeclaration } from '@soliscode/set
 import { own } from './slots.js';
 
 /** The panel contract majors this shell implements. */
-export const SUPPORTED_CONTRACTS: readonly number[] = [1];
+export const SUPPORTED_CONTRACTS: readonly number[] = [1, 2];
+
+/** The first contract whose view types may declare command intents (ADR-0048). */
+export const COMMANDS_CONTRACT = 2;
 
 /** doc 07's column types. */
 export const COLUMN_TYPES = [
@@ -64,6 +67,13 @@ const SETTING_TYPES = new Set([
 const SETTING_SCOPES = new Set(['global', 'app', 'panel', 'view']);
 const X_TYPES = new Set(['timestamp', 'int64', 'float64', 'decimal']);
 const MAX_WINDOW = 10_000;
+/** Intent param types (ADR-0048 D1). */
+export const INTENT_PARAM_TYPES = ['string', 'decimal', 'integer', 'boolean'] as const;
+export type IntentParamType = (typeof INTENT_PARAM_TYPES)[number];
+const MAX_INTENTS = 16;
+const MAX_INTENT_PARAMS = 16;
+/** The evaluator never reads these members (`@soliscode/expr` FORBIDDEN_KEYS), so no intent param may be one. */
+const UNREADABLE_PARAM_IDS = new Set(['constructor', 'prototype']);
 
 export interface SlotDeclaration {
   readonly types: readonly ColumnType[];
@@ -96,6 +106,19 @@ export interface ValueDeclaration {
   readonly scopes?: readonly string[];
 }
 
+/** One param of a command intent: every param is required (ADR-0048 D1). */
+export interface IntentParamDeclaration {
+  readonly id: string;
+  readonly type: IntentParamType;
+}
+
+/** A command INTENT a view type can send; the application maps it to one of its commands (ADR-0048). */
+export interface IntentDeclaration {
+  readonly id: string;
+  readonly title: string;
+  readonly params: readonly IntentParamDeclaration[];
+}
+
 export interface ViewTypeDeclaration {
   /** The qualified type, `<packId>.<name>`. */
   readonly type: string;
@@ -105,6 +128,8 @@ export interface ViewTypeDeclaration {
   readonly slots: Readonly<Record<string, SlotDeclaration>>;
   readonly options: readonly ValueDeclaration[];
   readonly settings: readonly ValueDeclaration[];
+  /** The intents it can send (contract 2), in declaration order; empty when it declares none. */
+  readonly commands: readonly IntentDeclaration[];
 }
 
 export interface PackDeclaration {
@@ -169,7 +194,7 @@ export function parsePackDeclaration(root: unknown): ParsedDeclaration {
     err('/viewTypes', 'a pack declares at least one view type');
   } else {
     list.forEach((node: unknown, i) => {
-      const vt = viewType(node, `/viewTypes/${String(i)}`, id, err);
+      const vt = viewType(node, `/viewTypes/${String(i)}`, id, contract, err);
       if (vt !== undefined) {
         if (viewTypes.has(vt.type)) {
           err(`/viewTypes/${String(i)}/name`, `duplicate view type: ${vt.name}`);
@@ -191,13 +216,14 @@ function viewType(
   node: unknown,
   base: string,
   packId: string,
+  contract: number,
   err: Err
 ): ViewTypeDeclaration | undefined {
   if (!isObject(node)) {
     err(base, 'a view type must be an object');
     return undefined;
   }
-  onlyKeys(node, base, ['name', 'title', 'data', 'slots', 'options', 'settings'], err);
+  onlyKeys(node, base, ['name', 'title', 'data', 'slots', 'options', 'settings', 'commands'], err);
   const name = text(node, 'name');
   if (!NAME.test(name)) {
     err(`${base}/name`, `view type name must match [a-z][a-z0-9-]*: '${name}'`);
@@ -214,10 +240,86 @@ function viewType(
   const settings = declarations(node['settings'], `${base}/settings`, err, (d, p) => {
     setting(d, p, packId, err);
   });
+  const commands = intentsOf(node['commands'], `${base}/commands`, contract, err);
   if (data === undefined) {
     return undefined;
   }
-  return { type: `${packId}.${name}`, name, title, data, slots, options, settings };
+  return { type: `${packId}.${name}`, name, title, data, slots, options, settings, commands };
+}
+
+function intentsOf(node: unknown, base: string, contract: number, err: Err): IntentDeclaration[] {
+  const out: IntentDeclaration[] = [];
+  if (node === undefined) {
+    return out;
+  }
+  if (contract < COMMANDS_CONTRACT) {
+    err(base, `command intents need panel contract ${String(COMMANDS_CONTRACT)}`);
+  }
+  if (!Array.isArray(node)) {
+    err(base, 'must be an array');
+    return out;
+  }
+  if (node.length > MAX_INTENTS) {
+    err(base, `at most ${String(MAX_INTENTS)} intents`);
+  }
+  const seen = new Set<string>();
+  node.forEach((raw: unknown, i) => {
+    const path = `${base}/${String(i)}`;
+    if (!isObject(raw)) {
+      err(path, 'an intent must be an object');
+      return;
+    }
+    onlyKeys(raw, path, ['id', 'title', 'params'], err);
+    const id = text(raw, 'id');
+    if (!SLOT.test(id)) {
+      err(`${path}/id`, `intent id must match [a-zA-Z][a-zA-Z0-9]*: '${id}'`);
+    } else if (seen.has(id)) {
+      err(`${path}/id`, `duplicate intent: ${id}`);
+    }
+    seen.add(id);
+    const title = text(raw, 'title');
+    if (title.trim() === '') {
+      err(`${path}/title`, 'an intent needs a non-blank title');
+    }
+    out.push({ id, title, params: intentParams(raw['params'], `${path}/params`, err) });
+  });
+  return out;
+}
+
+function intentParams(node: unknown, base: string, err: Err): IntentParamDeclaration[] {
+  const out: IntentParamDeclaration[] = [];
+  if (!Array.isArray(node)) {
+    err(base, "an intent declares its 'params' (an array)");
+    return out;
+  }
+  if (node.length > MAX_INTENT_PARAMS) {
+    err(base, `at most ${String(MAX_INTENT_PARAMS)} params`);
+  }
+  const seen = new Set<string>();
+  node.forEach((raw: unknown, i) => {
+    const path = `${base}/${String(i)}`;
+    if (!isObject(raw)) {
+      err(path, 'a param must be an object');
+      return;
+    }
+    onlyKeys(raw, path, ['id', 'type'], err);
+    const id = text(raw, 'id');
+    if (!SLOT.test(id)) {
+      err(`${path}/id`, `param id must match [a-zA-Z][a-zA-Z0-9]*: '${id}'`);
+    } else if (UNREADABLE_PARAM_IDS.has(id)) {
+      err(`${path}/id`, `param id '${id}' is reserved: an expression can never read it`);
+    } else if (seen.has(id)) {
+      err(`${path}/id`, `duplicate param: ${id}`);
+    }
+    seen.add(id);
+    const type = text(raw, 'type');
+    if (!(INTENT_PARAM_TYPES as readonly string[]).includes(type)) {
+      err(`${path}/type`, `intent param type must be one of ${INTENT_PARAM_TYPES.join(', ')}`);
+      return;
+    }
+    out.push({ id, type: type as IntentParamType });
+  });
+  return out;
 }
 
 function slotsOf(node: unknown, base: string, err: Err): Record<string, SlotDeclaration> {

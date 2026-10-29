@@ -19,7 +19,9 @@ import {
 import type { ReactNode } from 'react';
 
 import type {
-  PanelContext,
+  CommandOutcome,
+  IntentValue,
+  PanelContext2,
   PanelProblem,
   RowsData,
   SeriesData,
@@ -28,6 +30,7 @@ import type {
   SlotValue,
 } from '../contract.js';
 import { parsePackDeclaration, type ColumnType, type ViewTypeDeclaration } from '../declaration.js';
+import { intentParamsProblem } from '../intents.js';
 import { slotRow } from '../slots.js';
 import { resolveOptions, toSettingDeclaration } from '../values.js';
 
@@ -42,13 +45,33 @@ export interface FakePanelOptions {
   readonly config?: Readonly<Record<string, unknown>>;
   /** Rows in the window (rows mode) or points per series (series mode). Default 3. */
   readonly size?: number;
+  /** The intents the application maps (contract 2, ADR-0048). Default: every declared intent. */
+  readonly mapped?: readonly string[];
+  /** What a valid send settles with. Default `{ status: 'done' }`. */
+  readonly outcome?: (
+    intent: string,
+    params: Readonly<Record<string, IntentValue>>
+  ) => CommandOutcome;
+}
+
+/** One `ctx.commands.send` the pack made, whatever its outcome. */
+export interface SentCommand {
+  readonly intent: string;
+  readonly params: Readonly<Record<string, IntentValue>>;
+  readonly outcome: CommandOutcome;
 }
 
 /** The subscriptions a pack can hold on its context, by kind. */
 type ListenerKind = 'data' | 'theme' | 'visibility' | 'regionLabel' | 'settings.watch';
 
 export interface FakePanel {
-  readonly ctx: PanelContext;
+  /**
+   * The context, with contract 2's `commands`. A contract-1 pack is handed it WITHOUT `commands` (the
+   * kit strips the key, as the shell builds contract 1's context).
+   */
+  readonly ctx: PanelContext2;
+  /** Every send, in order, with the outcome it settled with. */
+  readonly sent: readonly SentCommand[];
   /** The element to mount into (attached to `document.body`). */
   readonly element: HTMLElement;
   /** Every problem the pack reported, in order. */
@@ -242,7 +265,7 @@ export function fakePanel(viewType: ViewTypeDeclaration, opts: FakePanelOptions 
   const service = new SettingsService();
   service.registerAll(viewType.settings.map(toSettingDeclaration));
   const accessor = service.accessor({ appId: 'kit', panelId: 'kit-panel', viewId: 'kit-view' });
-  const settings: PanelContext['settings'] = {
+  const settings: PanelContext2['settings'] = {
     ...accessor,
     watch: (id, cb) => {
       // Guarded as the shell guards it: a throw is the panel's problem, not the settings service's.
@@ -266,7 +289,38 @@ export function fakePanel(viewType: ViewTypeDeclaration, opts: FakePanelOptions 
   let live = true;
   const react: KitRenderer = renderer(element);
 
-  const ctx: PanelContext = {
+  // ---- commands (contract 2): checked against the declaration as the shell checks them ----
+  const sent: SentCommand[] = [];
+  const mapped = new Set(opts.mapped ?? viewType.commands.map((i) => i.id));
+  const commands: PanelContext2['commands'] = {
+    available: (intent) =>
+      live && mapped.has(intent) && viewType.commands.some((i) => i.id === intent),
+    send: (intent, params) => {
+      const outcome = sendOutcome(intent, params);
+      sent.push({ intent, params: { ...params }, outcome });
+      return Promise.resolve(outcome);
+    },
+  };
+  const sendOutcome = (
+    intent: string,
+    params: Readonly<Record<string, IntentValue>>
+  ): CommandOutcome => {
+    if (!live) {
+      return { status: 'not-sent', message: 'This panel is closed.' };
+    }
+    const declared = viewType.commands.find((i) => i.id === intent);
+    if (declared === undefined || !mapped.has(intent)) {
+      return { status: 'not-sent', message: `'${intent}' is not available` };
+    }
+    const problem = intentParamsProblem(declared.params, params);
+    if (problem !== undefined) {
+      return { status: 'not-sent', message: problem };
+    }
+    return opts.outcome?.(intent, params) ?? { status: 'done' };
+  };
+
+  const ctx: PanelContext2 = {
+    commands,
     data,
     bound: (slot) => bound.has(slot),
     options: resolveOptions(viewType, opts.config),
@@ -298,6 +352,7 @@ export function fakePanel(viewType: ViewTypeDeclaration, opts: FakePanelOptions 
 
   return {
     ctx,
+    sent,
     element,
     problems,
     listenerErrors,
