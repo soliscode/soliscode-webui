@@ -3,6 +3,9 @@
 **Status**: Accepted (design gate: 6 rounds, stand-in reviewer; Codex review owed)
 **Issue**: [#270](https://gitlab.com/soliscode/soliscode-webui/-/issues/270)
 **Release scope**: [16-first-public-release.md](../system/16-first-public-release.md)
+**Amended by** [ADR-0048](adr-0048-pack-panel-commands.md) (#299): a view type may declare command
+intents, a pack view may map them to the application's commands, and `PanelContext` gains `commands`
+(contract 2; contracts 1 and 2 are both accepted).
 
 **Amends**
 - [ADR-0015](adr-0015-versioning-and-compatibility.md): breaking metadata changes need a major bump

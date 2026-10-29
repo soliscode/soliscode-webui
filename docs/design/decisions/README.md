@@ -56,6 +56,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0045](adr-0045-panel-packs-and-metadata-only-panels.md) | Panel packs, and every panel usable from metadata alone (amends ADR-0015, ADR-0021, ADR-0028) | Accepted |
 | [ADR-0046](adr-0046-finance-pack-deployed-separately.md) | The finance pack is deployed separately, like any operator pack (amends ADR-0045) | Accepted |
 | [ADR-0047](adr-0047-releases-published-locally-for-now.md) | Releases are published locally only, for now (amends ADR-0043) | Accepted |
+| [ADR-0048](adr-0048-pack-panel-commands.md) | A pack panel sends commands the application maps for its view; panel contract 2 (amends ADR-0045) | Proposed |
 
 ## Format
 

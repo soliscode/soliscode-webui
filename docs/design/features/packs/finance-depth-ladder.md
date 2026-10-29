@@ -18,13 +18,11 @@ Trader, Trading Technologies' MD Trader):
 - AUTO-CENTER on the last price, with manual scrolling (wheel, arrows, Page Up/Down) and a
   "Center" control.
 
-It is READ-ONLY in this issue. Clicking a level to place or cancel an order is the defining feature of
-a trading ladder, but a pack panel cannot send a command (`PanelContext` offers only
-`selection.report`); that contract change is #299. The ladder mounts with the pack's narrowed
-context (`read-only-context.ts`, #296/#297), which has no `selection` and only `get`/`watch` of the
-settings, so it selects nothing and sends nothing by construction. Note for #299: re-centering moves
-prices under a pointer that has not moved, so click-to-trade will need re-centering paused while the
-pointer is over the ladder.
+Clicking a level to trade is the defining feature of a trading ladder. It needs a pack panel to be
+able to send a command, which contract 2 adds (ADR-0048, #299): the ladder declares `buy` and `sell`
+intents, and an application that maps them gets click-to-trade ("Click to trade", below). Without a
+mapping the ladder is read-only, as #298 shipped it. The other finance panels keep the pack's narrowed
+read-only context (`read-only-context.ts`, #296/#297); only the ladder's mount adds `commands`.
 
 The view type is named `depth-ladder`, not `depthLadder` as the issue wrote it: SDK view-type names
 match `[a-z][a-z0-9-]*`. Option ids use American spelling (`autoCenter`), as the SDK's `color` and the
@@ -255,6 +253,105 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
   (50 ticks/s × 10 events) is above the dev harness's (20 × 5); the shell's 100 ms conflation caps
   the paints at 10/s either way.
 
+## Click to trade (#299, ADR-0048)
+
+**Declared intents** (`pack.json`, contract 2), each with params `symbol` (string), `price` (decimal)
+and `quantity` (decimal):
+- `buy`, "Buy at a price";
+- `sell`, "Sell at a price".
+
+The application maps either or both to its own command in the view's `commands` (ADR-0048 D2):
+
+```json
+"commands": {
+  "buy":  { "command": "cmd.limitOrder", "bind": { "symbol": "intent.symbol", "price": "intent.price",
+                                                   "qty": "intent.quantity", "side": "'BUY'" } },
+  "sell": { "command": "cmd.limitOrder", "bind": { "symbol": "intent.symbol", "price": "intent.price",
+                                                   "qty": "intent.quantity", "side": "'SELL'" } }
+}
+```
+
+**Trading is on** when at least one of the two is available (`ctx.commands.available`, fixed for the
+mount). With trading off, nothing in this section exists: no quantity field, no click handling, and
+no pause. The ladder behaves exactly as #298 shipped it.
+
+| Option | Type | Default | Meaning |
+|---|---|---|---|
+| `quantity` | string | `"1"` | the quantity field's starting value: a positive plain decimal of at most 64 characters; anything else starts the field empty |
+
+**The bar**, with trading on, holds, after the caption (which is ellipsised first):
+- a quantity field (`<input type="text" inputmode="decimal">`, `aria-label` "Order quantity",
+  about 7 characters wide);
+- a STATUS line (`.sc-fin-dl__status`);
+- a "Paused" label, shown only while paused (below).
+
+The bar stays one line at its fixed 24 px height. The keyboard handler already acts only when the
+event's target is the root, so typing in the field never scrolls the ladder.
+
+**Where a click trades.**
+- A row's BID cell sends `buy` at the row's price; its ASK cell sends `sell`. That holds at any price
+  shown, with or without size there. A buy above the best ask is the application's to accept or
+  refuse, as on any ladder.
+- A cell of an available side carries `data-trade="buy"` or `"sell"`; the stylesheet gives it a
+  pointer cursor and a hover outline. The volume and price cells never trade.
+
+**A click sends only when all of these hold:**
+1. The `click` is the primary button, with no modifier key (Ctrl-click is the context menu on macOS),
+   and it is the first click of its sequence (`detail` 1). A double click sends one order, not two.
+2. The ladder is in the book state, and the clicked cell is a trading cell of an available side.
+3. **Its row did not change under the pointer.**
+   - On `pointerdown` (primary, `isPrimary`) on a trading cell, the ladder records the cell, its
+     row's price key, the symbol and the time.
+   - The `click` must land on the same cell, with the same price key and symbol.
+   - The row's price must have been written at least **300 ms before the press**. Each row keeps the
+     time its `data-price` was last written; the clock is injectable for tests.
+4. The quantity field holds a positive plain decimal of at most 64 characters.
+
+A refused click sends nothing and says why in the status line:
+- "Prices moved, click again" (condition 3);
+- "Enter a positive quantity" (condition 4).
+
+Conditions 1 and 2 are silent: they are not a trading gesture.
+
+**Sending.** `ctx.commands.send(side, { symbol, price, quantity })`:
+- `price` is the row's exact price text (`toText` of the grid price), never a number;
+- `quantity` is the field's text, trimmed;
+- `symbol` is the book's symbol.
+
+**The status line** shows the LATEST send, as text (never markup):
+- "Buy 1 @ 101.25: sending";
+- then one of "…: done", "…: refused: <message>", "…: outcome unknown: <message>" or
+  "…: not sent: <message>".
+
+The root's `data-outcome` attribute is `sending`, `done`, `refused`, `unknown` or `not-sent`.
+- An older send that settles after a newer one does not overwrite the line.
+- Every outcome but `done` is also a shell notification (ADR-0048 D3), so a refusal is never only in
+  a status line the user may not be looking at.
+
+**Re-centering pauses while the pointer is over the ladder.** Re-centering moves prices under a
+pointer that has not moved, and a click then lands on a price the user did not aim at.
+- With trading on, `pointerenter` on the root sets PAUSED: the root's `data-paused` attribute, and the
+  "Paused" label shows.
+- While paused, AUTO-center never moves the anchor. The focus may leave the band, and the rows stay
+  put.
+- The user's own scrolling (wheel, keys) and "Center" still work: those move the prices because the
+  user asked.
+- A first book, and a link change, still anchor: there was no ladder under the pointer to aim at.
+  Condition 3 refuses a click on the rows they rewrote.
+- `pointerleave`, the panel being hidden (`visibility` false), and dispose clear PAUSED.
+- Clearing PAUSED schedules a paint, which re-centers at once if the focus left the band meanwhile.
+- A touch has no hover: `pointerenter` comes with the touch and `pointerleave` after it, so a tap is
+  paused across its own press and release, which is the window that matters.
+
+The pause is a model input (`recenter(…, paused)`), so its cases are pure tests. The DOM tests prove
+only the wiring.
+
+**What the pause cannot cover, condition 3 does:**
+- a link change;
+- a resize or density change that alters `n`;
+- a derived tick refining, which re-lays every price;
+- a span book returning to a ladder.
+
 ## Tests
 
 - `exact.test.ts`: reading (plain decimals, float64s, exponent forms refused, 64 and 65 characters),
@@ -299,7 +396,18 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
   - colours (including a hostile colour setting falling back), option guards (`tickSize` at 64 and 65
     characters, invalid → derived with the caption note), hidden and theme lifecycle, a throwing paint
     reported once, dispose (frame, listeners, observer);
-  - read-only by construction: the narrowed context in the sole mount call, and the module-graph scan
+  - click to trade (#299): a bid click sends `buy` and an ask click `sell` with the row's exact price,
+    the symbol and the trimmed quantity; nothing is sent for the volume or price cell, a secondary
+    button, a modifier, a second click of a double click, an unavailable side, a non-book state, an
+    invalid quantity (the status says so), a press and release on different cells, or a row whose
+    price changed under the press or less than 300 ms before it ("Prices moved, click again"); the
+    status line through every outcome, as text, a late older outcome not overwriting a newer one; no
+    quantity field, `data-trade` or pause with trading off;
+  - the pause: pointerenter sets `data-paused`, and a focus leaving the band does not move the anchor
+    (the same frame without the pause does); wheel, keys and Center still move it; pointerleave, hidden
+    and dispose clear it and re-center at once; a link change while paused re-anchors;
+  - only the ladder gets `commands`: the narrowed context plus `commands` in its sole mount call, and
+    the module-graph scan
     adapted to a panel with DOM handlers (it keeps the `selection` and indirect-`ctx` bans, allows
     `addEventListener` on the panel's own nodes, and bans `window`, `document` and `globalThis` as a
     listener's receiver);
@@ -313,3 +421,13 @@ the ladder shows "This book cannot be laddered" rather than guess. Floor divisio
   have a marked row (none can be observed between an event's callbacks); and the anchor (the middle
   row's `data-price`) takes at least two values. The mutation "the anchor never moves" turns it red.
   Opt-in (`PERF=1`): the frame-sampling run above.
+- `e2e/depth-ladder-trade.spec.ts` (#299), on a panel mapping `buy` and `sell` to the harness's
+  `cmd.limitOrder`:
+  - a click on a bid cell (the pointer resting on it past 300 ms) reports "done" with that row's
+    price;
+  - with the pointer resting over the rows for 8 s, the anchor (the middle row's `data-price`) takes
+    ONE value, while the unpaused spec above sees at least two in the same time (its mutation, "never
+    pause", turns this red);
+  - after the pointer leaves, the anchor moves again within the unpaused spec's window.
+- The module scan also proves that `commands` is read only by `depth-ladder.ts`: no other finance
+  module names it.

@@ -465,6 +465,36 @@ type consumes. Publish checks every one of those against the installed declarati
 Pinned by `metadata/vectors/packs/` (declarations and views) and `metadata/vectors/view-types/`, run by
 both languages.
 
+### Pack view `commands` (1.23, ADR-0048)
+
+A pack view type may declare command INTENTS (for example the depth ladder's `buy` and `sell`, each
+with `symbol`, `price` and `quantity`). A pack view maps each intent it wants to one of the
+application's `commands[]`, binding every command param with an action expression over the one root
+`intent`:
+
+```json
+"commands": {
+  "buy": { "command": "cmd.limitOrder",
+           "bind": { "symbol": "intent.symbol", "price": "intent.price", "qty": "intent.quantity",
+                     "side": "'BUY'" } }
+}
+```
+
+**Publish refuses:**
+- `commands` on a core view, or below 1.23;
+- a key that is not a declared intent;
+- an unknown command;
+- a bind key that is not a param of the command, or a bind value that does not parse;
+- a bind that reads anything but `intent.<declared param>`;
+- a required command param left unbound.
+
+**Other rules:**
+- An unmapped intent is unavailable to the panel.
+- A mapping to a command the session's roles do not satisfy is filtered out per session, as a
+  command action is.
+- The server's per-command role and param checks apply to every send, as for a form.
+- This is `commands` (plural, a view key), unrelated to a form's `command` (#290).
+
 ### Panel linking (per view)
 
 A view declares how it participates in context channels (ADR-0016,
