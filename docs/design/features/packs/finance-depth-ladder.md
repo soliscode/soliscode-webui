@@ -308,22 +308,32 @@ event's target is the root, so typing in the field never scrolls the ladder.
 
 **A click sends only when all of these hold:**
 1. The `click` is the primary button, with no modifier key (Ctrl-click is the context menu on macOS),
-   and it is the first click of its sequence (`detail` 1). A double click sends one order, not two.
+   and it is the first click of its sequence (`detail` exactly 1). A double click sends one order, not
+   two. A click with no pointer behind it (`detail` 0: keyboard or assistive-technology activation,
+   `el.click()`) is not a trading gesture and is ignored silently: there is no keyboard trading
+   (ADR-0048, Consequences). An assistive-technology user reads the ladder; trading by it is the
+   keyboard-trading follow-up.
 2. The ladder is in the book state, and the clicked cell is a trading cell of an available side.
-3. **The ladder was ARMED at the release** (below), and the row did not change between press and
-   release.
+3. **The ladder was ARMED at the press AND at the release** (below), and the row did not change
+   between them.
    - On `pointerdown` (primary, `isPrimary`) on a trading cell, the ladder records the cell, its
-     row's price key, the symbol, and whether the press fell inside the backstop's window (judged at
+     row's painted price, the symbol, and whether the press fell inside the backstop's window (judged at
      the event's `timeStamp`, when the press HAPPENED, not when its handler ran: a stalled main thread
      must not let a press made just after a re-lay through, round 6).
-   - On `pointerup` it records the RELEASE: the cell, its price key, the symbol, and whether the
+   - On `pointerup` it records the RELEASE: the cell, its painted price, the symbol, and whether the
      ladder is armed. The gesture is judged as it stood at the release (round 6). A pointer that
      cannot hover (a touch) gets `pointerleave` AFTER `pointerup` and BEFORE `click` (Pointer Events),
      and leaving re-arms; so a disarm during the hold survives the leave, and the leave does not
      discard the gesture.
-   - The `click` must land on the same cell as the press and the release, with the same price key and
+   - The `click` must land on the same cell as the press and the release, with the same painted price and
      symbol.
    - The position check (below) runs at the press and at the release.
+   - **The records belong to ONE gesture (round 7).** The ladder listens for `pointerdown`,
+     `pointerup` and `click` on its ROOT, so any gesture anywhere in it starts, ends or consumes them.
+     A release by another pointer (`pointerId`) is not this gesture's. A leave or `pointercancel` of
+     the holding pointer before its release voids the press: a mouse that slips out mid-hold and back,
+     re-arming the ladder, cannot complete a press made while disarmed. A touch's leave comes after its
+     release, so it does not. Leaving the book state and hiding the panel clear both records.
 4. The quantity field holds a positive plain decimal of at most 64 characters.
 
 A refused click sends nothing and says why in the status line:
@@ -380,7 +390,7 @@ pointer that has not moved, and a click then lands on a price the user did not a
   cursor. Anything else that re-lays the rows under it, which cannot be held back, leaves the ladder
   unable to trade until the pointer has left. No cell changes under a still cursor and then trades.
 - **Detection compares paints, not causes.** Paints are coalesced: wheel, Center, data, resize and
-  theme changes share one frame (`depth-ladder.ts:361`), so a frame has no single cause.
+  theme changes share one frame (`schedule` in `depth-ladder.ts`), so a frame has no single cause.
   - Each paint records what it LAID OUT: the state, the symbol, the grid (tick and origin), the
     anchor, `n`, the row height, the root's width, the column set, and the rows' position on screen
     (the top and left of their box). The width and the position are read at the END of the paint,
@@ -397,7 +407,11 @@ pointer that has not moved, and a click then lands on a price the user did not a
     they never disarm.
 - The test drives each cause alone, and a user scroll combined with each system cause in both
   orders within one frame.
-- `pointerleave`, the panel being hidden (`visibility` false), and dispose clear PAUSED.
+- PAUSED is per POINTER (round 7): the ladder keeps the ids of the pointers over it (added on
+  `pointerenter`, removed on `pointerleave` and `pointercancel`, cleared when hidden), and is paused
+  while any is. A finger tapping the quantity field and leaving does not unpause under a mouse that
+  still rests there. The LAST pointer leaving, the panel being hidden (`visibility` false), and
+  dispose clear PAUSED and re-arm.
 - Clearing PAUSED schedules a paint, which re-centers at once if the focus left the band meanwhile.
 - **The backstop (round 5).** The pause protects a pointer already over the ladder, and nothing before
   it got there.
@@ -509,5 +523,11 @@ only the wiring.
     ONE value, while the unpaused spec above sees at least two in the same time (its mutation, "never
     pause", turns this red);
   - after the pointer leaves, the anchor moves again within the unpaused spec's window.
+  - on a touch screen (`hasTouch`), a `tap()` on a bid cell trades: Chromium's real touch order,
+    leave before click (round 6), with auto-center off so nothing re-lays before the tap;
+- round 7's gesture records: a press made while disarmed never trades across a mid-hold leave and
+  return or a hide and show; a cancel voids the press; another pointer's release is not the gesture's;
+  a press outside the rows resets the records; `detail` 0 is silent; leaving the book state clears a
+  pending gesture; a finger leaving does not unpause under a resting mouse;
 - `pack.test.ts` proves that only the ladder's mount receives `commands`: every other finance mount
   gets a context without the key (ADR-0048 D4).

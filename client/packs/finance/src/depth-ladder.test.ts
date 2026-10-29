@@ -799,8 +799,8 @@ describe('finance.depth-ladder: options, colours, lifecycle', () => {
     try {
       const h = harness();
       depthLadderMount()(h.element, h.ctx).dispose();
-      // wheel, keydown, pointerenter, pointerleave on the root; click on Center (no trading).
-      expect(added).toHaveLength(5);
+      // wheel, keydown, pointerenter, pointerleave, pointercancel on the root; click on Center.
+      expect(added).toHaveLength(6);
       expect(removed).toEqual(added);
     } finally {
       add.mockRestore();
@@ -821,7 +821,7 @@ describe('finance.depth-ladder: read-only by construction', () => {
       h.rows.push(...book());
       depthLadderMount()(h.element, h.ctx);
       runFrames();
-      expect(receivers).toHaveLength(5);
+      expect(receivers).toHaveLength(6);
       for (const r of receivers) {
         expect([rootOf(h), centerButton(h)]).toContain(r);
       }
@@ -1274,7 +1274,7 @@ describe('finance.depth-ladder: click to trade (#299)', () => {
     });
     const h = harness({ mapped: ['buy'] });
     depthLadderMount()(h.element, h.ctx).dispose();
-    expect(added).toHaveLength(8); // + pointerdown, pointerup and click on the rows
+    expect(added).toHaveLength(9); // + pointerdown, pointerup and click on the root (round 7)
     expect(removed).toEqual(added);
   });
 
@@ -1572,5 +1572,163 @@ describe('finance.depth-ladder: review round 6 (#299)', () => {
     ev(bid, 'pointerup');
     ev(bid, 'click');
     expect(statusOf(h)).toBe(MOVED_TEXT);
+  });
+});
+
+describe('finance.depth-ladder: review round 7 (#299)', () => {
+  let clock = 0;
+  beforeEach(() => {
+    clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  const bidAt = (h: Harness, price: string): HTMLElement => {
+    const c = rowsOf(h)
+      .find((r) => r.getAttribute('data-price') === price)
+      ?.querySelector<HTMLElement>('.sc-fin-dl__bid');
+    if (c === undefined || c === null) throw new Error(`no bid at ${price}`);
+    return c;
+  };
+  const pe = (target: Element, type: string, init: PointerEventInit = {}): void => {
+    target.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, button: 0, isPrimary: true, pointerId: 1, ...init })
+    );
+  };
+  const click = (target: Element, detail = 1): void => {
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, detail }));
+  };
+  const ready = (): Harness => {
+    const h = harness({ mapped: ['buy'], options: { quantity: '1', levels: 5 } });
+    h.rows.push(...book());
+    mounted(h);
+    resized(h, 1000);
+    runFrames();
+    clock += RELAY_GUARD_MS + 1;
+    return h;
+  };
+  const enter = (h: Harness, pointerId = 1): void => {
+    rootOf(h).dispatchEvent(new PointerEvent('pointerenter', { pointerId }));
+  };
+  const leave = (h: Harness, pointerId = 1): void => {
+    rootOf(h).dispatchEvent(new PointerEvent('pointerleave', { pointerId }));
+  };
+
+  it('a press made on a DISARMED ladder never trades, though a mid-hold leave and return re-arm it', () => {
+    const h = ready();
+    enter(h);
+    h.rows.splice(0, h.rows.length, ...book({ symbol: 'Y' }));
+    h.change();
+    runFrames(); // a link change under the resting mouse: disarmed
+    expect(rootOf(h).hasAttribute('data-disarmed')).toBe(true);
+    clock += RELAY_GUARD_MS + 1;
+    const bid = bidAt(h, '100.01');
+    pe(bid, 'pointerdown');
+    leave(h); // the held mouse slips out...
+    runFrames();
+    enter(h); // ...and back: re-armed
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('a press held across a hide and show never trades', () => {
+    const h = ready();
+    enter(h);
+    h.rows.splice(0, h.rows.length, ...book({ symbol: 'Y' }));
+    h.change();
+    runFrames();
+    clock += RELAY_GUARD_MS + 1;
+    const bid = bidAt(h, '100.01');
+    pe(bid, 'pointerdown');
+    h.setVisible(false);
+    h.setVisible(true);
+    runFrames();
+    clock += RELAY_GUARD_MS + 1;
+    enter(h);
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('a pointercancel voids the gesture; a release by ANOTHER pointer is not this gesture’s', () => {
+    const h = ready();
+    const bid = bidAt(h, '100.00');
+    pe(bid, 'pointerdown', { pointerType: 'touch', pointerId: 7 });
+    pe(bid, 'pointercancel', { pointerType: 'touch', pointerId: 7 });
+    pe(bid, 'pointerup', { pointerId: 1 }); // a mouse's release cannot adopt the cancelled press
+    click(bid);
+    expect(h.sent).toEqual([]);
+    pe(bid, 'pointerdown', { pointerId: 2 });
+    pe(bid, 'pointerup', { pointerId: 3 });
+    click(bid);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('a press outside the rows resets the records, so a later click cannot reuse a stale press', () => {
+    const h = ready();
+    const bid = bidAt(h, '100.00');
+    pe(bid, 'pointerdown');
+    pe(bid, 'pointerup');
+    // The gesture's click landed elsewhere in the ladder (the bar): consumed there.
+    click(rootOf(h).querySelector('.sc-fin-dl__caption') ?? rootOf(h));
+    click(bid); // a later click with no pointer gesture of its own
+    expect(h.sent).toEqual([]);
+  });
+
+  it('a click with no pointer behind it (detail 0: keyboard, assistive tech, el.click()) is silent', () => {
+    const h = ready();
+    const bid = bidAt(h, '100.00');
+    pe(bid, 'pointerdown');
+    pe(bid, 'pointerup');
+    click(bid, 0);
+    bid.click();
+    expect(h.sent).toEqual([]);
+    expect(h.element.querySelector('.sc-fin-dl__status')?.textContent).toBe('');
+  });
+
+  it('leaving the book state clears a pending gesture', () => {
+    const h = ready();
+    const bid = bidAt(h, '100.00');
+    pe(bid, 'pointerdown');
+    h.rows.splice(0, h.rows.length);
+    h.change();
+    runFrames(); // empty
+    h.rows.push(...book());
+    h.change();
+    runFrames();
+    clock += RELAY_GUARD_MS + 1;
+    const again = bidAt(h, '100.00');
+    pe(again, 'pointerup');
+    click(again);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('the pause is per pointer: a finger leaving does not unpause under a resting mouse', () => {
+    const h = ready();
+    expect(middle(h)).toBe('100.01');
+    enter(h, 1); // the mouse rests over the ladder
+    enter(h, 9); // a finger taps the quantity field...
+    leave(h, 9); // ...and leaves
+    expect(rootOf(h).hasAttribute('data-paused')).toBe(true);
+    h.rows.splice(0, h.rows.length, ...book({ last: '100.04' }));
+    h.change();
+    runFrames();
+    expect(middle(h)).toBe('100.01'); // still held
+    leave(h, 1);
+    runFrames();
+    expect(rootOf(h).hasAttribute('data-paused')).toBe(false);
+    expect(middle(h)).toBe('100.04');
+  });
+
+  it('a whole gesture by one pointer still trades', () => {
+    const h = ready();
+    enter(h);
+    const bid = bidAt(h, '100.00');
+    pe(bid, 'pointerdown');
+    pe(bid, 'pointerup');
+    click(bid);
+    expect(h.sent).toHaveLength(1);
   });
 });

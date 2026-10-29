@@ -1269,8 +1269,9 @@ function mountViewContent(
     // A panel pack's view type (ADR-0045, #273): mounted from metadata alone, with only the public
     // contract. An unknown pack, an unbound slot or a pack that fails is a problem shown in the panel.
     const host = makeHost(viewKey);
-    const tracker = editing.getTracker();
-    const commandServices = tracker === null ? undefined : packCommandServices(editing, viewKey);
+    // The services read the tracker per call, so a send while disconnected is `not-sent` (ADR-0048 D3),
+    // rather than the mount losing its commands for good when it happened to mount disconnected.
+    const commandServices = packCommandServices(editing, viewKey);
     const mounted = mountPackView(contentHost, view, {
       registry: windowPacks,
       connection,
@@ -1281,7 +1282,7 @@ function mountViewContent(
       viewKey,
       ...(visibility !== undefined ? { visibility } : {}),
       ...(regionLabel !== undefined ? { regionLabel } : {}),
-      ...(commandServices !== undefined && editing.mountKeyOf !== undefined
+      ...(editing.mountKeyOf !== undefined
         ? { commands: { services: commandServices, mountKey: editing.mountKeyOf(view) } }
         : {}),
     });

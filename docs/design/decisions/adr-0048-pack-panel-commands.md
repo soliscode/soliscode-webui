@@ -467,6 +467,8 @@ The e2e ladder panel maps `buy` and `sell` to it. The spec then asserts:
 - that while the pointer rests over the ladder the anchor does not move across a period in which the
   unpaused spec sees it move;
 - that it resumes after the pointer leaves.
+- And on a touch screen (Playwright `hasTouch`), a `tap()` on a bid cell trades: the real touch event
+  order, in which the pointer leaves before the click.
 
 ## Alternatives considered
 

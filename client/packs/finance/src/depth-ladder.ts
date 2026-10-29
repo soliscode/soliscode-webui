@@ -293,8 +293,13 @@ function mount(
   let visible = ctx.visibility.visible;
   let disposed = false;
   let failed = false;
-  /** The pointer is over the ladder: auto-center holds the anchor (#299). */
+  /** A pointer is over the ladder: auto-center holds the anchor (#299). */
   let paused = false;
+  /**
+   * The pointers over the ladder, by id (round 7): PAUSED while any is. Boundary events are per
+   * pointer, so a finger's leave must not unpause under a mouse that still rests here.
+   */
+  const over = new Set<number>();
   /** Trading is allowed: false after a re-lay the user did not cause, while paused, until leave. */
   let armed = true;
   /** The last paint's layout, and the anchor the user's own input put in place since it. */
@@ -306,7 +311,15 @@ function mount(
   let relaidAt = Number.NEGATIVE_INFINITY;
   /** The press a click must match: its cell, its row's price and the symbol; `recent` per the backstop. */
   let pressed:
-    | { cell: Element; price: string | null; symbol: string | undefined; recent: boolean }
+    | {
+        pointerId: number;
+        cell: Element;
+        price: string | null;
+        symbol: string | undefined;
+        recent: boolean;
+        /** Armed at the press (round 7): a press made on a disarmed ladder never trades. */
+        armed: boolean;
+      }
     | undefined;
   /**
    * The release (round 6): the gesture is judged as it stood at `pointerup`. A pointer that cannot
@@ -352,6 +365,7 @@ function mount(
     if (next !== 'book') {
       shown = undefined;
       shownSymbol = undefined;
+      clearGesture(); // no gesture survives the rows it was made on
       setText(caption, '');
       setProperty(center, 'display', 'none');
     }
@@ -585,16 +599,33 @@ function mount(
       schedule();
     }
   };
-  const onEnter = (): void => {
+  /** The press and release records, gone: they belong to one gesture (round 7). */
+  function clearGesture(): void {
+    pressed = undefined;
+    released = undefined;
+  }
+  const onEnter = (event: PointerEvent): void => {
     if (!disposed) {
+      over.add(event.pointerId);
       setPaused(true);
     }
   };
-  const onLeave = (): void => {
-    if (!disposed) {
+  /** A pointer leaving (or cancelled): a press it is still holding is void; the last one unpauses. */
+  const onLeave = (event: PointerEvent): void => {
+    if (disposed) {
+      return;
+    }
+    // Mid-hold only: a touch's leave comes AFTER its release, and must not discard the gesture.
+    if (pressed?.pointerId === event.pointerId && released === undefined) {
+      pressed = undefined;
+    }
+    over.delete(event.pointerId);
+    if (over.size === 0) {
       setPaused(false);
     }
   };
+  /** A cancelled pointer is a leaving one: its unreleased press is void (a cancel never follows an up). */
+  const onCancel = onLeave;
 
   const tradeCell = (target: EventTarget | null): HTMLElement | undefined => {
     const cell = target instanceof Element ? target.closest('td[data-trade]') : null;
@@ -626,6 +657,8 @@ function mount(
       cell === undefined
         ? undefined
         : {
+            pointerId: event.pointerId,
+            armed,
             cell,
             price: cell.parentElement?.getAttribute('data-price') ?? null,
             symbol: shownSymbol,
@@ -633,8 +666,11 @@ function mount(
           };
   };
   const onRelease = (event: PointerEvent): void => {
-    if (pressed === undefined || event.button !== 0 || !event.isPrimary) {
-      released = undefined;
+    if (pressed === undefined || event.pointerId !== pressed.pointerId) {
+      return; // another pointer's release: not this gesture's
+    }
+    if (event.button !== 0 || !event.isPrimary) {
+      clearGesture();
       return;
     }
     checkPosition();
@@ -659,16 +695,20 @@ function mount(
       event.metaKey ||
       event.altKey ||
       event.shiftKey ||
-      event.detail > 1
+      event.detail !== 1
     ) {
-      return; // not a trading gesture: a secondary button, a modifier, a double click's second
+      // Not a trading gesture: a secondary button, a modifier, a double click's second, or a click
+      // with no pointer behind it (`detail` 0: keyboard or assistive activation, `el.click()`).
+      return;
     }
     const cell = tradeCell(event.target);
     const side = cell?.dataset['trade'];
     if (cell === undefined || (side !== 'buy' && side !== 'sell') || state !== 'book') {
       return;
     }
-    if (release !== undefined && !release.armed) {
+    // `press.armed` is a second line, UNVERIFIED by any test: today the only way to re-arm mid-hold is
+    // the holding pointer leaving, and that leave already voids its press (onLeave).
+    if ((press !== undefined && !press.armed) || (release !== undefined && !release.armed)) {
       say(DISARMED_TEXT);
       return;
     }
@@ -709,11 +749,14 @@ function mount(
   root.addEventListener('keydown', onKey);
   root.addEventListener('pointerenter', onEnter);
   root.addEventListener('pointerleave', onLeave);
+  root.addEventListener('pointercancel', onCancel);
   center.addEventListener('click', onCenter);
+  // On the ROOT, not the rows (round 7): any gesture anywhere in the ladder starts, ends or consumes
+  // the records, so none outlives its own gesture into a later click.
   if (trading) {
-    body.addEventListener('pointerdown', onPress);
-    body.addEventListener('pointerup', onRelease);
-    body.addEventListener('click', onClick);
+    root.addEventListener('pointerdown', onPress);
+    root.addEventListener('pointerup', onRelease);
+    root.addEventListener('click', onClick);
   }
 
   const resize =
@@ -733,7 +776,10 @@ function mount(
     ctx.visibility.onChange((now) => {
       visible = now;
       if (!now) {
-        setPaused(false); // a hidden panel has no pointer over it, whether or not a leave arrived
+        // A hidden panel has no pointer over it, whether or not a leave arrived; nor a gesture.
+        over.clear();
+        clearGesture();
+        setPaused(false);
       }
       if (now) {
         // Shown again: the rows just appeared under wherever the pointer is (round 6, N11).
@@ -760,11 +806,12 @@ function mount(
       root.removeEventListener('keydown', onKey);
       root.removeEventListener('pointerenter', onEnter);
       root.removeEventListener('pointerleave', onLeave);
+      root.removeEventListener('pointercancel', onCancel);
       center.removeEventListener('click', onCenter);
       if (trading) {
-        body.removeEventListener('pointerdown', onPress);
-        body.removeEventListener('pointerup', onRelease);
-        body.removeEventListener('click', onClick);
+        root.removeEventListener('pointerdown', onPress);
+        root.removeEventListener('pointerup', onRelease);
+        root.removeEventListener('click', onClick);
       }
       root.remove();
     },

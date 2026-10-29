@@ -281,7 +281,8 @@ The kit test (#276) stays as it is.
 - **The declaration version** (`pack.json` `version`, `1.0.0` when this was written, `1.1.0` since ADR-0048) is the pack's own. It is what
   `pack-index.json` and `definePack` must equal, which the server and `checkModule` already check.
 - **The policy:** install the finance artifact from the **same release** as the monolith, or within
-  ADR-0015's N±1. Mismatches beyond the declaration are caught by the contract major (`checkModule`)
+  ADR-0015's N±1. Mismatches beyond the declaration are caught by the contract level (`checkModule`; ADR-0048 redefines the
+  number as a feature level within a shared-module generation)
   and by the shims' warning when the shell's copy of a shared module lacks names the pack was built
   against (#275).
 
