@@ -819,7 +819,7 @@ describe('AppShell', () => {
       const list = await screen.findByRole('list', { name: 'Panel catalog' });
       const titles = within(list)
         .getAllByRole('listitem')
-        .map((li) => li.textContent ?? '');
+        .map((li) => li.textContent);
       fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
       return titles;
     };
