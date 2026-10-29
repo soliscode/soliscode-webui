@@ -438,8 +438,8 @@ wins.
 
 **`defaultWorkspace`** is what a user's FIRST RUN of the app opens: when their saved workspace for the
 app (`<appId>:default`) is missing, or present with no document body, in the window that won the
-main-window claim. A saved document with an empty layout, and one that does not parse, are not a
-first run.
+main-window claim. A saved document with an empty layout, one that does not parse, and one whose
+layout fails to restore are not a first run: none of them seeds anything.
 
 ```json
 "defaultWorkspace": {
@@ -456,8 +456,9 @@ first run.
   until the user's first change. One window, fixed placement; "Reset to default", geometry and several
   windows are future work (ADR-0049 D5).
 
-**Publish refuses:**
-- the key below 1.24;
+Below 1.24 both keys are IGNORED (they always were), by the validator and the client.
+
+**Publish refuses** (1.24+):
 - `defaultWorkspace` that is not an object, or a key other than `panels` and `links`;
 - `panels` that is not an array of strings; an entry that is not a declared panel; a duplicate; more
   than 16 entries;
@@ -1171,8 +1172,10 @@ theme whose name or value breaks the rule above is rejected, naming the token
   binding — and its relaxation of the xAxis/series requirement for that type — from 1.3;
   `titlePosition` from 1.5; the `min`/`max`/`last` aggregate functions from 1.6; the
   pie binding likewise from 1.4).
-- **1.9 is the only minor so far that REMOVES rather than adds**, so it is the only one an existing
-  document cannot adopt by changing the version string alone. It lands across two slices of ADR-0029 —
+- **1.9 removes rather than adds**, so a document cannot adopt it by changing the version string
+  alone. **1.24 reserves** the `chrome.` panel-id namespace for the framework (ADR-0049), so a document
+  with a `chrome.*` panel id renames it to move to 1.24; no bundled or example document has one. Every
+  other minor is additive. 1.9 lands across two slices of ADR-0029 —
   the pin model, then required `menuLocation` — which is why a document may satisfy the first and not
   yet the second; the bundled definitions move only when both are in.
 - `app.version` is semver. **Additive** changes (new panels/tables/commands, new optional config)

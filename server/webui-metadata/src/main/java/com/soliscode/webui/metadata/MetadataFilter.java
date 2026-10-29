@@ -113,7 +113,50 @@ public final class MetadataFilter {
         // Menus: drop items pointing at a pruned panel, then collapse empty menus + normalize separators.
         pruneMenus(root, survivingPanels);
 
+        // 1.24 (ADR-0049): the first run and the event log, for this session.
+        pruneDefaultWorkspace(root, survivingPanels);
+        if (root.path("chrome") instanceof final ObjectNode chrome && chrome.has("eventLog")
+                && !permitted(chrome.get("eventLog"), roles)) {
+            chrome.remove("eventLog");
+        }
+
         return root.toString();
+    }
+
+    /**
+     * {@code defaultWorkspace} (ADR-0049 D1) for this session: a first-run panel the session cannot see is
+     * dropped, and so is every link naming one, as a sink or as a source. The client would skip them
+     * anyway; pruning keeps a forbidden panel's id out of the session and the document consistent.
+     */
+    private static void pruneDefaultWorkspace(final ObjectNode root, final Set<String> survivingPanels) {
+        if (!(root.get("defaultWorkspace") instanceof final ObjectNode workspace)) {
+            return;
+        }
+        if (workspace.get("panels") instanceof final ArrayNode panels) {
+            final ArrayNode kept = MAPPER.createArrayNode();
+            panels.forEach(p -> {
+                if (survivingPanels.contains(p.asText(""))) {
+                    kept.add(p);
+                }
+            });
+            workspace.set("panels", kept);
+        }
+        if (workspace.get("links") instanceof final ObjectNode links) {
+            final ObjectNode kept = MAPPER.createObjectNode();
+            links.properties().forEach(e -> {
+                if (!survivingPanels.contains(e.getKey()) || !(e.getValue() instanceof final ArrayNode sources)) {
+                    return;
+                }
+                final ArrayNode keptSources = MAPPER.createArrayNode();
+                sources.forEach(src -> {
+                    if (survivingPanels.contains(src.asText(""))) {
+                        keptSources.add(src);
+                    }
+                });
+                kept.set(e.getKey(), keptSources);
+            });
+            workspace.set("links", kept);
+        }
     }
 
     /** A weak ETag over the FILTERED content plus the normalized role set (an explicit per-role cache

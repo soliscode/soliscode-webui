@@ -40,6 +40,20 @@ class MetadataFilterTest {
                       "note": { "command": "cmd.note", "bind": {} } } } } ] } } ] }
             """;
 
+    /** #282 (ADR-0049): the first run and the event log, per session. */
+    private static final String FIRST_RUN = """
+            { "metadataVersion": "1.24", "app": { "id": "a", "version": "1" },
+              "chrome": { "eventLog": { "requiredRoles": ["support"] } },
+              "defaultWorkspace": {
+                "panels": ["open", "gated", "other"],
+                "links": { "gated": ["open"], "other": ["gated", "open"], "open": [] } },
+              "panels": [
+                { "id": "open", "title": "Open", "view": { "type": "table", "table": "t" } },
+                { "id": "gated", "title": "Gated", "requiredRoles": ["trader"],
+                  "view": { "type": "table", "table": "t" } },
+                { "id": "other", "title": "Other", "view": { "type": "table", "table": "t" } } ] }
+            """;
+
     private static JsonNode filter(final String json, final Set<String> roles) {
         try {
             return MAPPER.readTree(MetadataFilter.filter(json, roles));
@@ -283,5 +297,32 @@ class MetadataFilterTest {
         final JsonNode trader =
                 filter(MAPPINGS, Set.of("trader")).path("panels").get(1).path("layout").path("children");
         assertEquals(List.of("buy", "note"), intents(trader.get(1).path("view")));
+    }
+
+
+    @Test
+    void prunesFirstRunPanelsAndLinksTheSessionCannotSee() {
+        final JsonNode noRole = filter(FIRST_RUN, Set.of()).path("defaultWorkspace");
+        assertEquals("[\"open\",\"other\"]", noRole.path("panels").toString());
+        // The pruned sink's entry goes; the pruned source goes from another sink's list.
+        assertEquals("{\"other\":[\"open\"],\"open\":[]}", noRole.path("links").toString());
+        final JsonNode trader = filter(FIRST_RUN, Set.of("trader")).path("defaultWorkspace");
+        assertEquals("[\"open\",\"gated\",\"other\"]", trader.path("panels").toString());
+        assertEquals("[\"gated\",\"open\"]", trader.path("links").path("other").toString());
+    }
+
+    @Test
+    void removesTheEventLogForASessionWithoutItsRole() {
+        assertFalse(filter(FIRST_RUN, Set.of()).path("chrome").has("eventLog"));
+        assertTrue(filter(FIRST_RUN, Set.of("support")).path("chrome").has("eventLog"));
+    }
+
+    @Test
+    void theAppGatedSkeletonHasNeitherKey() {
+        final String gated = FIRST_RUN.replace(
+                "\"version\": \"1\" }", "\"version\": \"1\", \"requiredRoles\": [\"x\"] }");
+        final JsonNode doc = filter(gated, Set.of());
+        assertFalse(doc.has("defaultWorkspace"));
+        assertFalse(doc.has("chrome"));
     }
 }

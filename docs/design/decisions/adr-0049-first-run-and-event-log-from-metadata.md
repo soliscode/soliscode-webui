@@ -1,6 +1,6 @@
-# ADR-0049: the first-run layout and the event log come from metadata
+# ADR-0049 — the first-run layout and the event log come from metadata
 
-**Status**: Proposed (#282)
+**Status**: Proposed (#282), 2026-10-29
 **Issue**: #282 (doc 16 G5: an application from metadata alone; a prerequisite of the market app, #300)
 
 **Amends**
@@ -41,8 +41,9 @@ Each fact names its source; the commands that prove them are in #282's notes.
    - A saved workspace, even an empty one, is never re-seeded.
    - A default naming a panel the model lacks is skipped silently (`openWith` returns at `:3490-3493`).
 2. **Role-forbidden panels never reach the client.** `MetadataFilter` prunes panels by `requiredRoles`
-   (`MetadataFilter.java:82-107`), and the actions and menus that open them. Every other top-level key
-   passes through unfiltered. An app-gated session gets a skeleton document with no panels (`:333-345`).
+   (`MetadataFilter.java:82-107`), and the actions and menus that open them. `defaultWorkspace` and
+   `chrome.eventLog` pass through it untouched today (it also strips `tables[].sourceOptions`, which is
+   not role filtering). An app-gated session gets a skeleton document with no panels (`:333-345`).
 3. **The event log is one model panel.** `withEventLog` adds `chrome.event-log` (view type
    `sc-event-log`, `requiredRoles: []`) to `model.panels` when the flag is on and the app does not
    declare that id (`event-log-view.ts:68-87`, `:392-398`).
@@ -59,7 +60,9 @@ Each fact names its source; the commands that prove them are in #282's notes.
    validation" (`adr-0032-panel-events.md:226-231`). The concern is an author being SURPRISED by a
    panel they did not ask for. It is not about who may debug.
 5. **doc 07 names `defaultWorkspace`** (`07-metadata-schema.md:47`) as a placeholder with no shape.
-   Nothing parses it, and no validator rule exists.
+   Nothing parses it, and no validator rule exists, so a document of ANY version may carry the key
+   today and publish. Unknown `chrome` keys are deliberately ignored (`MetadataValidator.java`,
+   `validateChrome`).
 6. **Link usefulness** is decided by `inertReasonFor(emits, sinkConsumes)` (`link-candidates.ts`): a
    link is useful when the source emits some context type the sink consumes. The link picker shows a
    useless pair disabled, with the reason.
@@ -99,7 +102,11 @@ Each fact names its source; the commands that prove them are in #282's notes.
 - **When it applies** is exactly Fact 1, unchanged. Only the source of the list moves, from a prop to
   the model.
 
-**Publish refuses** (1.24; below 1.24 the key is refused):
+**Compatibility.** Below 1.24 the key is IGNORED, as it is today (Fact 5), by both the validator and
+the client. An unchanged older document that carries it still publishes and boots, and gets no first
+run from it. From 1.24 it is read and validated.
+
+**Publish refuses** (1.24+):
 1. `defaultWorkspace` that is not an object, or with a key other than `panels` and `links`.
 2. `panels` that is not an array of strings; an id that is not a declared panel; a duplicate; more
    than 16 entries.
@@ -139,10 +146,14 @@ are skipped at open time, as today.
   So `chrome.event-log` can never be an app panel that silently shadows the log (Fact 3). Below 1.24 a
   document keeps today's behaviour: the app's panel wins, as `withEventLog` pins. A vector holds the
   1.24 refusal and the 1.23 acceptance.
+  - **This is a migration rule:** a 1.23 document with a `chrome.*` panel id must rename it to move to
+    1.24. Doc 07's versioning section records it beside 1.9's. Inventory: no bundled document, example
+    or vector declares a `chrome.*` PANEL id (`git grep -n '"id": "chrome\.'` finds only an action id,
+    in `metadata/vectors/pins/pins.json`).
 - **Roles.** `MetadataFilter` removes `chrome.eventLog` for a session whose roles do not intersect a
   non-empty `requiredRoles`. A support role can have the log and traders not.
 - **Publish refuses** a non-object, an unknown key, or a `requiredRoles` the panel rule refuses
-  (1.24; below 1.24 the key is refused).
+  (1.24+). Below 1.24 the key is IGNORED, like any unknown `chrome` key today (Fact 5).
 - **The client** adds the panel exactly as `withEventLog` does today when `model.chrome.eventLog` is
   set (Fact 3), on boot and on every refresh. A refresh that turns it off removes the panel from the
   model, so an open log is badged for reload like any removed panel.
@@ -198,6 +209,9 @@ they refuse is fixed in the document.
   - a saved document that does NOT parse opens nothing and seeds nothing (today's
     `app-shell.tsx:5234-5237`, pinned now): the mutation "seed after a parse failure" turns it red.
     Seeding there would let the user's next change overwrite the unrecovered document;
+  - a saved document whose layout fails to RESTORE seeds nothing either;
+  - below 1.24, a document carrying `defaultWorkspace` or `chrome.eventLog` publishes and the client
+    ignores both (a vector each);
   - an unknown id is skipped;
   - `chrome.eventLog` adds the catalog entry, and its absence does not;
   - a refresh turning it OFF removes the panel, and a refresh turning it ON adds it. The mutation
@@ -222,10 +236,18 @@ future work:
   saved on the user's first change. "Reset to default" is unbuilt and stays future work.
 - **`features/layout-and-windowing.md`** said it provides "the initial multi-window layout". In 1.24
   it is one window, in the fixed placement (D1); geometry and windows are future work.
-- **`components/frontend/app-shell.md`** said a workspace restore failure falls back to
-  `defaultWorkspace`. Today a document that does not parse opens nothing. That stays so in 1.24, and
-  the fallback is future work: it needs the "keep the broken one under a recovery name" half
-  designed with it.
+- **`components/frontend/app-shell.md`** and **`layout-manager.md`** ("Corrupt/incompatible
+  `dockLayout`") said a restore failure falls back to `defaultWorkspace`. Today neither failure seeds
+  anything:
+  - a document that does not PARSE opens nothing (`app-shell.tsx`, the `parseWorkspace` early
+    return);
+  - a document that parses but whose layout fails to RESTORE is rolled back by the controller
+    (`layout-controller.ts`, `restore`: "a failed restore is a no-op, not state loss"), and the default
+    path is never reached, because defaults run only when there is no document.
+
+  Both stay so in 1.24, and both are tested. The fallback is future work: it needs the "keep the
+  broken one under a recovery name" half designed with it, or the user's next change overwrites the
+  unrecovered document.
 - **`features/panel-linking.md`** prescribed the `builtinEventLog` and `defaultLinks` props, and said
   links are "not the Application Definition". It now names `chrome.eventLog` and
   `defaultWorkspace.links`, the one place an application declares links, and only for a first run.
