@@ -272,9 +272,14 @@ The application maps either or both to its own command in the view's `commands` 
 }
 ```
 
-**Trading is on** when at least one of the two is available (`ctx.commands.available`, fixed for the
-mount). With trading off, nothing in this section exists: no quantity field, no click handling, and
-no pause. The ladder behaves exactly as #298 shipped it.
+**Trading is on** when at least one of the two is available at mount (`ctx.commands.available`). With
+trading off there is no quantity field, no status line, no `data-trade` cells and no click handling.
+The hover PAUSE (below) applies either way: the owner asked for it whenever the cursor is over the
+ladder.
+
+A mount that later goes stale (the application changed the view, ADR-0048 D2) keeps its trading UI.
+Its sends come back `not-sent`, "This panel's commands changed. Reload the panel.", in the status
+line and as a notification. The panel's reload badge is already showing.
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
@@ -331,7 +336,7 @@ The root's `data-outcome` attribute is `sending`, `done`, `refused`, `unknown` o
 
 **Re-centering pauses while the pointer is over the ladder.** Re-centering moves prices under a
 pointer that has not moved, and a click then lands on a price the user did not aim at.
-- With trading on, `pointerenter` on the root sets PAUSED: the root's `data-paused` attribute, and the
+- `pointerenter` on the root sets PAUSED, with or without trading: the root's `data-paused` attribute, and the
   "Paused" label shows.
 - While paused, AUTO-center never moves the anchor. The focus may leave the band, and the rows stay
   put.
@@ -403,8 +408,9 @@ only the wiring.
     invalid quantity (the status says so), a press and release on different cells, or a row whose
     price changed under the press or less than 300 ms before it ("Prices moved, click again"); the
     status line through every outcome, as text, a late older outcome not overwriting a newer one; no
-    quantity field, `data-trade` or pause with trading off;
-  - the pause: pointerenter sets `data-paused`, and a focus leaving the band does not move the anchor
+    quantity field, status line or `data-trade` with trading off; a stale mount's click reports the
+    reload message;
+  - the pause, with trading on AND off: pointerenter sets `data-paused`, and a focus leaving the band does not move the anchor
     (the same frame without the pause does); wheel, keys and Center still move it; pointerleave, hidden
     and dispose clear it and re-center at once; a link change while paused re-anchors;
   - only the ladder gets `commands`: the narrowed context plus `commands` in its sole mount call, and
@@ -422,6 +428,8 @@ only the wiring.
   have a marked row (none can be observed between an event's callbacks); and the anchor (the middle
   row's `data-price`) takes at least two values. The mutation "the anchor never moves" turns it red.
   Opt-in (`PERF=1`): the frame-sampling run above.
+- The existing spec first moves the mouse to the page's corner, away from the ladder, since the pause
+  now applies to every ladder and opening the panel can leave the pointer over it.
 - `e2e/depth-ladder-trade.spec.ts` (#299), on a panel mapping `buy` and `sell` to the harness's
   `cmd.limitOrder`:
   - a click on a bid cell (the pointer resting on it past 300 ms) reports "done" with that row's

@@ -176,17 +176,26 @@ commandShapes, err)`.
 6. A `bind` value that reads any root other than `intent`, reads `intent` other than as
    `intent.<member>` (`resolvesMembers`), or names a member that is not a param of the intent. A typo
    (`intent.qty`) is a publish error, not a click that silently fails.
-   - The free-root question needs one new token-level helper beside `readsRoot`: `rootsOf(source)`,
-     every IDENT that is not a property, not a keyword literal, not `in`, and not a builtin callee.
-   - Its TS twin is the existing AST walk (`roots.ts`), with a new `rootsOf(expr)` beside
-     `referencesRoot`.
+   - Two new token-level helpers beside `readsRoot`:
+     - `rootsOf(source)`: every IDENT that is not a property, not a keyword literal, not `in`, and not
+       a builtin callee;
+     - `membersOf(source, root)`: `Optional<Set<String>>`, the COMPLETE set of static member names
+       read off `root` (each `root.<ident>`), or empty when any use of `root` is not `root.<ident>`
+       (the `resolvesMembers` shapes).
+     - `readsMember` only answers about a member already named, so it cannot find a typo in
+       `intent.symbol + intent.typo`; `membersOf` can.
+   - The rule is: `rootsOf ⊆ {intent}`, and `membersOf(source, "intent")` is present and a subset of
+     the intent's params.
+   - Its TS twins are the existing AST walks (`roots.ts`): `memberPathsOf`, which already returns the
+     member set or `undefined`, and a new `rootsOf(expr)` beside `referencesRoot`.
    - **The pin is a new shared fixture**, `metadata/vectors/expr/roots.json`. Each case is
      `{ source, roots: [...], members: { "<root>": [...] | null } }`:
      - `roots`: the free roots, sorted;
      - `members`: per root, the static member names, or `null` when a use is not `root.<ident>`
        (`resolvesMembers` false, `memberPathsOf` undefined).
-   - New runners on both sides assert the case exactly: `ExprRootsVectorTest` (Java) and
-     `roots.vectors.test.ts` (TS).
+   - New runners on both sides assert the case exactly: `ExprRootsVectorTest` (Java: `rootsOf`,
+     `membersOf`) and `roots.vectors.test.ts` (TS: `rootsOf`, `memberPathsOf`). The cases include a
+     typo member beside a good one.
    - The cases cover keyword literals, `in`, the `size`/`has` callees, string contents that look like
      idents, `a.intent` (a property, not a root), `intent[x]`, a bare `intent`, and nesting.
 7. A REQUIRED command param that is not bound. A mapping has no form to supply it, so it would fail
@@ -203,19 +212,30 @@ once per view with the reason.
 
 **A stale mount never sends.** A badged panel keeps running (Fact 7), so the badge alone would let a
 mount send through a mapping the application has since changed.
-- At mount, the shell records the MAPPING KEY: the JSON of the view's interpreted `commands`, plus
-  the JSON of each command it names.
+- At mount, the shell records the MOUNT KEY:
+  - the JSON of the view's whole interpreted definition, as the change key compares it
+    (`viewContentJson`, `model-diff.ts:247`: everything but the title, so its table, `bind`, options
+    and `commands`);
+  - plus the JSON of each command its mapping names.
+
+  A mapping-only key is not enough. A table or `bind` change is breaking too (`model-diff.ts:132`),
+  and it leaves the mount running on its old subscription with the mapping unchanged. The ladder would
+  then send a symbol and a price from data the application no longer binds.
 - `available` and `send` recompute that key from the live model (`modelRef.current`: the same panel
   and view, by id) on every call.
 - If the key differs, or the view is gone, the mount is STALE:
   - `available` answers false for every intent;
   - `send` answers `not-sent`, "This panel's commands changed. Reload the panel.", and sends nothing.
 - That covers:
+  - any change to the view's table, `bind`, options or mapping;
   - a remap;
   - a change to a mapped command's definition;
   - a mapping the role filter now drops (Fact 5): the entry is gone from the live model, so the key
     differs.
-- Each case has a test with the panel left mounted.
+- Each case has a test with the panel left mounted, including a table change and a `bind` change
+  with the mapping unchanged.
+- The key is computed per call, and calls follow user gestures, so its cost (one `JSON.stringify` of
+  a view) is not on a paint path.
 - The view's change key (Fact 7) also gains the JSON of every command its mapping names, as a form's
   does, so such a change badges the panel as well.
 
@@ -235,7 +255,11 @@ export type CommandOutcome =
   | { readonly status: 'not-sent'; readonly message: string };// unavailable, bad params, or a bind failed
 
 export interface PanelCommands {
-  /** Whether the application mapped `intent` for this view; fixed for the life of the mount. */
+  /**
+   * Whether `intent` can be sent now: the application mapped it for this view at mount, AND the mount
+   * is not stale (D2). It never turns true after mount, so a panel may build its UI from it at mount;
+   * `send` is the fence, and a panel that skips `available` is still refused.
+   */
   available(intent: string): boolean;
   send(intent: string, params: Readonly<Record<string, IntentValue>>): Promise<CommandOutcome>;
 }
@@ -252,6 +276,15 @@ export type MountPanel2 = (element: HTMLElement, ctx: PanelContext2) => PanelIns
 export function definePack(pack: { id; version; contract: 1; views: Record<string, MountPanel> }): PackModule;
 export function definePack(pack: { id; version; contract: 2; views: Record<string, MountPanel2> }): PackModule;
 ```
+
+**The contract reaches the code that builds the context.**
+- `PackModule` becomes a union discriminated by contract: `{ contract: 1; views: Record<string,
+  MountPanel> } | { contract: 2; views: Record<string, MountPanel2> }`.
+- The registry's `LoadedView` (`packs.ts:28`, today `{ mount: MountPanel }`) becomes
+  `{ contract: 1; mount: MountPanel } | { contract: 2; mount: MountPanel2 }`. It carries the contract
+  `checkModule` accepted.
+- `pack-view.ts` switches on it. A contract-2 view gets `context(…)` plus `commands`; a contract-1
+  view gets `context(…)` alone. The compiler checks both calls, with no cast.
 
 **The contract is in the types and at runtime.**
 - A contract-1 pack's mounts receive a `PanelContext`, so naming `ctx.commands` does not type-check.
@@ -324,8 +357,8 @@ trade". In short:
 - **Where a click trades.** A click in a row's BID cell sends `buy` at that row's price, and a click
   in its ASK cell sends `sell`, with the symbol and the bar's quantity. Only the primary button
   trades, only in the book state, and only when that intent is available.
-- **Re-centering pauses while the pointer is over the ladder.** That way a price never moves under a
-  still pointer.
+- **Re-centering pauses while the pointer is over the ladder,** with or without trading mapped (the
+  owner's requirement). A price never moves under a still pointer.
 - **A click is refused if its row changed under it.** The price under the cursor must be the same at
   the press and at the release, and must have been stable for 300 ms before the press. That covers
   what the pause cannot: a link change, a resize or density change, and a derived tick refining.
@@ -366,8 +399,9 @@ The e2e ladder panel maps `buy` and `sell` to it. The spec then asserts:
   the new declaration key with a confusing unknown-key error, and an older shell would mount the pack
   and hand it `undefined`. A contract number makes both refusals explicit, at no cost to contract-1
   packs.
-- **Pause re-centering always, not only with trading on.** Rejected: a read-only ladder has nothing
-  to misclick, and following the market while being looked at is what auto-center is for.
+- **Pause re-centering only with trading on.** Rejected: the owner asked for the pause whenever the
+  cursor is over the ladder. A read-only ladder pauses too, so the two modes behave alike, and a
+  ladder that later gains a mapping does not change how it moves.
 
 ## Consequences
 
@@ -377,7 +411,9 @@ The e2e ladder panel maps `buy` and `sell` to it. The spec then asserts:
 - Shared fixtures:
   - `metadata/vectors/packs/declarations.json` gains intent cases;
   - `metadata/vectors/packs/views.json` gains mapping cases, each refusal in D2 with its accepting
-    neighbour;
+    neighbour, including an accepted mapping that leaves an OPTIONAL command param unbound. Its Java
+    runner already validates whole documents (`ViewBindingsVectorTest` calls `MetadataValidator`),
+    so the checks' new home is covered;
   - `metadata/vectors/expr/` gains root cases.
 - Cancel-by-click (cancelling a working order at a price) needs the ladder to SHOW the user's working
   orders, which is a second table. A pack view binds one. That is a follow-up issue, not this one.

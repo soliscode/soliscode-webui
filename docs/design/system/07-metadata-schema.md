@@ -486,7 +486,7 @@ application's `commands[]`, binding every command param with an action expressio
 - an unknown command;
 - a bind key that is not a param of the command, or a bind value that does not parse;
 - a bind that reads anything but `intent.<declared param>`;
-- a required command param left unbound.
+- a REQUIRED command param left unbound (an optional one may be bound or left out).
 
 **Other rules:**
 - An unmapped intent is unavailable to the panel.
