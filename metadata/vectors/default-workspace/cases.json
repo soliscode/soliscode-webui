@@ -4343,6 +4343,155 @@
         "eventLog": false
       },
       "inertLinks": []
+    },
+    {
+      "name": "a form view's declared linking is never wired, so a first-run link to it carries nothing (Codex review of !491)",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "form",
+            "title": "form",
+            "view": {
+              "type": "form",
+              "command": "cmd.go",
+              "table": "t",
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "filter",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.go",
+            "title": "Go",
+            "source": "s1",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": []
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "form"],
+          "links": {
+            "form": ["src"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'src' emits nothing 'form' consumes"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "form"],
+          "links": {
+            "form": ["src"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": [["form", "src"]]
     }
   ]
 }

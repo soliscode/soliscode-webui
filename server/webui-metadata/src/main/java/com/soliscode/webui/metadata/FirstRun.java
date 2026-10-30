@@ -22,6 +22,8 @@ final class FirstRun {
     static final int MAX_PANELS = 16;
     /** The framework's event-log panel id (client `event-log-view.ts` EVENT_LOG_PANEL_ID). */
     static final String EVENT_LOG_PANEL_ID = "chrome.event-log";
+    /** View types the shell never wires for linking (panel-link-types.ts UNWIRED_VIEW_TYPES). */
+    static final Set<String> UNWIRED_VIEW_TYPES = Set.of("form");
     /** The framework's context-type namespace; the client drops a rule of a reserved type. */
     static final String RESERVED_CONTEXT_PREFIX = "chrome.";
     /** The most layout nodes walked per panel: the validator's own bound (MAX_LAYOUT_NODES); a layout past
@@ -167,11 +169,18 @@ final class FirstRun {
 
     private static Set<String> types(final JsonNode panel, final String kind) {
         final Set<String> out = new HashSet<>();
-        views(panel, view -> view.path("linking").path(kind).forEach(rule -> {
-            if (clientKeeps(rule)) {
-                out.add(rule.path("type").asText());
+        views(panel, view -> {
+            // A form view is never wired for linking (app-shell.tsx mountViewContent: tables, charts,
+            // records and pack views are), so its declared rules carry nothing (Codex review of !491).
+            if (UNWIRED_VIEW_TYPES.contains(view.path("type").asText(""))) {
+                return;
             }
-        }));
+            view.path("linking").path(kind).forEach(rule -> {
+                if (clientKeeps(rule)) {
+                    out.add(rule.path("type").asText());
+                }
+            });
+        });
         return out;
     }
 

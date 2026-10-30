@@ -9,6 +9,14 @@ import { viewEmitsPanelEvents, type LayoutNode, type PanelModel } from './interp
 import { PANEL_SELECTION_EVENT } from './link-coordinator.js';
 
 /**
+ * View types the shell never wires for linking (`mountViewContent`: tables, charts, records and pack
+ * views are). A form has no selection and no overlay, so its declared rules carry nothing; counting them
+ * would offer a dead source in the picker, and accept a dead first-run link at publish (FirstRun.java
+ * UNWIRED_VIEW_TYPES, Codex review of !491).
+ */
+const UNWIRED_VIEW_TYPES: ReadonlySet<string> = new Set(['form']);
+
+/**
  * The context types a panel EMITS — declared `emits` across its views, plus the framework panel
  * event for any view that emits one (ADR-0032).
  *
@@ -20,6 +28,9 @@ export function panelEmitTypes(panel: PanelModel): ReadonlySet<string> {
   const types = new Set<string>();
   const walk = (node: LayoutNode): void => {
     if (node.kind === 'view') {
+      if (UNWIRED_VIEW_TYPES.has(node.view.type)) {
+        return;
+      }
       for (const rule of node.view.linking?.emits ?? []) {
         types.add(rule.type);
       }
@@ -51,6 +62,9 @@ export function panelConsumeTypes(panel: PanelModel): ReadonlySet<string> {
   const types = new Set<string>();
   const walk = (node: LayoutNode): void => {
     if (node.kind === 'view') {
+      if (UNWIRED_VIEW_TYPES.has(node.view.type)) {
+        return;
+      }
       for (const rule of node.view.linking?.consumes ?? []) {
         types.add(rule.type);
       }
