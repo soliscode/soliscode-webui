@@ -132,7 +132,11 @@ final class FirstRun {
                     err.accept(path, "a panel cannot follow itself");
                 } else if (!seen.add(id)) {
                     err.accept(path, "duplicate link source: " + id);
-                } else if (opened.contains(sink) && !carries(id, sink, panels, memo)) {
+                } else if (opened.size() <= MAX_PANELS && opened.contains(sink)
+                        && !carries(id, sink, panels, memo)) {
+                    // Only within the panel cap (refused above past it): uncapped, every (sink, source) pair
+                    // costs a scan of the sink's consume set, quadratic in the document (#315 review).
+
                     // The link picker's verdict (link-candidates.ts inertReasonFor), on the declared linking.
                     err.accept(path, "'" + id + "' emits nothing '" + sink + "' consumes: the link would carry"
                             + " nothing");
