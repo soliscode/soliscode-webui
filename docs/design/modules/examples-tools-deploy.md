@@ -10,12 +10,13 @@ The non-framework trees of the monorepo
   (`client/apps/demo`, which has no app-specific code since ADR-0049). It is the release's proof that an
   application needs no client code.
 - **Key contents** (no code: metadata, configuration and docs only):
-  - `metadata/market.json` (metadataVersion 1.24): one market-simulator source serving every table, so
+  - `metadata/market.json` (metadataVersion 1.25): one market-simulator source serving every table, so
     one symbol is one instrument everywhere (`prices`, `blotter`, `ohlc-bars`, `book`, `trades`); the
     watchlist, the blotter with hierarchy and the order-entry form (core types); the finance pack's
     candlestick, order book, depth chart, depth ladder (with click-to-trade mapped to `cmd.limitOrder`,
     ADR-0048) and time and sales; a `defaultWorkspace` opening all eight with the six followers linked
-    to the watchlist; `chrome.eventLog`. The simulator scenario is the source's `config`.
+    to the watchlist, the five finance followers declaring `onUnlink: "keep"` (ADR-0050), so an
+    unlinked one keeps its instrument; `chrome.eventLog`. The simulator scenario is the source's `config`.
   - `README.md`: what it shows, `pnpm market`, and the two-halves operator route.
 - **How it runs**: never a classpath-bundled profile document (a bundled document may not name a pack
   type, ADR-0046 D5). `tools/run-market.sh` (`pnpm market`) builds the jar and the pack, installs the

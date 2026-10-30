@@ -578,7 +578,8 @@ than those two; `onUnlink` on any other reaction (`filter`, `highlight`, `parame
 rule; `"keep"` on any other view type (a table ANDs the overlay invisibly into its own filter); and
 `keep` rules beyond ADR-0050's limits (8 distinct paths per type, each at most 128 bytes, 4 types per
 view, 16 views per panel). Below 1.25 the key is ignored by the
-validator and the client.
+validator and the client. A kept rule's values (the strings at its context paths) are stored in the
+user's workspace: declare `keep` only on a rule whose paths carry nothing secret.
 
 ### View parameters (1.11, ADR-0033)
 

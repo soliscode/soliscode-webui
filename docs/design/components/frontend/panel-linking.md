@@ -69,7 +69,9 @@ interface SelectionEvent { rowKey?: RowKey; row?: Row; point?: unknown; }
 interface LinkBinding {
   emits:    EmitRule[];    // { trigger:'selection', type, fields: { '<ctxPath>': '<column>' } }
   consumes: ConsumeRule[]; // { type, reaction:'filter'|'resubscribe'|'highlight'|'parameter',
-                           //   fields: { '<column>': '<ctxPath>' } }
+                           //   fields: { '<column>': '<ctxPath>' },
+                           //   onUnlink?: 'keep'|'clear' }  // 1.25, default 'clear'; 'keep' only on a
+                           //   chart/pack view's 'resubscribe' rule (ADR-0050)
 }
 ```
 

@@ -194,6 +194,14 @@ which the view does not own and may reset.
 - **What is stored**: the kept values of D2, never a whole context, which is arbitrary JSON from
   another panel. A path whose value is not a string is not stored; the overlay skips it as well
   (`contextToFilter`).
+- **What this stores, and for how long.** These are data values the user selected, such as an
+  instrument's ticker: the workspace's first data values besides ADR-0033's params.
+  - They are stored owner-only with the workspace (F9's repository), and replaced on the next
+    selection.
+  - They are deleted with the panel (`reconcile`) or the workspace.
+  - Context values may be an application's business identifiers. Declaring `keep` only on a rule
+    whose paths carry nothing secret is the **application author's** responsibility, stated in doc 07.
+  - `features/workspaces.md` is amended to stop promising "no data values".
 - **When it is written.** On every change of a view's kept values, whether the panel is linked or
   not. Writing only at the cut would lose them for a panel in a closed window (F8).
   - Each write updates the owning window's `panelFramework` and schedules the existing debounced save
@@ -326,6 +334,8 @@ The runtime behaviour (D2–D5) is client-only, and tested where it lives:
   - cut the last source of a `keep` rule: no `applyFilter`;
   - a hostile stored key `__proto__.x` leaves `Object.prototype` untouched;
   - multi-source fallback, then the kept values;
+  - one `keep` and one `clear` rule on the same type: the cut withdraws the `clear` rule's clauses,
+    keeps the `keep` rule's, and persists only the `keep` rule's paths;
   - a write after the panel's framework entry is gone creates nothing.
 - `chart-view.test.ts`, with real wiring: cut the last source of a `keep` single-series chart, and
   see no re-point and no `SUBSCRIBE_UPDATE`.
@@ -369,6 +379,7 @@ The market e2e gains a test:
   - `modules/client-packages.md`;
   - `features/workspaces.md`;
   - `components/frontend/layout-manager.md`;
+  - `modules/examples-tools-deploy.md` (the market document, 1.25);
   - doc 07.
 
 ## Alternatives considered

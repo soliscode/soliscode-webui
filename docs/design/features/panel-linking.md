@@ -185,7 +185,8 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
 
 Per [../system/07-metadata-schema.md](../system/07-metadata-schema.md): a per-view `linking` block
 with `emits[]` (trigger, context `type`, `fields` map context-path ← column) and `consumes[]`
-(context `type`, `reaction`, `fields` map column ← context-path) — one canonical shape shared by
+(context `type`, `reaction`, `fields` map column ← context-path, and from 1.25 `onUnlink`, `keep` or
+`clear`, ADR-0050) — one canonical shape shared by
 the TS bindings; plus a top-level `contextTypes[]` declaring any app-defined custom types. **Links**
 are framework-owned panel state in the Workspace (`panels[p].framework.linkSources`, naming source
 panel INSTANCES), not view `viewState` — a user draws them. The one exception is a first run: an app
