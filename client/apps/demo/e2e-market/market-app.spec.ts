@@ -96,11 +96,20 @@ async function select(page: Page, symbol: string): Promise<void> {
   await activate(page, 'Watchlist');
   const watchlist = panel(page, 'panel.watchlist');
   await watchlist.locator('.sc-filter-row [data-col="symbol"]').fill(symbol);
+  // VISIBLE rows only: the grid pools row elements, and a recycled row hidden with display:none keeps
+  // the text of the symbol it last showed — so `.first()` alone can pick a hidden one (measured: two
+  // matches, one display:none, whichever came first in the DOM decided the run).
   const row = watchlist
     .locator('.sc-row', { has: page.locator('.sc-cell[data-col="symbol"]', { hasText: symbol }) })
+    .filter({ visible: true })
     .first();
   await expect(row).toBeVisible({ timeout: 15_000 });
-  await row.locator('[data-col="symbol"]').click();
+  // Retried, short: a click that starts while the grid is still applying the filter can wait out the
+  // whole test for a "stable" row (seen once in ten cold runs; not reproduced under measurement). What
+  // the click DID is asserted by every caller, so a retry cannot turn a missed click into a pass.
+  await expect(async () => {
+    await row.locator('[data-col="symbol"]').click({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
 }
 
 test('the first run opens the market layout, linked, with every finance panel and no problem', async ({
@@ -210,4 +219,50 @@ test('a click on the ladder buys at that price (click to trade, mapped in the do
   const shown = (await order.locator('[data-col="price"]').textContent()) ?? '';
   expect(Number(shown.replace(/,/g, ''))).toBe(Number(price));
   await expect(order.locator('[data-col="status"]')).toHaveText('FILLED', { timeout: 15_000 });
+});
+
+test('an unlinked ladder keeps its instrument, and still has it after a reload (onUnlink keep, ADR-0050)', async ({
+  page,
+}) => {
+  await boot(page);
+  const ladder = panel(page, 'panel.depth-ladder').locator('.sc-fin-dl');
+  const ladderTab = page
+    .locator('.sc-panel-tab')
+    .filter({ has: page.locator('[data-testid="popout-panel.depth-ladder"]') });
+  await select(page, 'SIM00004');
+  await expect(ladder).toHaveAttribute('aria-label', 'Depth ladder for SIM00004', {
+    timeout: 15_000,
+  });
+
+  // Unlink the ladder from its header's overflow menu, as a user would.
+  await activate(page, 'Depth Ladder');
+  await page
+    .locator('[data-panel-header="panel.depth-ladder"] [data-action="panel-header-overflow"]')
+    .click();
+  const menu = page.locator('[data-action-overflow] [role="menu"]').first();
+  await expect(menu).toBeVisible();
+  const savedRevision = (): Promise<string | null> =>
+    page.locator('.sc-app-shell').getAttribute('data-workspace-saved-revision');
+  // Read straight after the click: the unlink schedules a save, and the debounce folds any save still
+  // pending into it, so the next revision holds the unlinked, kept state.
+  await menu.getByRole('menuitem', { name: 'Unlink' }).click();
+  const beforeSave = await savedRevision();
+  await expect(ladderTab.locator('.sc-link-indicator')).toHaveCount(0);
+
+  // A new selection moves the panels still linked — proven on the depth chart first, so the ladder's
+  // assertion is about a state that WOULD have moved, not one that merely has not moved yet.
+  await select(page, 'SIM00006');
+  await expect(
+    panel(page, 'panel.depth-chart').locator('[aria-label*="SIM00006"]').first()
+  ).toBeAttached({ timeout: 20_000 });
+  await expect(ladder).toHaveAttribute('aria-label', 'Depth ladder for SIM00004');
+
+  // The kept instrument is framework state in the workspace. Wait for the save to land, then reload:
+  // the unlinked ladder comes back on the same instrument, not unscoped.
+  await expect.poll(savedRevision, { timeout: 15_000 }).not.toBe(beforeSave);
+  await boot(page);
+  await expect(ladder).toHaveAttribute('aria-label', 'Depth ladder for SIM00004', {
+    timeout: 20_000,
+  });
+  await expect(ladderTab.locator('.sc-link-indicator')).toHaveCount(0);
 });

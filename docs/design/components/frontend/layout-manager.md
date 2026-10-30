@@ -261,7 +261,7 @@ broadcast via the worker).
 
 **Cross-window panel move.** Panels cannot literally move DOM across windows, so:
 `movePanelToWindow` = (1) capture `{panelId, viewState, framework}` (including the panel's
-`instanceId` and its `linkSources`) + dock position hint, (2) close locally (store disposed,
+`instanceId`, its `linkSources` and its `linkKept`, ADR-0050) + dock position hint, (2) close locally (store disposed,
 subscription torn down), (3) send `PANEL_OPEN{...}` to the target window via the worker's window
 registry channel, (4) target opens the panel, rejoins its own channel and its sources' channels,
 and hydrates a fresh subscription from `viewState`. Brief re-snapshot is accepted; the panel shows the standard hydrating state.
@@ -628,7 +628,7 @@ panelFramework}]}`; per-window state scoping, stable saved-window keys). The ear
 Each window's `layout` is Dockview's own serialized tree referencing panel ids (each a catalog
 panel); its `viewState` is view-owned, keyed `<panelId>/<viewId>` so state survives layout
 edits; its `panelFramework` is framework-owned panel state the view cannot reset (the panel's
-`instanceId`, its `linkSources`, and its panel-scope `settings`). Only the OWNING window writes its
+`instanceId`, its `linkSources`, its kept link values `linkKept` (ADR-0050), and its panel-scope `settings`). Only the OWNING window writes its
 own entry — the saver takes every other window's map from that window's published fragment, so one
 window's save can never prune another's links. Saved via `WS_PUT` by the lock-designated saver (debounced autosave on
 `onLayoutChange` + named saves); restore: the main window applies its own fragment then prompts

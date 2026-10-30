@@ -2,7 +2,9 @@ import type { GridFilterClause } from '@soliscode/components';
 import type { ConnectionClient, Context, PanelRow } from '@soliscode/connection';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createLinkCoordinator, wireViewLinking } from './link-coordinator.js';
+import { createLinkCoordinator, wireViewLinking, type KeptPort } from './link-coordinator.js';
+import type { KeptEntry } from './link-kept.js';
+import type { ConsumeRule } from './interpreter.js';
 import { channelForInstance, type PanelLinks } from './panel-links.js';
 import { createPanelLinkOverlay } from './panel-link-overlay.js';
 import { createPanelSelection, type SelectionEvent } from './panel-selection.js';
@@ -316,9 +318,10 @@ describe('link coordinator + wireViewLinking', () => {
       const before = applied.length;
       setSources(['i-a'], 'panel.blotter');
 
-      // A recompute still runs, but it must land on the same value rather than disturbing the view.
+      // A recompute still runs, but an UNCHANGED overlay is not re-applied (ADR-0050 D2): a repeat
+      // makes a single-series chart re-point, and the server sends no diff to refill it.
       expect(applied.at(-1)).toEqual([{ column: 'symbol', op: 'eq', values: ['AAPL'] }]);
-      expect(applied.length).toBeGreaterThanOrEqual(before);
+      expect(applied.length).toBe(before);
     });
   });
 
@@ -765,5 +768,163 @@ describe('panel-event teardown and surface (ADR-0032)', () => {
     ];
     expect(context.row.key).toBe('s6:Energy');
     expect(context.row.fields).toEqual({});
+  });
+});
+
+describe('a kept link context (ADR-0050)', () => {
+  const ticker = (t: string): Context => ({ type: 'fdc3.instrument', id: { ticker: t } });
+  const keepRule: ConsumeRule = {
+    type: 'fdc3.instrument',
+    reaction: 'resubscribe',
+    fields: { symbol: 'id.ticker' },
+    onUnlink: 'keep',
+  };
+  const clauseFor = (t: string) => [{ column: 'symbol', op: 'eq', values: [t] }];
+
+  function harness(
+    consumes: ConsumeRule[],
+    sources: string[],
+    stored?: KeptEntry[],
+    withPort = true
+  ) {
+    const { connection, deliver } = fakeConnection();
+    const { links, setSources } = fakeLinks(sources);
+    const coordinator = createLinkCoordinator(connection, 'panel.ladder', links);
+    const overlay = createPanelLinkOverlay();
+    const applied: (GridFilterClause[] | null)[] = [];
+    const writes: (KeptEntry[] | undefined)[] = [];
+    const port: KeptPort = { stored, write: (next) => writes.push(next) };
+    wireViewLinking(
+      { emits: [], consumes },
+      createPanelSelection(),
+      overlay,
+      coordinator,
+      undefined,
+      undefined,
+      withPort ? port : undefined
+    );
+    // The reader registers LATE, as a view does: the overlay replays what it holds.
+    overlay.onApplyFilter((clauses) => applied.push(clauses));
+    return { deliver, setSources, applied, writes };
+  }
+
+  it('cutting the last source of a keep rule leaves the scope, and applies NOTHING new', () => {
+    // Mutation: drop the `keep` branch in recompute → the cut applies null.
+    // Mutation: drop the apply-on-change comparison → the cut re-applies the same clauses.
+    const { deliver, setSources, applied } = harness([keepRule], ['i-a']);
+    deliver(ticker('SIM7'), 'i-a');
+    const before = applied.length;
+
+    setSources([], 'panel.ladder');
+
+    expect(applied.length).toBe(before);
+    expect(applied.at(-1)).toEqual(clauseFor('SIM7'));
+  });
+
+  it('a clear rule still clears on the same cut', () => {
+    const { deliver, setSources, applied } = harness(
+      [{ ...keepRule, onUnlink: undefined }],
+      ['i-a']
+    );
+    deliver(ticker('SIM7'), 'i-a');
+    setSources([], 'panel.ladder');
+    expect(applied.at(-1)).toBeNull();
+  });
+
+  it('applies the STORED values when wired, with no source and no context (views mount after seed)', () => {
+    // Mutation: drop the wire-time recompute → nothing is ever applied for an unlinked panel.
+    const { applied } = harness(
+      [keepRule],
+      [],
+      [{ type: 'fdc3.instrument', values: { 'id.ticker': 'SIM3' } }]
+    );
+    expect(applied).toEqual([clauseFor('SIM3')]);
+  });
+
+  it('a live context replaces the kept values, and is written once', () => {
+    const { deliver, applied, writes } = harness(
+      [keepRule],
+      ['i-a'],
+      [{ type: 'fdc3.instrument', values: { 'id.ticker': 'SIM3' } }]
+    );
+    deliver(ticker('SIM9'), 'i-a');
+    deliver(ticker('SIM9'), 'i-a'); // a repeat: nothing new to apply or write
+
+    expect(applied).toEqual([clauseFor('SIM3'), clauseFor('SIM9')]);
+    expect(writes).toEqual([[{ type: 'fdc3.instrument', values: { 'id.ticker': 'SIM9' } }]]);
+  });
+
+  it('a replay equal to the stored value writes nothing and applies nothing new', () => {
+    const { deliver, applied, writes } = harness(
+      [keepRule],
+      ['i-a'],
+      [{ type: 'fdc3.instrument', values: { 'id.ticker': 'SIM3' } }]
+    );
+    deliver(ticker('SIM3'), 'i-a');
+    expect(applied).toEqual([clauseFor('SIM3')]);
+    expect(writes).toEqual([]);
+  });
+
+  it('several sources: cutting one falls back to the others, and only the last cut keeps', () => {
+    const { deliver, setSources, applied } = harness([keepRule], ['i-a', 'i-b']);
+    deliver(ticker('AAA'), 'i-a');
+    deliver(ticker('BBB'), 'i-b');
+    setSources(['i-a'], 'panel.ladder');
+    expect(applied.at(-1)).toEqual(clauseFor('AAA'));
+    setSources([], 'panel.ladder');
+    expect(applied.at(-1)).toEqual(clauseFor('AAA'));
+    expect(applied).not.toContain(null);
+  });
+
+  it('one keep and one clear rule on a type: the cut keeps only the keep rule, and persists only its paths', () => {
+    const clearRule: ConsumeRule = {
+      type: 'fdc3.instrument',
+      reaction: 'resubscribe',
+      fields: { venue: 'id.venue' },
+    };
+    const { deliver, setSources, applied, writes } = harness([keepRule, clearRule], ['i-a']);
+    deliver({ type: 'fdc3.instrument', id: { ticker: 'SIM7', venue: 'XNAS' } }, 'i-a');
+    expect(applied.at(-1)).toEqual([
+      ...clauseFor('SIM7'),
+      { column: 'venue', op: 'eq', values: ['XNAS'] },
+    ]);
+
+    setSources([], 'panel.ladder');
+
+    expect(applied.at(-1)).toEqual(clauseFor('SIM7'));
+    expect(writes.at(-1)).toEqual([{ type: 'fdc3.instrument', values: { 'id.ticker': 'SIM7' } }]);
+  });
+
+  it('a hostile stored key never touches Object.prototype, and only DECLARED paths are read', () => {
+    // Mutation: rebuild a context from the stored keys with setPath → the prototype is polluted.
+    const hostile = JSON.parse(
+      '{"type":"fdc3.instrument","values":{"__proto__.polluted":"yes","__proto__":"x","id.ticker":"SIM1"}}'
+    ) as KeptEntry;
+    const { applied } = harness([keepRule], [], [hostile]);
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+    expect(applied).toEqual([clauseFor('SIM1')]);
+  });
+
+  it('a winner without the keep paths drops the kept values, so a later cut keeps nothing older', () => {
+    // Mutation: keep the old values when the winner lacks the paths → the cut re-scopes to SIM7, an
+    // instrument older than the one last shown.
+    const { deliver, setSources, applied, writes } = harness([keepRule], ['i-a']);
+    deliver(ticker('SIM7'), 'i-a');
+    deliver({ type: 'fdc3.instrument', id: {} }, 'i-a');
+    expect(applied.at(-1)).toBeNull();
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toBeUndefined();
+    const before = applied.length;
+
+    setSources([], 'panel.ladder');
+
+    expect(applied.length).toBe(before);
+  });
+
+  it('a keep rule with no port behaves as clear', () => {
+    const { deliver, setSources, applied } = harness([keepRule], ['i-a'], undefined, false);
+    deliver(ticker('SIM7'), 'i-a');
+    setSources([], 'panel.ladder');
+    expect(applied.at(-1)).toBeNull();
   });
 });

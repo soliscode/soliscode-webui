@@ -6,6 +6,8 @@
  * transport is opaque to the connection host.
  */
 
+import { parseLinkKept, type LinkKept } from './link-kept.js';
+
 /** The moved panel's captured state — everything the target needs to re-open it from ITS catalog. */
 export interface MoveCapture {
   /** The catalog panel id (the target resolves the definition from its own metadata). */
@@ -33,6 +35,12 @@ export interface MoveCapture {
    * therefore backward-compatible — a capture from a window running older code simply omits it.
    */
   panelSettings?: Record<string, unknown>;
+  /**
+   * The values the panel's `keep` link rules go on showing (ADR-0050 D5), so an unlinked panel keeps
+   * its instrument across a move. Checked with the document's bounds, and DROPPED rather than refused
+   * when bad: failing the move would cost the panel its identity and its followers over a convenience.
+   */
+  linkKept?: LinkKept;
 }
 
 /**
@@ -110,6 +118,7 @@ export function parseMovePayload(payload: unknown): MovePayload | null {
         instanceId: capture.instanceId,
         linkSources: capture.linkSources,
         panelSettings: panelSettingsValue as Record<string, unknown> | undefined,
+        linkKept: parseLinkKept((capture as { linkKept?: unknown }).linkKept),
       },
     };
   }

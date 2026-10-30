@@ -1,0 +1,4387 @@
+{
+  "description": "ADR-0050 (#314) \u2014 a consume rule's onUnlink (metadata 1.25). Each case's `metadata` is fed to BOTH the Java MetadataValidator (asserting `server`; a case's `packs` form the view-type catalog) and the TS interpreter (asserting `client.onUnlink`: the effective value of every consume rule the client keeps, in document order, 'clear' where it reads none). The server REJECTS at publish; the client honours `keep` only on a resubscribe rule of a chart or pack view in a 1.25+ document. The count and path limits are publish-only, the narrower server-side contract CLAUDE.md allows: the client still keeps there, and its writer's bounds decide what persists (ADR-0050 D3).",
+  "cases": [
+    {
+      "name": "keep on a chart's resubscribe rule is valid, and the client keeps it",
+      "comment": "The accept direction first: without it every refusal below passes against a validator that refuses everything.",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "onUnlink": ["keep"]
+      }
+    },
+    {
+      "name": "clear on a chart's resubscribe rule is valid, and reads as clear",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "clear"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    },
+    {
+      "name": "no onUnlink is clear",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    },
+    {
+      "name": "keep on a pack view's resubscribe rule is valid, and the client keeps it",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "probe.bars",
+              "table": "cpu",
+              "bind": {
+                "time": "sampleTime",
+                "value": "percent",
+                "series": "core"
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "onUnlink": ["keep"]
+      }
+    },
+    {
+      "name": "keep on a table view's resubscribe rule is refused (the kept scope would hide in the table's own filter), and reads as clear",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "table",
+              "table": "cpu",
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["valid only on a chart or pack view"]
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    },
+    {
+      "name": "clear on a table view's resubscribe rule is accepted: clear is the default on any view type",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "table",
+              "table": "cpu",
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "clear"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    },
+    {
+      "name": "keep on a filter rule is refused, and reads as clear",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "table",
+              "table": "cpu",
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "filter",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["valid only on a 'resubscribe' rule"]
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    },
+    {
+      "name": "keep on a highlight rule is refused, and reads as clear",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "table",
+              "table": "cpu",
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "highlight",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["valid only on a 'resubscribe' rule"]
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    },
+    {
+      "name": "clear on a highlight rule is refused too: the KEY belongs only on resubscribe",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "table",
+              "table": "cpu",
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "highlight",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "clear"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["valid only on a 'resubscribe' rule"]
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    },
+    {
+      "name": "clear on a filter rule is refused",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "table",
+              "table": "cpu",
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "filter",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "clear"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["valid only on a 'resubscribe' rule"]
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    },
+    {
+      "name": "keep on a parameter rule is refused (a param already outlives the link), and reads as clear",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["pid"],
+            "columns": [
+              {
+                "id": "pid",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "record",
+              "table": "t",
+              "params": {
+                "pid": {
+                  "scopes": "pid"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.soliscode.process",
+                    "reaction": "parameter",
+                    "fields": {
+                      "pid": "id.pid"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.soliscode.process",
+            "fields": {
+              "pid": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["valid only on a 'resubscribe' rule"]
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    },
+    {
+      "name": "onUnlink on an emit rule is refused",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    }
+                  }
+                ],
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "core"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["belongs on a consume rule"]
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    },
+    {
+      "name": "an unknown value is refused, and reads as clear",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "forget"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be 'keep' or 'clear'"]
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    },
+    {
+      "name": "a non-string value is refused, and reads as clear",
+      "comment": "Jackson's asText would coerce a boolean to \"true\"; the rule checks isTextual, and the client compares with ===.",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": true
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be 'keep' or 'clear'"]
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    },
+    {
+      "name": "8 distinct kept paths of one type, across two rules, are valid",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "c1": "id.p1",
+                      "c2": "id.p2",
+                      "c3": "id.p3",
+                      "c4": "id.p4"
+                    },
+                    "onUnlink": "keep"
+                  },
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "c5": "id.p5",
+                      "c6": "id.p6",
+                      "c7": "id.p7",
+                      "c8": "id.p8"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "onUnlink": ["keep", "keep"]
+      }
+    },
+    {
+      "name": "9 distinct kept paths of one type, across two rules, are refused (publish-only: the client still keeps)",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "c1": "id.p1",
+                      "c2": "id.p2",
+                      "c3": "id.p3",
+                      "c4": "id.p4"
+                    },
+                    "onUnlink": "keep"
+                  },
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "c5": "id.p5",
+                      "c6": "id.p6",
+                      "c7": "id.p7",
+                      "c8": "id.p8",
+                      "c9": "id.p9"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["at most 8 context paths of one type"]
+      },
+      "client": {
+        "onUnlink": ["keep", "keep"]
+      }
+    },
+    {
+      "name": "a kept path of 128 bytes is valid",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "onUnlink": ["keep"]
+      }
+    },
+    {
+      "name": "a kept path of 129 bytes is refused",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["context path may be at most 128 bytes"]
+      },
+      "client": {
+        "onUnlink": ["keep"]
+      }
+    },
+    {
+      "name": "a kept path of 128 UTF-8 bytes (46 characters) is valid",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20acxx"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "onUnlink": ["keep"]
+      }
+    },
+    {
+      "name": "a kept path of 129 UTF-8 bytes (47 characters) is refused: the bound is BYTES, as the client's is",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20acxxx"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["context path may be at most 128 bytes"]
+      },
+      "client": {
+        "onUnlink": ["keep"]
+      }
+    },
+    {
+      "name": "an OBJECT where panels belongs is reported, not thrown (1.25 walks the panels)",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": {
+          "p": {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be an array"]
+      }
+    },
+    {
+      "name": "an OBJECT where consumes or emits belongs is reported, not thrown",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": {
+                  "r": {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  }
+                },
+                "emits": {
+                  "e": {
+                    "type": "fdc3.instrument"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be an array"]
+      },
+      "client": {
+        "onUnlink": []
+      }
+    },
+    {
+      "name": "4 kept types in one view are valid",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  },
+                  {
+                    "type": "fdc3.contact",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  },
+                  {
+                    "type": "fdc3.organization",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  },
+                  {
+                    "type": "fdc3.country",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "onUnlink": ["keep", "keep", "keep", "keep"]
+      }
+    },
+    {
+      "name": "5 kept types in one view are refused",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  },
+                  {
+                    "type": "fdc3.contact",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  },
+                  {
+                    "type": "fdc3.organization",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  },
+                  {
+                    "type": "fdc3.country",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  },
+                  {
+                    "type": "fdc3.position",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["may keep at most 4 context types"]
+      },
+      "client": {
+        "onUnlink": ["keep", "keep", "keep", "keep", "keep"]
+      }
+    },
+    {
+      "name": "16 views with kept rules in one panel are valid",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "direction": "row",
+              "children": [
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "onUnlink": [
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep"
+        ]
+      }
+    },
+    {
+      "name": "17 views with kept rules in one panel are refused",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "direction": "row",
+              "children": [
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ]
+                    },
+                    "linking": {
+                      "consumes": [
+                        {
+                          "type": "fdc3.instrument",
+                          "reaction": "resubscribe",
+                          "fields": {
+                            "core": "id.ticker"
+                          },
+                          "onUnlink": "keep"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["at most 16 views with 'onUnlink: keep'"]
+      },
+      "client": {
+        "onUnlink": [
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep",
+          "keep"
+        ]
+      }
+    },
+    {
+      "name": "below 1.25 the key is ignored by both: a table's keep publishes, and reads as clear",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "table",
+              "table": "cpu",
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    },
+    {
+      "name": "below 1.25 a chart's keep reads as clear",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    },
+    {
+      "name": "below 1.25 even an unknown value is ignored",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "forget"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "onUnlink": ["clear"]
+      }
+    }
+  ]
+}

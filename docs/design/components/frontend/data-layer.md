@@ -150,7 +150,8 @@ flush time (see [charts](charts.md)). `series()` returns the buffer plus a per-f
 - **Panel linking** ([panel-linking.md](panel-linking.md)): the worker-hosted bus core is in
   `@soliscode/connection`; this layer holds the context model and the **consume translation** —
   turning an incoming context into a non-persistent overlay (`userFilter AND linkFilter` via
-  `SUBSCRIBE_UPDATE`, a link-scoped re-subscribe, or a `PanelStore` highlight), cleared on unlink.
+  `SUBSCRIBE_UPDATE`, a link-scoped re-subscribe, or a `PanelStore` highlight), cleared on unlink
+  unless a `resubscribe` rule keeps it (ADR-0050).
   No new server protocol.
 
 ## Failure modes

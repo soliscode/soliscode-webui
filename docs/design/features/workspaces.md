@@ -22,7 +22,7 @@ windowing model); persistence via `WS_*` messages in
 - T1. Workspace document shape: `{windows: [{bounds, dockLayout}], panels: {panelId: {viewState,
   framework}}}` plus name and modified timestamp. `viewState` is **view-owned**
   (schema-declared, persisted opaquely, T4); `framework` is **framework-owned** panel state the
-  view cannot reset — currently `{instanceId?, linkSources?, settings?}` (panel-linking.md,
+  view cannot reset — currently `{instanceId?, linkSources?, linkKept?, settings?}` (`linkKept`, ADR-0050) (panel-linking.md,
   ADR-0028). It is owned by the user (keyed
   by subject id; server enforces owner-only access).
 - T2. **Named workspaces**: users create, rename, duplicate, delete, and switch workspaces from
@@ -67,7 +67,27 @@ windowing model); persistence via `WS_*` messages in
 
 Per [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `defaultWorkspace`
 (initial layout), each view's view-state schema declaration, and view ids referenced by saved
-panels. No secrets or data values are stored in workspaces — only layout and view state.
+panels. No secrets are stored in workspaces by the framework. They hold layout and view state, and view
+state may hold **data values** the user entered or selected:
+- a table's filter values, search text and expanded row keys;
+- a record or scoped table's params (ADR-0033, ADR-0035).
+
+Framework state may also hold a kept link's values (`linkKept`,
+[ADR-0050](../decisions/adr-0050-kept-link-context.md) D3): the strings at the context paths an
+application's `keep` rules read, such as an instrument's ticker.
+
+All of it is stored owner-only with the rest of the workspace.
+- **How long kept values are held:** until a followed source replaces them; while the panel stays
+  unlinked, indefinitely.
+- **When they are deleted:**
+  - closing the panel deletes them, or dismissing its saved window;
+  - closing a window keeps them;
+  - deleting the workspace removes everything, but only through the API today.
+- **Copies:** any copy of the workspace (T2's duplicate, doc 09's sharing by copy) carries these
+  values. Whether a copy strips them is that feature's decision.
+
+Declaring `keep` only on a rule whose paths carry nothing secret is the application author's
+responsibility (doc 07).
 
 ## Out of scope
 

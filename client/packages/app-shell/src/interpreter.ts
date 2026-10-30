@@ -381,6 +381,12 @@ export interface ConsumeRule {
    * namespace; publish-time validation checks each against the right one.
    */
   fields: Record<string, string>;
+  /**
+   * `'keep'` when cutting the panel's last source of this type leaves the overlay showing its last
+   * scope (ADR-0050, 1.25). Present only where publish accepts it — a `resubscribe` rule of a chart or
+   * pack view in a 1.25+ document — so an absent value is `clear`, today's behaviour.
+   */
+  onUnlink?: 'keep';
 }
 
 /**
@@ -1967,6 +1973,8 @@ interface SchemaGates {
   v123: boolean;
   /** 1.24+: `defaultWorkspace` and `chrome.eventLog` (ADR-0049, #282). */
   v124: boolean;
+  /** 1.25+: a consume rule's `onUnlink` (ADR-0050, #314). */
+  v125: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -2112,6 +2120,7 @@ export function parseAppModel(json: string): AppModel {
     v122: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 22,
     v123: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 23,
     v124: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 24,
+    v125: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 25,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -3457,7 +3466,7 @@ const LINK_REACTIONS = new Set(['filter', 'resubscribe', 'highlight', 'parameter
  * becoming undefined also un-keep-mounts the panel and removes it from the link candidate list, so
  * one reserved rule would silently kill a legitimate `fdc3.instrument` link sitting beside it.
  */
-function interpretLinking(value: unknown): LinkBinding | undefined {
+function interpretLinking(value: unknown, keepable = false): LinkBinding | undefined {
   if (value === undefined) {
     return undefined;
   }
@@ -3488,6 +3497,11 @@ function interpretLinking(value: unknown): LinkBinding | undefined {
       type: str(c['type']),
       reaction: str(c['reaction']) as ConsumeRule['reaction'],
       fields: strRecord(c['fields']) ?? {},
+      // ADR-0050 D1: honoured only where publish accepts it; anything else reads as `clear`. The count
+      // and path limits are publish-only — the writer's bounds decide what persists (D3).
+      ...(keepable && c['reaction'] === 'resubscribe' && c['onUnlink'] === 'keep'
+        ? { onUnlink: 'keep' as const }
+        : {}),
     }));
   return emits.length > 0 || consumes.length > 0 ? { emits, consumes } : undefined;
 }
@@ -3621,7 +3635,10 @@ function interpretView(
       chartConfig === undefined
         ? undefined
         : chartHistoryBinding(chartConfig, tables.get(table ?? '')),
-    linking: interpretLinking(v['linking']),
+    linking: interpretLinking(
+      v['linking'],
+      gates.v125 && (type === 'chart' || isPackViewType(type))
+    ),
     ...(gates.v122 ? interpretPackKeys(v, type) : {}),
     ...(gates.v123 && isPackViewType(type) ? interpretPackCommands(v, id) : {}),
   };

@@ -14,6 +14,7 @@
  * restore; corrupt JSON or a foreign/future version parses null (the shell starts fresh).
  */
 import type { WorkspaceLayout } from '@soliscode/layout';
+import { parseLinkKept, type LinkKept } from './link-kept.js';
 
 /** The envelope schema version. Bump when the envelope (not a panel's own state) changes shape. */
 export const WORKSPACE_DOCUMENT_VERSION = 2;
@@ -55,6 +56,11 @@ export interface PanelFramework {
   linkSources?: string[];
   /** Panel-scope setting overrides for THIS window's instance of this panel (ADR-0028). */
   settings?: Record<string, unknown>;
+  /**
+   * The values this panel's `keep` link rules go on showing when its links are cut (ADR-0050 D3):
+   * view id → one entry per kept type. Bounded on read and write ({@link parseLinkKept}).
+   */
+  linkKept?: LinkKept;
 }
 
 /** Advisory window placement (best-effort — browsers may ignore it; never promised). */
@@ -216,6 +222,7 @@ function asPanelFramework(value: unknown): Record<string, PanelFramework> {
       instanceId?: unknown;
       linkSources?: unknown;
       settings?: unknown;
+      linkKept?: unknown;
     } | null;
     const instanceId = raw?.instanceId;
     // Well-formed entries only, and de-duped: a repeated source would join its channel twice and
@@ -241,10 +248,17 @@ function asPanelFramework(value: unknown): Record<string, PanelFramework> {
     if (settings !== undefined && Object.keys(settings).length > 0) {
       kept.settings = settings;
     }
+    // ADR-0050 D3: all of it or none — a `linkKept` that breaks a bound is dropped, and the entry's
+    // other fields stay.
+    const linkKept = parseLinkKept(raw?.linkKept);
+    if (linkKept !== undefined) {
+      kept.linkKept = linkKept;
+    }
     if (
       kept.instanceId !== undefined ||
       kept.linkSources !== undefined ||
-      kept.settings !== undefined
+      kept.settings !== undefined ||
+      kept.linkKept !== undefined
     ) {
       out[panelId] = kept;
     }

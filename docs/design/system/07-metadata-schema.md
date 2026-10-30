@@ -570,6 +570,17 @@ not an `fdc3.` prefix, which would short-circuit that check and bypass it entire
 }
 ```
 
+**`onUnlink`** (1.25, [ADR-0050](../decisions/adr-0050-kept-link-context.md)): on a `resubscribe`
+consume rule of a `chart` or pack view, what cutting the panel's last source of that type does. `"clear"` (the default)
+withdraws the overlay and restores the panel's own view; `"keep"` goes on showing the scope the
+overlay last showed, and persists it with the workspace. **Publish refuses** (1.25+) a value other
+than those two (`"clear"` is accepted on any `resubscribe` rule); `onUnlink` on any other reaction (`filter`, `highlight`, `parameter`) or on an `emits`
+rule; `"keep"` on any other view type (a table ANDs the overlay invisibly into its own filter); and
+`keep` rules beyond ADR-0050's limits (8 distinct paths per type, each at most 128 bytes, 4 types per
+view, 16 views per panel). Below 1.25 the key is ignored by the
+validator and the client. A kept rule's values (the strings at its context paths) are stored in the
+user's workspace: declare `keep` only on a rule whose paths carry nothing secret.
+
 ### View parameters (1.11, ADR-0033)
 
 A **`record`** view declares `params`: named state that scopes its subscription. Each param names a
@@ -1156,7 +1167,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.24** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.25** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -1169,7 +1180,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
   ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217; **1.19** a view column's
   `searchable` must name a TEXT column, #223; **1.20** a view column's `hidden` — ADR-0042, #230;
   **1.21** a `literal` table param's `value` — ADR-0035 §6, #187; **1.22** panel-pack view types, `bind` and
-  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282 — each extends ADR-0015): the server
+  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation
