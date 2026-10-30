@@ -6,19 +6,22 @@
 #   pnpm market                     from the repo root
 #   SC_E2E_SWP_PORT=…   moves the server off 8080, as for pnpm demo
 #
-# Ctrl-C stops both halves.
+#   SC_MARKET_SKIP_BUILD=1 pnpm market   reuse the last jar and pack build (a fast restart)
+#
+# Ctrl-C stops both halves and removes the scratch packs directory.
 set -euo pipefail
 SWP_PORT=${SC_E2E_SWP_PORT:-8080}
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 APP_JSON="$ROOT/examples/market/metadata/market.json"
 
-echo "Building the monolith jar…"
-mvn -q -pl server/webui-monolith-app -am clean package -DskipTests
+if [[ "${SC_MARKET_SKIP_BUILD:-}" != "1" ]]; then
+  echo "Building the monolith jar…"
+  mvn -q -pl server/webui-monolith-app -am clean package -DskipTests
+  echo "Building the finance pack…"
+  pnpm --silent turbo run build --filter=@soliscode/pack-finance
+fi
 JAR="$(tools/monolith-jar.sh)"
-
-echo "Building the finance pack…"
-pnpm --silent turbo run build --filter=@soliscode/pack-finance
 [[ -f client/packs/finance/dist/pack-index.json ]] || {
   echo "the finance pack did not build (no dist/pack-index.json)" >&2
   exit 1
@@ -27,6 +30,17 @@ pnpm --silent turbo run build --filter=@soliscode/pack-finance
 # The operator's install: the pack's dist/ as <packs dir>/<pack id>/ (ADR-0046). A fresh directory each
 # run, so a stale bundle from an earlier build can never be served.
 PACKS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/webui-market-packs.XXXXXX")"
+SERVER_PID=
+# One cleanup, on every way out. INT and TERM become an exit so the EXIT trap runs exactly once; bash
+# defers a trap while a foreground child runs, and Ctrl-C reaches that child too (one process group).
+cleanup() {
+  if [[ -n "$SERVER_PID" ]]; then
+    kill "$SERVER_PID" 2>/dev/null || true
+  fi
+  rm -rf "$PACKS_DIR"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 mkdir "$PACKS_DIR/finance"
 cp client/packs/finance/dist/* "$PACKS_DIR/finance/"
 
@@ -38,7 +52,6 @@ java -jar "$JAR" \
   --webui.metadata.bundled="file:$APP_JSON" \
   --webui.packs.dir="$PACKS_DIR" &
 SERVER_PID=$!
-trap 'kill "$SERVER_PID" 2>/dev/null; rm -rf "$PACKS_DIR"' EXIT INT TERM
 
 echo "Market app: http://localhost:4174/shell.html (server :$SWP_PORT, packs $PACKS_DIR)"
 pnpm --filter demo dev

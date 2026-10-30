@@ -38,7 +38,8 @@ pnpm market
 
 That builds the monolith jar and the finance pack, installs the pack into a scratch packs directory,
 starts the monolith with this document, and starts the shell on <http://localhost:4174/shell.html>.
-Ctrl-C stops both.
+Ctrl-C stops both and removes the scratch packs directory. `SC_MARKET_SKIP_BUILD=1 pnpm market`
+reuses the last build for a fast restart.
 
 Or run the two halves yourself, as an operator would:
 
