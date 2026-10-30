@@ -32,10 +32,15 @@ Keep `-s read-only`; never add `--dangerously-bypass-approvals-and-sandbox` or a
 
    `<branch-slug>` is the branch name with `/` replaced by `-`. `-o` writes Codex's final message, the
    review, to the named file. `< /dev/null` matters: without it `codex exec` waits on stdin forever.
-4. **Address each Codex finding** in the docs (verify it first). For a substantive change, run the
-   stand-in on it before the next Codex round, until Codex's verdict is ALL CLEAR. A Codex Blocker on
-   a stand-in-clear design means a claim was asserted rather than checked; look for it.
+4. **Address each Codex finding** in the docs (verify it first). Re-run Codex only when the fixes were
+   substantive (a changed decision, contract or claim, not wording), and run the stand-in on them
+   first, so every Codex round reviews a design the stand-in has cleared. A Codex Blocker on a
+   stand-in-clear design means a claim was asserted rather than checked; look for it.
 5. **Post** each round's verdict, findings and resolutions, from both reviewers, to the issue (or MR)
    with `glab`.
-6. **If Codex fails** (auth, quota), the stand-in's ALL CLEAR is the gate: proceed, and record that a
-   Codex design review is owed on the retro tracking issue (#308).
+6. **If Codex fails** (auth, quota, crash), the stand-in's ALL CLEAR is the gate: proceed, say on the
+   issue (or MR) that a Codex design review is owed, and record it on the open retro tracking issue (currently #308).
+7. **A retroactive design check** (owed from step 6) skips Stage 1. Run step 3 from a scratch worktree
+   at the design's last commit (`git worktree add`), with `git diff <merge base>...HEAD -- docs/` in
+   place of the branch diff and no uncommitted changes. A finding is fixed on a new branch, which goes
+   through both stages.

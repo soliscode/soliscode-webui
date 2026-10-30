@@ -3,8 +3,7 @@ name: code-reviewer
 description: >-
   Adversarial, independent code review of a merge request / branch diff before merge — the
   first-pass reviewer, run until clear before the project's Codex MR review (and the
-  review itself when Codex is unavailable). Checks
-  correctness, the server + client build gates, SWP protocol/versioning + cross-language
+  review itself when Codex is unavailable). Checks correctness, the server + client build gates, SWP protocol/versioning + cross-language
   drift rules, test coverage, and spec alignment; returns findings with file:line +
   severity and a verdict, or an all-clear. Use it before merging any MR.
 tools: Read, Grep, Glob, Bash

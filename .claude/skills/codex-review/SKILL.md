@@ -13,7 +13,8 @@ stand-in's clear head, where it finds what the stand-in missed.
 **Stage 1, the stand-in.** Run the `code-reviewer` agent (pass `effort: "max"`) on the committed branch,
 with the MR, the issue and what the change is for. Tell it: "Do NOT modify any file in the repo; probe
 only in a fresh scratchpad dir with its own node_modules." Verify each finding, fix or answer it, re-run
-the affected gates, and run it again until its verdict is ALL CLEAR. Post each round to the MR. For a
+the affected gates, and run it again until it returns `APPROVE` with every finding fixed or answered
+(its verdicts are `APPROVE` and `CHANGES REQUESTED`). Post each round to the MR. For a
 retroactive review of a merged MR, skip this stage.
 
 **Stage 2, Codex**, on the stand-in's clear head:
@@ -45,6 +46,6 @@ the review needs read-only access only. (For that reason the project settings do
    issue and link it.
 5. **Re-run** only when the fixes were substantive (behaviour, not a test or a comment), and run the
    stand-in on those fixes first, so the next Codex round again starts clean.
-6. **If Codex fails** (auth, quota, crash): the stand-in's ALL CLEAR is the review. Merge on it, say in
-   the MR note that a retroactive Codex review is owed, and record the MR on the retro tracking issue
-   (#308).
+6. **If Codex fails** (auth, quota, crash): the stand-in's clean `APPROVE` is the review. Merge on it,
+   say in the MR note that a retroactive Codex review is owed, and record the MR on
+   the open retro tracking issue (currently #308).

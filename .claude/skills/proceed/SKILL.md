@@ -24,8 +24,8 @@ The project's standard loop for one issue. `CLAUDE.md` holds the conventions; th
 7. **MR**: push, then `glab mr create` titled `M8.<N>: <summary>`, description starting `Closes #<N>.`,
    stating the defect, the fix, what was measured, the verification and the mutations, and ending with
    the Claude Code attribution line.
-8. **Review**: `/codex-review <MR>`: the `code-reviewer` stand-in until it is clear, then Codex once.
-   Verify each finding against the code, fix or answer it, re-run the affected gates, commit and push
+8. **Review**: `/codex-review <MR>`: the `code-reviewer` stand-in until it approves with every finding
+   resolved, then Codex. Verify each finding against the code, fix or answer it, re-run the affected gates, commit and push
    the fixes, and post the findings and resolutions to the MR. Re-run Codex only when its fixes were
    substantive, after the stand-in has checked them.
 9. **Merge** the reviewed commit. With `git status` clean and everything pushed, run
