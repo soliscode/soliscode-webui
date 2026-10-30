@@ -1,5 +1,6 @@
 package com.soliscode.webui.datasource.simulator;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +26,7 @@ import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -172,6 +174,52 @@ class MarketSimulatorBlotterTest {
         assertEquals(1, raised.size());
         assertEquals(NotificationSeverity.SUCCESS, raised.get(0).severity());
         assertEquals("notification.fill", raised.get(0).eventClass());
+    }
+
+    @Test
+    void aLimitOrderIsRecordedAtItsPriceAndFillsThere() {
+        // The depth ladder's click to trade (#300): cmd.limitOrder must place an order, not just ack.
+        final CapturingListener listener = new CapturingListener();
+        final MarketSimulatorPlugin plugin =
+                started((source, spec) -> { }, Map.of("fillsPerOrder", "2", "fillDelayMs", "1"));
+        plugin.subscribe(blotterSpec(), listener);
+        final BigDecimal limit = new BigDecimal("123.45");
+
+        plugin.execute(new CommandRequest("cmd.limitOrder", UUID.randomUUID(),
+                FieldMap.builder().string("symbol", "SIM00007").string("side", "SELL")
+                        .decimal("price", limit).int64("qty", 100L).build(),
+                Map.of(), Duration.ofSeconds(2)), new NoopCallback());
+
+        final Event root = listener.events.get(0);
+        assertEquals("order", root.fields().getString(MarketSimulatorPlugin.COL_KIND));
+        assertEquals("SIM00007", root.fields().getString(MarketSimulatorPlugin.COL_SYMBOL));
+        assertEquals("SELL", root.fields().getString(MarketSimulatorPlugin.COL_SIDE));
+        assertEquals(0, limit.compareTo(root.fields().getDecimal(MarketSimulatorPlugin.COL_PRICE)));
+        final List<Event> execs = records(listener).stream()
+                .filter(e -> "exec".equals(e.fields().getString(MarketSimulatorPlugin.COL_KIND))).toList();
+        assertEquals(2, execs.size());
+        execs.forEach(e -> assertEquals(0,
+                limit.compareTo(e.fields().getDecimal(MarketSimulatorPlugin.COL_PRICE))));
+    }
+
+    @Test
+    void aMarketOrderIgnoresAnUndeclaredPrice() {
+        // cmd.order declares no price; one sent anyway (a raw client: the router forwards it) must not
+        // turn the order into a limit order at a price of the client's choosing.
+        final CapturingListener listener = new CapturingListener();
+        final MarketSimulatorPlugin plugin =
+                started((source, spec) -> { }, Map.of("fillsPerOrder", "2", "fillDelayMs", "1"));
+        plugin.subscribe(blotterSpec(), listener);
+        final BigDecimal injected = new BigDecimal("0.01");
+
+        plugin.execute(new CommandRequest("cmd.order", UUID.randomUUID(),
+                FieldMap.builder().string("symbol", "AAPL").decimal("price", injected)
+                        .int64("qty", 10L).build(),
+                Map.of(), Duration.ofSeconds(2)), new NoopCallback());
+
+        assertEquals(3, records(listener).size()); // the order and its two fills, all recorded
+        records(listener).forEach(e -> assertNotEquals(0,
+                injected.compareTo(e.fields().getDecimal(MarketSimulatorPlugin.COL_PRICE))));
     }
 
     @Test
