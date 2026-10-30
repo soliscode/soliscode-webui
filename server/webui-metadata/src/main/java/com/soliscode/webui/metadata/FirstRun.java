@@ -213,23 +213,32 @@ final class FirstRun {
         layout(panel.path("layout"), each, 0, new int[] {0});
     }
 
-    /** A layout node is a leaf (`view`) or a split (`children`, each a layout node). Bounded: the
-     *  validator reports an over-deep tree itself; this only must not recurse without end on one. */
-    private static void layout(final JsonNode node, final Consumer<JsonNode> each, final int depth,
+    /** A layout node is a leaf (`view`) or a split (`children`, each a layout node). Bounded the way
+     *  MetadataValidator.validateLayout is: every node is counted BEFORE its shape is checked, and false
+     *  once the budget is spent, so every caller stops at once (#315). The validator refuses a panel past
+     *  the same budget, so on a publishable document this never cuts a view; it only bounds the work a
+     *  hostile one costs. */
+    static boolean layout(final JsonNode node, final Consumer<JsonNode> each, final int depth,
             final int[] nodes) {
-        if (!node.isObject() || depth > MAX_DEPTH || ++nodes[0] > MAX_NODES) {
-            return;
+        if (++nodes[0] > MAX_NODES) {
+            return false;
+        }
+        if (!node.isObject() || depth > MAX_DEPTH) {
+            return true;
         }
         // The validator's and the client's rule (MetadataValidator.validateLayout, interpreter.ts): a node
         // with `children` is a SPLIT and only its children count; a stray `view` on it is never read, so
         // it must not make a link look useful here either (design round 5).
         if (node.path("children").isArray()) {
             for (final JsonNode child : node.path("children")) {
-                layout(child, each, depth + 1, nodes);
+                if (!layout(child, each, depth + 1, nodes)) {
+                    return false; // the budget is spent: abort the whole traversal
+                }
             }
         } else if (node.path("view").isObject()) {
             each.accept(node.path("view"));
         }
+        return true;
     }
 
     private static Map<String, JsonNode> panelsById(final JsonNode root) {
