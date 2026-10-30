@@ -1,6 +1,8 @@
 # ADR-0050 — a followed panel can keep its context when its links are cut
 
-**Status**: Proposed (#314), 2026-10-30.
+**Status**: Accepted (#314), 2026-10-30. Design gate: the stand-in reviewer at Opus max (four rounds
+to ALL CLEAR, then a check of Codex's fixes), then Codex (two rounds; round 2's one Minor, a wording
+contradiction about an explicit `clear`, was resolved without a further round).
 **Issue**: #314 ("When the user unlinks the depth ladder, it should continue to display the last
 selected instrument.")
 
@@ -117,7 +119,8 @@ round 1 are posted there too.
 
 - `onUnlink` is `"keep"` or `"clear"`. It is optional, and its absence means `clear`, which is
   today's behaviour.
-- It is valid **only on a `resubscribe` rule of a `chart` or pack view**:
+- The key is valid on any **`resubscribe`** rule, and `"clear"` is accepted there on any view type
+  (it is the default). **`"keep"` is valid only on a `resubscribe` rule of a `chart` or pack view**:
   - Those views have no user filter for a kept scope to hide rows from: a pack sends the link
     clauses as its whole filter (`pack-view.ts:383-388`), and a chart's `liveFilter` is the link
     filter alone. The scope is what they show, and most say so (the ladder captions its symbol,
@@ -321,6 +324,7 @@ publish errors (Java) and the effective `onUnlink` the client reads (TS). It cov
 - `onUnlink` on an `emits` rule: refused;
 - an unknown value, and a non-string value: refused, and read as `clear`;
 - `keep` on a table view's `resubscribe` rule: refused, and read as `clear`;
+- `clear` on a table view's `resubscribe` rule: accepted, and read as `clear`;
 - `keep` on chart and pack views: accepted;
 - the D1 limits at the edge, accepted, and one over each, refused:
   - 8 and 9 distinct keep paths of one type (counted across two rules of that type);
