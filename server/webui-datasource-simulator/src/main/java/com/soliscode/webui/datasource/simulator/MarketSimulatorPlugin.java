@@ -146,6 +146,8 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
 
     /** The order command this demo plugin applies its position-limit rule to. */
     private static final String ORDER_COMMAND_ID = "cmd.order";
+    /** A limit order (the depth ladder's click to trade): an order at its {@code price} param. */
+    private static final String LIMIT_ORDER_COMMAND_ID = "cmd.limitOrder";
     /** Orders with a {@code qty} above this are rejected — a server-only rule the client can't know. */
     private static final long QTY_LIMIT = 1_000_000L;
 
@@ -426,12 +428,14 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     /**
      * Execute a command (COMMAND capability). A schema-valid {@code cmd.order} whose qty exceeds the
      * position limit is rejected with a field error (forms.md T5) the form maps back onto the qty input;
-     * an accepted order is recorded in the blotter book and begins filling. Other commands just succeed.
+     * an accepted order is recorded in the blotter book and begins filling. {@code cmd.limitOrder} is the
+     * same order at its {@code price} param, filling at that price. Other commands just succeed.
      */
     @Override
     public void execute(final CommandRequest request, final CommandCallback callback) {
         callback.ack();
-        if (ORDER_COMMAND_ID.equals(request.commandId())) {
+        if (ORDER_COMMAND_ID.equals(request.commandId())
+                || LIMIT_ORDER_COMMAND_ID.equals(request.commandId())) {
             final Long qty = request.params().getLong("qty");
             if (qty != null && qty > QTY_LIMIT) {
                 callback.reject("POSITION_LIMIT", "order rejected",
@@ -694,13 +698,15 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         final String orderSide = side == null || side.isEmpty() ? DEFAULT_ORDER_SIDE : side;
         final long id = orderSeq.incrementAndGet();
         final String orderId = "ORD-" + id;
-        final BigDecimal base = basePrice(orderSymbol);
+        // A limit order carries its price and fills at it; a market order fills along a random walk.
+        final BigDecimal limit = request.params().getDecimal(COL_PRICE);
+        final BigDecimal base = limit != null ? limit : basePrice(orderSymbol);
         final long[] fillQtys = splitQty(qty, fillsPerOrder);
         final BigDecimal[] fillPrices = new BigDecimal[fillsPerOrder];
         final Random rnd = new Random(seed * 31L + id);
         BigDecimal price = base;
         for (int k = 0; k < fillsPerOrder; k++) {
-            price = nextPrice(price, rnd);
+            price = limit != null ? limit : nextPrice(price, rnd);
             fillPrices[k] = price;
         }
         final OrderState state = new OrderState(orderId, orderSymbol, orderSide, qty, base, nowMicros(),

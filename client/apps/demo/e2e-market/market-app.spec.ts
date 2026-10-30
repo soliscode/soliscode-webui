@@ -147,4 +147,19 @@ test('a click on the ladder buys at that price (click to trade, mapped in the do
     `Buy 100 @ ${String(price)}: done`,
     { timeout: 10_000 }
   );
+
+  // "done" is only the command's result: the order itself must reach the blotter, a BUY of 100 at the
+  // clicked price, and fill there (the simulator places cmd.limitOrder like cmd.order, at its price).
+  await activate(page, 'Blotter');
+  const order = panel(page, 'panel.blotter')
+    .locator('.sc-row', {
+      has: page.locator('.sc-cell[data-col="symbol"]', { hasText: 'SIM00007' }),
+    })
+    .first();
+  await expect(order).toBeVisible({ timeout: 15_000 });
+  await expect(order.locator('[data-col="side"]')).toHaveText('BUY');
+  await expect(order.locator('[data-col="qty"]')).toHaveText('100');
+  const shown = (await order.locator('[data-col="price"]').textContent()) ?? '';
+  expect(Number(shown.replace(/,/g, ''))).toBe(Number(price));
+  await expect(order.locator('[data-col="status"]')).toHaveText('FILLED', { timeout: 15_000 });
 });

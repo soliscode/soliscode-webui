@@ -54,4 +54,9 @@ java -jar "$JAR" \
 SERVER_PID=$!
 
 echo "Market app: http://localhost:4174/shell.html (server :$SWP_PORT, packs $PACKS_DIR)"
-pnpm --filter demo dev
+# A moved server needs the dev client pointed at it too (as the market Playwright config does).
+if [[ -n "${SC_E2E_SWP_PORT:-}" ]]; then
+  VITE_SWP_URL="ws://localhost:${SWP_PORT}/swp" pnpm --filter demo dev
+else
+  pnpm --filter demo dev
+fi
