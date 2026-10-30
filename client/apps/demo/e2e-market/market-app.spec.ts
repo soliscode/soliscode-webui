@@ -96,11 +96,20 @@ async function select(page: Page, symbol: string): Promise<void> {
   await activate(page, 'Watchlist');
   const watchlist = panel(page, 'panel.watchlist');
   await watchlist.locator('.sc-filter-row [data-col="symbol"]').fill(symbol);
+  // VISIBLE rows only: the grid pools row elements, and a recycled row hidden with display:none keeps
+  // the text of the symbol it last showed — so `.first()` alone can pick a hidden one (measured: two
+  // matches, one display:none, whichever came first in the DOM decided the run).
   const row = watchlist
     .locator('.sc-row', { has: page.locator('.sc-cell[data-col="symbol"]', { hasText: symbol }) })
+    .filter({ visible: true })
     .first();
   await expect(row).toBeVisible({ timeout: 15_000 });
-  await row.locator('[data-col="symbol"]').click();
+  // Retried, short: a click that starts while the grid is still applying the filter can wait out the
+  // whole test for a "stable" row (seen once in ten cold runs; not reproduced under measurement). What
+  // the click DID is asserted by every caller, so a retry cannot turn a missed click into a pass.
+  await expect(async () => {
+    await row.locator('[data-col="symbol"]').click({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
 }
 
 test('the first run opens the market layout, linked, with every finance panel and no problem', async ({

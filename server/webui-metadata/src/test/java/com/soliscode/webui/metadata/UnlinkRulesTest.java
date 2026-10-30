@@ -36,4 +36,24 @@ final class UnlinkRulesTest {
         assertFalse(finished);
         assertEquals(257, nodes[0]); // the split, 255 children, and the one that spent the budget
     }
+
+    @Test
+    void nonObjectChildrenCountTowardTheBudgetToo() {
+        // The budget is spent before the shape is checked, as validateLayout counts every node. Mutation:
+        // check `isObject()` first → 10,000 numeric children are each walked uncounted, and the walk
+        // finishes with the counter at 1.
+        final ObjectMapper mapper = new ObjectMapper();
+        final ObjectNode split = mapper.createObjectNode();
+        final ArrayNode children = split.putArray("children");
+        for (int i = 0; i < 10_000; i++) {
+            children.add(i);
+        }
+        final int[] nodes = {0};
+
+        final boolean finished = UnlinkRules.layout(split, "/panels/0/layout", new int[] {0},
+                (path, message) -> { }, 0, nodes);
+
+        assertFalse(finished);
+        assertEquals(257, nodes[0]);
+    }
 }
