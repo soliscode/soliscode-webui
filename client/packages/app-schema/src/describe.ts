@@ -316,6 +316,10 @@ const view: Described = obj(
           type: leaf('The context type.'),
           reaction: leaf('What it does.', ['filter', 'resubscribe', 'highlight', 'parameter']),
           fields: linkFields,
+          onUnlink: leaf(
+            "What cutting the panel's last source of this type does (1.25, ADR-0050): `clear` (the default) restores the panel's own view; `keep` goes on showing the last scope and persists it. Only on a `resubscribe` rule of a chart or pack view.",
+            ['keep', 'clear']
+          ),
         })
       ),
     }),
@@ -339,7 +343,7 @@ const document: Described = obj(
     $schema: leaf('This schema, for editors. Publish ignores it.'),
     metadataVersion: leaf(
       'The document format version, `1.<minor>` (doc 07 §Versioning). Publish refuses one it does not know.',
-      ['1.24']
+      ['1.25']
     ),
     app: obj('The application.', {
       id: leaf('The application id.'),
