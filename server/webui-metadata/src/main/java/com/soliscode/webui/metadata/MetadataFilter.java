@@ -18,9 +18,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 /**
  * Entitlement-filtered metadata delivery (doc 09 / metadata-service.md §{@code filteredFor}, #68). A masked
  * traversal of a compiled Application Definition that prunes the UI AFFORDANCES a session's roles do not
- * entitle — panels, actions (at every scope), menu items, and command-target actions whose target command is
- * itself role-gated — so the client hides them simply because they are absent (no client role state, no
- * security theatre).
+ * entitle — panels, actions (at every scope), menu items, command-target actions whose target command is
+ * itself role-gated, pack-view command mappings to such a command (ADR-0048), and since 1.24 the first-run
+ * entries naming a pruned panel and a role-gated {@code chrome.eventLog} (ADR-0049) — so the client hides
+ * them simply because they are absent (no client role state, no security theatre).
  *
  * <p><b>Visibility rule</b> (matches {@code CommandRouter}): a resource is visible iff its {@code
  * requiredRoles} is empty (any authenticated user) OR intersects the session roles.
@@ -113,7 +114,50 @@ public final class MetadataFilter {
         // Menus: drop items pointing at a pruned panel, then collapse empty menus + normalize separators.
         pruneMenus(root, survivingPanels);
 
+        // 1.24 (ADR-0049): the first run and the event log, for this session.
+        pruneDefaultWorkspace(root, survivingPanels);
+        if (root.path("chrome") instanceof final ObjectNode chrome && chrome.has("eventLog")
+                && !permitted(chrome.get("eventLog"), roles)) {
+            chrome.remove("eventLog");
+        }
+
         return root.toString();
+    }
+
+    /**
+     * {@code defaultWorkspace} (ADR-0049 D1) for this session: a first-run panel the session cannot see is
+     * dropped, and so is every link naming one, as a sink or as a source. The client would skip them
+     * anyway; pruning keeps a forbidden panel's id out of the session and the document consistent.
+     */
+    private static void pruneDefaultWorkspace(final ObjectNode root, final Set<String> survivingPanels) {
+        if (!(root.get("defaultWorkspace") instanceof final ObjectNode workspace)) {
+            return;
+        }
+        if (workspace.get("panels") instanceof final ArrayNode panels) {
+            final ArrayNode kept = MAPPER.createArrayNode();
+            panels.forEach(p -> {
+                if (survivingPanels.contains(p.asText(""))) {
+                    kept.add(p);
+                }
+            });
+            workspace.set("panels", kept);
+        }
+        if (workspace.get("links") instanceof final ObjectNode links) {
+            final ObjectNode kept = MAPPER.createObjectNode();
+            links.properties().forEach(e -> {
+                if (!survivingPanels.contains(e.getKey()) || !(e.getValue() instanceof final ArrayNode sources)) {
+                    return;
+                }
+                final ArrayNode keptSources = MAPPER.createArrayNode();
+                sources.forEach(src -> {
+                    if (survivingPanels.contains(src.asText(""))) {
+                        keptSources.add(src);
+                    }
+                });
+                kept.set(e.getKey(), keptSources);
+            });
+            workspace.set("links", kept);
+        }
     }
 
     /** A weak ETag over the FILTERED content plus the normalized role set (an explicit per-role cache

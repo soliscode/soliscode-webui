@@ -44,7 +44,7 @@
   "settings":    [ ... ],
   "sounds":      [ ... ],
   "contextTypes":[ ... ],
-  "defaultWorkspace": { ... }
+  "defaultWorkspace": { ... }   // 1.24: the first-run panels and links (ADR-0049)
 }
 ```
 
@@ -434,6 +434,54 @@ complies), and belong before the first public release, after which such a change
 `metadata/vectors/panels/` pins the refusals and which command each side reads, including which key
 wins.
 
+### `defaultWorkspace` and `chrome.eventLog` (1.24, ADR-0049)
+
+**`defaultWorkspace`** is what a user's FIRST RUN of the app opens: when their saved workspace for the
+app (`<appId>:default`) is missing, or present with no document body, in the window that won the
+main-window claim, while its layout is still empty. A saved document with an empty layout, one that does not parse, one whose layout
+fails to restore, and a workspace load that fails (a timeout) are not a first run: none of them seeds
+anything.
+
+```json
+"defaultWorkspace": {
+  "panels": ["panel.watchlist", "panel.price-chart", "panel.blotter", "panel.order"],
+  "links": { "panel.price-chart": ["panel.watchlist"], "panel.blotter": ["panel.watchlist"] }
+}
+```
+
+- **`panels`**: opened in order. The first is the anchor, the second goes right of it, and the rest go
+  below the panel two before.
+- **`links`**: ADR-0031 direct links, `{ sink: [source, …] }`, seeded between panels that opened. Seeding
+  is not audited.
+- A saved workspace document, even one holding an empty layout, always wins. The seed runs with
+  autosave suppressed, so it is meant to be saved on the user's first change (intent, not pinned by a
+  test). One window, fixed placement; "Reset to default", geometry and several
+  windows are future work (ADR-0049 D5).
+
+Below 1.24 both keys are IGNORED (they always were), by the validator and the client.
+
+**Publish refuses** (1.24+):
+- `defaultWorkspace` that is not an object, or a key other than `panels` and `links`;
+- `panels` that is not an array of strings; an entry that is not a declared panel; a duplicate; more
+  than 16 entries;
+- `links` that is not an object whose values are arrays of strings;
+- a link whose sink or source is not in `panels`, a self link, or a duplicate source;
+- a pair whose declared `linking` could carry nothing: the source's `emits` types and the sink's
+  `consumes` types do not intersect.
+
+`MetadataFilter` drops the entries naming a panel the session cannot see.
+
+**`chrome.eventLog`** gives the app the framework's panel-event log, as a catalog entry (ADR-0032 §5):
+`"chrome": { "eventLog": {} }`, optionally `{ "requiredRoles": ["support"] }`.
+- Absent means no event log.
+- `defaultWorkspace.panels` cannot name the log (`chrome.event-log` is not an app panel, so it is an
+  unknown panel there): the log never opens on a first run, only from the catalog.
+- Publish refuses `chrome.eventLog` when the app also declares its own panel `chrome.event-log`, which
+  would shadow the log. A document with such a panel and no `chrome.eventLog` is unaffected.
+- `MetadataFilter` removes it for a session whose roles miss a non-empty `requiredRoles`.
+- Publish refuses a non-object, an unknown key, or a `requiredRoles` the panel rule refuses (the
+  same check as a panel's `requiredRoles`: an array of role strings) (1.24+).
+
 ### Pack view types, `bind`, `settingDefaults` (1.22, ADR-0045)
 
 A pack view names its type, its table, a `bind` of slot → column, its `config` (the pack's options) and
@@ -612,7 +660,8 @@ lenient parse DROPS a reserved rule (never the whole `linking` block), which is 
 document written before this gate existed. The two are pinned together by
 `metadata/vectors/link-events/`. Channel **membership** is
 framework-owned panel state in the Workspace (`panels[p].framework.linkSources`), not view
-`viewState` and not Application Definition content.
+`viewState`. An application declares none of it, with one exception: the FIRST-RUN seed,
+`defaultWorkspace.links` (1.24, ADR-0049), applied once and the user's from then on.
 
 ## Commands
 
@@ -975,7 +1024,8 @@ menu tree.
 `chrome.<container>.labelStyle` (`icon` | `text` | `both`) sets each UI container's **default** label
 style; the framework owns the canonical container set — `topbar`, `menubar`, `panel-header`,
 `view-toolbar`, `row` (this set is fixed in BOTH the client interpreter and the server validator; an
-unknown container is ignored, forward-compatibly) — and **emits a
+unknown container is ignored, forward-compatibly; `chrome.eventLog`, 1.24, is the one key that is not a
+container, ADR-0049) — and **emits a
 `chrome.<container>.labelStyle` setting** (enum, `[global, app]` scope) so the value resolves
 **user-setting → this app default → framework default**. `chrome.*` setting ids are reserved (app
 `settings[]` may not declare them). Icons resolve through the inline-SVG registry (no
@@ -1106,7 +1156,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.23** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.24** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -1119,7 +1169,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
   ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217; **1.19** a view column's
   `searchable` must name a TEXT column, #223; **1.20** a view column's `hidden` — ADR-0042, #230;
   **1.21** a `literal` table param's `value` — ADR-0035 §6, #187; **1.22** panel-pack view types, `bind` and
-  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299 — each extends ADR-0015): the server
+  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

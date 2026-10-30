@@ -1,6 +1,9 @@
 # ADR-0031 — Direct Panel-to-Panel Links (Replacing User-Facing Color Channels)
 
 **Status**: Accepted
+**Amended by** [ADR-0049](adr-0049-first-run-and-event-log-from-metadata.md) (#282): the first-run
+links ("First-run seeded links") come from the application's `defaultWorkspace.links`; the `defaultLinks`
+prop is removed.
 **Date**: 2026-09-06
 **Amends**: [ADR-0016](adr-0016-panel-linking-fdc3-channels.md) — the **user-facing** linking model
 only. Its context model, bus placement and emit/consume metadata stand unchanged; its FDC3 alignment
@@ -446,6 +449,11 @@ Two things the list must get right that the window picker did not have to:
 `panel.link`), and the demo app's `DEFAULT_LINK_CHANNELS_BY_APP` are all channel-shaped. Under this
 ADR they would simply stop working and a showcase app would boot unlinked — a shipped behaviour
 disappearing without a decision.
+
+> **Amended by [ADR-0049](adr-0049-first-run-and-event-log-from-metadata.md) (#282).** The
+> `defaultLinks` prop below is REMOVED. The same shape is declared by the application's metadata as
+> `defaultWorkspace.links` (1.24), seeded the same way. The paragraph below still describes the
+> mechanism; read its `defaultLinks` prop as `defaultWorkspace.links`.
 
 It is **replaced**: `defaultLinks?: Record<sinkPanelId, sourcePanelId[]>`, seeded on first run in the
 window that opens the default views, resolved to instance ids at seed time (eager minting is what

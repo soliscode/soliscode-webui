@@ -148,8 +148,9 @@ Per [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `panels[
 views, titles, and catalog presentation (`icon`/`description`) — the panel-catalog dialog is the
 open-a-panel surface (ADR-0022); a leaf `view.title` inside a multi-view `layout` is that region's
 caption (T15–T20) — optional, and when present a non-blank string (publish-rejected otherwise),
-with no `metadataVersion` gate; `defaultWorkspace` provides the initial
-multi-window layout for first-run users. Panel-header settings content comes from each view's
+with no `metadataVersion` gate; `defaultWorkspace` (1.24, ADR-0049) provides the first-run
+panels and links, in one window with a fixed placement (a multi-window first-run layout is future
+work). Panel-header settings content comes from each view's
 `settings` blocks with `panel` scope.
 
 ## Out of scope

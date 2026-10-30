@@ -1,0 +1,4497 @@
+{
+  "description": "defaultWorkspace and chrome.eventLog (metadataVersion 1.24, ADR-0049, #282). `server` is the publish expectation (Java DefaultWorkspaceVectorTest, the whole MetadataValidator); `client` is what the TS interpreter keeps (lenient: strings it finds; null when the app declares no defaultWorkspace). Below 1.24 both keys are ignored on both sides. `inertLinks` lists the [sink, source] first-run links that would carry nothing: the server refuses exactly those (\"emits nothing … consumes\"), and the client computes the same set with the link picker's own panelEmitTypes/panelConsumeTypes + inertReasonFor.",
+  "cases": [
+    {
+      "name": "a first run with panels and a useful link, and the event log",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "sink", "plain"],
+          "links": {
+            "sink": ["src"]
+          }
+        },
+        "chrome": {
+          "eventLog": {}
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "sink", "plain"],
+          "links": {
+            "sink": ["src"]
+          }
+        },
+        "eventLog": true
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "the event log with requiredRoles",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "chrome": {
+          "eventLog": {
+            "requiredRoles": ["support"]
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "defaultWorkspace": null,
+        "eventLog": true
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "neither key: no first run, no event log",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "defaultWorkspace": null,
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "panels only, no links",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["plain"]
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["plain"],
+          "links": {}
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "below 1.24 both keys are IGNORED (they always were): publishes, and the client reads neither",
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["nope"],
+          "bogus": 1
+        },
+        "chrome": {
+          "eventLog": "yes"
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "defaultWorkspace": null,
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "below 1.24 an app panel may still be called chrome.event-log",
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "chrome.event-log",
+            "title": "chrome.event-log",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "defaultWorkspace": null,
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "at 1.24 an app panel chrome.event-log WITHOUT chrome.eventLog is unaffected (1.24 is additive)",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "chrome.event-log",
+            "title": "chrome.event-log",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "defaultWorkspace": null,
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "chrome.eventLog with an app panel of the log's own id is refused (it would shadow the log)",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "chrome.event-log",
+            "title": "chrome.event-log",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "chrome": {
+          "eventLog": {}
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["conflicts with the app's own panel 'chrome.event-log'"]
+      },
+      "client": {
+        "defaultWorkspace": null,
+        "eventLog": true
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "defaultWorkspace not an object",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": ["src"]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["defaultWorkspace must be an object"]
+      },
+      "client": {
+        "defaultWorkspace": null,
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "an unknown defaultWorkspace key",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src"],
+          "layout": {}
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown key 'layout'"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src"],
+          "links": {}
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "panels not an array",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": "src"
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["panels must be an array of panel ids"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": [],
+          "links": {}
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "a first-run panel that is not a string",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", 7]
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a first-run panel must be a panel id string"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src"],
+          "links": {}
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "an unknown first-run panel",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "nope"]
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown panel: nope"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "nope"],
+          "links": {}
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "a duplicate first-run panel",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "src"]
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["duplicate first-run panel: src"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "src"],
+          "links": {}
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "seventeen first-run panels",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p0",
+            "title": "p0",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p1",
+            "title": "p1",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p2",
+            "title": "p2",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p3",
+            "title": "p3",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p4",
+            "title": "p4",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p5",
+            "title": "p5",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p6",
+            "title": "p6",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p7",
+            "title": "p7",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p8",
+            "title": "p8",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p9",
+            "title": "p9",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p10",
+            "title": "p10",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p11",
+            "title": "p11",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p12",
+            "title": "p12",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p13",
+            "title": "p13",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p14",
+            "title": "p14",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p15",
+            "title": "p15",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p16",
+            "title": "p16",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": [
+            "p0",
+            "p1",
+            "p2",
+            "p3",
+            "p4",
+            "p5",
+            "p6",
+            "p7",
+            "p8",
+            "p9",
+            "p10",
+            "p11",
+            "p12",
+            "p13",
+            "p14",
+            "p15",
+            "p16"
+          ]
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["at most 16 first-run panels"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": [
+            "p0",
+            "p1",
+            "p2",
+            "p3",
+            "p4",
+            "p5",
+            "p6",
+            "p7",
+            "p8",
+            "p9",
+            "p10",
+            "p11",
+            "p12",
+            "p13",
+            "p14",
+            "p15",
+            "p16"
+          ],
+          "links": {}
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "sixteen first-run panels",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p0",
+            "title": "p0",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p1",
+            "title": "p1",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p2",
+            "title": "p2",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p3",
+            "title": "p3",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p4",
+            "title": "p4",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p5",
+            "title": "p5",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p6",
+            "title": "p6",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p7",
+            "title": "p7",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p8",
+            "title": "p8",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p9",
+            "title": "p9",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p10",
+            "title": "p10",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p11",
+            "title": "p11",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p12",
+            "title": "p12",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p13",
+            "title": "p13",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p14",
+            "title": "p14",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p15",
+            "title": "p15",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "p16",
+            "title": "p16",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": [
+            "p0",
+            "p1",
+            "p2",
+            "p3",
+            "p4",
+            "p5",
+            "p6",
+            "p7",
+            "p8",
+            "p9",
+            "p10",
+            "p11",
+            "p12",
+            "p13",
+            "p14",
+            "p15"
+          ]
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": [
+            "p0",
+            "p1",
+            "p2",
+            "p3",
+            "p4",
+            "p5",
+            "p6",
+            "p7",
+            "p8",
+            "p9",
+            "p10",
+            "p11",
+            "p12",
+            "p13",
+            "p14",
+            "p15"
+          ],
+          "links": {}
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "links not an object",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "sink"],
+          "links": [["sink", "src"]]
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["links must be an object"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "sink"],
+          "links": {}
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "a sink's sources not an array",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "sink"],
+          "links": {
+            "sink": "src"
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a sink's sources must be an array"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "sink"],
+          "links": {}
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "a link sink that is not a first-run panel",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src"],
+          "links": {
+            "sink": ["src"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["link sink 'sink' is not a first-run panel"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src"],
+          "links": {
+            "sink": ["src"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "a link source that is not a first-run panel",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["sink"],
+          "links": {
+            "sink": ["src"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["link source 'src' is not a first-run panel"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["sink"],
+          "links": {
+            "sink": ["src"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "a panel following itself",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["sink"],
+          "links": {
+            "sink": ["sink"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a panel cannot follow itself"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["sink"],
+          "links": {
+            "sink": ["sink"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "a duplicate link source",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "sink"],
+          "links": {
+            "sink": ["src", "src"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["duplicate link source: src"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "sink"],
+          "links": {
+            "sink": ["src", "src"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "a link that could carry nothing (the source emits nothing the sink consumes)",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["plain", "sink"],
+          "links": {
+            "sink": ["plain"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["emits nothing 'sink' consumes"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["plain", "sink"],
+          "links": {
+            "sink": ["plain"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": [["sink", "plain"]]
+    },
+    {
+      "name": "a link the wrong way round (the sink emits, the source only consumes)",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "sink"],
+          "links": {
+            "src": ["sink"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["emits nothing 'src' consumes"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "sink"],
+          "links": {
+            "src": ["sink"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": [["src", "sink"]]
+    },
+    {
+      "name": "chrome.eventLog not an object",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "chrome": {
+          "eventLog": true
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["chrome.eventLog must be an object"]
+      },
+      "client": {
+        "defaultWorkspace": null,
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "chrome.eventLog with an unknown key",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "chrome": {
+          "eventLog": {
+            "open": true
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown key 'open'"]
+      },
+      "client": {
+        "defaultWorkspace": null,
+        "eventLog": true
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "chrome.eventLog requiredRoles not an array",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "chrome": {
+          "eventLog": {
+            "requiredRoles": "support"
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requiredRoles must be an array of role strings"]
+      },
+      "client": {
+        "defaultWorkspace": null,
+        "eventLog": true
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "chrome.eventLog requiredRoles with a non-string",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "chrome": {
+          "eventLog": {
+            "requiredRoles": [1]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["role must be a string"]
+      },
+      "client": {
+        "defaultWorkspace": null,
+        "eventLog": true
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "a split node's stray view is never read, so its linking cannot make a link look useful (design round 5)",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "layout": {
+              "direction": "row",
+              "view": {
+                "type": "table",
+                "table": "t",
+                "config": {
+                  "columns": [
+                    {
+                      "ref": "sym"
+                    }
+                  ]
+                },
+                "linking": {
+                  "emits": [
+                    {
+                      "trigger": "selection",
+                      "type": "fdc3.instrument",
+                      "fields": {
+                        "id.ticker": "sym"
+                      }
+                    }
+                  ]
+                }
+              },
+              "children": [
+                {
+                  "size": 1,
+                  "view": {
+                    "type": "table",
+                    "table": "t",
+                    "config": {
+                      "columns": [
+                        {
+                          "ref": "sym"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "sink"],
+          "links": {
+            "sink": ["src"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'src' emits nothing 'sink' consumes"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "sink"],
+          "links": {
+            "sink": ["src"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": [["sink", "src"]]
+    },
+    {
+      "name": "below 1.24 a well-formed chrome.eventLog {} is still ignored by the client (round 3's compatibility promise)",
+      "metadata": {
+        "metadataVersion": "1.23",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "chrome": {
+          "eventLog": {}
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "defaultWorkspace": null,
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "a consume rule whose fields value is a number publishes, but the client drops it, so the link carries nothing (design round 6)",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": 1
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "sink", "plain"],
+          "links": {
+            "sink": ["src"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'src' emits nothing 'sink' consumes"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "sink", "plain"],
+          "links": {
+            "sink": ["src"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": [["sink", "src"]]
+    },
+    {
+      "name": "a consume rule whose fields value is a boolean: the same (design round 6)",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": true
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "sink", "plain"],
+          "links": {
+            "sink": ["src"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'src' emits nothing 'sink' consumes"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "sink", "plain"],
+          "links": {
+            "sink": ["src"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": [["sink", "src"]]
+    },
+    {
+      "name": "a link source that is not a string",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "sink"],
+          "links": {
+            "sink": [7]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a link source must be a panel id string"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "sink"],
+          "links": {
+            "sink": []
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "chrome.eventLog as an array is refused, and the client keeps it off",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "chrome": {
+          "eventLog": []
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["chrome.eventLog must be an object"]
+      },
+      "client": {
+        "defaultWorkspace": null,
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "a record view that consumes with reaction 'parameter' is a useful first-run sink (code review of !491)",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "detail",
+            "title": "detail",
+            "view": {
+              "type": "record",
+              "table": "t",
+              "params": {
+                "sym": {
+                  "scopes": "sym"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "parameter",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "detail"],
+          "links": {
+            "detail": ["src"]
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "detail"],
+          "links": {
+            "detail": ["src"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "a form view's declared linking is never wired, so a first-run link to it carries nothing (Codex review of !491)",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "form",
+            "title": "form",
+            "view": {
+              "type": "form",
+              "command": "cmd.go",
+              "table": "t",
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "filter",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.go",
+            "title": "Go",
+            "source": "s1",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": []
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "form"],
+          "links": {
+            "form": ["src"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'src' emits nothing 'form' consumes"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "form"],
+          "links": {
+            "form": ["src"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": [["form", "src"]]
+    }
+  ]
+}

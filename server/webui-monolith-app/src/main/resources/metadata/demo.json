@@ -1,11 +1,12 @@
 {
-  "metadataVersion": "1.9",
+  "metadataVersion": "1.24",
   "app": {
     "id": "demo",
     "version": "1.0.0",
     "title": "SolisCode Demo"
   },
   "chrome": {
+    "eventLog": {},
     "topbar": {
       "labelStyle": "icon"
     }
@@ -169,6 +170,10 @@
       ]
     }
   ],
+  "defaultWorkspace": {
+    "panels": ["panel.watchlist", "panel.price-chart", "panel.blotter", "panel.order"],
+    "links": { "panel.price-chart": ["panel.watchlist"], "panel.blotter": ["panel.watchlist"] }
+  },
   "panels": [
     {
       "id": "panel.prices",

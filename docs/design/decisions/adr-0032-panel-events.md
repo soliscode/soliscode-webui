@@ -1,6 +1,10 @@
 # ADR-0032 — Panel events: a non-retained delivery class on the link bus
 
 **Status**: Accepted
+**Amended by** [ADR-0049](adr-0049-first-run-and-event-log-from-metadata.md) (#282): §5's
+`builtinEventLog` prop is removed. The application enables the log in its metadata (`chrome.eventLog`, with
+`requiredRoles`), which answers the gate's three concerns: the author asks for it, it is role-gated, and it
+is validated at publish.
 **Amends**: [ADR-0016](adr-0016-panel-linking-fdc3-channels.md) (retention/de-dupe are no longer
 universal), [ADR-0031](adr-0031-direct-panel-links.md) (its "Unchanged" list), and
 [ADR-0028](adr-0028-panel-settings-menu.md) (framework panels may go through `mountPanel`)
@@ -222,6 +226,11 @@ view's 1 Hz hidden throttle are both built on that belief**: filed as #178. It d
 **not** survive being closed, and that is accepted: an event log that outlives the panel would need
 the multi-listener change above, which is a `@soliscode/connection` contract change this ADR
 declines to make for a testing surface.
+
+> **Amended by [ADR-0049](adr-0049-first-run-and-event-log-from-metadata.md) (#282).** ~~The
+> `AppShellProps.builtinEventLog` flag~~ is REMOVED. The application enables the log in its metadata
+> (`chrome.eventLog`, 1.24), role-gated and validated at publish, which answers each concern the
+> paragraph below gives for the gate. The default is still off.
 
 **Flag-gated** (`AppShellProps.builtinEventLog`, default off, on in this repo's own apps — the
 dev-harness and the demo), because a builtin panel is otherwise injected into every app's catalog —

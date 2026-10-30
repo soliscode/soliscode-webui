@@ -1,11 +1,12 @@
 {
-  "metadataVersion": "1.20",
+  "metadataVersion": "1.24",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
     "title": "SolisCode System Demo"
   },
   "chrome": {
+    "eventLog": {},
     "topbar": {
       "labelStyle": "icon"
     }
@@ -330,6 +331,9 @@
       "refreshMs": 5000
     }
   ],
+  "defaultWorkspace": {
+    "panels": ["panel.processes", "panel.cpu", "panel.memory", "panel.gauges", "panel.memory-pie"]
+  },
   "panels": [
     {
       "id": "panel.processes",

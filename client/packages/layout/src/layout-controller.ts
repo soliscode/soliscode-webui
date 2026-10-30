@@ -234,7 +234,7 @@ export function createLayoutController(
       // Snapshot current state for rollback, then swap atomically: clear → install restored mounts →
       // deserialize. Mount registration must precede fromJSON so the panels' (async) mount effects find
       // their closures. If fromJSON throws on structurally-valid-but-bad input, roll the layout and the
-      // mounts map back to what they were so a failed restore is a no-op, not state loss.
+      // mounts map back to what they were: a best-effort rollback (a rollback failure is swallowed).
       const previousLayout = api.toJSON();
       const previousMounts = new Map(mounts);
       try {

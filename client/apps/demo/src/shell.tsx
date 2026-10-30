@@ -1,7 +1,7 @@
 // Demo app entry for the metadata-driven React app shell (doc 05). It owns the SharedWorker +
 // connection, fetches the active Application Definition (the monolith serves `demo.json` under the
-// `demo` profile), interprets it, and mounts <AppShell> with a default first-run layout so the demo
-// opens with views already showing. All functionality is the framework's — only the metadata differs.
+// `demo` profile), interprets it, and mounts <AppShell>. Its first-run layout comes from the definition
+// (ADR-0049). All functionality is the framework's — only the metadata differs.
 import { AppShell, interpret, readWindowDirectives } from '@soliscode/app-shell';
 import { createConnectionClient, selectConnectionHost } from '@soliscode/connection';
 import { createRoot, type Root } from 'react-dom/client';
@@ -10,64 +10,9 @@ import 'dockview/dist/styles/dockview.css';
 import { readOidcConfig } from './oidc-env.js';
 import { readSwpGateway } from './swp-env.js';
 
-// First-run defaults are per served app (demo-system-app.md): this shell renders whatever active
-// Application Definition the monolith serves, so the fresh-session layout is keyed by app id. An
-// unknown app id (e.g. the dev-harness definition) gets no defaults — empty layout, panels open via
-// the catalog.
-//
-// `demo` (the Market app): open the Market layout so the demo lands on content showing the headline
-// feature — panel linking: the watchlist (the link source), the price chart and order blotter (both
-// FOLLOW the watchlist and re-point to the symbol selected there), and the order-entry form (whose
-// accepted orders stream into the blotter). Those two edges are pre-seeded (#92, by panel id — see
-// `DEFAULT_LINKS_BY_APP` below) so a first-run user sees linking immediately instead of having to
-// discover the link control; the order form is not a linking participant.
-//
-// `demo-system` (the OSHI host-info app): open the processes table plus the two performance charts
-// (slice 2); no link seeding (nothing to link yet).
-//
-// Both served apps get the framework's panel-event log (`builtinEventLog`, ADR-0032 §5) — available
-// from the catalog, not opened by default, so it costs a first-run user nothing. These are OUR
-// showcase apps, which is the whole of the argument: the flag exists because a builtin panel would
-// otherwise land in an APPLICATION AUTHOR's catalog with no docs, no role gating and no publish
-// validation, and here there is no third party to surprise. It is also the fastest way to see what
-// `demo-system` puts on the bus, which is a question this app raises more than the demo does — the
-// processes table declares no `linking` at all, so what it emits is entirely the framework event.
-const DEFAULT_PANELS_BY_APP: Record<string, string[] | undefined> = {
-  demo: ['panel.watchlist', 'panel.price-chart', 'panel.blotter', 'panel.order'],
-  'demo-system': [
-    'panel.processes',
-    'panel.cpu',
-    'panel.memory',
-    'panel.gauges',
-    'panel.memory-pie',
-  ],
-};
-/**
- * First-run links (ADR-0031), replacing the red link group these three panels used to share.
- *
- * A channel was symmetric — all three followed each other — while a direct link has a direction, so
- * the group becomes what it always meant: the watchlist is the source, and the chart and blotter
- * follow it. Selecting in the chart no longer re-points the watchlist, which is the behaviour a user
- * would have described as correct anyway.
- */
-/**
- * The apps this shell adds the framework's panel-event log to (ADR-0032 §5).
- *
- * Keyed by app id like the two maps above, and for the same reason they are: this shell renders
- * whatever Application Definition the monolith serves, and its own comment above says an unknown id
- * is a case that happens. An unconditional `builtinEventLog` would inject a builtin panel into ANY
- * definition pointed at this shell — which is exactly the audience the flag exists to protect, so
- * the rationale "our own showcase apps have no third party to surprise" has to be enforced rather
- * than assumed.
- */
-const EVENT_LOG_APPS = new Set(['demo', 'demo-system']);
-
-const DEFAULT_LINKS_BY_APP: Record<string, Record<string, string[]> | undefined> = {
-  demo: {
-    'panel.price-chart': ['panel.watchlist'],
-    'panel.blotter': ['panel.watchlist'],
-  },
-};
+// No app-specific code: the first-run panels and links and the event log are the served application's
+// own metadata (`defaultWorkspace`, `chrome.eventLog`; ADR-0049, #282), so any Application Definition
+// the monolith serves runs here unchanged (doc 16 G5: the stock shell entry).
 
 const stateEl = document.querySelector('[data-testid="state"]');
 const authEl = document.querySelector('[data-testid="auth"]');
@@ -178,15 +123,7 @@ async function bootShell(): Promise<void> {
       return;
     }
     root = createRoot(rootEl);
-    root.render(
-      <AppShell
-        model={model}
-        connection={client}
-        defaultPanels={DEFAULT_PANELS_BY_APP[model.app.id]}
-        defaultLinks={DEFAULT_LINKS_BY_APP[model.app.id]}
-        builtinEventLog={EVENT_LOG_APPS.has(model.app.id)}
-      />
-    );
+    root.render(<AppShell model={model} connection={client} />);
     rootEl.dataset['ready'] = 'true';
   } catch (error) {
     rootEl.textContent = `Failed to load application definition: ${String(error)}`;

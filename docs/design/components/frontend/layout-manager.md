@@ -655,8 +655,10 @@ does not await data (L7/L8).
   rest of the workspace proceeds (no all-or-nothing restore).
 - Cross-window move target dies mid-move: reopen falls back to the source window (the serialized
   capture is held until the target acks).
-- Corrupt/incompatible `dockLayout` (Dockview version migration): fall back to default workspace,
-  keep `panels` map so views reopen in a fresh tree; raise a notification.
+- Corrupt/incompatible `dockLayout` (Dockview version migration): the controller attempts to roll a
+  failed restore back (best-effort), and nothing is seeded: a saved document is never a first
+  run (ADR-0049 D5). *Future work:* fall back to `defaultWorkspace`, keep `panels` so views reopen in a
+  fresh tree, keep the broken document under a recovery name, and raise a notification.
 
 ## Performance notes
 

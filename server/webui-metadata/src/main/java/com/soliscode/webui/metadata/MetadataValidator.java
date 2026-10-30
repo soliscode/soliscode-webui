@@ -102,7 +102,7 @@ public final class MetadataValidator {
     private static final Set<String> KNOWN_METADATA_VERSIONS =
             Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10",
                     "1.11", "1.12", "1.13", "1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20",
-                    "1.21", "1.22", "1.23");
+                    "1.21", "1.22", "1.23", "1.24");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -331,6 +331,7 @@ public final class MetadataValidator {
             validateMenus();
             validateActions();
             validateChrome();
+            FirstRun.check(root, version, this::err); // 1.24: defaultWorkspace, chrome.eventLog (ADR-0049)
             // Every surface is known only now: a menu holds its own scope's actions PLUS the inherited
             // ones that opted in, so the rules that are properties of a surface run last.
             menuSurfaces.check(this::err);
@@ -1946,19 +1947,7 @@ public final class MetadataValidator {
         }
 
         private void requireRoles(final String base, final JsonNode node) {
-            final JsonNode roles = node.path("requiredRoles");
-            if (roles.isMissingNode() || roles.isNull()) {
-                return;
-            }
-            if (!roles.isArray()) {
-                err(base + "/requiredRoles", "requiredRoles must be an array of role strings");
-                return;
-            }
-            for (int i = 0; i < roles.size(); i++) {
-                if (!roles.get(i).isTextual()) {
-                    err(base + "/requiredRoles/" + i, "role must be a string");
-                }
-            }
+            RequiredRoles.check(base, node, this::err);
         }
 
         /** The `--sc-…` targets a token value references via `var(...)`, in source order (mirrors resolve.ts). */
