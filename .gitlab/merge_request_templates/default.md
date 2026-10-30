@@ -9,13 +9,14 @@ Closes #<!-- issue number -->
 - [ ] Acceptance criteria on the linked issue are satisfied
 - [ ] Tests/measurements land with the change (doc 14 working rule)
 - [ ] `mvn verify` and `pnpm build && pnpm test && pnpm lint && pnpm typecheck` green
-- [ ] **Codex review** run over this MR's code changes (repo `soliscode/soliscode-webui`
-      + linked issue name in the prompt); Codex's findings are **posted as comments on
-      this MR**; valid findings addressed, invalid ones triaged below
-- [ ] Significant design changes (if any) were **Codex-reviewed before implementation
-      began** (review gates implementation, not the other way around)
+- [ ] **Review** (`/codex-review`): the `code-reviewer` stand-in until it approves, then
+      **Codex** on that head; both reviewers' findings are **posted as comments on this MR**;
+      valid findings addressed, invalid ones triaged below. If Codex was unavailable, the
+      retroactive review owed is recorded on the open retro tracking issue
+- [ ] Significant design changes (if any) passed the **design gate before implementation
+      began** (`/codex-design-review`: the stand-in, then Codex)
 - [ ] ADR added/updated if this deviates from docs/design (doc 14 working rule)
 
-## Codex review notes
+## Review notes
 
 <!-- Findings triage: applied / rejected-with-reason -->

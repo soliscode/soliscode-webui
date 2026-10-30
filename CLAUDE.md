@@ -95,12 +95,18 @@ issue `#N` is task `N`. Resume by reading open issues; don't mirror the plan loc
 1. **Branch** off `main`: `feat/<milestone>-<short-slug>` (e.g. `feat/m8.292-template-repo-id`),
    before the first edit.
 2. **Design gate**, for a significant design change, after reconnaissance and before coding:
-   `/codex-design-review`. If Codex is unavailable, use the `design-reviewer` agent.
+   `/codex-design-review`. The `design-reviewer` agent (the stand-in) goes first, until it is clear;
+   Codex then reviews the cleared design. Codex's usage window is scarce, so it is the final gate, not
+   the first pass; it is re-run only after substantive fixes, which the stand-in checks first. If Codex
+   is unavailable, the stand-in's all-clear is the gate, and a retroactive Codex design review is owed,
+   recorded on the open retro tracking issue (currently #308).
 3. **Implement**, with commits titled `<Milestone> (<n>/<n>): <summary>` and the `Co-Authored-By:`
    trailer.
-4. **Review**: `/codex-review` on every MR. If Codex is unavailable, use the `code-reviewer` agent, and
-   note that a retroactive Codex review is owed. Post findings and their resolutions to the MR
-   (`glab mr note`).
+4. **Review**: `/codex-review` on every MR: the `code-reviewer` agent (the stand-in) until it
+   approves with every finding resolved, then Codex, re-run only after substantive fixes, which the
+   stand-in checks first. If Codex is unavailable, the stand-in's approval is the review, and a
+   retroactive Codex review is owed, recorded on the open retro tracking issue (currently #308). Post
+   findings and their resolutions to the MR (`glab mr note`).
 5. **Merge** once the gates are green and the review is resolved:
    `glab mr merge <N> --yes --auto-merge=false --sha <reviewed HEAD>` (push review fixes first; `--sha`
    refuses to merge anything else). Without `--auto-merge=false`, glab only schedules

@@ -1,10 +1,23 @@
 ---
 name: codex-review
-description: Run the Codex review of the current branch against main (the project's MR review gate), verify its findings, and post them with resolutions to the MR. Use before merging any MR, or for a retroactive review of a merged one.
+description: Review the current branch against main (the project's MR review gate) in two stages — the code-reviewer stand-in until it approves, then Codex (re-run only after substantive fixes) — verify the findings, and post them with resolutions to the MR. Use before merging any MR, or for a retroactive Codex review of a merged one.
 argument-hint: "<MR number> [base ref]"
 ---
 
-# Codex review of the current branch
+# MR review: the stand-in first, then Codex
+
+Codex's usage window is the scarce resource, so it is spent only on a branch that is already clean.
+The stand-in clears the findings a first pass finds; Codex is the final gate, run once on the
+stand-in's clear head, where it finds what the stand-in missed.
+
+**Stage 1, the stand-in.** Run the `code-reviewer` agent (pass `effort: "max"`) on the committed branch,
+with the MR, the issue and what the change is for. Tell it: "Do NOT modify any file in the repo; probe
+only in a fresh scratchpad dir with its own node_modules." Verify each finding, fix or answer it, re-run
+the affected gates, and run it again until it returns `APPROVE` with every finding fixed or answered
+(its verdicts are `APPROVE` and `CHANGES REQUESTED`). Post each round to the MR. For a
+retroactive review of a merged MR, skip this stage.
+
+**Stage 2, Codex**, on the stand-in's clear head:
 
 Codex runs through its CLI. The `codex mcp-server` MCP route was removed from codex-cli, so don't
 configure it. Codex reads `AGENTS.md`, which points it at `CLAUDE.md`, `.claude/rules/` and
@@ -31,5 +44,8 @@ the review needs read-only access only. (For that reason the project settings do
 4. **Post** to the MR with `glab mr note <MR>`: the codex-cli version and model (the transcript's
    header), each finding with its resolution, and the verdict. For a finding out of scope, file an
    issue and link it.
-5. **If Codex fails** (auth, quota, crash): run the `code-reviewer` agent instead, post its review, and
-   say in the MR note that a retroactive Codex review is owed.
+5. **Re-run** only when the fixes were substantive (behaviour, not a test or a comment), and run the
+   stand-in on those fixes first, so the next Codex round again starts clean.
+6. **If Codex fails** (auth, quota, crash): the stand-in's clean `APPROVE` is the review. Merge on it,
+   say in the MR note that a retroactive Codex review is owed, and record the MR on
+   the open retro tracking issue (currently #308).
