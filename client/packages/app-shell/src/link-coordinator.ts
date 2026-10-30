@@ -23,6 +23,7 @@
 import type { GridFilterClause } from '@soliscode/components';
 import type { ConnectionClient, Context, PanelRow } from '@soliscode/connection';
 import type { ConsumeRule, EmitRule, LinkBinding } from './interpreter.js';
+import type { KeptEntry } from './link-kept.js';
 import { PANEL_CHANNEL_PREFIX, type PanelLinks } from './panel-links.js';
 import type { PanelLinkOverlay } from './panel-link-overlay.js';
 import type { PanelSelection, SelectionEvent } from './panel-selection.js';
@@ -203,7 +204,12 @@ export function wireViewLinking(
    * `parameter` rule then has nothing to write and is inert, which is what a document the server
    * rejected should do on a client that has it anyway.
    */
-  params?: ParamSink
+  params?: ParamSink,
+  /**
+   * Where this view's kept values live (ADR-0050 D4). Absent for a view that cannot keep — a `keep`
+   * rule then behaves as `clear`, which is what it is everywhere publish refuses one.
+   */
+  kept?: KeptPort
 ): () => void {
   const offs: Array<() => void> = [];
 
@@ -277,6 +283,41 @@ export function wireViewLinking(
      */
     const latest = new Map<string, { context: Context; source: string; seq: number }>();
     let seq = 0;
+    /**
+     * The kept values per type (ADR-0050 D2): the strings, at the paths this view's `keep` rules
+     * read, of the context the overlay last showed. Used by a `keep` rule while its type has no live
+     * source. Read from the port's stored value by the DECLARED paths only, with `Object.hasOwn`, so
+     * a hostile stored key never reaches anything but a string comparison — no context is rebuilt.
+     */
+    const keptPaths = keepPathsOf(binding.consumes);
+    const keptValues = new Map<string, Record<string, string>>();
+    if (kept !== undefined) {
+      for (const entry of kept.stored ?? []) {
+        const paths = keptPaths.get(entry.type);
+        if (paths === undefined || keptValues.has(entry.type)) {
+          continue;
+        }
+        const values = Object.fromEntries(
+          [...paths]
+            .filter((path) => Object.hasOwn(entry.values, path))
+            .map((path) => [path, entry.values[path]])
+            .filter((pair): pair is [string, string] => typeof pair[1] === 'string')
+        );
+        if (Object.keys(values).length > 0) {
+          keptValues.set(entry.type, values);
+        }
+      }
+    }
+    // What was last written (or read): a write equal to it is skipped, so a reload that replays the
+    // same instrument saves nothing.
+    let lastWritten = keptKey(keptValues);
+    /**
+     * The overlay last applied, canonically — or nothing yet. An overlay is applied only when it
+     * CHANGES (ADR-0050 D2): an identical re-push makes a single-series chart or pack re-point, and
+     * the server sends no diff for an unchanged filter, so the panel would blank. Starts as a marker
+     * distinct from `null` so the first `null` is still applied.
+     */
+    let lastApplied: string | undefined;
     const keyOf = (type: string, source: string): string => `${type}\u0000${source}`;
     /**
      * Recompute the overlay as ONE value and assign it — never clear-then-refill.
@@ -298,6 +339,23 @@ export function wireViewLinking(
           winners.set(entry.context.type, { context: entry.context, seq: entry.seq });
         }
       }
+      // A live winner replaces its type's kept values (ADR-0050 D2) — a re-link's replay included.
+      for (const [type, paths] of keptPaths) {
+        const winner = winners.get(type);
+        if (winner === undefined) {
+          continue;
+        }
+        const values = Object.fromEntries(
+          [...paths]
+            .map((path) => [path, getPath(winner.context, path)])
+            .filter((pair): pair is [string, string] => typeof pair[1] === 'string')
+        );
+        if (Object.keys(values).length > 0) {
+          keptValues.set(type, values);
+        } else {
+          keptValues.delete(type);
+        }
+      }
       const clauses: GridFilterClause[] = [];
       for (const consume of binding.consumes) {
         if (!isOverlay(consume.reaction)) {
@@ -306,10 +364,34 @@ export function wireViewLinking(
         const winner = winners.get(consume.type);
         if (winner) {
           clauses.push(...contextToFilter(consume, winner.context));
+        } else if (consume.onUnlink === 'keep' && kept !== undefined) {
+          clauses.push(...keptToFilter(consume, keptValues.get(consume.type)));
         }
       }
-      overlay.applyFilter(clauses.length > 0 ? clauses : null);
+      const next = clauses.length > 0 ? clauses : null;
+      const key = JSON.stringify(next);
+      if (key !== lastApplied) {
+        lastApplied = key;
+        overlay.applyFilter(next);
+      }
+      if (kept !== undefined) {
+        const written = keptKey(keptValues);
+        if (written !== lastWritten) {
+          lastWritten = written;
+          kept.write(
+            keptValues.size > 0
+              ? [...keptValues].map(([type, values]) => ({ type, values }))
+              : undefined
+          );
+        }
+      }
     };
+    // The stored kept values are applied HERE, when the view is wired (ADR-0050 D4): views mount after
+    // the panel's links are seeded, so nothing else would ever apply them. The overlay holds the result
+    // and replays it to a reader that registers later.
+    if (keptValues.size > 0) {
+      recompute();
+    }
     offs.push(
       coordinator.registerConsumer({
         onContext: (context, source) => {
@@ -480,4 +562,63 @@ function getPath(source: Record<string, unknown>, path: string): unknown {
     node = (node as Record<string, unknown>)[part];
   }
   return node;
+}
+
+/** Where a view's kept values live (ADR-0050 D4): the stored value, and how to write a new one. */
+export interface KeptPort {
+  /** This view's stored entries, read once at mount. */
+  readonly stored: readonly KeptEntry[] | undefined;
+  /** Persist the view's kept values (undefined: nothing kept). Called only when they change. */
+  write(next: KeptEntry[] | undefined): void;
+}
+
+/** The context paths each type's `keep` rules read (ADR-0050 D2). */
+function keepPathsOf(consumes: readonly ConsumeRule[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const rule of consumes) {
+    if (rule.onUnlink !== 'keep') {
+      continue;
+    }
+    const paths = out.get(rule.type) ?? new Set<string>();
+    for (const path of Object.values(rule.fields)) {
+      paths.add(path);
+    }
+    out.set(rule.type, paths);
+  }
+  return out;
+}
+
+/** A canonical form of the kept values, to tell a change from a repeat. */
+function keptKey(values: ReadonlyMap<string, Readonly<Record<string, string>>>): string {
+  return JSON.stringify(
+    [...values]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([type, v]) => [
+        type,
+        Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      ])
+  );
+}
+
+/**
+ * A `keep` rule's clauses from its kept values — the same `column = value` clauses
+ * {@link contextToFilter} builds from a live context, read by the rule's own paths.
+ */
+function keptToFilter(
+  consume: ConsumeRule,
+  values: Readonly<Record<string, string>> | undefined
+): GridFilterClause[] {
+  if (values === undefined) {
+    return [];
+  }
+  const clauses: GridFilterClause[] = [];
+  for (const [column, path] of Object.entries(consume.fields)) {
+    if (Object.hasOwn(values, path)) {
+      const value = values[path];
+      if (typeof value === 'string') {
+        clauses.push({ column, op: 'eq', values: [value] });
+      }
+    }
+  }
+  return clauses;
 }

@@ -4,6 +4,7 @@ import { SolisChart, serializeFilter } from '@soliscode/components';
 import { PanelStore, createFrameScheduler } from '@soliscode/connection';
 import type {
   ConnectionClient,
+  Context,
   DecodedDelta,
   SubscribedInfo,
   SubscribeRejection,
@@ -15,6 +16,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildChartSubscribeSpec, mountChartView } from './chart-view.js';
+import { wireViewLinking, type LinkCoordinator } from './link-coordinator.js';
 import type { ViewModel } from './interpreter.js';
 import type { PanelHost } from './panel-host.js';
 import { createPanelLinkOverlay } from './panel-link-overlay.js';
@@ -1196,6 +1198,76 @@ describe('mountChartView — the window rides the subscription (T25, #137)', () 
 
     // Only the deferred first read: a live stream must not re-read history on every tick.
     expect(h.subscribeSpecs).toHaveLength(2);
+    mounted.dispose();
+  });
+});
+
+describe('mountChartView — a kept link scope (ADR-0050)', () => {
+  it('cutting the last source of a keep rule neither re-points nor re-subscribes a single-series chart', () => {
+    // With real wiring: an identical overlay re-pushed at the cut would re-point the store, and the
+    // server sends no diff for an unchanged filter, so the chart would blank. Mutation: apply the
+    // overlay on every recompute in link-coordinator.ts → both counts below grow at the cut.
+    const h = makeHarness();
+    const host = panelHost();
+    const view = chartView({
+      chartConfig: chartConfig(),
+      linking: {
+        emits: [],
+        consumes: [
+          {
+            type: 'fdc3.instrument',
+            reaction: 'resubscribe',
+            fields: { symbol: 'id.ticker' },
+            onUnlink: 'keep',
+          },
+        ],
+      },
+    });
+    const mounted = mountChartView(
+      document.createElement('div'),
+      view,
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      host,
+      visibility
+    );
+    const store = (renderedElement(h.root).props as { store: PanelStore }).store;
+    const repoint = vi.spyOn(store, 'repoint');
+    let consumer:
+      | {
+          onContext(c: Context, source: string): void;
+          onSourcesChanged(s: ReadonlySet<string>): void;
+        }
+      | undefined;
+    const coordinator: LinkCoordinator = {
+      panelId: 'p',
+      emit: () => undefined,
+      event: () => undefined,
+      registerConsumer: (c) => {
+        consumer = c;
+        return () => undefined;
+      },
+      dispose: () => undefined,
+    };
+    const unwire = wireViewLinking(
+      view.linking,
+      host.selection,
+      host.link,
+      coordinator,
+      undefined,
+      undefined,
+      { stored: undefined, write: () => undefined }
+    );
+    consumer?.onContext({ type: 'fdc3.instrument', id: { ticker: 'SIM7' } }, 'i-a');
+    const repoints = repoint.mock.calls.length;
+    const updates = h.updateFilter.mock.calls.length;
+
+    consumer?.onSourcesChanged(new Set());
+
+    expect(repoint.mock.calls.length).toBe(repoints);
+    expect(h.updateFilter.mock.calls.length).toBe(updates);
+    unwire();
     mounted.dispose();
   });
 });

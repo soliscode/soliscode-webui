@@ -3635,7 +3635,10 @@ function interpretView(
       chartConfig === undefined
         ? undefined
         : chartHistoryBinding(chartConfig, tables.get(table ?? '')),
-    linking: interpretLinking(v['linking'], gates.v125 && (type === 'chart' || isPackViewType(type))),
+    linking: interpretLinking(
+      v['linking'],
+      gates.v125 && (type === 'chart' || isPackViewType(type))
+    ),
     ...(gates.v122 ? interpretPackKeys(v, type) : {}),
     ...(gates.v123 && isPackViewType(type) ? interpretPackCommands(v, id) : {}),
   };

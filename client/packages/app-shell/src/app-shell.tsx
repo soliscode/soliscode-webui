@@ -173,7 +173,9 @@ import {
   createLinkCoordinator,
   wireViewLinking,
   type LinkCoordinator,
+  type KeptPort,
 } from './link-coordinator.js';
+import { createKeptPort, declaredKeepOf } from './link-kept.js';
 
 import { inertReasonFor, linkCandidates } from './link-candidates.js';
 import { panelConsumeTypes, panelEmitTypes } from './panel-link-types.js';
@@ -1143,7 +1145,18 @@ function mountViewContent(
     );
     // Panel linking (ADR-0016): a chart consumes context via `resubscribe` — re-scoping its
     // subscription to the linked instrument through the host's link overlay.
-    return wire(mounted, wireViewLinking(view.linking, host.selection, host.link, coordinator));
+    return wire(
+      mounted,
+      wireViewLinking(
+        view.linking,
+        host.selection,
+        host.link,
+        coordinator,
+        undefined,
+        undefined,
+        host.linkKept
+      )
+    );
   }
   if (view.type === RECORD_VIEW_TYPE) {
     const host = makeHost(viewKey);
@@ -1206,7 +1219,19 @@ function mountViewContent(
         ? { commands: { services: commandServices, mountKey: editing.mountKeyOf(view) } }
         : {}),
     });
-    return wire(mounted, wireViewLinking(view.linking, host.selection, host.link, coordinator));
+    // A pack view, like a chart, may keep its scope when its links are cut (ADR-0050 D4).
+    return wire(
+      mounted,
+      wireViewLinking(
+        view.linking,
+        host.selection,
+        host.link,
+        coordinator,
+        undefined,
+        undefined,
+        host.linkKept
+      )
+    );
   }
   // No client renders this type (publish refuses it since #273); say so in the panel, never blank.
   renderProblem(contentHost, {
@@ -2744,6 +2769,32 @@ function MainShell({
   }, [scheduleSave]);
 
   /**
+   * One view's kept link values (ADR-0050 D4), as framework state of its panel. `stored` is read once,
+   * at mount; `write` rebuilds the panel's whole `linkKept` from what the panel DECLARES (pruning views
+   * it no longer has) under D3's bounds, and schedules a save. It UPDATES an existing framework entry
+   * and never creates one: a targeted replay can reach a view after its closed panel's entry was
+   * reconciled away, and a created entry would hand a reopened panel the closed one's state.
+   */
+  const keptPortFor = useCallback(
+    (panelId: string, viewId: string | undefined): KeptPort | undefined =>
+      viewId === undefined
+        ? undefined
+        : createKeptPort(
+            panelFramework,
+            panelId,
+            viewId,
+            () => {
+              const panel = modelRef.current.panels.get(panelId);
+              return panel !== undefined ? declaredKeepOf(panel) : new Map();
+            },
+            () => {
+              scheduleSaveRef.current();
+            }
+          ),
+    [panelFramework]
+  );
+
+  /**
    * Persist identities minted by a restore (ADR-0031), once there is something that can persist them.
    *
    * A boot restore mints before the load has settled and usually before this window holds the saver
@@ -3462,7 +3513,8 @@ function MainShell({
                   appId: model.app.id,
                   panelId,
                   viewId: viewIdOf(viewKey, panelId),
-                })
+                }),
+                keptPortFor(panelId, viewIdOf(viewKey, panelId))
               ),
             editingServices,
             engine,
@@ -3538,7 +3590,8 @@ function MainShell({
                     appId: model.app.id,
                     panelId: contentId,
                     viewId: viewIdOf(viewKey, contentId),
-                  })
+                  }),
+                  keptPortFor(contentId, viewIdOf(viewKey, contentId))
                 ),
               editingServices,
               engine,
@@ -3640,6 +3693,14 @@ function MainShell({
         });
         hydratePanelSettingsRef.current(panelFramework);
       }
+      // Kept link values travel with the panel (ADR-0050 D5). Written BEFORE openWith, so the views
+      // find them when they are wired. A re-minted identity keeps them: they belong to the panel.
+      if (capture.linkKept !== undefined) {
+        panelFramework.set(capture.panelId, {
+          ...panelFramework.get(capture.panelId),
+          linkKept: capture.linkKept,
+        });
+      }
       openWith(controller, capture.panelId);
     },
     [panelLinks, openWith, panelFramework]
@@ -3682,6 +3743,8 @@ function MainShell({
         instanceId: panelFramework.get(panelId)?.instanceId,
         linkSources: panelFramework.get(panelId)?.linkSources,
         panelSettings: panelFramework.get(panelId)?.settings,
+        // What its `keep` rules go on showing (ADR-0050 D5).
+        linkKept: panelFramework.get(panelId)?.linkKept,
       };
       // Pending state exists BEFORE window.open (design gate): the target's adoptReady can never
       // beat it. Popup blocked ⇒ abort with the panel untouched.
@@ -3825,6 +3888,8 @@ function MainShell({
         instanceId: panelFramework.get(panelId)?.instanceId,
         linkSources: panelFramework.get(panelId)?.linkSources,
         panelSettings: panelFramework.get(panelId)?.settings,
+        // What its `keep` rules go on showing (ADR-0050 D5).
+        linkKept: panelFramework.get(panelId)?.linkKept,
       };
       const pending: { capture: MoveCapture; timer?: ReturnType<typeof setTimeout> } = { capture };
       pendingMovesRef.current.set(adoptId, pending);
@@ -4770,17 +4835,25 @@ function MainShell({
               : undefined;
           const settings = framework.settings;
           const instanceId = framework.instanceId;
+          const linkKept = framework.linkKept;
           // A settings-only entry is kept: before ADR-0028 an entry without a channel was dropped
           // here, which would have discarded a panel whose only framework state is its overrides.
           // `instanceId` is on the same footing (ADR-0031), and this loop is the reason it has to be
           // named twice: it does not pass entries THROUGH, it rebuilds each one from fields it knows,
           // so a field missing here is dropped on every restore even though the document parser kept
           // it — links that survive a save and vanish on reload.
-          if (sources !== undefined || settings !== undefined || instanceId !== undefined) {
+          if (
+            sources !== undefined ||
+            settings !== undefined ||
+            instanceId !== undefined ||
+            linkKept !== undefined
+          ) {
             panelFramework.set(panelId, {
               ...(instanceId !== undefined && { instanceId }),
               ...(sources !== undefined && { linkSources: sources }),
               ...(settings !== undefined && { settings }),
+              // ADR-0050 D3: named here too — this loop rebuilds each entry from the fields it knows.
+              ...(linkKept !== undefined && { linkKept }),
             });
           }
         }

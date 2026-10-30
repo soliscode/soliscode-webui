@@ -141,6 +141,20 @@ describe('panelFramework carries panel-scope settings (ADR-0028, #146)', () => {
     });
   });
 
+  it('round-trips a kept link value, and keeps a linkKept-ONLY entry (ADR-0050 D3)', () => {
+    // An unlinked panel's only framework state may be what it keeps; dropping such an entry would lose
+    // the instrument on every reload. Mutation: leave linkKept out of the entry guard → this fails.
+    const linkKept = { view0: [{ type: 'fdc3.instrument', values: { 'id.ticker': 'SIM7' } }] };
+    expect(round({ 'panel.ladder': { linkKept } })).toEqual({ 'panel.ladder': { linkKept } });
+  });
+
+  it("drops a linkKept that breaks a bound, and keeps the entry's other fields", () => {
+    const bad = { view0: [{ type: 'fdc3.instrument', values: { 'id.ticker': 'x'.repeat(129) } }] };
+    expect(round({ 'panel.ladder': { linkSources: ['i-w'], linkKept: bad } })).toEqual({
+      'panel.ladder': { linkSources: ['i-w'] },
+    });
+  });
+
   it('drops an entry with neither field, and an array masquerading as a settings map', () => {
     expect(round({ 'panel.a': { settings: ['x'] }, 'panel.b': {}, 'panel.c': null })).toEqual({});
   });

@@ -102,4 +102,21 @@ describe('the panel identity across a move (ADR-0031)', () => {
     });
     expect(parseMovePayload({ swpMove: 'panelRefused' })).toBeNull(); // adoptId is required
   });
+
+  it('carries kept link values, and DROPS a bad linkKept without refusing the move (ADR-0050 D5)', () => {
+    // Refusing would cost the panel its identity and its followers over a convenience.
+    const linkKept = { view0: [{ type: 'fdc3.instrument', values: { 'id.ticker': 'SIM7' } }] };
+    const base = { panelId: 'panel.ladder', viewState: {}, instanceId: 'i-ladder' };
+    expect(
+      parseMovePayload({ swpMove: 'panelOpen', adoptId: 'a-1', capture: { ...base, linkKept } })
+    ).toMatchObject({ capture: { ...base, linkKept } });
+
+    const parsed = parseMovePayload({
+      swpMove: 'panelOpen',
+      adoptId: 'a-1',
+      capture: { ...base, linkKept: { view0: 'nope' } },
+    });
+    expect(parsed).toMatchObject({ capture: base });
+    expect(parsed?.swpMove === 'panelOpen' ? parsed.capture.linkKept : 'refused').toBeUndefined();
+  });
 });

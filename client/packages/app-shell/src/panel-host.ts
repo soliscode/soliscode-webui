@@ -10,6 +10,7 @@ import type { SettingsAccessor } from '@soliscode/settings';
 
 import type { RefreshResult } from '@soliscode/connection';
 import type { ViewModel } from './interpreter.js';
+import type { KeptPort } from './link-coordinator.js';
 import { createPanelLinkOverlay, type PanelLinkOverlay } from './panel-link-overlay.js';
 import { createPanelSelection, type PanelSelection } from './panel-selection.js';
 
@@ -89,6 +90,12 @@ export interface PanelHost {
    * outlives every panel that subscribes to it.
    */
   readonly settings: SettingsAccessor;
+  /**
+   * Where this view's kept link values live (ADR-0050 D4): what a `keep` rule goes on showing when
+   * the panel's links are cut. Framework state, not view state — the view never touches it; the shell
+   * hands it to the view's link wiring. Absent where the shell keeps nothing (a test host).
+   */
+  readonly linkKept?: KeptPort;
 }
 
 /**
@@ -103,7 +110,9 @@ export function createPanelHost(
   onChange: () => void,
   reload: () => void,
   /** This view's settings accessor, already bound to `{ appId, panelId, viewId }` (ADR-0028 §5). */
-  settings: SettingsAccessor
+  settings: SettingsAccessor,
+  /** This view's kept link values (ADR-0050 D4). */
+  linkKept?: KeptPort
 ): PanelHost {
   return {
     initialViewState: viewState.get(viewKey),
@@ -115,5 +124,6 @@ export function createPanelHost(
     link: createPanelLinkOverlay(),
     settings,
     requestReload: reload,
+    ...(linkKept !== undefined ? { linkKept } : {}),
   };
 }
