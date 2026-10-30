@@ -26,6 +26,7 @@ import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -199,6 +200,26 @@ class MarketSimulatorBlotterTest {
         assertEquals(2, execs.size());
         execs.forEach(e -> assertEquals(0,
                 limit.compareTo(e.fields().getDecimal(MarketSimulatorPlugin.COL_PRICE))));
+    }
+
+    @Test
+    void aMarketOrderIgnoresAnUndeclaredPrice() {
+        // cmd.order declares no price; one sent anyway (a raw client: the router forwards it) must not
+        // turn the order into a limit order at a price of the client's choosing.
+        final CapturingListener listener = new CapturingListener();
+        final MarketSimulatorPlugin plugin =
+                started((source, spec) -> { }, Map.of("fillsPerOrder", "2", "fillDelayMs", "1"));
+        plugin.subscribe(blotterSpec(), listener);
+        final BigDecimal injected = new BigDecimal("0.01");
+
+        plugin.execute(new CommandRequest("cmd.order", UUID.randomUUID(),
+                FieldMap.builder().string("symbol", "AAPL").decimal("price", injected)
+                        .int64("qty", 10L).build(),
+                Map.of(), Duration.ofSeconds(2)), new NoopCallback());
+
+        assertEquals(3, records(listener).size()); // the order and its two fills, all recorded
+        records(listener).forEach(e -> assertNotEquals(0,
+                injected.compareTo(e.fields().getDecimal(MarketSimulatorPlugin.COL_PRICE))));
     }
 
     @Test

@@ -34,6 +34,35 @@ async function activate(page: Page, title: string): Promise<void> {
     .click();
 }
 
+/** The blotter's order roots for `symbol` (collapsed, so only the roots are rows). */
+const orderRows = (page: Page, symbol: string): Locator =>
+  panel(page, 'panel.blotter').locator('.sc-row', {
+    has: page.locator('.sc-cell[data-col="symbol"]', { hasText: symbol }),
+  });
+
+/** The order ids already in the blotter for `symbol`: a CI retry shares the simulator's book. */
+async function orderIds(page: Page, symbol: string): Promise<Set<string>> {
+  const keys = await orderRows(page, symbol).evaluateAll((rows) =>
+    rows.map((row) => row.getAttribute('data-key') ?? '')
+  );
+  return new Set(keys.filter((key) => /^ORD-\d+$/.test(key)));
+}
+
+/** The order row for `symbol` that is not in `before`: this attempt's order, never an earlier one. */
+async function newOrder(page: Page, symbol: string, before: Set<string>): Promise<Locator> {
+  let id = '';
+  await expect
+    .poll(
+      async () => {
+        id = [...(await orderIds(page, symbol))].find((key) => !before.has(key)) ?? '';
+        return id;
+      },
+      { timeout: 15_000 }
+    )
+    .not.toBe('');
+  return panel(page, 'panel.blotter').locator(`.sc-row[data-key="${id}"]`);
+}
+
 /** Select `symbol` in the watchlist: the linked panels follow it. */
 async function select(page: Page, symbol: string): Promise<void> {
   await activate(page, 'Watchlist');
@@ -109,6 +138,7 @@ test('a watchlist selection re-points every linked finance panel to that instrum
 test('order entry flows into the blotter as an order with its fills', async ({ page }) => {
   await boot(page);
   const symbol = 'SIM00005';
+  const before = await orderIds(page, symbol);
   await activate(page, 'Order Entry');
   const sym = page.getByLabel('Symbol', { exact: true });
   await expect(sym).toBeVisible({ timeout: 15_000 });
@@ -117,9 +147,7 @@ test('order entry flows into the blotter as an order with its fills', async ({ p
   await page.getByRole('button', { name: 'Submit Order' }).click();
   await expect(page.getByText('Done.')).toBeVisible({ timeout: 10_000 });
   await activate(page, 'Blotter');
-  const order = panel(page, 'panel.blotter')
-    .locator('.sc-row', { has: page.locator('.sc-cell[data-col="symbol"]', { hasText: symbol }) })
-    .first();
+  const order = await newOrder(page, symbol, before);
   await expect(order).toBeVisible({ timeout: 15_000 });
   // The simulator fills it (fillsPerOrder 3): the order reaches FILLED.
   await expect(order.locator('[data-col="status"]')).toHaveText('FILLED', { timeout: 15_000 });
@@ -142,6 +170,7 @@ test('a click on the ladder buys at that price (click to trade, mapped in the do
   await bid.hover();
   await page.waitForTimeout(700); // past the backstop's window: the pointer rests, nothing re-centers
   const price = await row.getAttribute('data-price');
+  const before = await orderIds(page, 'SIM00007');
   await bid.click();
   await expect(ladder.locator('.sc-fin-dl__status')).toHaveText(
     `Buy 100 @ ${String(price)}: done`,
@@ -151,11 +180,7 @@ test('a click on the ladder buys at that price (click to trade, mapped in the do
   // "done" is only the command's result: the order itself must reach the blotter, a BUY of 100 at the
   // clicked price, and fill there (the simulator places cmd.limitOrder like cmd.order, at its price).
   await activate(page, 'Blotter');
-  const order = panel(page, 'panel.blotter')
-    .locator('.sc-row', {
-      has: page.locator('.sc-cell[data-col="symbol"]', { hasText: 'SIM00007' }),
-    })
-    .first();
+  const order = await newOrder(page, 'SIM00007', before);
   await expect(order).toBeVisible({ timeout: 15_000 });
   await expect(order.locator('[data-col="side"]')).toHaveText('BUY');
   await expect(order.locator('[data-col="qty"]')).toHaveText('100');

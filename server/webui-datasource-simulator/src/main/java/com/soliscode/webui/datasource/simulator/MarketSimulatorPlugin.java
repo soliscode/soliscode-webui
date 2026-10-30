@@ -698,8 +698,10 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         final String orderSide = side == null || side.isEmpty() ? DEFAULT_ORDER_SIDE : side;
         final long id = orderSeq.incrementAndGet();
         final String orderId = "ORD-" + id;
-        // A limit order carries its price and fills at it; a market order fills along a random walk.
-        final BigDecimal limit = request.params().getDecimal(COL_PRICE);
+        // A limit order carries its price and fills at it; a market order fills along a random walk. Only
+        // cmd.limitOrder declares a price: the router forwards undeclared params, so cmd.order ignores one.
+        final BigDecimal limit = LIMIT_ORDER_COMMAND_ID.equals(request.commandId())
+                ? request.params().getDecimal(COL_PRICE) : null;
         final BigDecimal base = limit != null ? limit : basePrice(orderSymbol);
         final long[] fillQtys = splitQty(qty, fillsPerOrder);
         final BigDecimal[] fillPrices = new BigDecimal[fillsPerOrder];
