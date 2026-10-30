@@ -40,7 +40,35 @@ const orderRows = (page: Page, symbol: string): Locator =>
     has: page.locator('.sc-cell[data-col="symbol"]', { hasText: symbol }),
   });
 
-/** The order ids already in the blotter for `symbol`: a CI retry shares the simulator's book. */
+/** Submit an order through the document's order form and wait for its result. */
+async function submitOrder(page: Page, symbol: string, qty: string): Promise<void> {
+  await activate(page, 'Order Entry');
+  const sym = page.getByLabel('Symbol', { exact: true });
+  await expect(sym).toBeVisible({ timeout: 15_000 });
+  await sym.fill(symbol);
+  await page.getByLabel('Quantity', { exact: true }).fill(qty);
+  await page.getByRole('button', { name: 'Submit Order' }).click();
+  await expect(page.getByText('Done.')).toBeVisible({ timeout: 10_000 });
+}
+
+/** A symbol no earlier attempt used: a CI retry shares the simulator's book. */
+const uniqueSymbol = (): string => `ZZ${String(Date.now())}`;
+
+/**
+ * Wait until the blotter holds every order placed so far. The shell's `data-ready` comes before the
+ * panels subscribe, so an empty blotter proves nothing. A marker order placed now arrives after the
+ * snapshot, so once its row is shown, every earlier order is in the blotter too.
+ */
+async function syncBlotter(page: Page): Promise<void> {
+  const marker = uniqueSymbol();
+  await submitOrder(page, marker, '1');
+  await expect(orderRows(page, marker).first()).toBeAttached({ timeout: 15_000 });
+}
+
+/**
+ * The order ids already in the blotter for `symbol` (call `syncBlotter` first). The grid virtualizes but
+ * renders 8 rows past its viewport, and a retried suite places at most 6 orders, so every one is a row.
+ */
 async function orderIds(page: Page, symbol: string): Promise<Set<string>> {
   const keys = await orderRows(page, symbol).evaluateAll((rows) =>
     rows.map((row) => row.getAttribute('data-key') ?? '')
@@ -137,17 +165,11 @@ test('a watchlist selection re-points every linked finance panel to that instrum
 
 test('order entry flows into the blotter as an order with its fills', async ({ page }) => {
   await boot(page);
-  const symbol = 'SIM00005';
-  const before = await orderIds(page, symbol);
-  await activate(page, 'Order Entry');
-  const sym = page.getByLabel('Symbol', { exact: true });
-  await expect(sym).toBeVisible({ timeout: 15_000 });
-  await sym.fill(symbol);
-  await page.getByLabel('Quantity', { exact: true }).fill('40');
-  await page.getByRole('button', { name: 'Submit Order' }).click();
-  await expect(page.getByText('Done.')).toBeVisible({ timeout: 10_000 });
+  // A symbol of this attempt's own, so the row cannot be an earlier attempt's order.
+  const symbol = uniqueSymbol();
+  await submitOrder(page, symbol, '40');
   await activate(page, 'Blotter');
-  const order = await newOrder(page, symbol, before);
+  const order = orderRows(page, symbol).first();
   await expect(order).toBeVisible({ timeout: 15_000 });
   // The simulator fills it (fillsPerOrder 3): the order reaches FILLED.
   await expect(order.locator('[data-col="status"]')).toHaveText('FILLED', { timeout: 15_000 });
@@ -157,6 +179,7 @@ test('a click on the ladder buys at that price (click to trade, mapped in the do
   page,
 }) => {
   await boot(page);
+  await syncBlotter(page);
   await select(page, 'SIM00007');
   await activate(page, 'Depth Ladder');
   const ladder = panel(page, 'panel.depth-ladder').locator('.sc-fin-dl');
