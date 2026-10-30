@@ -195,10 +195,15 @@ which the view does not own and may reset.
   another panel. A path whose value is not a string is not stored; the overlay skips it as well
   (`contextToFilter`).
 - **What this stores, and for how long.** These are data values the user selected, such as an
-  instrument's ticker: the workspace's first data values besides ADR-0033's params.
-  - They are stored owner-only with the workspace (F9's repository), and replaced on the next
-    selection.
-  - They are deleted with the panel (`reconcile`) or the workspace.
+  instrument's ticker. View state already holds values of this kind: a table's filter values, search
+  text and expanded keys, and ADR-0033/0035 params. This is the first in **framework** state.
+  - They are stored owner-only with the workspace (F9's repository).
+  - They are held until a followed source replaces them, and indefinitely while the panel stays
+    unlinked.
+  - They are deleted when the panel closes (`reconcile`) or its saved window is dismissed. Closing a
+    window keeps them, and deleting the workspace is API-only today.
+  - They travel with any copy of the workspace; a future duplicate or share-by-copy decides whether
+    to strip them.
   - Context values may be an application's business identifiers. Declaring `keep` only on a rule
     whose paths carry nothing secret is the **application author's** responsibility, stated in doc 07.
   - `features/workspaces.md` is amended to stop promising "no data values".
