@@ -4,8 +4,9 @@ description: >-
   Adversarial, independent review of a proposed or just-made design change under
   docs/design/ BEFORE implementation begins — the first-pass reviewer, run until clear
   before the project's Codex design gate (and the gate itself when Codex is unavailable).
-  Returns actionable findings with file:line references and a clear verdict, or an explicit all-clear. Use it after editing
-  design docs / ADRs and before writing the code for that change.
+  Returns actionable findings with file:line references and a clear verdict, or an
+  explicit all-clear. Use it after editing design docs / ADRs and before writing the code
+  for that change.
 tools: Read, Grep, Glob, Bash
 model: opus
 effort: max

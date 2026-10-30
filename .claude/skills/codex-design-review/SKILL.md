@@ -1,6 +1,6 @@
 ---
 name: codex-design-review
-description: Run the design gate on a design change (docs/design edits, ADRs) before implementation — the design-reviewer stand-in until it is clear, then Codex — and iterate until both are clear. Use after reconnaissance and before coding a significant design change.
+description: Run the design gate on a design change (docs/design edits, ADRs) before implementation — the design-reviewer stand-in until it is clear, then Codex, re-run only after substantive fixes. Use after reconnaissance and before coding a significant design change.
 argument-hint: "[issue number or extra context]"
 ---
 
@@ -39,8 +39,11 @@ Keep `-s read-only`; never add `--dangerously-bypass-approvals-and-sandbox` or a
 5. **Post** each round's verdict, findings and resolutions, from both reviewers, to the issue (or MR)
    with `glab`.
 6. **If Codex fails** (auth, quota, crash), the stand-in's ALL CLEAR is the gate: proceed, say on the
-   issue (or MR) that a Codex design review is owed, and record it on the open retro tracking issue (currently #308).
+   issue (or MR) that a Codex design review is owed, and record it on the open retro tracking issue
+   (currently #308).
 7. **A retroactive design check** (owed from step 6) skips Stage 1. Run step 3 from a scratch worktree
-   at the design's last commit (`git worktree add`), with `git diff <merge base>...HEAD -- docs/` in
-   place of the branch diff and no uncommitted changes. A finding is fixed on a new branch, which goes
+   at the MR's last commit (`git worktree add`): the design as merged, the same commit the code retro
+   uses. Use `git diff <the MR's merge base>...HEAD -- docs/` in place of the branch diff, with no
+   uncommitted changes. Point Codex at the current brief by its absolute path in the main checkout,
+   since the worktree holds the brief as it was. A finding is fixed on a new branch, which goes
    through both stages.

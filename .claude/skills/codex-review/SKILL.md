@@ -1,6 +1,6 @@
 ---
 name: codex-review
-description: Review the current branch against main (the project's MR review gate) in two stages — the code-reviewer stand-in until it is clear, then Codex once — verify the findings, and post them with resolutions to the MR. Use before merging any MR, or for a retroactive Codex review of a merged one.
+description: Review the current branch against main (the project's MR review gate) in two stages — the code-reviewer stand-in until it approves, then Codex (re-run only after substantive fixes) — verify the findings, and post them with resolutions to the MR. Use before merging any MR, or for a retroactive Codex review of a merged one.
 argument-hint: "<MR number> [base ref]"
 ---
 

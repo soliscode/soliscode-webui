@@ -17,6 +17,6 @@ Closes #<!-- issue number -->
       began** (`/codex-design-review`: the stand-in, then Codex)
 - [ ] ADR added/updated if this deviates from docs/design (doc 14 working rule)
 
-## Codex review notes
+## Review notes
 
 <!-- Findings triage: applied / rejected-with-reason -->
