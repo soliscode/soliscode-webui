@@ -121,7 +121,7 @@ view state, via `@soliscode/data`:
   link-driven key only; the panel's own configured key is restored on unlink, unless the rule
   declares `onUnlink: "keep"`. (Realized as a
   membership-scoping `SUBSCRIBE_UPDATE` filter on the view's own subscription — `updateFilter(symbol=…)`,
-  reverted to the unscoped subscription on unlink — not a literal tableRef/key swap; observationally
+  reverted to the unscoped subscription on unlink unless the rule keeps it — not a literal tableRef/key swap; observationally
   equivalent and reuses the existing wire op.)
 - `highlight` → `PanelStore` scroll-to + flash, no server change.
 - `parameter` (ADR-0033) → writes a `record` view's declared params, which scope its subscription via
@@ -132,7 +132,7 @@ view state, via `@soliscode/data`:
   existed.
 Cutting an edge drops **that source's** contribution: the overlay is recomputed from the sources
 that remain and only clears when the last one goes, restoring the panel's own state. A
-`resubscribe` rule may instead declare **`onUnlink: "keep"`** (1.25, ADR-0050): with no live source
+`resubscribe` rule of a chart or pack view may instead declare **`onUnlink: "keep"`** (1.25, ADR-0050): with no live source
 of its type left it builds its clauses from the values its overlay last showed, which any arriving
 context (a re-link's replay included) replaces. An overlay is applied only when its clause list
 changes, so the cut itself sends nothing. That is why the

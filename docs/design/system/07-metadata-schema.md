@@ -571,11 +571,13 @@ not an `fdc3.` prefix, which would short-circuit that check and bypass it entire
 ```
 
 **`onUnlink`** (1.25, [ADR-0050](../decisions/adr-0050-kept-link-context.md)): on a `resubscribe`
-consume rule, what cutting the panel's last source of that type does. `"clear"` (the default)
+consume rule of a `chart` or pack view, what cutting the panel's last source of that type does. `"clear"` (the default)
 withdraws the overlay and restores the panel's own view; `"keep"` goes on showing the scope the
 overlay last showed, and persists it with the workspace. **Publish refuses** (1.25+) a value other
 than those two; `onUnlink` on any other reaction (`filter`, `highlight`, `parameter`) or on an `emits`
-rule; and `"keep"` on a rule with more than 8 `fields`. Below 1.25 the key is ignored by the
+rule; `"keep"` on any other view type (a table ANDs the overlay invisibly into its own filter); and
+`keep` rules beyond ADR-0050's limits (8 distinct paths per type, each at most 128 bytes, 4 types per
+view, 16 views per panel). Below 1.25 the key is ignored by the
 validator and the client.
 
 ### View parameters (1.11, ADR-0033)

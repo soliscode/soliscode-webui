@@ -117,21 +117,29 @@ round 1 are posted there too.
 
 - `onUnlink` is `"keep"` or `"clear"`. It is optional, and its absence means `clear`, which is
   today's behaviour.
-- It is valid **only on a `resubscribe` rule**:
-  - A `resubscribe` panel shows one scope, and shows which one: the ladder names its instrument.
-  - A kept `filter` would be ANDed silently into a table's own filter, invisible once the link
-    indicator goes and with nothing to clear it (see *Alternatives*).
+- It is valid **only on a `resubscribe` rule of a `chart` or pack view**:
+  - Those views re-scope to one instrument and show which one: the ladder captions its symbol
+    (`depth-ladder.ts:135`), and the depth chart labels its book (`depth-chart.ts:147`).
+  - A **table** view ANDs any overlay, `filter` or `resubscribe` alike (`link-coordinator.ts:260-261`,
+    `table-view.ts:860-863`), silently into its own filter. A kept one would be invisible once the
+    link indicator goes, with nothing to clear it (see *Alternatives*). So `keep` is refused on a
+    table view whatever its reaction, and on a `filter` rule.
   - `parameter` already outlives the link (F7).
   - `highlight` has nothing standing to keep.
 - **Publish refuses** (1.25+):
   - a value other than those two strings;
   - `onUnlink` (either value) on a `filter`, `highlight` or `parameter` rule, or on an `emits` rule;
-  - `"keep"` on a rule whose `fields` map has more than **8** entries. That is D3's bound, so a
-    publish-valid keep rule always persists.
+  - `"keep"` on a rule of a view that is not a `chart` or pack view (a `table`, a `record`, a form);
+  - the limits of D3 that the metadata alone decides, so a publish-valid document never makes the
+    writer delete for a reason the application could have seen:
+    - at most **8** distinct context paths read by a view's `keep` rules of one type;
+    - each such path at most **128** UTF-8 bytes;
+    - at most **4** types with `keep` rules per view;
+    - at most **16** views with `keep` rules per panel.
 - **Below 1.25 the key is ignored** by both the validator and the client (`LinkRules.check` is given
   the version), as 1.24's keys were.
-- **The client is lenient** (ADR-0015): it honours `keep` only on a `resubscribe` rule in a 1.25+
-  document, and reads anything else as `clear`. That is the same acceptance as publish, pinned by
+- **The client is lenient** (ADR-0015): it honours `keep` only on a `resubscribe` rule of a chart or
+  pack view in a 1.25+ document, and reads anything else as `clear`. That is the same acceptance as publish, pinned by
   one fixture (D7).
 
 ### D2. What `keep` does
@@ -156,6 +164,12 @@ This is per view, as the overlay already is (F2).
   sends nothing: the kept clauses equal the live ones. Without this, the cut re-pushes the same
   filter, and a single-series chart or pack re-points and blanks (F3). This also stops today's
   identical re-push when a non-winning source is cut.
+  - The baseline belongs to each `wireViewLinking` instance and starts as a "nothing applied" marker
+    distinct from `null`, so the first `null` is still applied.
+  - **Accepted change:** after a reject storm, a table resends `{clauses: []}` and drops the link
+    clause from the server filter while keeping it locally (`table-view.ts:881-886`). Today an
+    incidental equal re-push can restore it; after D2 only a changed context does. This is rare, and
+    a table cannot be kept (D1).
 
 ### D3. Persistence: `linkKept` in the panel's framework state
 
@@ -202,22 +216,27 @@ which the view does not own and may reset.
   leave an older one in place. The kept values still apply in memory; a reload then shows the
   panel's own view, not an instrument older than the last one shown.
 
-  The realistic case is one type with one value, about 60 bytes. Per-type values are bounded by
-  publish (D1), so only an app with more than four keep types per view, or very long values, ever
-  reaches the writer's delete. The document as a whole is bounded at 4 KiB per panel with `keep`
-  rules; at the realistic 60 bytes, a workspace would need about two thousand kept views to reach the
-  server's cap (F9). A document that does reach it hits F9's existing silent refusal, which this
+  The realistic case is one type with one value: 72 bytes, 83 with the `"linkKept":` key. Publish
+  enforces every count and path bound (D1), so a publish-valid view's kept values persist unless the
+  panel's whole `linkKept` exceeds 4 KiB, which only long **values** reach. Without the 4 KiB cap the
+  per-field bounds would allow 16 × 4 × 8 × 256 = 128 KiB in one panel, so the cap is load-bearing.
+  At the cap, 32 panels fill the server's limit; at the realistic size, about 1,800 kept views
+  would (F9). A document that does reach it hits F9's existing silent refusal, which this
   change neither causes nor fixes.
 - **Pruning.** The entry goes with the panel's framework entry when the panel closes (`reconcile`,
-  F5). On read (D4), views, types and paths that the view's current `keep` rules do not declare are
-  ignored, and the pruned value is written back when it differs. So a metadata change from `keep` to
+  F5). The port is **per panel** (D4) and knows every view the panel declares. On read, views, types
+  and paths that the current `keep` rules do not declare are ignored. On every write, the panel's
+  `linkKept` is first rebuilt from the declared views, types and paths only, and then the bounds are
+  applied. So an entry for a view the panel no longer has, which never mounts and is never read,
+  cannot hold space a live view needs. So a metadata change from `keep` to
   `clear` takes effect, and stops being stored, at the panel's next mount (F12).
 - **Restore** names `linkKept` in the restore loop (F5). A missing field means nothing is kept.
 
 ### D4. Applying it: the view applies its stored values when it is wired
 
 `wireViewLinking` gains an optional `kept` port, `{ stored, write(next) }`, and applies the stored
-values itself (F4: nothing else will).
+values itself (F4: nothing else will). The port is made **per panel** in `mountPanel`, which has the
+panel's layout, and handed to each view's wiring for that view's id.
 
 - **Reading `stored`.** For each `keep` rule of the view, and each `(column ← path)` in its fields,
   the stored value is read with `Object.hasOwn(values, path)` from the entry of the rule's type.
@@ -226,15 +245,23 @@ values itself (F4: nothing else will).
   F7's construction.
 - **At wire time**, if any `keep` rule has stored values, `recompute` runs once. The overlay holds
   the result and replays it to the view when the view registers its reader (F2). The view's first
-  subscribe is still unscoped; the kept scope follows as its first `SUBSCRIBE_UPDATE`. A source's
-  replay arriving later replaces it (D2), or is a no-op when equal.
+  subscribe is still unscoped; the kept scope follows as a `SUBSCRIBE_UPDATE`. A source's replay
+  arriving later replaces it (D2), or is a no-op when equal. The design stand-in checked both reader
+  timings: a chart or pack registers during its mount, and its first flush clears before it applies
+  data, so nothing blanks.
 - **`write`** is called with the view's new kept values whenever they change (D2). It is not called
   for a value equal to the stored one.
 
-`app-shell.tsx` supplies the port through the host at the three mount sites that can carry a
-`resubscribe` rule: table, chart and pack view. A record view cannot (F3). The port reads and writes
-`panelFramework[panelId].linkKept[viewId]` under D3's bounds and calls `scheduleSave`. Only the
-owning window wires a view, so only it writes: F5's ownership rule holds.
+`app-shell.tsx` supplies the port through the host at the two mount sites that can carry a `keep`
+rule: chart and pack view (D1). The port reads and writes `panelFramework[panelId].linkKept` under
+D3's bounds and calls `scheduleSave`. Only the owning window wires a view, so only it writes: F5's
+ownership rule holds.
+
+The port **updates an existing framework entry and never creates one**. `reconcile` deletes a closed
+panel's entry before React disposes its coordinator (`panel-links.ts:285-287`), and a targeted replay
+can still arrive in that gap (`client.ts:686-690`). A write that created the entry would hand a
+reopened panel the closed one's state (`panel-instance.ts:70`), breaking "reopening a closed panel is
+a NEW panel" (`panel-links.ts:283-284`).
 
 ### D5. Window moves
 
@@ -255,8 +282,10 @@ These are recorded as accepted:
   (`workspace-document.ts:233-250`). The panel then shows its own view after a reload. Nothing is
   corrupted, and the next write from a current client stores it again.
 - **A metadata update** that changes a view's linking reaches the panel at its next mount (F12), and
-  D3's pruning applies then. Renaming a view's id, or changing which view is `view0`, loses that
-  view's kept values: the stored key no longer matches.
+  D3's pruning applies then. Renaming a view's id loses its kept values, since the stored key no
+  longer matches, and the next write prunes the old key. Changing which view is `view0` hands the
+  entry to the view that now has that id, which applies it only if it declares `keep` rules of the
+  same type and paths. That is the same caveat `viewState` has (`interpreter.ts:3296-3302`).
 
 ### D7. One fixture for both languages
 
@@ -267,7 +296,13 @@ publish errors (Java) and the effective `onUnlink` the client reads (TS). It cov
 - `keep`, and also `clear`, on `filter`, `highlight` and `parameter`: refused, and read as `clear`;
 - `onUnlink` on an `emits` rule: refused;
 - an unknown value, and a non-string value: refused, and read as `clear`;
-- `keep` with 8 fields (accepted) and with 9 (refused);
+- `keep` on a table view's `resubscribe` rule: refused, and read as `clear`;
+- `keep` on chart and pack views: accepted;
+- the D1 limits at the edge, accepted, and one over each, refused:
+  - 8 and 9 distinct keep paths of one type (counted across two rules of that type);
+  - a path of 128 and 129 bytes;
+  - 4 and 5 keep types per view;
+  - 16 and 17 keep views per panel;
 - the key in a 1.24 document: ignored by both.
 
 `@soliscode/app-schema` describes `onUnlink` (`describe.ts`). Its corpus test runs the fixture's
@@ -277,9 +312,12 @@ The runtime behaviour (D2–D5) is client-only, and tested where it lives:
 
 - `link-coordinator.test.ts`:
   - wire with stored values and no source: the kept clauses reach the overlay;
-  - cut the last source of a `keep` single-series chart: no re-point and no `SUBSCRIBE_UPDATE`;
+  - cut the last source of a `keep` rule: no `applyFilter`;
   - a hostile stored key `__proto__.x` leaves `Object.prototype` untouched;
-  - multi-source fallback, then the kept values.
+  - multi-source fallback, then the kept values;
+  - a write after the panel's framework entry is gone creates nothing.
+- `chart-view.test.ts`, with real wiring: cut the last source of a `keep` single-series chart, and
+  see no re-point and no `SUBSCRIBE_UPDATE`.
 - `workspace-document.test.ts` and `window-move.test.ts`: every bound, and the move that drops a bad
   `linkKept` and goes ahead.
 - The market e2e (D8), end to end.
@@ -325,9 +363,9 @@ The market e2e gains a test:
 ## Alternatives considered
 
 - **Keep for every `resubscribe` rule, with no option.** The user chose an option in the metadata.
-- **`keep` on `filter` too.** The kept clause would be ANDed into the table's own filter with no
+- **`keep` on `filter`, or on a table view.** A table ANDs the kept clause into its own filter with no
   visible cue and no control to clear it, across reloads. It could be revisited with a "kept filter"
-  cue in the view toolbar.
+  cue in the table's toolbar.
 - **Persist in `viewState`, as ADR-0033's params do.** A view may reset or reject its `viewState`,
   and the overlay is not the view's own state (ADR-0031).
 - **Persist the overlay clauses.** Clauses name columns, which a metadata change can rename. Values
