@@ -897,9 +897,21 @@ describe('AppShell', () => {
     });
   });
 
+  it('chrome.eventLog in the BOOT model puts the log in the catalog (ADR-0049)', async () => {
+    const base = JSON.parse(METADATA) as Record<string, unknown>;
+    const on = JSON.stringify({ ...base, metadataVersion: '1.24', chrome: { eventLog: {} } });
+    const conn = makeConnection();
+    conn.setDefinition(on);
+    render(<AppShell model={parseAppModel(on)} connection={conn.client} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add Panel' }));
+    const list = await screen.findByRole('list', { name: 'Panel catalog' });
+    expect(within(list).queryByText('Panel Events')).not.toBeNull();
+  });
+
   it('a saved document whose layout fails to RESTORE is not a first run: nothing is seeded (ADR-0049 D5)', async () => {
-    // It parses (a v2 document with a main window) but its dock layout is not one Dockview can read,
-    // so the controller rolls the restore back. Defaults run only when there is NO document.
+    // It parses (a v2 document with a main window) but its dock layout cannot be restored: the layout
+    // controller refuses its shape before Dockview is touched. Either way defaults run only when there is
+    // NO document, which is what this pins.
     const broken = JSON.stringify({
       version: 2,
       windows: [

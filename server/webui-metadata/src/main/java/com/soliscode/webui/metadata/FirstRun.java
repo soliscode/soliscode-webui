@@ -24,8 +24,9 @@ final class FirstRun {
     static final String EVENT_LOG_PANEL_ID = "chrome.event-log";
     /** The framework's context-type namespace; the client drops a rule of a reserved type. */
     static final String RESERVED_CONTEXT_PREFIX = "chrome.";
-    /** The consume reactions the client keeps (interpreter.ts LINK_REACTIONS). */
-    static final Set<String> CLIENT_REACTIONS = Set.of("filter", "resubscribe", "highlight");
+    /** The most layout nodes walked per panel: the validator's own bound (MAX_LAYOUT_NODES); a layout past
+     *  it is refused at publish anyway, so this only stops a hostile document from costing more here. */
+    static final int MAX_NODES = 256;
     private static final int MAX_DEPTH = 64;
 
     private FirstRun() { }
@@ -101,6 +102,9 @@ final class FirstRun {
             err.accept("/defaultWorkspace/links", "links must be an object { sink: [source, …] }");
             return;
         }
+        // Each panel's emit and consume sets are computed ONCE per check (code review of !491): recomputing
+        // them per link pair made a fanned layout times many links quadratic (measured 22 s on 5 MB).
+        final Map<String, Set<String>> memo = new HashMap<>();
         links.properties().forEach(entry -> {
             final String sink = entry.getKey();
             final String base = "/defaultWorkspace/links/" + sink;
@@ -126,7 +130,7 @@ final class FirstRun {
                     err.accept(path, "a panel cannot follow itself");
                 } else if (!seen.add(id)) {
                     err.accept(path, "duplicate link source: " + id);
-                } else if (opened.contains(sink) && !carries(panels.get(id), panels.get(sink))) {
+                } else if (opened.contains(sink) && !carries(id, sink, panels, memo)) {
                     // The link picker's verdict (link-candidates.ts inertReasonFor), on the declared linking.
                     err.accept(path, "'" + id + "' emits nothing '" + sink + "' consumes: the link would carry"
                             + " nothing");
@@ -149,9 +153,11 @@ final class FirstRun {
     }
 
     /** Whether the source emits a context type the sink consumes (both from their views' declared linking). */
-    private static boolean carries(final JsonNode source, final JsonNode sink) {
-        final Set<String> emits = types(source, "emits");
-        for (final String type : types(sink, "consumes")) {
+    private static boolean carries(final String source, final String sink, final Map<String, JsonNode> panels,
+            final Map<String, Set<String>> memo) {
+        final Set<String> emits = memo.computeIfAbsent("e:" + source, k -> types(panels.get(source), "emits"));
+        final Set<String> consumes = memo.computeIfAbsent("c:" + sink, k -> types(panels.get(sink), "consumes"));
+        for (final String type : consumes) {
             if (emits.contains(type)) {
                 return true;
             }
@@ -162,7 +168,7 @@ final class FirstRun {
     private static Set<String> types(final JsonNode panel, final String kind) {
         final Set<String> out = new HashSet<>();
         views(panel, view -> view.path("linking").path(kind).forEach(rule -> {
-            if (clientKeeps(rule, "consumes".equals(kind))) {
+            if (clientKeeps(rule)) {
                 out.add(rule.path("type").asText());
             }
         }));
@@ -177,12 +183,9 @@ final class FirstRun {
      * would accept a first-run link that carries nothing. Tightening {@code LinkRules} itself would refuse
      * documents that publish today; this is a rule on the new key only.
      */
-    private static boolean clientKeeps(final JsonNode rule, final boolean consume) {
+    private static boolean clientKeeps(final JsonNode rule) {
         final String type = rule.path("type").isTextual() ? rule.path("type").asText() : "";
         if (type.isEmpty() || type.startsWith(RESERVED_CONTEXT_PREFIX)) {
-            return false;
-        }
-        if (consume && !CLIENT_REACTIONS.contains(rule.path("reaction").asText(""))) {
             return false;
         }
         for (final JsonNode value : rule.path("fields")) {
@@ -198,13 +201,14 @@ final class FirstRun {
         if (panel.path("view").isObject()) {
             each.accept(panel.path("view"));
         }
-        layout(panel.path("layout"), each, 0);
+        layout(panel.path("layout"), each, 0, new int[] {0});
     }
 
     /** A layout node is a leaf (`view`) or a split (`children`, each a layout node). Bounded: the
      *  validator reports an over-deep tree itself; this only must not recurse without end on one. */
-    private static void layout(final JsonNode node, final Consumer<JsonNode> each, final int depth) {
-        if (!node.isObject() || depth > MAX_DEPTH) {
+    private static void layout(final JsonNode node, final Consumer<JsonNode> each, final int depth,
+            final int[] nodes) {
+        if (!node.isObject() || depth > MAX_DEPTH || ++nodes[0] > MAX_NODES) {
             return;
         }
         // The validator's and the client's rule (MetadataValidator.validateLayout, interpreter.ts): a node
@@ -212,7 +216,7 @@ final class FirstRun {
         // it must not make a link look useful here either (design round 5).
         if (node.path("children").isArray()) {
             for (final JsonNode child : node.path("children")) {
-                layout(child, each, depth + 1);
+                layout(child, each, depth + 1, nodes);
             }
         } else if (node.path("view").isObject()) {
             each.accept(node.path("view"));

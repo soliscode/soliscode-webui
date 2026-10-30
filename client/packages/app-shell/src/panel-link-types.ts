@@ -41,7 +41,7 @@ export function panelEmitTypes(panel: PanelModel): ReadonlySet<string> {
  * view consumes by construction (ADR-0032 §4/§5).
  *
  * The event log has no `linking` block and cannot have one: `ConsumeRule.reaction` is required and
- * enumerated (`filter | resubscribe | highlight`), all three grid overlays the log does not perform,
+ * enumerated (`filter | resubscribe | highlight | parameter`), overlays and re-scopes the log does not perform,
  * so "consumes-only, reacts by listing" is not expressible in metadata. It does not need to be —
  * capability is a function the SHELL supplies, and for a framework panel the shell answers from the
  * panel's own definition. This is that answer, and the reason it is one line here rather than a

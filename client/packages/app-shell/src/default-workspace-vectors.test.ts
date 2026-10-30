@@ -39,12 +39,14 @@ describe('defaultWorkspace and chrome.eventLog vectors (shared with Java)', () =
       expect(model.defaultWorkspace ?? null).toEqual(c.client.defaultWorkspace);
       expect(model.eventLog).toBe(c.client.eventLog);
       // The server refuses exactly the links the LINK PICKER would call inert (ADR-0049 D1): computed
-      // here with the shell's own helpers, so the two halves of the rule cannot drift.
+      // here with the shell's own helpers, so the two halves agree on every case written.
       const inert: [string, string][] = [];
+      const firstRun = new Set(model.defaultWorkspace?.panels ?? []);
       for (const [sink, sources] of Object.entries(model.defaultWorkspace?.links ?? {})) {
-        const sinkPanel = model.panels.get(sink);
+        const sinkPanel = firstRun.has(sink) ? model.panels.get(sink) : undefined;
         for (const source of new Set(sources)) {
-          const sourcePanel = model.panels.get(source);
+          // Only pairs Java judges too: both in the first run (FirstRun refuses the rest otherwise).
+          const sourcePanel = firstRun.has(source) ? model.panels.get(source) : undefined;
           if (sinkPanel === undefined || sourcePanel === undefined || source === sink) {
             continue; // refused for another reason (or not a panel): not the usefulness rule's case
           }

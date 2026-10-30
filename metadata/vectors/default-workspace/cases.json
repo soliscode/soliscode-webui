@@ -4201,6 +4201,148 @@
         "eventLog": false
       },
       "inertLinks": []
+    },
+    {
+      "name": "a record view that consumes with reaction 'parameter' is a useful first-run sink (code review of !491)",
+      "metadata": {
+        "metadataVersion": "1.24",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "detail",
+            "title": "detail",
+            "view": {
+              "type": "record",
+              "table": "t",
+              "params": {
+                "sym": {
+                  "scopes": "sym"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "parameter",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "detail"],
+          "links": {
+            "detail": ["src"]
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "detail"],
+          "links": {
+            "detail": ["src"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
     }
   ]
 }

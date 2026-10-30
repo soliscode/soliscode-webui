@@ -3,6 +3,7 @@ package com.soliscode.webui.metadata;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -20,6 +21,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -70,5 +72,35 @@ class DefaultWorkspaceVectorTest {
     @Test
     void theFixtureIsActuallyPopulated() throws IOException {
         assertTrue(cases().size() >= 25, "got " + cases().size());
+    }
+
+    /**
+     * Hostile input (code review of !491): a panel fanned to 40,000 leaves, followed by 4,000 first-run sinks.
+     * Before memoizing the emit/consume sets and bounding the walk, validating this was quadratic (about 8 s here); it
+     * must stay a small fraction of that. The layout is refused anyway (the validator's node limit).
+     */
+    @Test
+    void aFannedLayoutTimesManyLinksStaysCheap() {
+        final StringBuilder leaves = new StringBuilder();
+        for (int i = 0; i < 40_000; i++) {
+            leaves.append(i == 0 ? "" : ",").append("{\"size\":1,\"view\":{\"type\":\"table\",\"table\":\"t\"}}");
+        }
+        final StringBuilder panels = new StringBuilder("{\"id\":\"src\",\"title\":\"s\",\"layout\":{\"children\":[")
+                .append(leaves).append("]}}");
+        final StringBuilder names = new StringBuilder("\"src\"");
+        final StringBuilder links = new StringBuilder();
+        for (int i = 0; i < 4_000; i++) {
+            panels.append(",{\"id\":\"k").append(i)
+                    .append("\",\"title\":\"k\",\"view\":{\"type\":\"table\",\"table\":\"t\"}}");
+            names.append(",\"k").append(i).append('"');
+            links.append(i == 0 ? "" : ",").append("\"k").append(i).append("\":[\"src\"]");
+        }
+        final String json = "{\"metadataVersion\":\"1.24\",\"app\":{\"id\":\"a\",\"version\":\"1\"},"
+                + "\"dataSources\":[{\"id\":\"s1\",\"plugin\":\"p\"}],"
+                + "\"tables\":[{\"id\":\"t\",\"type\":\"source\",\"source\":\"s1\",\"key\":[\"k\"],"
+                + "\"columns\":[{\"id\":\"k\",\"type\":\"string\"}]}],"
+                + "\"panels\":[" + panels + "],"
+                + "\"defaultWorkspace\":{\"panels\":[" + names + "],\"links\":{" + links + "}}}";
+        assertTimeoutPreemptively(Duration.ofSeconds(2), () -> new MetadataValidator().validate(json));
     }
 }
