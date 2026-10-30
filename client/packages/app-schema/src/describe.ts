@@ -317,7 +317,7 @@ const view: Described = obj(
           reaction: leaf('What it does.', ['filter', 'resubscribe', 'highlight', 'parameter']),
           fields: linkFields,
           onUnlink: leaf(
-            "What cutting the panel's last source of this type does (1.25, ADR-0050): `clear` (the default) restores the panel's own view; `keep` goes on showing the last scope and persists it. Only on a `resubscribe` rule of a chart or pack view.",
+            "What cutting the panel's last source of this type does (1.25, ADR-0050): `clear` (the default) restores the panel's own view; `keep` goes on showing the last scope and persists it. Only on a `resubscribe` rule; `keep` only on a chart or pack view.",
             ['keep', 'clear']
           ),
         })

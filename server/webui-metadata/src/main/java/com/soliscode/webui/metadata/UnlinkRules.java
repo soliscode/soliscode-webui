@@ -68,20 +68,27 @@ final class UnlinkRules {
         }
     }
 
-    private static void layout(final JsonNode node, final String base, final int[] keptViews,
+    /** Walk a layout node; false once the node budget is spent, so every caller stops at once. */
+    static boolean layout(final JsonNode node, final String base, final int[] keptViews,
             final BiConsumer<String, String> err, final int depth, final int[] nodes) {
-        if (!node.isObject() || depth > MAX_DEPTH || ++nodes[0] > MAX_NODES) {
-            return;
+        if (++nodes[0] > MAX_NODES) {
+            return false; // the validator reports an over-large layout; this must not walk the rest
+        }
+        if (!node.isObject() || depth > MAX_DEPTH) {
+            return true;
         }
         // A node with `children` is a split, and only its children count (MetadataValidator.validateLayout).
         if (node.path("children").isArray()) {
             final JsonNode children = node.path("children");
             for (int j = 0; j < children.size(); j++) {
-                layout(children.get(j), base + "/children/" + j, keptViews, err, depth + 1, nodes);
+                if (!layout(children.get(j), base + "/children/" + j, keptViews, err, depth + 1, nodes)) {
+                    return false; // abort the whole traversal, as validateLayout does
+                }
             }
         } else if (node.path("view").isObject()) {
             view(node.path("view"), base + "/view", keptViews, err);
         }
+        return true;
     }
 
     private static void view(final JsonNode view, final String base, final int[] keptViews,
