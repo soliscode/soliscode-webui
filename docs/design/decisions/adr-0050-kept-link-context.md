@@ -1,15 +1,16 @@
-# ADR-0050 — a link can keep its context when it is cut
+# ADR-0050 — a followed panel can keep its context when its links are cut
 
 **Status**: Proposed (#314), 2026-10-30.
 **Issue**: #314 ("When the user unlinks the depth ladder, it should continue to display the last
 selected instrument.")
 
 **Amends**
-- [ADR-0016](adr-0016-panel-linking-fdc3-channels.md) "consume applies a **non-persistent overlay** …
-  cleared on unlink": a consume rule may now declare that its overlay is **kept**, and a kept overlay
-  is persisted.
+- [ADR-0016](adr-0016-panel-linking-fdc3-channels.md): a consume overlay is "cleared on unlink" and
+  never persisted. That is now the default, not the only behaviour. A `resubscribe` rule may declare
+  that its overlay is **kept**, and the context values it was built from are persisted as framework
+  state.
 - [ADR-0031](adr-0031-direct-panel-links.md) and [features/panel-linking.md](../features/panel-linking.md)
-  T12/T16 ("with none left it clears and the panel's own state is restored"): that remains the
+  T12/T16: "with none left it clears and the panel's own state is restored". This also becomes the
   default (`clear`), not the only behaviour.
 
 ## Context
@@ -17,67 +18,97 @@ selected instrument.")
 A panel that follows another re-scopes its own subscription to what the source selected. The ladder
 follows the watchlist with a `resubscribe` rule on `fdc3.instrument`. When the user cuts the ladder's
 last link, the shell drops that source's context and recomputes the overlay from the sources that
-remain. With none left the overlay is `null`, the ladder re-subscribes unscoped, and the instrument
-the user was watching is gone. For a ladder, a book, a depth chart or candles, "unscoped" is not the
-panel's own state in any useful sense: it is every instrument at once.
+remain. With none left the overlay is `null`, so the ladder re-subscribes unscoped, and the
+instrument the user was watching is gone. For a ladder, a book, a depth chart or candles, "unscoped"
+is not the panel's own state in any useful sense: it is every instrument at once.
 
 The user wants the panel to keep showing the last instrument. Asked how far that should go, they
 chose (2026-10-30):
 
-1. **Per link, in metadata.** An application declares it on each consume rule, `keep` or `clear`.
-2. **Persisted.** The kept context survives a reload or a reopened workspace while the panel stays
+1. **An option in the metadata**, declared on each consume rule: keep or clear.
+2. **Persisted**: the kept context survives a reload or a reopened workspace while the panel stays
    unlinked.
 
 ### Facts the design rests on
 
-The commands that prove them are posted to #314 ("Facts: the commands").
+The commands that prove them are posted to #314 ("Facts: the commands"); the corrections from design
+round 1 are posted there too.
 
 - **F1. Where the overlay clears.** `wireViewLinking` keeps the last context per `(type, source)` for
   each view and recomputes the overlay from them. `onSourcesChanged` drops the departed sources and
-  recomputes, so with none left the overlay is `null` (`link-coordinator.ts:276-350`).
-- **F2. The overlay is per view.** One coordinator per panel (`app-shell.tsx:831`) fans contexts out
-  to one `wireViewLinking` per view, each with its own `PanelLinkOverlay`. A host is made per
-  `${panelId}/${viewId}` (`app-shell.tsx:1048,1133,1149,1191`; `panel-host.ts:115`). A consume rule
-  belongs to a view, so a kept context is per view.
-- **F3. Readers of the overlay.** The table view ANDs it onto the user filter
-  (`table-view.ts:860`). The chart view (`chart-view.tsx:348`, not a gauge) and the pack view
-  (`pack-view.ts:383`) re-scope the subscription with `updateFilter`. Record views and scoped tables
-  use the `parameter` reaction instead (ADR-0033), which already outlives the link (F7).
-- **F4. Restore pushes an empty overlay.** On restore, the views mount first (`wireViewLinking` runs
-  during `controller.restore`, `app-shell.tsx:4787`). Then `panelLinks.seed` runs (`:4805-4807`); its
-  `notify` reaches `onSourcesChanged` with no context yet, and the overlay becomes `null`
-  (`panel-links.ts:270`). Only then does the bus replay the source's retained context, asynchronously
-  (`connection/src/link-bus.ts:113-125`). A kept context must therefore be in the view's link state
-  **before** `seed`, or `seed` erases it.
-- **F5. Framework-owned panel state.** Each window's `panelFramework` map
-  (`{ instanceId?, linkSources?, settings? }`, `workspace-document.ts:32-77`) is written only by the
-  window that owns the panel (`panel-links.ts:14-17`). It is copied verbatim for live panels
-  (`buildOwnWindow`, `app-shell.tsx:2448-2450`), published to the saver as the window's fragment,
-  and parsed field by field on load (`asPanelFramework`, `workspace-document.ts:211-253`). There it
-  has no length or count bounds today. The restore loop rebuilds each entry from the fields it
-  **names** (`app-shell.tsx:4766-4785`). A closed panel's whole entry is deleted by `reconcile`
-  (`panel-links.ts:286`).
+  recomputes, so with none left the overlay is `null` (`link-coordinator.ts:276-350`). `recompute`
+  has exactly two callers, `onContext` (`:337`) and `onSourcesChanged` (`:349`). Neither the
+  coordinator nor the overlay compares a new value with the old one, so an identical overlay is
+  pushed again.
+- **F2. The overlay is per view.** There is one coordinator per panel (`app-shell.tsx:831`), and it
+  fans contexts out to one `wireViewLinking` per view, each with its own `PanelLinkOverlay`. The
+  overlay holds the last value and replays it to a reader that registers late
+  (`panel-link-overlay.ts:22-45`). A consume rule belongs to a view, so a kept context is per view.
+- **F3. Readers of the overlay, and what a repeated value costs.**
+  - The table view ANDs the overlay onto the user filter (`table-view.ts:860`).
+  - The chart view (`chart-view.tsx:348-372`, not a gauge) and the pack view (`pack-view.ts:383-388`)
+    re-scope the subscription with `updateFilter`. A single-series chart, and a series pack without
+    `seriesKey`, also **re-point** their store on every apply.
+  - For an unchanged filter, the server's `WindowDiffer` emits nothing (`ViewInstance.java:290-299`),
+    so a re-pointed store is never refilled. The panel blanks.
+  - A record view uses the `parameter` reaction and has no overlay reader. A view that declares
+    params may not use `filter` or `resubscribe` (`ViewParams.java:54,450-458`).
+- **F4. Mount order: views mount after the links are seeded.**
+  - `restoreFragment` (`app-shell.tsx:4757-4838`) calls `controller.restore`, then `panelLinks.seed`
+    (`:4805-4807`).
+  - The panel's content, and so its coordinator and `wireViewLinking`, is created later, in
+    `MountedPanel`'s `useEffect` (`layout/src/mounted-panel.tsx:92-111`). dockview adds panel content
+    with a state update (`setPortals`), with no `flushSync` anywhere.
+  - So `seed`'s notification never reaches the seeded panel's coordinator, and `seed` returns early
+    for a panel with no sources (`panel-links.ts:263-265`).
+  - `openFromCapture` also seeds before `openWith` (`:3629-3643`).
+  - The source's retained context is replayed asynchronously after `join`
+    (`connection/src/link-bus.ts:113-125`). A targeted replay that lands before the coordinator has
+    registered is dropped (`connection/src/client.ts:686-690`).
+  - So nothing applies a stored value unless the view applies it itself when it is wired. The design
+    stand-in's probe printed `fromJSON → seed → mount(useEffect)`.
+- **F5. Framework-owned panel state.**
+  - Each window's `panelFramework` map (`{ instanceId?, linkSources?, settings? }`,
+    `workspace-document.ts:32-77`) is written only by the window that owns the panel
+    (`panel-links.ts:14-17`).
+  - It is copied verbatim for live panels (`buildOwnWindow`, `app-shell.tsx:2448-2450`) and
+    published to the saver.
+  - On load it is parsed field by field (`asPanelFramework`, `workspace-document.ts:211-253`, which
+    keeps an entry if any field survives, `:244-248`), with no bounds. The restore loop names each
+    field (`app-shell.tsx:4766-4785`).
+  - A closed panel's entry is deleted by `reconcile` (`panel-links.ts:286`).
 - **F6. Window moves carry named fields.** `MoveCapture` carries `panelId`, `viewState`,
-  `linkSources`, `instanceId` and `panelSettings`, and nothing else (`window-move.ts:10-36`, with the
-  comment at `:31-33`). It is validated as hostile in `parseMovePayload` (`:89-114`), built at
-  `app-shell.tsx:3674-3685` and `:3817-3828`, and applied by `openFromCapture` (`:3585-3646`).
-- **F7. The precedent.** ADR-0033's `parameter` reaction is source-agnostic and outlives the link. It
-  persists in `viewState`, hydrates at mount, and the replay writes over it (ADR-0033 §1;
-  `record-view.ts:85-101,147`).
+  `linkSources`, `instanceId` and `panelSettings` (`window-move.ts:10-36`).
+  - `parseMovePayload` is all-or-nothing (`:89-114`): a bad field fails the move, and the source
+    re-mints the panel's identity after its timeout.
+  - Captures are built at `app-shell.tsx:3674-3685` and `:3817-3828`, and applied by
+    `openFromCapture` before `openWith`.
+- **F7. The precedent.** ADR-0033's `parameter` reaction outlives the link. It persists in
+  `viewState`, the view hydrates its value at mount by reading only the **declared** params
+  (`record-view.ts:85-101,147`), and a replay writes over it.
 - **F8. Closed windows.** The saver merges retained documents for windows that are saved but not
-  live. A cut replayed over them strips `linkSources` with no view of any context
+  live, and a cut replayed over them strips `linkSources` with no context in hand
   (`app-shell.tsx:2548-2599`). A closed window's panel can only keep a context the document already
   holds.
-- **F9. The server stores the workspace document opaquely**, capped at 128 KiB
-  (`WorkspaceRepository.MAX_DOCUMENT_BYTES`), with no schema. Any bound on what the client stores is
+- **F9. The server stores the workspace document opaquely**, capped at 128 KiB of UTF-8
+  (`WorkspaceRepository.MAX_DOCUMENT_BYTES`, `utf8Length`), with no schema. An over-cap save is
+  refused with no notice to the user (`SwpEndpoint.onWsPut`). Any bound on what the client stores is
   the client's.
-- **F10. Versions.** Publish knows 1.0–1.24 (`MetadataValidator.KNOWN_METADATA_VERSIONS`). A new key
-  is additive when a document below its version ignores it (1.24's precedent, `FirstRun.check`). The
-  client gates by version (`interpreter.ts` `VersionGates`, `v124`).
+- **F10. `setPath` follows `__proto__`** (`link-coordinator.ts:447-471`). Rebuilding a context from
+  stored keys would let a tampered document write to `Object.prototype`; the round-1 probe confirmed
+  this.
+- **F11. Versions.** Publish knows 1.0–1.24 (`MetadataValidator.KNOWN_METADATA_VERSIONS`).
+  - A new key is additive when a document below its version ignores it (1.24's precedent,
+    `FirstRun.check`).
+  - `LinkRules.check` takes no version today (`LinkRules.java:35-38`).
+  - The client's gates are `SchemaGates` (`interpreter.ts:1937`), in scope at the only
+    `interpretLinking` call (`:3624`).
+- **F12. A linking change in a metadata update is breaking** (`model-diff.ts:160,190-192`). The panel
+  gets the reload badge and keeps its old rules until it is reloaded.
 
 ## Decision
 
-### D1. The rule: `onUnlink` on a consume rule (metadata 1.25)
+### D1. The rule: `onUnlink` on a `resubscribe` consume rule (metadata 1.25)
 
 ```jsonc
 { "type": "fdc3.instrument", "reaction": "resubscribe", "fields": { "symbol": "id.ticker" },
@@ -86,146 +117,222 @@ The commands that prove them are posted to #314 ("Facts: the commands").
 
 - `onUnlink` is `"keep"` or `"clear"`. It is optional, and its absence means `clear`, which is
   today's behaviour.
-- It is valid only on the two **overlay** reactions, `filter` and `resubscribe`. `parameter` already
-  keeps (F7). `highlight` has no standing state to keep: it is applied as a context arrives, and
-  nothing withdraws it.
-- **Publish refuses** (1.25+): a value other than those two strings, and `onUnlink` on a `highlight`
-  or `parameter` rule.
-- **Below 1.25 the key is ignored** by both the validator and the client, as 1.24's keys were. A
-  document that already carries it keeps publishing and keeps its old behaviour.
-- **The client is lenient** (ADR-0015): it honours `keep` only on a `filter` or `resubscribe` rule
-  in a 1.25+ document, and reads anything else as `clear`. That is the same acceptance as publish,
-  pinned by one shared fixture (D6).
+- It is valid **only on a `resubscribe` rule**:
+  - A `resubscribe` panel shows one scope, and shows which one: the ladder names its instrument.
+  - A kept `filter` would be ANDed silently into a table's own filter, invisible once the link
+    indicator goes and with nothing to clear it (see *Alternatives*).
+  - `parameter` already outlives the link (F7).
+  - `highlight` has nothing standing to keep.
+- **Publish refuses** (1.25+):
+  - a value other than those two strings;
+  - `onUnlink` (either value) on a `filter`, `highlight` or `parameter` rule, or on an `emits` rule;
+  - `"keep"` on a rule whose `fields` map has more than **8** entries. That is D3's bound, so a
+    publish-valid keep rule always persists.
+- **Below 1.25 the key is ignored** by both the validator and the client (`LinkRules.check` is given
+  the version), as 1.24's keys were.
+- **The client is lenient** (ADR-0015): it honours `keep` only on a `resubscribe` rule in a 1.25+
+  document, and reads anything else as `clear`. That is the same acceptance as publish, pinned by
+  one fixture (D7).
 
 ### D2. What `keep` does
 
-Per view, as the overlay already is (F2):
+This is per view, as the overlay already is (F2).
 
-- **While linked**, nothing changes: the overlay is computed from the live sources, the newest
-  context per type winning (ADR-0031). Cutting one of several sources falls back to the others.
-- **The kept context** of a type is the context that type's overlay **last showed**. It is updated
-  every time the winner changes. It belongs to the view, not to any source.
-- **When no live source of that type is left**, a `keep` rule uses the kept context; a `clear` rule
-  contributes nothing, as today. So with every link cut, a `keep` panel goes on showing what it
-  showed. Cutting one of several sources still falls back to the others first.
-- **A context from any source replaces it**, including a re-link's replay. The replay writes over the
-  kept context exactly as ADR-0033's replay writes over a hydrated param.
-- **Two rules on one type**, one `keep` and one `clear`: each rule decides for itself. The kept
-  context feeds only the `keep` rule's clauses.
-
-The panel has no "forget" control. A user who wants the unscoped view back links the panel to a
-source, or the application declares `clear`. A reset is out of scope; it is noted under
-*Consequences*.
+- **While the panel follows a source**, nothing changes. The overlay is computed from the live
+  sources, the newest context per type winning (ADR-0031), and cutting one of several sources falls
+  back to the others.
+- **The kept values** of a type are the string values, at the context paths the view's `keep` rules
+  for that type read, of the context the overlay **last showed**. They are updated whenever the
+  winner of that type changes, and belong to the view, not to a source.
+- **When no live source of that type is left**, a `keep` rule builds its clauses from the kept
+  values; a `clear` rule contributes nothing, as today. So with every link cut, a `keep` panel goes
+  on showing what it showed.
+- **A context from any source replaces the kept values**, including a re-link's replay, exactly as
+  ADR-0033's replay writes over a hydrated param.
+- **Two rules on one type**, one `keep` and one `clear`: each rule decides for itself.
+- **An overlay is applied only when it changes** (fixes F1/F3 for every rule, not only `keep`).
+  `recompute` compares the clause list it would apply, in a canonical form, with the last one it
+  applied, and does nothing when they are equal. Cutting a `keep` panel's last source therefore
+  sends nothing: the kept clauses equal the live ones. Without this, the cut re-pushes the same
+  filter, and a single-series chart or pack re-points and blanks (F3). This also stops today's
+  identical re-push when a non-winning source is cut.
 
 ### D3. Persistence: `linkKept` in the panel's framework state
 
-The kept contexts are **framework-owned panel state** (F5), not `viewState`. They describe a link,
+The kept values are **framework-owned panel state** (F5), not `viewState`: they describe a link,
 which the view does not own and may reset.
 
 ```jsonc
 "panelFramework": {
   "panel.depth-ladder": {
     "instanceId": "…", "linkSources": ["…"],
-    "linkKept": { "ladder": [ { "type": "fdc3.instrument", "values": { "id.ticker": "SIM00007" } } ] }
+    "linkKept": { "view0": [ { "type": "fdc3.instrument", "values": { "id.ticker": "SIM00007" } } ] }
   }
 }
 ```
 
-- **What is stored.** For each view, keyed by view id, and for each type a `keep` rule consumes: the
-  **string values at the context paths those keep rules read**, never the whole context. A context is
-  arbitrary JSON from another panel (F9). The paths are what the clauses are built from, so nothing
-  else is needed. A path whose value is not a string is not stored, which is also how the overlay
-  treats it (`contextToFilter`).
-- **When it is written.** On every change of a kept context, whether the panel is linked or not.
-  Writing it only at the cut would lose it for a panel in a **closed** window: the cut reaches the
-  retained document as an edge strip with no context in hand (F8). Each write schedules the
-  existing debounced save (800 ms). A user's selection is the only thing that changes it, so the
-  rate is the user's. An unchanged value is not rewritten.
-- **When it is read.** At mount, before `seed` (F4). `wireViewLinking` is given the view's stored
-  kept contexts and starts with them, so `seed`'s recompute produces the kept clauses rather than
-  `null`. A live source's replay then writes over them (D2). A linked panel therefore also starts on
-  its last instrument rather than unscoped. That narrows, and does not remove, the flash before the
-  replay: the first subscribe is still unscoped (F4).
-- **Bounds** (hostile input, F5 and F9). `asPanelFramework` keeps a `linkKept` entry only when it is
-  well formed. Anything malformed is dropped, field by field, as for the other fields:
-  - at most **16 views**;
-  - at most **4 types** per view;
-  - at most **4 values** per type;
-  - each key and value a non-empty string of at most **128** characters;
-  - and the panel's whole `linkKept`, serialized, at most **4 KiB**.
+- **Keyed by view id**, which is the view's declared `id` or its default (`view0`, …). A change of
+  default id is a metadata change (D6).
+- **What is stored**: the kept values of D2, never a whole context, which is arbitrary JSON from
+  another panel. A path whose value is not a string is not stored; the overlay skips it as well
+  (`contextToFilter`).
+- **When it is written.** On every change of a view's kept values, whether the panel is linked or
+  not. Writing only at the cut would lose them for a panel in a closed window (F8).
+  - Each write updates the owning window's `panelFramework` and schedules the existing debounced save
+    (800 ms).
+  - A value equal to the **stored** one is not written, so a reload that replays the same
+    instrument saves nothing.
+  - The precedent is a record view's param, which already saves on every selection
+    (`record-view.ts:517`).
+  - Each landed save is a full-document `WS_PUT` and a `workspace.save` audit row, at the user's
+    selection rate, debounced.
+- **Bounds**, in UTF-8 bytes, applied identically by the reader (`asPanelFramework`, and the move
+  parser) and the writer:
+  - at most **16** views;
+  - at most **4** types per view, with no type repeated;
+  - at most **8** values per type;
+  - each path and value a non-empty string of at most **128** bytes;
+  - the panel's whole `linkKept`, serialized, at most **4 KiB**.
 
-  Over a bound, the panel's `linkKept` is dropped, not truncated: a half-kept context scopes to
-  something the user never saw. The realistic case is one type with one value, about 60 bytes. The
-  4 KiB cap is what bounds the document: without it the per-field bounds still allow 16 × 4 × 4 ×
-  256 characters, about 64 KiB per panel. A few such panels would reach the server's 128 KiB cap, and
-  an over-cap save is refused with no notice to the user (`SwpEndpoint.onWsPut`). The writer (D5)
-  applies the same bounds, so an honest document never holds what the reader would drop.
-- **Pruning.** It is dropped with the panel's entry when the panel closes (`reconcile`, F5). A view
-  id the current metadata does not declare, and a type no `keep` rule of that view consumes, are
-  ignored on read and dropped at the next write. A metadata change from `keep` to `clear` therefore
-  stops applying the kept context at once.
-- **Restore** names the new field in the restore loop (F5). A missing field means nothing is kept.
+  A **reader** drops a panel's `linkKept` that breaks any bound, and keeps the entry's other fields
+  (the second guard at `workspace-document.ts:244-248` counts it like any other field). Nothing is
+  truncated, because a half-kept context scopes to something the user never saw.
 
-### D4. Window moves
+  A **writer** whose new value would break a bound **deletes** that view's stored entry rather than
+  leave an older one in place. The kept values still apply in memory; a reload then shows the
+  panel's own view, not an instrument older than the last one shown.
 
-`MoveCapture` gains `linkKept`, validated in `parseMovePayload` with the same bounds (F6). The two
-capture builders copy it. `openFromCapture` writes it into the target window's `panelFramework`
-**before** the panel mounts, so D3's mount-time read finds it. A re-minted identity keeps it: the
-kept context belongs to the panel, not to its identity.
+  The realistic case is one type with one value, about 60 bytes. Per-type values are bounded by
+  publish (D1), so only an app with more than four keep types per view, or very long values, ever
+  reaches the writer's delete. The document as a whole is bounded at 4 KiB per panel with `keep`
+  rules; at the realistic 60 bytes, a workspace would need about two thousand kept views to reach the
+  server's cap (F9). A document that does reach it hits F9's existing silent refusal, which this
+  change neither causes nor fixes.
+- **Pruning.** The entry goes with the panel's framework entry when the panel closes (`reconcile`,
+  F5). On read (D4), views, types and paths that the view's current `keep` rules do not declare are
+  ignored, and the pruned value is written back when it differs. So a metadata change from `keep` to
+  `clear` takes effect, and stops being stored, at the panel's next mount (F12).
+- **Restore** names `linkKept` in the restore loop (F5). A missing field means nothing is kept.
 
-### D5. Where it is computed
+### D4. Applying it: the view applies its stored values when it is wired
 
-`wireViewLinking` gains an optional `kept` port: `{ initial, write(next) }`.
+`wireViewLinking` gains an optional `kept` port, `{ stored, write(next) }`, and applies the stored
+values itself (F4: nothing else will).
 
-- `initial` is the view's stored kept contexts. They are filtered to the types the view's `keep`
-  rules consume, then rebuilt into contexts by `setPath`.
-- `write` is called with the new kept values whenever a `keep` type's winner changes, and only if
-  the values differ from the last write. Values outside D3's bounds are kept in memory but not
-  persisted: the shell writes nothing for that view rather than a value the reader would drop.
-- `recompute` uses a type's kept context when the type has no live source and the rule is `keep`.
+- **Reading `stored`.** For each `keep` rule of the view, and each `(column ← path)` in its fields,
+  the stored value is read with `Object.hasOwn(values, path)` from the entry of the rule's type.
+  Clauses are built directly from those values. **No context is rebuilt and `setPath` is never
+  called** with a stored key (F10). Stored keys that no rule declares are never touched, which is
+  F7's construction.
+- **At wire time**, if any `keep` rule has stored values, `recompute` runs once. The overlay holds
+  the result and replays it to the view when the view registers its reader (F2). The view's first
+  subscribe is still unscoped; the kept scope follows as its first `SUBSCRIBE_UPDATE`. A source's
+  replay arriving later replaces it (D2), or is a no-op when equal.
+- **`write`** is called with the view's new kept values whenever they change (D2). It is not called
+  for a value equal to the stored one.
 
-`app-shell.tsx` supplies the port at the four mount sites (F2). It reads and writes
-`panelFramework[panelId].linkKept[viewId]` and calls `scheduleSave`. Only the owning window runs a
-view's coordinator, so only it writes, which is F5's ownership rule.
+`app-shell.tsx` supplies the port through the host at the three mount sites that can carry a
+`resubscribe` rule: table, chart and pack view. A record view cannot (F3). The port reads and writes
+`panelFramework[panelId].linkKept[viewId]` under D3's bounds and calls `scheduleSave`. Only the
+owning window wires a view, so only it writes: F5's ownership rule holds.
 
-### D6. One fixture for both languages
+### D5. Window moves
 
-`metadata/vectors/link-unlink/cases.json` holds documents and, for each consume rule, the expected
+`MoveCapture` gains `linkKept`, carried by the two capture builders. `openFromCapture` writes it into
+the target window's `panelFramework` before `openWith`, so D4 finds it at mount. A re-minted identity
+keeps it, since it belongs to the panel, not to its identity.
+
+`parseMovePayload` checks it with D3's bounds, and **a bad `linkKept` is dropped while the move goes
+ahead**. It is never a reason to refuse the move, unlike the other fields (F6): failing it would cost
+the panel its identity and its followers over a convenience.
+
+### D6. Version skew and metadata changes
+
+These are recorded as accepted:
+
+- **An older client** does not know `linkKept`. As a move target it drops the field, and as the saver
+  it rebuilds retained fragments from the fields it names, which drops it too
+  (`workspace-document.ts:233-250`). The panel then shows its own view after a reload. Nothing is
+  corrupted, and the next write from a current client stores it again.
+- **A metadata update** that changes a view's linking reaches the panel at its next mount (F12), and
+  D3's pruning applies then. Renaming a view's id, or changing which view is `view0`, loses that
+  view's kept values: the stored key no longer matches.
+
+### D7. One fixture for both languages
+
+`metadata/vectors/link-unlink/cases.json` holds documents, and for each consume rule the expected
 publish errors (Java) and the effective `onUnlink` the client reads (TS). It covers:
 
-- `keep` and `clear` on `filter` and `resubscribe`;
-- `keep` on `highlight` and on `parameter` (refused; read as `clear`);
-- an unknown value and a non-string value (refused; read as `clear`);
-- the key in a 1.24 document (ignored by both).
+- `keep` and `clear` on `resubscribe`;
+- `keep`, and also `clear`, on `filter`, `highlight` and `parameter`: refused, and read as `clear`;
+- `onUnlink` on an `emits` rule: refused;
+- an unknown value, and a non-string value: refused, and read as `clear`;
+- `keep` with 8 fields (accepted) and with 9 (refused);
+- the key in a 1.24 document: ignored by both.
 
-The client's runtime behaviour (D2–D5) is client-only, tested in `link-coordinator.test.ts`,
-`workspace-document.test.ts` and `window-move.test.ts`, and end to end in the market suite.
+`@soliscode/app-schema` describes `onUnlink` (`describe.ts`). Its corpus test runs the fixture's
+valid documents.
 
-### D7. The market example
+The runtime behaviour (D2–D5) is client-only, and tested where it lives:
 
-`examples/market/metadata/market.json` moves to 1.25. Its instrument followers declare `keep`: the
-candles, the order book, the depth chart, the ladder and time & sales. The blotter's `highlight` is
-unchanged. The market e2e gains a test: select an instrument, unlink the ladder, and see it keep the
-instrument, and keep it after a reload.
+- `link-coordinator.test.ts`:
+  - wire with stored values and no source: the kept clauses reach the overlay;
+  - cut the last source of a `keep` single-series chart: no re-point and no `SUBSCRIBE_UPDATE`;
+  - a hostile stored key `__proto__.x` leaves `Object.prototype` untouched;
+  - multi-source fallback, then the kept values.
+- `workspace-document.test.ts` and `window-move.test.ts`: every bound, and the move that drops a bad
+  `linkKept` and goes ahead.
+- The market e2e (D8), end to end.
+
+Each test names the mutation that fails it.
+
+### D8. The market example
+
+`examples/market/metadata/market.json` moves to 1.25. Its instrument followers, all pack views,
+declare `keep`: the candles, the order book, the depth chart, the ladder and time & sales. The
+blotter's `highlight` is unchanged.
+
+The market e2e gains a test:
+1. select an instrument;
+2. unlink the ladder;
+3. select another instrument in the watchlist;
+4. see the ladder keep the first instrument;
+5. reload and see it still kept.
 
 ## Consequences
 
-- An application chooses per link whether cutting it is "stop following and keep what you show" or
-  "stop following and go back to your own view". Existing documents are unchanged.
+- An application chooses, per `resubscribe` rule, whether cutting the panel's links means "stop
+  following and keep what you show" or "stop following and go back to your own view". Existing
+  documents are unchanged.
 - The workspace document grows by one small field per kept view, rewritten on selection changes
   through the existing debounced save.
-- **A kept panel cannot be reset to its unscoped view** except by re-linking it or a metadata change.
-  If users need that, it is a chrome action ("Show all") for a follow-up.
-- The overlay is no longer always non-persistent, so ADR-0016's line and the specs that repeat it
-  are amended to say "unless the rule keeps it".
+- **A kept panel goes back to its unscoped view only by being closed and reopened**, since
+  `reconcile` drops its entry. Re-linking replaces the kept context but keeps keeping. A "Show all"
+  chrome action is a follow-up if users need it.
+- Overlays are applied only when they change (D2), for every rule. That removes a re-push, and the
+  re-point it causes, that exists today.
+- The overlay is no longer always cleared on unlink. ADR-0016's line and the specs that repeat it are
+  amended to "unless a `resubscribe` rule keeps it":
+  - `features/panel-linking.md`;
+  - `components/frontend/panel-linking.md`;
+  - `components/frontend/data-layer.md`;
+  - `system/05-frontend-architecture.md`;
+  - `modules/client-packages.md`;
+  - `features/workspaces.md`;
+  - `components/frontend/layout-manager.md`;
+  - doc 07.
 
 ## Alternatives considered
 
-- **Keep for every `resubscribe` rule, no option.** The user chose the per-link option, which also
-  leaves a `filter` table free to clear.
+- **Keep for every `resubscribe` rule, with no option.** The user chose an option in the metadata.
+- **`keep` on `filter` too.** The kept clause would be ANDed into the table's own filter with no
+  visible cue and no control to clear it, across reloads. It could be revisited with a "kept filter"
+  cue in the view toolbar.
 - **Persist in `viewState`, as ADR-0033's params do.** A view may reset or reject its `viewState`,
-  and the overlay is not the view's own state (ADR-0031). Framework state is where link state lives.
-- **Persist the overlay clauses instead of the context values.** Clauses name columns, which a
-  metadata change can rename. Values are keyed by the context paths the rule reads, and are rebuilt
-  into clauses by the current rule.
+  and the overlay is not the view's own state (ADR-0031).
+- **Persist the overlay clauses.** Clauses name columns, which a metadata change can rename. Values
+  keyed by the context paths the rule reads are rebuilt into clauses by the current rule.
+- **Rebuild a context from the stored values and reuse `contextToFilter`.** That passes stored keys
+  to `setPath`, which follows `__proto__` (F10).
 - **Write only at the cut.** This loses the context for a panel in a closed window (F8).
+- **Let `seed` apply it.** `seed` runs before the view is wired (F4).

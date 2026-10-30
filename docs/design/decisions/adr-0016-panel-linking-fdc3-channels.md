@@ -5,8 +5,8 @@
 [ADR-0032](adr-0032-panel-events.md) — colored channels are gone; a panel links DIRECTLY to the
 panel it follows. This ADR's context model, bus placement, per-type retention, emit/consume metadata
 and FDC3 alignment all stand. The overlay "cleared on unlink" and "never persists" is the default, not
-the only behaviour: a consume rule may declare `onUnlink: "keep"`, and a kept overlay is persisted as
-framework state, [ADR-0050](adr-0050-kept-link-context.md).)
+the only behaviour: a `resubscribe` rule may declare `onUnlink: "keep"`, and the context values its
+kept overlay is built from are persisted as framework state, [ADR-0050](adr-0050-kept-link-context.md).)
 **Date**: 2026-06-14
 
 ## Context
@@ -68,7 +68,7 @@ Channels**~~, with payloads modeled as **FDC3 Context Data**:
   **consumes** each context type (re-filter / re-subscribe / scroll-to-highlight). Emit fires only
   on **user-initiated** selection — a reaction-induced selection change never re-broadcasts (loop
   safety); consume applies a **non-persistent overlay** over the user's own view state, cleared on
-  unlink. Membership is **framework-owned panel state** in the Workspace, not the view's
+  unlink (unless a `resubscribe` rule keeps it, ADR-0050). Membership is **framework-owned panel state** in the Workspace, not the view's
   `viewState` — under ADR-0031 that state is the panel's `instanceId` plus its `linkSources`, and
   the overlay is keyed per source so cutting one edge falls back to the others rather than
   clearing. Linking is configured, not coded.

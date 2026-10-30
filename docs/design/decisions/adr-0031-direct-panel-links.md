@@ -4,6 +4,8 @@
 **Amended by** [ADR-0049](adr-0049-first-run-and-event-log-from-metadata.md) (#282): the first-run
 links ("First-run seeded links") come from the application's `defaultWorkspace.links`; the `defaultLinks`
 prop is removed.
+**Amended by** [ADR-0050](adr-0050-kept-link-context.md) (#314): cutting a panel's last source clears its
+overlay unless the `resubscribe` rule declares `onUnlink: "keep"`; the kept values are persisted.
 **Date**: 2026-09-06
 **Amends**: [ADR-0016](adr-0016-panel-linking-fdc3-channels.md) — the **user-facing** linking model
 only. Its context model, bus placement and emit/consume metadata stand unchanged; its FDC3 alignment

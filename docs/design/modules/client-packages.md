@@ -45,7 +45,7 @@ peerDependencies wherever used. Architecture context:
   `subscribe(listener)`, `useViewportRows()` snapshot-on-rAF hook), series buffers with LTTB
   downsampling, `CommandTracker` (`sent → acked → result|reject|timeout`), the per-window rAF
   flush scheduler (with long-frame skip policy), the **panel-linking context model** and **consume
-  translation** (context → non-persistent subscription overlay; ADR-0016, panel-linking.md) over
+  translation** (context → non-persistent subscription overlay, which a `resubscribe` rule may keep, ADR-0050; ADR-0016, panel-linking.md) over
   the link-bus proxy from `@soliscode/connection`.
 - **Internal**: delta queues, row-order index maintenance, frame-budget heuristics, consume-overlay
   composition (`userFilter AND linkFilter`).

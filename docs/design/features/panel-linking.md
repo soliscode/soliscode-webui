@@ -14,7 +14,7 @@ Payloads mirror **FDC3 Context Data**, and a link is an FDC3 **App Channel** nam
 panel — so the in-app feature and the Phase-3 desktop-interop bridge still use one model
 (ADR-0016 as amended by ADR-0031). The **context signal is client-only**: it rides the SharedWorker
 bus, adds **no SWP message**, and is never server-routed; a linked panel's *reaction* applies a
-non-persistent overlay on its normal subscription (which may produce ordinary
+non-persistent overlay (unless a `resubscribe` rule keeps it, T12) on its normal subscription (which may produce ordinary
 `SUBSCRIBE`/`SUBSCRIBE_UPDATE` traffic, like any view change). Architecture:
 [../system/05-frontend-architecture.md](../system/05-frontend-architecture.md) (panel linking);
 component: [../components/frontend/panel-linking.md](../components/frontend/panel-linking.md).
@@ -122,7 +122,7 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
   **parameter** (ADR-0033 — writes a `record` view's declared params, which scope its subscription;
   see T11a). The first three are overlays over the view's own data; `parameter` is not, which is why
   its `fields` map reads *param* ← context-path rather than *column* ← context-path. A
-  consume reaction is a **non-persistent overlay** over the user's own view state — `filter`
+  consume reaction is a **non-persistent overlay** (a `resubscribe` rule may keep it, T12) over the user's own view state — `filter`
   composes as `userFilter AND linkFilter`; the link's filter/key is **never written into the
   panel's saved `viewState`**. Reactions use the existing data-layer subscription path
   ([data-layer.md](../components/frontend/data-layer.md)); no new server protocol.
@@ -142,7 +142,7 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
 - T12. Consumption is **opt-in per edge** — a panel reacts only to the sources it follows.
   **Cutting an edge drops that source's contribution to the overlay**: with other sources still
   linked the overlay falls back to what they last said (T5), and with none left it clears and the
-  panel's own state is restored — unless the rule declares `onUnlink: "keep"` (1.25,
+  panel's own state is restored — unless a `resubscribe` rule declares `onUnlink: "keep"` (1.25,
   [ADR-0050](../decisions/adr-0050-kept-link-context.md)): then the panel goes on showing the context
   it last showed, and keeps it across a reload, until a context from a source replaces it. A view that declares no consumer for a type ignores it. Reactions
   are coalesced to the rAF flush so rapid selection changes stay within L3.
@@ -161,7 +161,7 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
   the by-name list is drawn from the live window registry rather than from the local dock. In the
   no-SharedWorker fallback the elected leader carries the bus (behavior identical to the user).
 - T16. Closing or unlinking a panel removes it as a consumer immediately and clears its overlay
-  (unlinking keeps it for a `keep` rule, T12); a
+  (unlinking keeps it for a `resubscribe` rule that declares `keep`, T12); a
   moved panel ([layout-and-windowing.md](layout-and-windowing.md) T9) keeps its edges across the
   move, in **both** directions — it still follows its sources and its followers still follow it,
   because an edge names an instance id and the move carries that id (T4). The one case that cannot

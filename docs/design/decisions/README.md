@@ -58,7 +58,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0047](adr-0047-releases-published-locally-for-now.md) | Releases are published locally only, for now (amends ADR-0043) | Accepted |
 | [ADR-0048](adr-0048-pack-panel-commands.md) | A pack panel sends commands the application maps for its view; panel contract 2 (amends ADR-0045) | Accepted |
 | [ADR-0049](adr-0049-first-run-and-event-log-from-metadata.md) | The first-run layout and the event log come from metadata (amends ADR-0031, ADR-0032) | Accepted |
-| [ADR-0050](adr-0050-kept-link-context.md) | A link can keep its context when it is cut: `onUnlink: keep \| clear`, persisted (amends ADR-0016, ADR-0031) | Proposed |
+| [ADR-0050](adr-0050-kept-link-context.md) | A followed panel can keep its context when its links are cut: `onUnlink: keep \| clear` on `resubscribe`, persisted (amends ADR-0016, ADR-0031) | Proposed |
 
 ## Format
 

@@ -15,7 +15,7 @@ The client-only context mechanism (ADR-0016 as amended by **ADR-0031**,
 Context Data with **per-type** channel retention, cross-window
 fan-out over the SharedWorker, echo/loop suppression, and the metadata-driven emit/consume that
 turns a panel's **user-initiated** selection into a broadcast and an incoming context into a
-**non-persistent subscription overlay**. The context signal never leaves the client; a consume
+**non-persistent subscription overlay** (a `resubscribe` rule may keep it, ADR-0050). The context signal never leaves the client; a consume
 reaction may produce ordinary `SUBSCRIBE`/`SUBSCRIBE_UPDATE` wire traffic like any other
 subscription change.
 
@@ -111,13 +111,15 @@ these make bidirectional links converge with no ping-pong even when a reaction n
 the selection (the reaction-induced change doesn't emit at all). A hop/TTL guard is a backstop,
 asserted by test.
 
-**Consume — non-persistent subscription overlay (T9).** Per the view's `consumes` rule for the
+**Consume — non-persistent subscription overlay (T9; kept only by a `resubscribe` rule's
+`onUnlink: "keep"`, ADR-0050).** Per the view's `consumes` rule for the
 incoming type, the host translates context into a **link overlay** applied on top of the user's own
 view state, via `@soliscode/data`:
 - `filter` → effective subscription filter = `userFilter AND linkFilter` (`SUBSCRIBE_UPDATE`); the
   link filter is **never written into the panel's persisted `userFilter`/viewState**.
 - `resubscribe` → a link-scoped subscription key (e.g. the chart's instrument) replacing the
-  link-driven key only; the panel's own configured key is restored on unlink. (Realized as a
+  link-driven key only; the panel's own configured key is restored on unlink, unless the rule
+  declares `onUnlink: "keep"`. (Realized as a
   membership-scoping `SUBSCRIBE_UPDATE` filter on the view's own subscription — `updateFilter(symbol=…)`,
   reverted to the unscoped subscription on unlink — not a literal tableRef/key swap; observationally
   equivalent and reuses the existing wire op.)
@@ -129,14 +131,15 @@ view state, via `@soliscode/data`:
   composite key half-updated from one context and half from another scopes to a record that never
   existed.
 Cutting an edge drops **that source's** contribution: the overlay is recomputed from the sources
-that remain and only clears when the last one goes, restoring the panel's own state. A `filter` or
+that remain and only clears when the last one goes, restoring the panel's own state. A
 `resubscribe` rule may instead declare **`onUnlink: "keep"`** (1.25, ADR-0050): with no live source
-of its type left it uses the context its overlay last showed, which any arriving context (a re-link's
-replay included) replaces. That is why the
+of its type left it builds its clauses from the values its overlay last showed, which any arriving
+context (a re-link's replay included) replaces. An overlay is applied only when its clause list
+changes, so the cut itself sends nothing. That is why the
 overlay is a table keyed `(type, source)` rather than one value per type — clearing on any unlink
 would lose the other sources, and clearing-then-refilling would flash the panel's own state between
 the two writes. Link overlays are not persisted, only the edges are (below), except a `keep`
-rule's kept context, persisted as `linkKept` (below).
+rule's kept values, persisted as `linkKept` (below).
 
 **Edge persistence (framework-owned, not viewState).** A panel's links are **framework-owned panel
 state**, conceptually `panels[panelId].framework.linkSources` — *not* inside the view-owned,
@@ -159,9 +162,11 @@ a save from window A cannot prune or resurrect window B's edges.
 The host calls `join`/`leave` on mount, restore, cross-window move, and link changes; edges survive
 moves and named-workspace save/restore. Retained context is not persisted. **`linkKept`**
 (ADR-0050 D3) holds, per view id, the string values at the context paths a view's `keep` rules read,
-for each type, bounded (16 views, 4 types, 4 values, 128 characters, 4 KiB in all). It is written on
-every change of a kept context, read at mount **before** `seed` (whose recompute would otherwise push
-an empty overlay), carried by a window move (`MoveCapture.linkKept`), and dropped with the panel.
+for each type, bounded in UTF-8 bytes (16 views, 4 types, 8 values, 128 bytes, 4 KiB in all). It is
+written on every change of the kept values, and applied by the view itself when it is wired (views
+mount after `seed`, so nothing else would apply it), reading only the paths its rules declare. A
+window move carries it as `MoveCapture.linkKept`, dropping a malformed one without refusing the
+move, and it is dropped with the panel.
 
 **Metadata shape (one canonical form).** `emits[]` and `consumes[]` use the same field-map shape:
 `emits` maps context paths ← table columns (`{ "id.ticker": "symbol" }`); `consumes` maps table
@@ -196,7 +201,8 @@ checks fields against the bound table schema and types against the known/declare
 - Reaction-induced emit loop: prevented by user-vs-link origin (reactions never emit) plus causation
   exclusion and de-dupe; the TTL guard bounds any residual to one no-op round (asserted by test).
 - Link overlay vs user edits: the overlay composes with (never overwrites) user filters and is
-  cleared on unlink — the user's saved view state is untouched.
+  cleared on unlink (kept by a `resubscribe` `keep` rule, ADR-0050) — the user's saved view state is
+  untouched.
 
 ## Performance notes
 
@@ -217,7 +223,7 @@ allow-listed `{channel}` tag that once bounded this series has nothing left to a
 - Property: any sequence of selections across a bidirectional pair (including normalizing reactions)
   converges and never loops.
 - Playwright multi-window: join red in two windows, user-select in one, assert the other re-points;
-  cross-window move keeps membership; unlink restores the panel's own filter; leader-fallback parity.
+  cross-window move keeps membership; unlink restores the panel's own filter (or keeps the scope, for a `keep` rule); leader-fallback parity.
 - Leader-fallback parity (#58 item 3): pinned by `link-bus-parity.test.ts` in
   `@soliscode/connection` — the same bus semantics (fan-out + origin exclusion, (windowId,
   panelId) member keying, per-type retention replay, de-dupe, member reap on window close) over
