@@ -10,7 +10,8 @@
     "dev": "vite --port 4174 --strictPort",
     "preview": "vite preview --port 4174 --strictPort",
     "e2e": "playwright test",
-    "e2e:system": "playwright test --config playwright.system.config.ts"
+    "e2e:system": "playwright test --config playwright.system.config.ts",
+    "e2e:market": "playwright test --config playwright.market.config.ts"
   },
   "dependencies": {
     "@soliscode/app-shell": "workspace:*",

@@ -11,6 +11,7 @@
     "test": "turbo run test",
     "bench": "turbo run bench",
     "demo": "bash tools/run-demo.sh",
+    "market": "bash tools/run-market.sh",
     "lint": "turbo run lint",
     "lint:selftest": "node tools/eslint-security/selftest.mjs",
     "csp:test": "node --test tools/csp/csp.test.mjs tools/csp/vite.test.mjs",

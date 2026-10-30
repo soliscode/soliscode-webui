@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Run the example MARKET app (#300/#301, doc 16 G5): one document, examples/market/metadata/market.json,
+# served by the stock shell (client/apps/demo) with the finance pack installed the way an operator
+# would install it (ADR-0046: the pack's built dist/ copied into a packs directory). No app code.
+#
+#   pnpm market                     from the repo root
+#   SC_E2E_SWP_PORT=…   moves the server off 8080, as for pnpm demo
+#
+# Ctrl-C stops both halves.
+set -euo pipefail
+SWP_PORT=${SC_E2E_SWP_PORT:-8080}
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+APP_JSON="$ROOT/examples/market/metadata/market.json"
+
+echo "Building the monolith jar…"
+mvn -q -pl server/webui-monolith-app -am clean package -DskipTests
+JAR="$(tools/monolith-jar.sh)"
+
+echo "Building the finance pack…"
+pnpm --silent turbo run build --filter=@soliscode/pack-finance
+[[ -f client/packs/finance/dist/pack-index.json ]] || {
+  echo "the finance pack did not build (no dist/pack-index.json)" >&2
+  exit 1
+}
+
+# The operator's install: the pack's dist/ as <packs dir>/<pack id>/ (ADR-0046). A fresh directory each
+# run, so a stale bundle from an earlier build can never be served.
+PACKS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/webui-market-packs.XXXXXX")"
+mkdir "$PACKS_DIR/finance"
+cp client/packs/finance/dist/* "$PACKS_DIR/finance/"
+
+# `dev` gives the accept-all dev login (application-dev.yaml); the document and the packs come from the
+# two operator properties, exactly as a deployment would set them.
+java -jar "$JAR" \
+  --server.port="$SWP_PORT" \
+  --spring.profiles.active=dev \
+  --webui.metadata.bundled="file:$APP_JSON" \
+  --webui.packs.dir="$PACKS_DIR" &
+SERVER_PID=$!
+trap 'kill "$SERVER_PID" 2>/dev/null; rm -rf "$PACKS_DIR"' EXIT INT TERM
+
+echo "Market app: http://localhost:4174/shell.html (server :$SWP_PORT, packs $PACKS_DIR)"
+pnpm --filter demo dev

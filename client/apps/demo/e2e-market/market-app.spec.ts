@@ -1,0 +1,150 @@
+import type { Locator, Page } from '@playwright/test';
+
+import { expect, test } from './fixtures';
+
+// The example market app (#300/#301, doc 16 G5): examples/market/metadata/market.json, served by the
+// stock demo shell with the finance pack installed as an operator installs it. No app code: every
+// panel, link, command and the first-run layout come from the document.
+
+const FINANCE = [
+  { id: 'panel.order-book', root: '.sc-fin-ob', drawn: 'book' },
+  { id: 'panel.depth-chart', root: '.sc-fin-dc', drawn: 'book' },
+  { id: 'panel.depth-ladder', root: '.sc-fin-dl', drawn: 'book' },
+  { id: 'panel.time-and-sales', root: '.sc-fin-ts', drawn: 'tape' },
+] as const;
+
+const panel = (page: Page, id: string): Locator => page.locator(`[data-sc-panel="${id}"]`);
+
+async function boot(page: Page): Promise<void> {
+  const bundle = page.waitForResponse(/\/packs\/finance\/finance-[^/]+\.js$/, { timeout: 30_000 });
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected', { timeout: 20_000 });
+  await expect(page.locator('[data-testid="shell-root"]')).toHaveAttribute('data-ready', 'true', {
+    timeout: 20_000,
+  });
+  // The finance pack came from the operator's packs directory (fails if the pack did not load).
+  expect((await bundle).status()).toBe(200);
+}
+
+async function activate(page: Page, title: string): Promise<void> {
+  await page
+    .locator('.sc-panel-tab', { hasText: title })
+    .getByText(title, { exact: true })
+    .first()
+    .click();
+}
+
+/** Select `symbol` in the watchlist: the linked panels follow it. */
+async function select(page: Page, symbol: string): Promise<void> {
+  await activate(page, 'Watchlist');
+  const watchlist = panel(page, 'panel.watchlist');
+  await watchlist.locator('.sc-filter-row [data-col="symbol"]').fill(symbol);
+  const row = watchlist
+    .locator('.sc-row', { has: page.locator('.sc-cell[data-col="symbol"]', { hasText: symbol }) })
+    .first();
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await row.locator('[data-col="symbol"]').click();
+}
+
+test('the first run opens the market layout, linked, with every finance panel and no problem', async ({
+  page,
+}) => {
+  await boot(page);
+  for (const title of [
+    'Watchlist',
+    'Depth Ladder',
+    'Candles',
+    'Order Book',
+    'Time & Sales',
+    'Depth Chart',
+    'Blotter',
+    'Order Entry',
+  ]) {
+    await expect(page.locator('.sc-panel-tab', { hasText: title }).first()).toBeAttached();
+  }
+  // The first-run links (defaultWorkspace.links): each finance panel and the blotter FOLLOW the watchlist.
+  for (const id of [
+    'panel.depth-ladder',
+    'panel.candles',
+    'panel.order-book',
+    'panel.time-and-sales',
+    'panel.depth-chart',
+    'panel.blotter',
+  ]) {
+    const tab = page
+      .locator('.sc-panel-tab')
+      .filter({ has: page.locator(`[data-testid="popout-${id}"]`) });
+    await expect(
+      tab.locator('.sc-link-indicator'),
+      `${id} follows the watchlist`
+    ).toHaveAccessibleName('Follows Watchlist', { timeout: 15_000 });
+  }
+  await expect(page.locator('.sc-panel-problem')).toHaveCount(0);
+});
+
+test('a watchlist selection re-points every linked finance panel to that instrument', async ({
+  page,
+}) => {
+  await boot(page);
+  const symbol = 'SIM00003';
+  await select(page, symbol);
+  for (const fin of FINANCE) {
+    const root = panel(page, fin.id).locator(fin.root);
+    await expect(root, fin.id).toHaveAttribute('data-state', fin.drawn, { timeout: 20_000 });
+  }
+  // The ladder and the book name the selected instrument.
+  await expect(panel(page, 'panel.depth-ladder').locator('.sc-fin-dl')).toHaveAttribute(
+    'aria-label',
+    `Depth ladder for ${symbol}`,
+    { timeout: 15_000 }
+  );
+  // The candles draw for it (an ECharts canvas, no problem).
+  await activate(page, 'Candles');
+  await expect(panel(page, 'panel.candles').locator('canvas').first()).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.locator('.sc-panel-problem')).toHaveCount(0);
+});
+
+test('order entry flows into the blotter as an order with its fills', async ({ page }) => {
+  await boot(page);
+  const symbol = 'SIM00005';
+  await activate(page, 'Order Entry');
+  const sym = page.getByLabel('Symbol', { exact: true });
+  await expect(sym).toBeVisible({ timeout: 15_000 });
+  await sym.fill(symbol);
+  await page.getByLabel('Quantity', { exact: true }).fill('40');
+  await page.getByRole('button', { name: 'Submit Order' }).click();
+  await expect(page.getByText('Done.')).toBeVisible({ timeout: 10_000 });
+  await activate(page, 'Blotter');
+  const order = panel(page, 'panel.blotter')
+    .locator('.sc-row', { has: page.locator('.sc-cell[data-col="symbol"]', { hasText: symbol }) })
+    .first();
+  await expect(order).toBeVisible({ timeout: 15_000 });
+  // The simulator fills it (fillsPerOrder 3): the order reaches FILLED.
+  await expect(order.locator('[data-col="status"]')).toHaveText('FILLED', { timeout: 15_000 });
+});
+
+test('a click on the ladder buys at that price (click to trade, mapped in the document)', async ({
+  page,
+}) => {
+  await boot(page);
+  await select(page, 'SIM00007');
+  await activate(page, 'Depth Ladder');
+  const ladder = panel(page, 'panel.depth-ladder').locator('.sc-fin-dl');
+  await expect(ladder).toHaveAttribute('data-state', 'book', { timeout: 20_000 });
+  // The middle row of however many fit: the first-run layout tiles eight panels, so the ladder is short.
+  const rows = ladder.locator('tbody .sc-fin-dl__row');
+  const count = await rows.count();
+  expect(count).toBeGreaterThan(0);
+  const row = rows.nth(Math.floor(count / 2));
+  const bid = row.locator('td[data-trade="buy"]');
+  await bid.hover();
+  await page.waitForTimeout(700); // past the backstop's window: the pointer rests, nothing re-centers
+  const price = await row.getAttribute('data-price');
+  await bid.click();
+  await expect(ladder.locator('.sc-fin-dl__status')).toHaveText(
+    `Buy 100 @ ${String(price)}: done`,
+    { timeout: 10_000 }
+  );
+});

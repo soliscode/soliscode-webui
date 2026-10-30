@@ -25,3 +25,4 @@ monolith-jar-selftest  bash tools/monolith-jar-selftest.sh
 e2e-dev-harness        pnpm --filter dev-harness e2e
 e2e-demo               pnpm --filter demo e2e
 e2e-demo-system        pnpm --filter demo e2e:system
+e2e-market             pnpm --filter demo e2e:market

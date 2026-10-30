@@ -15,8 +15,10 @@
     "src",
     "e2e",
     "e2e-system",
+    "e2e-market",
     "vite.config.ts",
     "playwright.config.ts",
-    "playwright.system.config.ts"
+    "playwright.system.config.ts",
+    "playwright.market.config.ts"
   ]
 }

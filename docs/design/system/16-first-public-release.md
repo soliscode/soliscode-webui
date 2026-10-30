@@ -43,7 +43,8 @@
   candlestick moved out of core, and the new core view types (KPI tile, Markdown panel) are written
   against the public contract **only**. If they cannot be, the contract is not ready. The existing core
   views use an internal superset of it and prove nothing about it (ADR-0045 D4).
-- **G5. An example application from metadata alone.** The M7 market app (plan task 25), built only
+- **G5. An example application from metadata alone.** **Done** (#300/#301): `examples/market`, run by
+  `pnpm market`, tested by the `e2e-market` suite. The M7 market app (plan task 25), built only
   from metadata and the finance pack, served by the **stock** shell entry. It ships as a document
   file under `examples/<app>/metadata/`, run with `webui.metadata.bundled=file:…` and the finance pack
   installed in `webui.packs.dir`: a bundled document never names a pack type (ADR-0046 D5), and

@@ -3,28 +3,32 @@
 The non-framework trees of the monorepo
 ([../system/12-monorepo-layout.md](../system/12-monorepo-layout.md)).
 
-### examples/market-app
+### examples/market
 
-- **Purpose**: the reference application — proves the framework end-to-end and hosts the
-  Playwright + ZAP suites (docs 13, 09). A financial market app: watchlist, order blotter,
-  positions, order entry.
-- **Key contents**:
-  - `metadata/app-definition.json` — the doc-07 examples made real: sources (`src.marketdata`
-    on `webui-plugin-kafka` or simulator, `src.oms` on simulator), `table.quotes`,
-    `table.positions`, virtual `table.position-summary`, panels (`panel.watchlist`,
-    `panel.blotter` with hierarchy, `panel.positions`, order-entry form), `cmd.submit-order`,
-    menus, `theme.dark`/`density.compact`, settings, sounds, `defaultWorkspace`. Validated in
-    CI against `app-definition.schema.json`; doubles as the golden fixture for
-    `webui-metadata` tests.
-  - `web/` — thin Vite app: `createApp()` from `@soliscode/app-shell` + custom panel
-    registrations; builds the `webui-web` static image.
-  - `server/` — simulator source configs (normal/burst/load profiles), demo plugin extensions,
-    per-environment `${...}` placeholder values for compose/k8s.
-- **Public vs internal**: nothing published; it is a consumer, kept honest by using only
-  public package/module APIs.
-- **Dependencies**: `@soliscode/app-shell` (web); shaded plugin jars + assemblies (server).
-- **Testing**: Playwright functional/multi-window/resilience/visual suites run against it on
-  monolith (CI) and two-tier (nightly).
+- **Purpose**: the reference application from **metadata alone** (doc 16 G5, #300/#301): a trading
+  desk built from one document and the finance pack, served by the stock shell entry
+  (`client/apps/demo`, which has no app-specific code since ADR-0049). It is the release's proof that an
+  application needs no client code.
+- **Key contents** (no code: metadata, configuration and docs only):
+  - `metadata/market.json` (metadataVersion 1.24): one market-simulator source serving every table, so
+    one symbol is one instrument everywhere (`prices`, `blotter`, `ohlc-bars`, `book`, `trades`); the
+    watchlist, the blotter with hierarchy and the order-entry form (core types); the finance pack's
+    candlestick, order book, depth chart, depth ladder (with click-to-trade mapped to `cmd.limitOrder`,
+    ADR-0048) and time and sales; a `defaultWorkspace` opening all eight with the six followers linked
+    to the watchlist; `chrome.eventLog`. The simulator scenario is the source's `config`.
+  - `README.md`: what it shows, `pnpm market`, and the two-halves operator route.
+- **How it runs**: never a classpath-bundled profile document (a bundled document may not name a pack
+  type, ADR-0046 D5). `tools/run-market.sh` (`pnpm market`) builds the jar and the pack, installs the
+  pack's `dist/` into a scratch `webui.packs.dir`, and starts the monolith with
+  `--webui.metadata.bundled=file:examples/market/metadata/market.json` and the stock shell.
+- **Testing**: `ExampleDocumentsTest` validates the document against the core types plus the checked-in
+  pack declarations. `pnpm --filter demo e2e:market` (gate `e2e-market`) runs the functional suite
+  against the same setup through `tools/e2e-monolith.sh`: the first run and its links, a watchlist
+  selection re-pointing every finance panel, order entry into the blotter, and a ladder click trading;
+  it fails if the pack does not load.
+- **Superseded plan**: an earlier version of this section described an `examples/market-app` with a
+  thin `web/` Vite app, custom panel registrations, Kafka sources and `server/` simulator profiles. G5
+  replaced that: the app is metadata only, and the shell is the stock one.
 
 ### tools/loadgen
 

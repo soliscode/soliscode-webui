@@ -1,0 +1,624 @@
+{
+  "metadataVersion": "1.24",
+  "app": {
+    "id": "market",
+    "version": "1.0.0",
+    "title": "SolisCode Market"
+  },
+  "chrome": {
+    "eventLog": {},
+    "topbar": {
+      "labelStyle": "icon"
+    }
+  },
+  "dataSources": [
+    {
+      "id": "market-sim",
+      "plugin": "soliscode.market-simulator",
+      "adapterGroup": "monolith",
+      "config": {
+        "instrumentCount": "20",
+        "bookInstruments": "20",
+        "ticksPerSecond": "20",
+        "updatesPerTick": "10",
+        "bookDepth": "10",
+        "bookEventsPerTick": "5",
+        "tradeHistory": "50",
+        "barIntervalMs": "2000",
+        "fillsPerOrder": "3",
+        "fillDelayMs": "250"
+      }
+    }
+  ],
+  "tables": [
+    {
+      "id": "prices",
+      "type": "source",
+      "source": "market-sim",
+      "key": ["symbol"],
+      "columns": [
+        {
+          "id": "symbol",
+          "type": "string"
+        },
+        {
+          "id": "price",
+          "type": "decimal"
+        },
+        {
+          "id": "bidSize",
+          "type": "int64"
+        },
+        {
+          "id": "askSize",
+          "type": "int64"
+        },
+        {
+          "id": "lastUpdate",
+          "type": "timestamp"
+        }
+      ]
+    },
+    {
+      "id": "blotter",
+      "type": "source",
+      "source": "market-sim",
+      "key": ["id"],
+      "columns": [
+        {
+          "id": "id",
+          "type": "string"
+        },
+        {
+          "id": "parent",
+          "type": "string"
+        },
+        {
+          "id": "kind",
+          "type": "string"
+        },
+        {
+          "id": "symbol",
+          "type": "string"
+        },
+        {
+          "id": "side",
+          "type": "string"
+        },
+        {
+          "id": "qty",
+          "type": "int64"
+        },
+        {
+          "id": "price",
+          "type": "decimal"
+        },
+        {
+          "id": "filledQty",
+          "type": "int64"
+        },
+        {
+          "id": "status",
+          "type": "string"
+        },
+        {
+          "id": "time",
+          "type": "timestamp"
+        }
+      ]
+    },
+    {
+      "id": "ohlc-bars",
+      "type": "source",
+      "source": "market-sim",
+      "key": ["symbol"],
+      "columns": [
+        {
+          "id": "symbol",
+          "type": "string"
+        },
+        {
+          "id": "barStart",
+          "type": "timestamp"
+        },
+        {
+          "id": "open",
+          "type": "decimal"
+        },
+        {
+          "id": "high",
+          "type": "decimal"
+        },
+        {
+          "id": "low",
+          "type": "decimal"
+        },
+        {
+          "id": "close",
+          "type": "decimal"
+        },
+        {
+          "id": "volume",
+          "type": "int64"
+        }
+      ]
+    },
+    {
+      "id": "book",
+      "type": "source",
+      "source": "market-sim",
+      "key": ["symbol", "price"],
+      "columns": [
+        {
+          "id": "symbol",
+          "type": "string"
+        },
+        {
+          "id": "price",
+          "type": "decimal"
+        },
+        {
+          "id": "bidSize",
+          "type": "int64"
+        },
+        {
+          "id": "askSize",
+          "type": "int64"
+        },
+        {
+          "id": "bidOrders",
+          "type": "int64"
+        },
+        {
+          "id": "askOrders",
+          "type": "int64"
+        },
+        {
+          "id": "volume",
+          "type": "int64"
+        },
+        {
+          "id": "last",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "id": "trades",
+      "type": "source",
+      "source": "market-sim",
+      "key": ["symbol", "slot"],
+      "columns": [
+        {
+          "id": "symbol",
+          "type": "string"
+        },
+        {
+          "id": "slot",
+          "type": "int64"
+        },
+        {
+          "id": "seq",
+          "type": "int64"
+        },
+        {
+          "id": "tradeId",
+          "type": "int64"
+        },
+        {
+          "id": "time",
+          "type": "timestamp"
+        },
+        {
+          "id": "price",
+          "type": "decimal"
+        },
+        {
+          "id": "size",
+          "type": "int64"
+        },
+        {
+          "id": "side",
+          "type": "string"
+        }
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "id": "cmd.order",
+      "title": "Submit Order",
+      "source": "market-sim",
+      "timeoutMs": 5000,
+      "defaultsFromServer": true,
+      "unknownOutcomeGuidance": "Check the blotter before resubmitting — the order may have been accepted.",
+      "params": [
+        {
+          "id": "symbol",
+          "type": "string",
+          "required": true,
+          "title": "Symbol"
+        },
+        {
+          "id": "qty",
+          "type": "int64",
+          "required": true,
+          "minimum": 1,
+          "title": "Quantity"
+        },
+        {
+          "id": "side",
+          "type": "enum",
+          "required": false,
+          "title": "Side",
+          "values": ["BUY", "SELL"]
+        }
+      ]
+    },
+    {
+      "id": "cmd.limitOrder",
+      "title": "Limit order",
+      "source": "market-sim",
+      "timeoutMs": 5000,
+      "unknownOutcomeGuidance": "Check the blotter before resubmitting — the order may have been accepted.",
+      "params": [
+        {
+          "id": "symbol",
+          "type": "string",
+          "required": true,
+          "title": "Symbol"
+        },
+        {
+          "id": "side",
+          "type": "enum",
+          "required": true,
+          "title": "Side",
+          "values": ["BUY", "SELL"]
+        },
+        {
+          "id": "price",
+          "type": "decimal",
+          "required": true,
+          "title": "Price"
+        },
+        {
+          "id": "qty",
+          "type": "int64",
+          "required": true,
+          "minimum": 1,
+          "title": "Quantity"
+        }
+      ]
+    }
+  ],
+  "defaultWorkspace": {
+    "panels": [
+      "panel.watchlist",
+      "panel.depth-ladder",
+      "panel.candles",
+      "panel.order-book",
+      "panel.time-and-sales",
+      "panel.depth-chart",
+      "panel.blotter",
+      "panel.order"
+    ],
+    "links": {
+      "panel.depth-ladder": ["panel.watchlist"],
+      "panel.candles": ["panel.watchlist"],
+      "panel.order-book": ["panel.watchlist"],
+      "panel.time-and-sales": ["panel.watchlist"],
+      "panel.depth-chart": ["panel.watchlist"],
+      "panel.blotter": ["panel.watchlist"]
+    }
+  },
+  "panels": [
+    {
+      "id": "panel.watchlist",
+      "title": "Watchlist",
+      "view": {
+        "type": "table",
+        "table": "prices",
+        "config": {
+          "columns": [
+            {
+              "ref": "symbol",
+              "pinned": "left",
+              "width": 200,
+              "searchable": true
+            },
+            {
+              "ref": "price",
+              "flashOnChange": true,
+              "width": 150,
+              "align": "right"
+            }
+          ],
+          "defaultSort": [
+            {
+              "column": "price",
+              "dir": "desc"
+            }
+          ],
+          "userFilter": true,
+          "search": true
+        },
+        "linking": {
+          "emits": [
+            {
+              "trigger": "selection",
+              "type": "fdc3.instrument",
+              "fields": {
+                "id.ticker": "symbol"
+              }
+            }
+          ],
+          "consumes": [
+            {
+              "type": "fdc3.instrument",
+              "reaction": "highlight",
+              "fields": {
+                "symbol": "id.ticker"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.candles",
+      "title": "Candles",
+      "description": "OHLC bars for the selected instrument (finance pack).",
+      "view": {
+        "type": "finance.candlestick",
+        "table": "ohlc-bars",
+        "bind": {
+          "time": "barStart",
+          "open": "open",
+          "high": "high",
+          "low": "low",
+          "close": "close",
+          "volume": "volume",
+          "series": "symbol"
+        },
+        "config": {
+          "historyDepth": 500
+        },
+        "linking": {
+          "consumes": [
+            {
+              "type": "fdc3.instrument",
+              "reaction": "resubscribe",
+              "fields": {
+                "symbol": "id.ticker"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.order-book",
+      "title": "Order Book",
+      "description": "Bids and asks for the selected instrument.",
+      "view": {
+        "type": "finance.order-book",
+        "table": "book",
+        "bind": {
+          "symbol": "symbol",
+          "price": "price",
+          "bidSize": "bidSize",
+          "askSize": "askSize",
+          "bidOrders": "bidOrders",
+          "askOrders": "askOrders"
+        },
+        "config": {
+          "levels": 10,
+          "sizeBar": "cumulative"
+        },
+        "linking": {
+          "consumes": [
+            {
+              "type": "fdc3.instrument",
+              "reaction": "resubscribe",
+              "fields": {
+                "symbol": "id.ticker"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.depth-chart",
+      "title": "Depth Chart",
+      "description": "Cumulative depth for the selected instrument.",
+      "view": {
+        "type": "finance.depth-chart",
+        "table": "book",
+        "bind": {
+          "symbol": "symbol",
+          "price": "price",
+          "bidSize": "bidSize",
+          "askSize": "askSize"
+        },
+        "config": {
+          "range": "levels",
+          "levels": 10,
+          "midLine": true
+        },
+        "linking": {
+          "consumes": [
+            {
+              "type": "fdc3.instrument",
+              "reaction": "resubscribe",
+              "fields": {
+                "symbol": "id.ticker"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.depth-ladder",
+      "title": "Depth Ladder",
+      "description": "Click a bid to buy or an ask to sell at that price.",
+      "view": {
+        "type": "finance.depth-ladder",
+        "table": "book",
+        "bind": {
+          "symbol": "symbol",
+          "price": "price",
+          "bidSize": "bidSize",
+          "askSize": "askSize",
+          "volume": "volume",
+          "last": "last"
+        },
+        "config": {
+          "levels": 25,
+          "tickSize": "",
+          "autoCenter": true,
+          "volumeColumn": true,
+          "quantity": "100"
+        },
+        "commands": {
+          "buy": {
+            "command": "cmd.limitOrder",
+            "bind": {
+              "symbol": "intent.symbol",
+              "price": "intent.price",
+              "qty": "intent.quantity",
+              "side": "'BUY'"
+            }
+          },
+          "sell": {
+            "command": "cmd.limitOrder",
+            "bind": {
+              "symbol": "intent.symbol",
+              "price": "intent.price",
+              "qty": "intent.quantity",
+              "side": "'SELL'"
+            }
+          }
+        },
+        "linking": {
+          "consumes": [
+            {
+              "type": "fdc3.instrument",
+              "reaction": "resubscribe",
+              "fields": {
+                "symbol": "id.ticker"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.time-and-sales",
+      "title": "Time & Sales",
+      "description": "The tape for the selected instrument.",
+      "view": {
+        "type": "finance.time-and-sales",
+        "table": "trades",
+        "bind": {
+          "sequence": "tradeId",
+          "time": "time",
+          "price": "price",
+          "size": "size",
+          "symbol": "symbol",
+          "side": "side"
+        },
+        "config": {
+          "rows": 50,
+          "largeSize": 0,
+          "symbolColumn": false
+        },
+        "linking": {
+          "consumes": [
+            {
+              "type": "fdc3.instrument",
+              "reaction": "resubscribe",
+              "fields": {
+                "symbol": "id.ticker"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.blotter",
+      "title": "Blotter",
+      "view": {
+        "type": "table",
+        "table": "blotter",
+        "config": {
+          "columns": [
+            {
+              "ref": "id",
+              "pinned": "left",
+              "width": 170
+            },
+            {
+              "ref": "symbol",
+              "width": 100
+            },
+            {
+              "ref": "side",
+              "width": 70
+            },
+            {
+              "ref": "qty",
+              "width": 90,
+              "align": "right"
+            },
+            {
+              "ref": "price",
+              "flashOnChange": true,
+              "width": 110,
+              "align": "right"
+            },
+            {
+              "ref": "filledQty",
+              "width": 90,
+              "align": "right"
+            },
+            {
+              "ref": "status",
+              "width": 100
+            }
+          ],
+          "defaultSort": [
+            {
+              "column": "id",
+              "dir": "asc"
+            }
+          ],
+          "hierarchy": {
+            "parentKey": "parent"
+          }
+        },
+        "linking": {
+          "consumes": [
+            {
+              "type": "fdc3.instrument",
+              "reaction": "highlight",
+              "fields": {
+                "symbol": "id.ticker"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.order",
+      "title": "Order Entry",
+      "view": {
+        "type": "form",
+        "command": "cmd.order"
+      }
+    }
+  ]
+}
