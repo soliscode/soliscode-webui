@@ -141,7 +141,8 @@ round 1 are posted there too.
   the version), as 1.24's keys were.
 - **The client is lenient** (ADR-0015): it honours `keep` only on a `resubscribe` rule of a chart or
   pack view in a 1.25+ document, and reads anything else as `clear`. That is the same acceptance as
-  publish, pinned by one fixture (D7). The four limit checks are publish-only, a narrower contract on the server side
+  publish, pinned by one fixture (D7). The four limit checks are publish-only, a narrower contract
+  on the server side
   (CLAUDE.md allows it): the client honours `keep` in a document publish would refuse for a limit, and
   its writer's bounds (D3) then decide what persists.
 
@@ -225,7 +226,8 @@ which the view does not own and may reset.
   4 KiB. The cap is reached by long values, or by a panel whose metadata declares many keep paths,
   types and views: one view at D1's per-view limits with 128-byte paths is already about 4.4 KiB.
   Either way the kept values apply in memory and are not persisted. That is accepted: no realistic
-  app comes near it (the market panels read one path each). Without the 4 KiB cap the per-field bounds would allow 16 × 4 × 8 × 256 = 128 KiB in one panel, so the cap is load-bearing.
+  app comes near it (the market panels read one path each). Without the 4 KiB cap the per-field
+  bounds would allow 16 × 4 × 8 × 256 = 128 KiB in one panel, so the cap is load-bearing.
   At the cap, 32 panels fill the server's limit; at the realistic size, about 1,800 kept views
   would (F9). A document that does reach it hits F9's existing silent refusal, which this
   change neither causes nor fixes.
@@ -262,7 +264,8 @@ view's id, through its internal `PanelHost`, so no published surface changes.
   for a value equal to the stored one.
 
 The two mount sites that can carry a `keep` rule are the chart and the pack view (D1). The port
-reads and writes `panelFramework[panelId].linkKept` under D3's bounds and calls `scheduleSave`. Only the owning window wires a view, so only it writes: F5's
+reads and writes `panelFramework[panelId].linkKept` under D3's bounds and calls `scheduleSave`. Only
+the owning window wires a view, so only it writes: F5's
 ownership rule holds.
 
 The port **updates an existing framework entry and never creates one**. `reconcile` deletes a closed
