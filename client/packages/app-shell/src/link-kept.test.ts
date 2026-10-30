@@ -46,7 +46,10 @@ describe('parseLinkKept — the reader (ADR-0050 D3): all of it, or none', () =>
     [
       'too many views',
       Object.fromEntries(
-        Array.from({ length: LINK_KEPT_LIMITS.views + 1 }, (_, i) => [`v${i}`, [entry('A')]])
+        Array.from({ length: LINK_KEPT_LIMITS.views + 1 }, (_, i) => [
+          `v${String(i)}`,
+          [entry('A')],
+        ])
       ),
     ],
     ['too many types', { view0: ['a', 'b', 'c', 'd', 'e'].map((t) => entry('A', t)) }],
@@ -56,7 +59,7 @@ describe('parseLinkKept — the reader (ADR-0050 D3): all of it, or none', () =>
         view0: [
           {
             type: 't',
-            values: Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`p${i}`, 'v'])),
+            values: Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`p${String(i)}`, 'v'])),
           },
         ],
       },
@@ -65,7 +68,7 @@ describe('parseLinkKept — the reader (ADR-0050 D3): all of it, or none', () =>
       'over 4 KiB in all, inside every per-field bound',
       Object.fromEntries(
         Array.from({ length: 16 }, (_, i) => [
-          `v${i}`,
+          `v${String(i)}`,
           [{ type: 't', values: { p: 'x'.repeat(128), q: 'y'.repeat(128) } }],
         ])
       ),
@@ -107,23 +110,31 @@ describe('writeLinkKept — the writer (ADR-0050 D3/D4)', () => {
     expect(writeLinkKept(current, 'view0', [entry('x'.repeat(129))], ladder)).toBeUndefined();
   });
 
-  it('a write that would take the panel over 4 KiB deletes only the writing view', () => {
-    const views = Array.from({ length: 15 }, (_, i) => `v${i}`);
+  it('a write that would take the panel over 4 KiB DELETES the writing view, and only it', () => {
+    // Thirteen 2×128-byte views fill the panel to 3,917 bytes; the writing view already holds a small
+    // value, so the test sees a DELETE, not merely a value that was never added.
+    const views = Array.from({ length: 13 }, (_, i) => `v${String(i)}`);
     const declared = declare(
-      ...views.map((v): [string, string, string[]] => ['' + v, 't', ['p', 'q']]),
+      ...views.map((v): [string, string, string[]] => [v, 't', ['p', 'q']]),
       ['last', 't', ['p', 'q']]
     );
     const big = (): KeptEntry[] => [
       { type: 't', values: { p: 'x'.repeat(128), q: 'y'.repeat(128) } },
     ];
-    let current: LinkKept | undefined;
+    let current = writeLinkKept(
+      undefined,
+      'last',
+      [{ type: 't', values: { p: 'small' } }],
+      declared
+    );
     for (const v of views) {
       current = writeLinkKept(current, v, big(), declared);
     }
-    const before = Object.keys(current ?? {}).length;
+    expect(Object.keys(current ?? {})).toHaveLength(14); // all thirteen, and the small `last`
+
     const after = writeLinkKept(current, 'last', big(), declared);
-    expect(Object.keys(after ?? {})).toHaveLength(before);
-    expect(after?.['last']).toBeUndefined();
+
+    expect(Object.keys(after ?? {}).sort()).toEqual([...views].sort());
   });
 
   it('undefined clears the view, and an empty panel is undefined', () => {
@@ -163,5 +174,21 @@ describe('createKeptPort', () => {
       () => undefined
     ).write(undefined);
     expect(framework.get('p')).toEqual({ instanceId: 'i' });
+  });
+});
+
+describe('a view id that names an Object.prototype member', () => {
+  it('reads nothing stored for `toString`, rather than an inherited function', () => {
+    // Publish accepts `toString` as a view id. Mutation: read `linkKept?.[viewId]` → `stored` is
+    // Object.prototype.toString, and wiring the view throws "not iterable".
+    const framework = new Map([['p', { linkKept: { other: [entry('A')] } }]]);
+    const port = createKeptPort(
+      framework,
+      'p',
+      'toString',
+      () => ladder,
+      () => undefined
+    );
+    expect(port.stored).toBeUndefined();
   });
 });

@@ -232,7 +232,12 @@ test('an unlinked ladder keeps its instrument, and still has it after a reload (
     .click();
   const menu = page.locator('[data-action-overflow] [role="menu"]').first();
   await expect(menu).toBeVisible();
+  const savedRevision = (): Promise<string | null> =>
+    page.locator('.sc-app-shell').getAttribute('data-workspace-saved-revision');
+  // Read straight after the click: the unlink schedules a save, and the debounce folds any save still
+  // pending into it, so the next revision holds the unlinked, kept state.
   await menu.getByRole('menuitem', { name: 'Unlink' }).click();
+  const beforeSave = await savedRevision();
   await expect(ladderTab.locator('.sc-link-indicator')).toHaveCount(0);
 
   // A new selection moves the panels still linked — proven on the depth chart first, so the ladder's
@@ -243,9 +248,9 @@ test('an unlinked ladder keeps its instrument, and still has it after a reload (
   ).toBeAttached({ timeout: 20_000 });
   await expect(ladder).toHaveAttribute('aria-label', 'Depth ladder for SIM00004');
 
-  // The kept instrument is framework state in the workspace. Let the debounced autosave (800 ms)
-  // land, then reload: the unlinked ladder comes back on the same instrument, not unscoped.
-  await page.waitForTimeout(2_000);
+  // The kept instrument is framework state in the workspace. Wait for the save to land, then reload:
+  // the unlinked ladder comes back on the same instrument, not unscoped.
+  await expect.poll(savedRevision, { timeout: 15_000 }).not.toBe(beforeSave);
   await boot(page);
   await expect(ladder).toHaveAttribute('aria-label', 'Depth ladder for SIM00004', {
     timeout: 20_000,

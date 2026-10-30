@@ -23,7 +23,7 @@
 import type { GridFilterClause } from '@soliscode/components';
 import type { ConnectionClient, Context, PanelRow } from '@soliscode/connection';
 import type { ConsumeRule, EmitRule, LinkBinding } from './interpreter.js';
-import type { KeptEntry } from './link-kept.js';
+import { keepPathsOf, type KeptEntry } from './link-kept.js';
 import { PANEL_CHANNEL_PREFIX, type PanelLinks } from './panel-links.js';
 import type { PanelLinkOverlay } from './panel-link-overlay.js';
 import type { PanelSelection, SelectionEvent } from './panel-selection.js';
@@ -570,22 +570,6 @@ export interface KeptPort {
   readonly stored: readonly KeptEntry[] | undefined;
   /** Persist the view's kept values (undefined: nothing kept). Called only when they change. */
   write(next: KeptEntry[] | undefined): void;
-}
-
-/** The context paths each type's `keep` rules read (ADR-0050 D2). */
-function keepPathsOf(consumes: readonly ConsumeRule[]): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>();
-  for (const rule of consumes) {
-    if (rule.onUnlink !== 'keep') {
-      continue;
-    }
-    const paths = out.get(rule.type) ?? new Set<string>();
-    for (const path of Object.values(rule.fields)) {
-      paths.add(path);
-    }
-    out.set(rule.type, paths);
-  }
-  return out;
 }
 
 /** A canonical form of the kept values, to tell a change from a repeat. */

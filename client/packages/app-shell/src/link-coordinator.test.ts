@@ -905,6 +905,22 @@ describe('a kept link context (ADR-0050)', () => {
     expect(applied).toEqual([clauseFor('SIM1')]);
   });
 
+  it('a winner without the keep paths drops the kept values, so a later cut keeps nothing older', () => {
+    // Mutation: keep the old values when the winner lacks the paths → the cut re-scopes to SIM7, an
+    // instrument older than the one last shown.
+    const { deliver, setSources, applied, writes } = harness([keepRule], ['i-a']);
+    deliver(ticker('SIM7'), 'i-a');
+    deliver({ type: 'fdc3.instrument', id: {} }, 'i-a');
+    expect(applied.at(-1)).toBeNull();
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toBeUndefined();
+    const before = applied.length;
+
+    setSources([], 'panel.ladder');
+
+    expect(applied.length).toBe(before);
+  });
+
   it('a keep rule with no port behaves as clear', () => {
     const { deliver, setSources, applied } = harness([keepRule], ['i-a'], undefined, false);
     deliver(ticker('SIM7'), 'i-a');

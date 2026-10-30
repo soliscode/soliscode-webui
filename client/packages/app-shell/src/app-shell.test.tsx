@@ -2566,6 +2566,95 @@ describe('AppShell — a panel identity across a move (ADR-0031)', () => {
     );
   });
 
+  const KEPT = { view0: [{ type: 'fdc3.instrument', values: { 'id.ticker': 'SIM7' } }] };
+  function keptInSave(conn: ReturnType<typeof makeConnection>, panelId: string): unknown {
+    const saved = conn.saves.at(-1)?.document ?? '{"windows":[]}';
+    return (
+      JSON.parse(saved) as {
+        windows: { panelFramework: Record<string, { linkKept?: unknown }> }[];
+      }
+    ).windows[0]?.panelFramework[panelId]?.linkKept;
+  }
+
+  it('an ADOPTED move carries the kept link values into the target (ADR-0050 D5)', async () => {
+    // Mutation: drop linkKept in openFromCapture → the adopted panel's save holds none.
+    const conn = makeConnection();
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(conn.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+
+    conn.emitWindowMessage('w-source', {
+      swpMove: 'panelOpen',
+      adoptId: 'a-kept',
+      capture: { panelId: 'panel.prices', viewState: {}, instanceId: 'i-kept', linkKept: KEPT },
+    });
+
+    await waitFor(
+      () => {
+        expect(keptInSave(conn, 'panel.prices')).toEqual(KEPT);
+      },
+      { timeout: 3000 }
+    );
+  });
+
+  it('the SOURCE captures the kept link values: a refused move reopens the panel with them (ADR-0050 D5)', async () => {
+    // A restored document carries linkKept (the restore loop names it); the pop-out captures it; the
+    // refusal reopens from that capture after the closed panel's entry was reconciled away. Mutation:
+    // drop linkKept from the capture builder → the reopened panel's save holds none.
+    const first = makeConnection();
+    const view = render(<AppShell model={parseAppModel(METADATA)} connection={first.client} />);
+    await waitFor(() => {
+      expect(first.loadCount()).toBeGreaterThan(0);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices');
+    await waitFor(
+      () => {
+        expect(first.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+    const doc = JSON.parse(first.saves.at(-1)?.document ?? '') as {
+      windows: { panelFramework: Record<string, Record<string, unknown>> }[];
+    };
+    const framework = doc.windows[0]?.panelFramework ?? {};
+    framework['panel.prices'] = { ...framework['panel.prices'], linkKept: KEPT };
+    view.unmount();
+
+    const conn = makeConnection(JSON.stringify(doc));
+    render(<AppShell model={parseAppModel(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-sc-panel="panel.prices"]')).toHaveLength(1);
+    });
+    await flushMicrotasks();
+
+    const openStub = vi.fn(() => ({ closed: false }) as unknown as Window);
+    vi.stubGlobal('open', openStub);
+    try {
+      fireEvent.click(screen.getByTestId('popout-panel.prices'));
+      await waitFor(() => {
+        expect(openStub).toHaveBeenCalled();
+      });
+      const opened = (openStub.mock.calls as unknown[][])[0]?.[0];
+      const url = typeof opened === 'string' ? opened : '';
+      const adoptId = new URLSearchParams(url.slice(url.indexOf('#') + 1)).get('swpAdopt');
+      const savesBefore = conn.saves.length;
+      conn.emitWindowMessage('w-target', { swpMove: 'panelRefused', adoptId });
+
+      await waitFor(
+        () => {
+          expect(conn.saves.length).toBeGreaterThan(savesBefore);
+          expect(keptInSave(conn, 'panel.prices')).toEqual(KEPT);
+        },
+        { timeout: 3000 }
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('a refusal that arrives AFTER the panel is reopened here leaves the live panel alone', async () => {
     // The window between `panelOpen` and `panelRefused` is a worker round trip, and the user can
     // reopen the panel inside it. Restoring the capture over that live panel would overwrite the

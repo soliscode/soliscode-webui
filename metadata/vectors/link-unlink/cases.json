@@ -2048,6 +2048,475 @@
       }
     },
     {
+      "name": "a kept path of 128 UTF-8 bytes (46 characters) is valid",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20acxx"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "onUnlink": ["keep"]
+      }
+    },
+    {
+      "name": "a kept path of 129 UTF-8 bytes (47 characters) is refused: the bound is BYTES, as the client's is",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20ac\u20acxxx"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["context path may be at most 128 bytes"]
+      },
+      "client": {
+        "onUnlink": ["keep"]
+      }
+    },
+    {
+      "name": "an OBJECT where panels belongs is reported, not thrown (1.25 walks the panels)",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": {
+          "p": {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be an array"]
+      }
+    },
+    {
+      "name": "an OBJECT where consumes or emits belongs is reported, not thrown",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              },
+              {
+                "id": "c1",
+                "type": "string"
+              },
+              {
+                "id": "c2",
+                "type": "string"
+              },
+              {
+                "id": "c3",
+                "type": "string"
+              },
+              {
+                "id": "c4",
+                "type": "string"
+              },
+              {
+                "id": "c5",
+                "type": "string"
+              },
+              {
+                "id": "c6",
+                "type": "string"
+              },
+              {
+                "id": "c7",
+                "type": "string"
+              },
+              {
+                "id": "c8",
+                "type": "string"
+              },
+              {
+                "id": "c9",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              },
+              "linking": {
+                "consumes": {
+                  "r": {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": {
+                      "core": "id.ticker"
+                    },
+                    "onUnlink": "keep"
+                  }
+                },
+                "emits": {
+                  "e": {
+                    "type": "fdc3.instrument"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be an array"]
+      },
+      "client": {
+        "onUnlink": []
+      }
+    },
+    {
       "name": "4 kept types in one view are valid",
       "metadata": {
         "metadataVersion": "1.25",

@@ -140,8 +140,9 @@ round 1 are posted there too.
     - each such path at most **128** UTF-8 bytes;
     - at most **4** types with `keep` rules per view;
     - at most **16** views with `keep` rules per panel.
-- **Below 1.25 the key is ignored** by both the validator and the client (`LinkRules.check` is given
-  the version), as 1.24's keys were.
+- **Below 1.25 the key is ignored** by both the validator and the client, as 1.24's keys were. The
+  publish rules are their own class, `UnlinkRules.check(root, version, err)`, called once per document
+  (`MetadataValidator` is at its file-length cap).
 - **The client is lenient** (ADR-0015): it honours `keep` only on a `resubscribe` rule of a chart or
   pack view in a 1.25+ document, and reads anything else as `clear`. That is the same acceptance as
   publish, pinned by one fixture (D7). The four limit checks are publish-only, a narrower contract
@@ -260,10 +261,11 @@ which the view does not own and may reset.
 ### D4. Applying it: the view applies its stored values when it is wired
 
 `wireViewLinking` gains an optional `kept` port, `{ stored, write(next) }`, and applies the stored
-values itself (F4: nothing else will). The port is made **per panel** in `mountPanel`, which has the
-panel's layout; `panelFramework` and `scheduleSave` are passed into `mountPanel` from the
-`openWith`/`resolveMount` closures that have them. The port reaches each view's wiring, for that
-view's id, through its internal `PanelHost`, so no published surface changes.
+values itself (F4: nothing else will). The shell builds the port per view when it builds the view's
+internal `PanelHost` (`keptPortFor` in `app-shell.tsx`, through `createPanelHost`), so no published
+surface changes. Its writer prunes against the panel's declarations in the CURRENT model
+(`modelRef.current`), which is what makes it per panel in effect: every write rebuilds the whole
+panel's `linkKept` (D3). The logic is `createKeptPort` in `link-kept.ts`, unit-tested there.
 
 - **Reading `stored`.** For each `keep` rule of the view, and each `(column ← path)` in its fields,
   the stored value is read with `Object.hasOwn(values, path)` from the entry of the rule's type.

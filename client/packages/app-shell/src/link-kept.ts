@@ -10,7 +10,7 @@
  * user never saw). Every object built here is built with `Object.fromEntries`, which defines own data
  * properties, so a stored `__proto__` key is just a key; and it is only ever READ with `Object.hasOwn`.
  */
-import type { LayoutNode, PanelModel } from './interpreter.js';
+import type { ConsumeRule, LayoutNode, PanelModel } from './interpreter.js';
 
 /** One kept type's values: context path → the string at that path in the context last shown. */
 export interface KeptEntry {
@@ -102,17 +102,7 @@ export function declaredKeepOf(panel: PanelModel): Map<string, DeclaredKeep> {
       });
       return;
     }
-    const declared = new Map<string, Set<string>>();
-    for (const rule of node.view.linking?.consumes ?? []) {
-      if (rule.onUnlink !== 'keep') {
-        continue;
-      }
-      const paths = declared.get(rule.type) ?? new Set<string>();
-      for (const path of Object.values(rule.fields)) {
-        paths.add(path);
-      }
-      declared.set(rule.type, paths);
-    }
+    const declared = keepPathsOf(node.view.linking?.consumes ?? []);
     if (declared.size > 0) {
       out.set(node.view.id, declared);
     }
@@ -194,7 +184,9 @@ export function createKeptPort<T extends KeptHolder>(
   write(next: KeptEntry[] | undefined): void;
 } {
   return {
-    stored: framework.get(panelId)?.linkKept?.[viewId],
+    // Own properties only: a view id may be `toString` or `constructor` (publish accepts both), and an
+    // inherited Object.prototype member is not a stored value.
+    stored: ownView(framework.get(panelId)?.linkKept, viewId),
     write(next) {
       const entry = framework.get(panelId);
       if (entry === undefined) {
@@ -211,4 +203,28 @@ export function createKeptPort<T extends KeptHolder>(
       onWrite();
     },
   };
+}
+
+/** A view's stored entries, read as an OWN property only. */
+function ownView(kept: LinkKept | undefined, viewId: string): readonly KeptEntry[] | undefined {
+  return kept !== undefined && Object.hasOwn(kept, viewId) ? kept[viewId] : undefined;
+}
+
+/**
+ * The context paths each type's `keep` rules read (ADR-0050 D2) — one spelling, shared by the
+ * coordinator that reads kept values and the writer that prunes them, which must agree.
+ */
+export function keepPathsOf(consumes: readonly ConsumeRule[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const rule of consumes) {
+    if (rule.onUnlink !== 'keep') {
+      continue;
+    }
+    const paths = out.get(rule.type) ?? new Set<string>();
+    for (const path of Object.values(rule.fields)) {
+      paths.add(path);
+    }
+    out.set(rule.type, paths);
+  }
+  return out;
 }

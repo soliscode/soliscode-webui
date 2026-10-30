@@ -48,6 +48,11 @@ final class UnlinkRules {
             return; // ignored below 1.25, as it always was
         }
         final JsonNode panels = root.path("panels");
+        // Indexed walks need an ARRAY: a non-empty object's get(int) is null. The validator reports the
+        // wrong shape itself; this must report its own rules, never throw.
+        if (!panels.isArray()) {
+            return;
+        }
         for (int i = 0; i < panels.size(); i++) {
             final JsonNode panel = panels.get(i);
             final String base = "/panels/" + i;
@@ -83,7 +88,7 @@ final class UnlinkRules {
             final BiConsumer<String, String> err) {
         final JsonNode linking = view.path("linking");
         final JsonNode emits = linking.path("emits");
-        for (int j = 0; j < emits.size(); j++) {
+        for (int j = 0; emits.isArray() && j < emits.size(); j++) {
             if (emits.get(j).has("onUnlink")) {
                 err.accept(base + "/linking/emits/" + j + "/onUnlink",
                         "'onUnlink' belongs on a consume rule, not an emit rule");
@@ -93,7 +98,7 @@ final class UnlinkRules {
         final boolean keepable = "chart".equals(type) || type.indexOf('.') > 0; // a chart, or a pack view
         final Map<String, Set<String>> keptPaths = new LinkedHashMap<>();
         final JsonNode consumes = linking.path("consumes");
-        for (int j = 0; j < consumes.size(); j++) {
+        for (int j = 0; consumes.isArray() && j < consumes.size(); j++) {
             final JsonNode rule = consumes.get(j);
             if (!rule.has("onUnlink")) {
                 continue;
