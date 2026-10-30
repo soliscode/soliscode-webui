@@ -142,7 +142,9 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
 - T12. Consumption is **opt-in per edge** — a panel reacts only to the sources it follows.
   **Cutting an edge drops that source's contribution to the overlay**: with other sources still
   linked the overlay falls back to what they last said (T5), and with none left it clears and the
-  panel's own state is restored. A view that declares no consumer for a type ignores it. Reactions
+  panel's own state is restored — unless the rule declares `onUnlink: "keep"` (1.25,
+  [ADR-0050](../decisions/adr-0050-kept-link-context.md)): then the panel goes on showing the context
+  it last showed, and keeps it across a reload, until a context from a source replaces it. A view that declares no consumer for a type ignores it. Reactions
   are coalesced to the rAF flush so rapid selection changes stay within L3.
 - T13. **No reaction-driven loops**: because only user selection emits and reactions carry `link`
   origin, a bidirectional link converges without ping-pong even when a reaction normalizes the
@@ -158,7 +160,8 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
   panel in window 2 can follow one in window 1 — pick mode raises its overlay in every window, and
   the by-name list is drawn from the live window registry rather than from the local dock. In the
   no-SharedWorker fallback the elected leader carries the bus (behavior identical to the user).
-- T16. Closing or unlinking a panel removes it as a consumer immediately and clears its overlay; a
+- T16. Closing or unlinking a panel removes it as a consumer immediately and clears its overlay
+  (unlinking keeps it for a `keep` rule, T12); a
   moved panel ([layout-and-windowing.md](layout-and-windowing.md) T9) keeps its edges across the
   move, in **both** directions — it still follows its sources and its followers still follow it,
   because an edge names an instance id and the move carries that id (T4). The one case that cannot

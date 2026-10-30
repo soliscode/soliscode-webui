@@ -4,7 +4,9 @@
 [ADR-0031](adr-0031-direct-panel-links.md); retention/de-dupe scoped to context-as-state by
 [ADR-0032](adr-0032-panel-events.md) — colored channels are gone; a panel links DIRECTLY to the
 panel it follows. This ADR's context model, bus placement, per-type retention, emit/consume metadata
-and FDC3 alignment all stand.)
+and FDC3 alignment all stand. The overlay "cleared on unlink" and "never persists" is the default, not
+the only behaviour: a consume rule may declare `onUnlink: "keep"`, and a kept overlay is persisted as
+framework state, [ADR-0050](adr-0050-kept-link-context.md).)
 **Date**: 2026-06-14
 
 ## Context

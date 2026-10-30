@@ -129,17 +129,21 @@ view state, via `@soliscode/data`:
   composite key half-updated from one context and half from another scopes to a record that never
   existed.
 Cutting an edge drops **that source's** contribution: the overlay is recomputed from the sources
-that remain and only clears when the last one goes, restoring the panel's own state. That is why the
+that remain and only clears when the last one goes, restoring the panel's own state. A `filter` or
+`resubscribe` rule may instead declare **`onUnlink: "keep"`** (1.25, ADR-0050): with no live source
+of its type left it uses the context its overlay last showed, which any arriving context (a re-link's
+replay included) replaces. That is why the
 overlay is a table keyed `(type, source)` rather than one value per type — clearing on any unlink
 would lose the other sources, and clearing-then-refilling would flash the panel's own state between
-the two writes. Link overlays are not persisted; only the edges are (below).
+the two writes. Link overlays are not persisted, only the edges are (below), except a `keep`
+rule's kept context, persisted as `linkKept` (below).
 
 **Edge persistence (framework-owned, not viewState).** A panel's links are **framework-owned panel
 state**, conceptually `panels[panelId].framework.linkSources` — *not* inside the view-owned,
 schema-declared `viewState` (which the view may reset or reject). The current Workspace envelope has
 no `panels[]` array (its per-panel `viewState` is a flat top-level map keyed by panel id), so the
 implementation realizes framework state the same way: a **sibling top-level `panelFramework` map**
-(`{ [panelId]: { instanceId, linkSources, settings } }`) in the Workspace document, pruned to live
+(`{ [panelId]: { instanceId, linkSources, linkKept, settings } }`) in the Workspace document, pruned to live
 panels on save, parsed back keeping any well-formed field independently (a missing or legacy map ⇒
 empty; a legacy `linkChannel` is dropped rather than migrated — a colour named a group, and there is
 no edge to reconstruct from it).
@@ -153,7 +157,11 @@ letting two panels answer to one identity. Second, only the **owning window** wr
 a save from window A cannot prune or resurrect window B's edges.
 
 The host calls `join`/`leave` on mount, restore, cross-window move, and link changes; edges survive
-moves and named-workspace save/restore. Retained context is not persisted.
+moves and named-workspace save/restore. Retained context is not persisted. **`linkKept`**
+(ADR-0050 D3) holds, per view id, the string values at the context paths a view's `keep` rules read,
+for each type, bounded (16 views, 4 types, 4 values, 128 characters, 4 KiB in all). It is written on
+every change of a kept context, read at mount **before** `seed` (whose recompute would otherwise push
+an empty overlay), carried by a window move (`MoveCapture.linkKept`), and dropped with the panel.
 
 **Metadata shape (one canonical form).** `emits[]` and `consumes[]` use the same field-map shape:
 `emits` maps context paths ← table columns (`{ "id.ticker": "symbol" }`); `consumes` maps table
