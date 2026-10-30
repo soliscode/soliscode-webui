@@ -140,8 +140,8 @@ round 1 are posted there too.
 - **Below 1.25 the key is ignored** by both the validator and the client (`LinkRules.check` is given
   the version), as 1.24's keys were.
 - **The client is lenient** (ADR-0015): it honours `keep` only on a `resubscribe` rule of a chart or
-  pack view in a 1.25+ document, and reads anything else as `clear`. That is the same acceptance as publish, pinned by
-  one fixture (D7). The four limit checks are publish-only, a narrower contract on the server side
+  pack view in a 1.25+ document, and reads anything else as `clear`. That is the same acceptance as
+  publish, pinned by one fixture (D7). The four limit checks are publish-only, a narrower contract on the server side
   (CLAUDE.md allows it): the client honours `keep` in a document publish would refuse for a limit, and
   its writer's bounds (D3) then decide what persists.
 
@@ -220,12 +220,12 @@ which the view does not own and may reset.
   panel's own view, not an instrument older than the last one shown.
 
   The realistic case is one type with one value: 72 bytes, 83 with the `"linkKept":` key. Publish
-  enforces every count and path bound (D1), so a publish-valid view's kept values persist unless the
-  panel's whole `linkKept` exceeds 4 KiB. Two things reach that: long **values**, and a panel whose
-  metadata declares many keep paths, types and views. One view at D1's per-view limits with 128-byte
-  paths is already about 4.4 KiB. Such a panel's kept values apply in memory and are not persisted.
-  That is accepted: no realistic app comes near it (the market panels are one path each). Without the 4 KiB cap the
-  per-field bounds would allow 16 × 4 × 8 × 256 = 128 KiB in one panel, so the cap is load-bearing.
+  enforces every count and path bound (D1), so a publish-valid view's kept values persist unless a
+  **value** breaks its own bound (empty, or over 128 bytes), or the panel's whole `linkKept` exceeds
+  4 KiB. The cap is reached by long values, or by a panel whose metadata declares many keep paths,
+  types and views: one view at D1's per-view limits with 128-byte paths is already about 4.4 KiB.
+  Either way the kept values apply in memory and are not persisted. That is accepted: no realistic
+  app comes near it (the market panels read one path each). Without the 4 KiB cap the per-field bounds would allow 16 × 4 × 8 × 256 = 128 KiB in one panel, so the cap is load-bearing.
   At the cap, 32 panels fill the server's limit; at the realistic size, about 1,800 kept views
   would (F9). A document that does reach it hits F9's existing silent refusal, which this
   change neither causes nor fixes.
@@ -261,8 +261,8 @@ view's id, through its internal `PanelHost`, so no published surface changes.
 - **`write`** is called with the view's new kept values whenever they change (D2). It is not called
   for a value equal to the stored one.
 
-The two mount sites that can carry a `keep` rule are the chart and the pack view (D1). The port reads and writes `panelFramework[panelId].linkKept` under
-D3's bounds and calls `scheduleSave`. Only the owning window wires a view, so only it writes: F5's
+The two mount sites that can carry a `keep` rule are the chart and the pack view (D1). The port
+reads and writes `panelFramework[panelId].linkKept` under D3's bounds and calls `scheduleSave`. Only the owning window wires a view, so only it writes: F5's
 ownership rule holds.
 
 The port **updates an existing framework entry and never creates one**. `reconcile` deletes a closed
