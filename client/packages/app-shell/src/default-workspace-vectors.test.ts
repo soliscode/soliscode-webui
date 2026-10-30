@@ -42,7 +42,11 @@ describe('defaultWorkspace and chrome.eventLog vectors (shared with Java)', () =
       // here with the shell's own helpers, so the two halves agree on every case written.
       const inert: [string, string][] = [];
       const firstRun = new Set(model.defaultWorkspace?.panels ?? []);
-      for (const [sink, sources] of Object.entries(model.defaultWorkspace?.links ?? {})) {
+      // Past FirstRun.MAX_PANELS (16) the document is refused for the cap and Java judges no pair (#315).
+      const judged = firstRun.size <= 16;
+      for (const [sink, sources] of Object.entries(
+        judged ? (model.defaultWorkspace?.links ?? {}) : {}
+      )) {
         const sinkPanel = firstRun.has(sink) ? model.panels.get(sink) : undefined;
         for (const source of new Set(sources)) {
           // Only pairs Java judges too: both in the first run (FirstRun refuses the rest otherwise).

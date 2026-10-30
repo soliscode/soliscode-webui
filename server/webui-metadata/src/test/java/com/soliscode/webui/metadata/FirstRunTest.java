@@ -82,9 +82,9 @@ final class FirstRunTest {
     @Test
     void manyFirstRunPanelsTimesAWideConsumeSetStaysCheap() {
         // One sink consuming 20,000 types and 20,000 listed sources that emit nothing. Uncapped, every pair
-        // scans the whole consume set (measured 5.6 s here); past the 16-panel cap the document is refused
+        // scans the whole consume set (seconds, and quadratic in n); past the 16-panel cap the document is refused
         // anyway, so the usefulness check is skipped. Mutation: drop the `opened.size() <= MAX_PANELS`
-        // guard → the timeout fails.
+        // guard → the timeout fails (or, on a fast machine, the 'emits nothing' check).
         final int n = 20_000;
         final ObjectNode root = mapper.createObjectNode();
         final ArrayNode panels = root.putArray("panels");
@@ -105,5 +105,8 @@ final class FirstRunTest {
         assertTimeoutPreemptively(Duration.ofSeconds(2),
                 () -> FirstRun.check(root, "1.24", (path, message) -> errors.add(message)));
         assertTrue(errors.stream().anyMatch(m -> m.contains("at most " + FirstRun.MAX_PANELS)), errors::toString);
+        // The deterministic half: a machine fast enough to beat the timeout still fails here without the guard.
+        assertTrue(errors.stream().noneMatch(m -> m.contains("emits nothing")),
+                () -> errors.size() + " errors: the usefulness check ran past the cap");
     }
 }
