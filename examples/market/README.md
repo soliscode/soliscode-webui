@@ -24,6 +24,10 @@ The first run opens all eight and links the six followers to the watchlist (`def
 ADR-0049). The ladder's clicks are the application's own `cmd.limitOrder`, mapped onto the pack's `buy`
 and `sell` intents (ADR-0048). The panel-event log is in the catalog (`chrome.eventLog`).
 
+Unlink a finance panel and it keeps the instrument it was showing: its link rule declares
+`onUnlink: "keep"` (1.25, ADR-0050), and the kept instrument is saved with the workspace, so it is still
+there after a reload. Link it again and it follows the watchlist once more.
+
 The data is the market simulator, one source for every table, so a symbol selected in the watchlist is
 the same instrument in the book, the tape and the bars. Its scenario (20 instruments, a 10-level book, a
 lively tape, 2-second bars, three fills per order) is the source's `config` in the document.

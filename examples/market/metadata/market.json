@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.24",
+  "metadataVersion": "1.25",
   "app": {
     "id": "market",
     "version": "1.0.0",
@@ -390,7 +390,8 @@
               "reaction": "resubscribe",
               "fields": {
                 "symbol": "id.ticker"
-              }
+              },
+              "onUnlink": "keep"
             }
           ]
         }
@@ -422,7 +423,8 @@
               "reaction": "resubscribe",
               "fields": {
                 "symbol": "id.ticker"
-              }
+              },
+              "onUnlink": "keep"
             }
           ]
         }
@@ -453,7 +455,8 @@
               "reaction": "resubscribe",
               "fields": {
                 "symbol": "id.ticker"
-              }
+              },
+              "onUnlink": "keep"
             }
           ]
         }
@@ -508,7 +511,8 @@
               "reaction": "resubscribe",
               "fields": {
                 "symbol": "id.ticker"
-              }
+              },
+              "onUnlink": "keep"
             }
           ]
         }
@@ -541,7 +545,8 @@
               "reaction": "resubscribe",
               "fields": {
                 "symbol": "id.ticker"
-              }
+              },
+              "onUnlink": "keep"
             }
           ]
         }

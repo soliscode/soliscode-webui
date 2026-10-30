@@ -211,3 +211,44 @@ test('a click on the ladder buys at that price (click to trade, mapped in the do
   expect(Number(shown.replace(/,/g, ''))).toBe(Number(price));
   await expect(order.locator('[data-col="status"]')).toHaveText('FILLED', { timeout: 15_000 });
 });
+
+test('an unlinked ladder keeps its instrument, and still has it after a reload (onUnlink keep, ADR-0050)', async ({
+  page,
+}) => {
+  await boot(page);
+  const ladder = panel(page, 'panel.depth-ladder').locator('.sc-fin-dl');
+  const ladderTab = page
+    .locator('.sc-panel-tab')
+    .filter({ has: page.locator('[data-testid="popout-panel.depth-ladder"]') });
+  await select(page, 'SIM00004');
+  await expect(ladder).toHaveAttribute('aria-label', 'Depth ladder for SIM00004', {
+    timeout: 15_000,
+  });
+
+  // Unlink the ladder from its header's overflow menu, as a user would.
+  await activate(page, 'Depth Ladder');
+  await page
+    .locator('[data-panel-header="panel.depth-ladder"] [data-action="panel-header-overflow"]')
+    .click();
+  const menu = page.locator('[data-action-overflow] [role="menu"]').first();
+  await expect(menu).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'Unlink' }).click();
+  await expect(ladderTab.locator('.sc-link-indicator')).toHaveCount(0);
+
+  // A new selection moves the panels still linked — proven on the depth chart first, so the ladder's
+  // assertion is about a state that WOULD have moved, not one that merely has not moved yet.
+  await select(page, 'SIM00006');
+  await expect(
+    panel(page, 'panel.depth-chart').locator('[aria-label*="SIM00006"]').first()
+  ).toBeAttached({ timeout: 20_000 });
+  await expect(ladder).toHaveAttribute('aria-label', 'Depth ladder for SIM00004');
+
+  // The kept instrument is framework state in the workspace. Let the debounced autosave (800 ms)
+  // land, then reload: the unlinked ladder comes back on the same instrument, not unscoped.
+  await page.waitForTimeout(2_000);
+  await boot(page);
+  await expect(ladder).toHaveAttribute('aria-label', 'Depth ladder for SIM00004', {
+    timeout: 20_000,
+  });
+  await expect(ladderTab.locator('.sc-link-indicator')).toHaveCount(0);
+});
