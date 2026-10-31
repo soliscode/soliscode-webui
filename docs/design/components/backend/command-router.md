@@ -50,9 +50,10 @@ stopped the monolith at boot (`MarketDataBackend.start`) or, on a hot-swap, logg
 previous catalog (`MetadataService.activateCommands`), so the new document ran with stale commands.
 
 Each rule reads the document as the compile did, so every document that published and compiled before
-still does, to the same catalog, but for the first change below. What changes: a non-empty OBJECT `params` is refused at both gates (the
-compile iterated its values unchecked, compiling an unrestricted enum or an unredacted "sensitive"
-param; the client never read them), while `{}` or a scalar stays "no params" at both, as it always
+still does, to the same catalog, but for the first change below. What changes: a non-empty OBJECT `params` is refused at both gates
+(publish never checked its entries, reading `params` only as an array, so a bad entry published and
+then failed the compile, and a valid one compiled into a validator no client fills, since the client
+reads only an array), while `{}` or a scalar stays "no params" at both, as it always
 compiled; a floating bound past the double range (`1e400`) is a publish error, where it made the
 compile throw; and the compile now also refuses a non-integer `timeoutMs` (`"5000"`), which it used to
 coerce and publish already refused. The compile refuses a non-array `commands` itself, so it fails

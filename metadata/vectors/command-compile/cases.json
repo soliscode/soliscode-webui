@@ -2052,6 +2052,69 @@
       }
     },
     {
+      "name": "a list of lists",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "list",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires an 'items' scalar type"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "has unknown type"
+      }
+    },
+    {
       "name": "a param with no id",
       "metadata": {
         "metadataVersion": "1.25",

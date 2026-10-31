@@ -16,17 +16,22 @@ import com.fasterxml.jackson.databind.JsonNode;
  * this, 13 kinds of declaration published cleanly and then stopped the monolith at boot, or left a
  * hot-swapped document running the previous catalog.
  *
- * <p>Each rule reads the document as the compile does (Jackson {@code asText("")}, a JSON {@code null} as
- * absent), so every document that published and compiled before still does, to the same catalog, but
- * for (1). What changes: (1) a non-empty OBJECT {@code params} is refused at both gates; the compile iterated its
- * values unchecked (an unrestricted enum, an unredacted sensitive param) and the client never reads
- * them, while {@code {}} or a scalar stays "no params" at both, as it always compiled; (2) a floating
- * bound past the double range ({@code 1e400}) is a publish error, where it made the compile throw; (3)
- * the compile now also refuses a non-integer {@code timeoutMs} ({@code "5000"}), which it used to coerce
- * and publish already refused. Ids, sources and param
- * types stay with the validator's own rules: a command with a blank or unknown source gets no
- * adapter-group error, and a param with no id or an unknown type or {@code items} gets no further
- * checks here. The pinning fixture is
+ * <p>Each rule reads the document as the compile does (Jackson {@code asText("")}, a JSON {@code null}
+ * as absent), so every document that published and compiled before still does, to the same catalog,
+ * but for (1). What changes:
+ * <ol>
+ *   <li>a non-empty OBJECT {@code params} is refused at both gates. Publish never checked its entries
+ *       (it reads {@code params} only as an array), so a bad entry published and then failed the
+ *       compile, and a valid one compiled into a validator no client fills (the client reads only an
+ *       array). {@code {}} or a scalar stays "no params" at both, as it always compiled;</li>
+ *   <li>a floating bound past the double range ({@code 1e400}) is a publish error, where it made the
+ *       compile throw;</li>
+ *   <li>the compile also refuses a non-integer {@code timeoutMs} ({@code "5000"}), which it used to
+ *       coerce and publish already refused.</li>
+ * </ol>
+ * Ids, sources and param types stay with the validator's own rules: a command with a blank or unknown
+ * source gets no adapter-group error, and a param with no id or an unknown type or {@code items} gets no
+ * further checks here. The pinning fixture is
  * {@code metadata/vectors/command-compile/cases.json}, run against both gates by
  * {@code CommandCompileVectorTest}.
  */
