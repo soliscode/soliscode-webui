@@ -15,13 +15,15 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.metadata.AppDefinition;
+import com.soliscode.webui.metadata.CommandRules;
 
 /**
  * An immutable snapshot of an application's commands compiled for routing (command-router.md): the
  * Command Router looks commands up here and atomically swaps the whole catalog on metadata activation.
  * {@link #compile} parses the validated Application Definition and <em>fails closed</em> — a command
  * whose source/adapter-group can't be resolved, with a non-positive timeout, or with an unknown
- * parameter type is rejected rather than silently dropped.
+ * parameter type is rejected rather than silently dropped. The declaration rules are
+ * {@link CommandRules}, the ones publish enforces too (#313), so a document that publishes compiles.
  */
 public final class CommandCatalog {
 
@@ -46,6 +48,9 @@ public final class CommandCatalog {
     /** Compile every command in {@code app} into the catalog (fails closed on any unresolvable command). */
     public static CommandCatalog compile(final AppDefinition app) {
         final JsonNode root = parse(app.json());
+        CommandRules.check(root, (path, message) -> {
+            throw new IllegalArgumentException(message);
+        });
         final Map<String, String> adapterGroupBySource = new HashMap<>();
         for (final JsonNode source : root.path("dataSources")) {
             final String id = source.path("id").asText("");
@@ -73,27 +78,17 @@ public final class CommandCatalog {
         if (!adapterGroupBySource.containsKey(sourceId)) {
             throw new IllegalArgumentException("command '" + id + "' targets unknown source '" + sourceId + "'");
         }
+        // CommandRules has refused a blank adapter group and a non-positive timeout.
         final String adapterGroup = adapterGroupBySource.get(sourceId);
-        if (adapterGroup.isBlank()) {
-            throw new IllegalArgumentException(
-                    "command '" + id + "' source '" + sourceId + "' has no adapterGroup");
-        }
-        final long timeoutMs = command.path("timeoutMs").asLong(0);
-        if (timeoutMs <= 0) {
-            throw new IllegalArgumentException("command '" + id + "' requires a positive timeoutMs");
-        }
+        final long timeoutMs = command.path("timeoutMs").asLong();
         final Set<String> roles = new LinkedHashSet<>();
         command.path("requiredRoles").forEach(role -> roles.add(role.asText()));
         final List<ParamValidator> params = new ArrayList<>();
-        final Set<String> paramIds = new LinkedHashSet<>();
         final Set<String> sensitive = new LinkedHashSet<>();
         for (final JsonNode param : command.path("params")) {
             final ParamValidator validator = compileParam(id, param);
-            if (!paramIds.add(validator.id())) {
-                throw new IllegalArgumentException("command '" + id + "' has duplicate param id: " + validator.id());
-            }
             params.add(validator);
-            if (booleanField(param, "sensitive", id, validator.id())) {
+            if (param.path("sensitive").asBoolean(false)) {
                 sensitive.add(validator.id());
             }
         }
@@ -103,7 +98,7 @@ public final class CommandCatalog {
     private static ParamValidator compileParam(final String commandId, final JsonNode param) {
         final String id = param.path("id").asText("");
         final String typeName = param.path("type").asText("");
-        final boolean required = booleanField(param, "required", commandId, id);
+        final boolean required = param.path("required").asBoolean(false);
         if ("list".equals(typeName)) {
             // A list param (#67): the element validator uses this same declaration retyped to `items` (so a
             // list of enums reuses `values`, a list of numbers reuses the bounds — per element), and each
@@ -118,59 +113,18 @@ public final class CommandCatalog {
     private static ParamValidator compileScalar(final String commandId, final String id,
             final String typeName, final JsonNode param, final boolean required) {
         final FieldType type = fieldType(commandId, id, typeName);
+        // CommandRules has refused non-string or missing enum values and misplaced or inverted bounds.
         final Set<String> enumValues = new LinkedHashSet<>();
         if ("enum".equals(typeName)) {
-            for (final JsonNode value : param.path("values")) {
-                if (!value.isTextual()) {
-                    throw new IllegalArgumentException(
-                            "command '" + commandId + "' enum param '" + id + "' values must be strings");
-                }
-                enumValues.add(value.asText());
-            }
-            if (enumValues.isEmpty()) {
-                throw new IllegalArgumentException(
-                        "command '" + commandId + "' enum param '" + id + "' requires non-empty 'values'");
-            }
+            param.path("values").forEach(value -> enumValues.add(value.asText()));
         }
-        final boolean numeric = type == FieldType.INT64 || type == FieldType.FLOAT64 || type == FieldType.DECIMAL;
-        final BigDecimal minimum = numericBound(param, "minimum", commandId, id, numeric);
-        final BigDecimal maximum = numericBound(param, "maximum", commandId, id, numeric);
-        if (minimum != null && maximum != null && minimum.compareTo(maximum) > 0) {
-            throw new IllegalArgumentException(
-                    "command '" + commandId + "' param '" + id + "' has minimum > maximum");
-        }
+        final BigDecimal minimum = bound(param.get("minimum"));
+        final BigDecimal maximum = bound(param.get("maximum"));
         return ParamValidator.scalar(id, type, required, enumValues, minimum, maximum);
     }
 
-    /** A boolean metadata field that must be a real boolean if present (fail closed on a typo). */
-    private static boolean booleanField(final JsonNode node, final String field, final String commandId,
-            final String paramId) {
-        final JsonNode value = node.get(field);
-        if (value == null || value.isNull()) {
-            return false;
-        }
-        if (!value.isBoolean()) {
-            throw new IllegalArgumentException("command '" + commandId + "' param '" + paramId + "' field '"
-                    + field + "' must be a boolean");
-        }
-        return value.booleanValue();
-    }
-
-    private static BigDecimal numericBound(final JsonNode param, final String field, final String commandId,
-            final String paramId, final boolean numericType) {
-        final JsonNode value = param.get(field);
-        if (value == null || value.isNull()) {
-            return null;
-        }
-        if (!numericType) {
-            throw new IllegalArgumentException("command '" + commandId + "' param '" + paramId + "' field '"
-                    + field + "' applies only to numeric types");
-        }
-        if (!value.isNumber()) {
-            throw new IllegalArgumentException("command '" + commandId + "' param '" + paramId + "' field '"
-                    + field + "' must be a number");
-        }
-        return value.decimalValue();
+    private static BigDecimal bound(final JsonNode value) {
+        return value == null || value.isNull() ? null : value.decimalValue();
     }
 
     private static FieldType fieldType(final String commandId, final String paramId, final String typeName) {

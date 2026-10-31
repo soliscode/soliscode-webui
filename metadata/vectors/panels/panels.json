@@ -36,7 +36,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -91,7 +92,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -147,7 +149,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -202,7 +205,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -266,7 +270,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -332,7 +337,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -390,7 +396,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -446,7 +453,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -500,7 +508,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -554,7 +563,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -621,7 +631,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -683,7 +694,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -746,7 +758,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -810,7 +823,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -873,7 +887,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -922,7 +937,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -998,7 +1014,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -1035,7 +1052,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "commands": [
@@ -1085,7 +1103,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "commands": [
@@ -1136,7 +1155,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "commands": [
@@ -1188,7 +1208,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "commands": [
@@ -1238,7 +1259,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "commands": [
@@ -1291,7 +1313,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "commands": [
@@ -1362,7 +1385,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "commands": [
@@ -1406,7 +1430,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "commands": [
@@ -1459,7 +1484,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "commands": [
@@ -1513,7 +1539,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "commands": [
@@ -1564,7 +1591,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "commands": [
@@ -1617,7 +1645,8 @@
         "dataSources": [
           {
             "id": "fixture.src",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "commands": [

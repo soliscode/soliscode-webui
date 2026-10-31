@@ -1,0 +1,128 @@
+package com.soliscode.webui.metadata;
+
+import java.math.BigDecimal;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BiConsumer;
+
+import com.fasterxml.jackson.databind.JsonNode;
+
+/**
+ * The command declaration rules that both gates a command crosses enforce (#313): publish
+ * ({@code MetadataValidator}, reporting every error) and the catalog compile that activation and boot run
+ * ({@code CommandCatalog.compile}, throwing on the first). One copy, so the two cannot drift: before
+ * this, 13 kinds of declaration published cleanly and then stopped the monolith at boot, or left a
+ * hot-swapped document running the previous catalog.
+ *
+ * <p>Each rule reads the document exactly as the compile does (Jackson {@code asText("")}, a JSON
+ * {@code null} as absent), so a document the compile accepted is still accepted. Ids, sources, unknown
+ * sources and param types stay with the validator's own rules; a command or param they already refuse is
+ * skipped here rather than reported twice. The pinning fixture is
+ * {@code metadata/vectors/command-compile/cases.json}, run against both gates by
+ * {@code CommandCompileVectorTest}.
+ */
+public final class CommandRules {
+
+    private static final Set<String> NUMERIC = Set.of("int64", "float64", "decimal");
+
+    private CommandRules() { }
+
+    /** Report every rule violation in {@code root}'s {@code commands[]} as {@code (JSON pointer, message)}. */
+    public static void check(final JsonNode root, final BiConsumer<String, String> err) {
+        final Map<String, String> groupBySource = new HashMap<>();
+        for (final JsonNode source : root.path("dataSources")) {
+            final String id = source.path("id").asText("");
+            if (!id.isEmpty()) {
+                groupBySource.put(id, source.path("adapterGroup").asText("")); // last wins, as the compile reads it
+            }
+        }
+        final JsonNode commands = root.path("commands");
+        for (int i = 0; commands.isArray() && i < commands.size(); i++) {
+            command(commands.get(i), "/commands/" + i, groupBySource, err);
+        }
+    }
+
+    private static void command(final JsonNode command, final String base, final Map<String, String> groupBySource,
+            final BiConsumer<String, String> err) {
+        final String id = command.path("id").asText("");
+        final String source = command.path("source").asText("");
+        final JsonNode timeout = command.path("timeoutMs");
+        if (!timeout.isInt() && !timeout.isLong()) {
+            err.accept(base + "/timeoutMs", "command requires an integer 'timeoutMs'");
+        } else if (timeout.asLong() <= 0) {
+            err.accept(base + "/timeoutMs", "command '" + id + "' requires a positive timeoutMs");
+        }
+        // A command is routed to its source's adapter group (CommandRouter → CommandClient.send); with none
+        // there is nowhere to send it. A blank or unknown source is the validator's own error.
+        if (!source.isBlank() && groupBySource.containsKey(source) && groupBySource.get(source).isBlank()) {
+            err.accept(base + "/source", "command '" + id + "' source '" + source + "' has no adapterGroup");
+        }
+        final JsonNode params = command.path("params");
+        final Set<String> paramIds = new HashSet<>();
+        for (int j = 0; params.isArray() && j < params.size(); j++) {
+            final JsonNode param = params.get(j);
+            final String pbase = base + "/params/" + j;
+            final String pid = param.path("id").asText("");
+            if (!pid.isEmpty() && !paramIds.add(pid)) {
+                err.accept(pbase + "/id", "command '" + id + "' has duplicate param id: " + pid);
+            }
+            param(id, pid, param, pbase, err);
+        }
+    }
+
+    private static void param(final String commandId, final String id, final JsonNode param, final String base,
+            final BiConsumer<String, String> err) {
+        for (final String field : new String[] {"required", "sensitive"}) {
+            final JsonNode value = param.get(field);
+            if (value != null && !value.isNull() && !value.isBoolean()) {
+                err.accept(base + "/" + field, "command '" + commandId + "' param '" + id + "' field '" + field
+                        + "' must be a boolean");
+            }
+        }
+        // A list param's elements are checked as its `items` type, with the list's own values and bounds
+        // (CommandCatalog.compileParam).
+        final String type = param.path("type").asText("");
+        final String scalar = "list".equals(type) ? param.path("items").asText("") : type;
+        if ("enum".equals(scalar)) {
+            boolean any = false;
+            for (final JsonNode value : param.path("values")) {
+                any = true;
+                if (!value.isTextual()) {
+                    err.accept(base + "/values", "command '" + commandId + "' enum param '" + id
+                            + "' values must be strings");
+                    break;
+                }
+            }
+            if (!any) {
+                err.accept(base + "/values", "command '" + commandId + "' enum param '" + id
+                        + "' requires non-empty 'values'");
+            }
+        }
+        final BigDecimal minimum = bound(commandId, id, param, "minimum", NUMERIC.contains(scalar), base, err);
+        final BigDecimal maximum = bound(commandId, id, param, "maximum", NUMERIC.contains(scalar), base, err);
+        if (minimum != null && maximum != null && minimum.compareTo(maximum) > 0) {
+            err.accept(base + "/minimum", "command '" + commandId + "' param '" + id + "' has minimum > maximum");
+        }
+    }
+
+    private static BigDecimal bound(final String commandId, final String id, final JsonNode param,
+            final String field, final boolean numeric, final String base, final BiConsumer<String, String> err) {
+        final JsonNode value = param.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (!numeric) {
+            err.accept(base + "/" + field, "command '" + commandId + "' param '" + id + "' field '" + field
+                    + "' applies only to numeric types");
+            return null;
+        }
+        if (!value.isNumber()) {
+            err.accept(base + "/" + field, "command '" + commandId + "' param '" + id + "' field '" + field
+                    + "' must be a number");
+            return null;
+        }
+        return value.decimalValue();
+    }
+}

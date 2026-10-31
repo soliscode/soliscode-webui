@@ -1,0 +1,1052 @@
+{
+  "description": "Every document that PUBLISHES must COMPILE into the command catalog (#313): MetadataValidator and CommandCatalog.compile run the same cases. Run by CommandCompileVectorTest (webui-command).",
+  "cases": [
+    {
+      "name": "a well-formed command publishes and compiles",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true
+      }
+    },
+    {
+      "name": "the target source has no adapterGroup",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": false,
+        "errorsContain": ["has no adapterGroup"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "has no adapterGroup"
+      }
+    },
+    {
+      "name": "the target source's adapterGroup is blank",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "  "
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": false,
+        "errorsContain": ["has no adapterGroup"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "has no adapterGroup"
+      }
+    },
+    {
+      "name": "a source no command targets may omit adapterGroup",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.ref",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true
+      },
+      "note": "only a command's routing needs the group; a source served elsewhere is not refused"
+    },
+    {
+      "name": "timeoutMs is zero",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 0,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": false,
+        "errorsContain": ["requires a positive timeoutMs"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "requires a positive timeoutMs"
+      }
+    },
+    {
+      "name": "timeoutMs is negative",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": -1,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": false,
+        "errorsContain": ["requires a positive timeoutMs"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "requires a positive timeoutMs"
+      }
+    },
+    {
+      "name": "two params share an id",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": false,
+        "errorsContain": ["duplicate param id"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "duplicate param id"
+      }
+    },
+    {
+      "name": "required is not a boolean",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": "yes"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": false,
+        "errorsContain": ["must be a boolean"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "must be a boolean"
+      }
+    },
+    {
+      "name": "sensitive is not a boolean",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": 1
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": false,
+        "errorsContain": ["must be a boolean"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "must be a boolean"
+      }
+    },
+    {
+      "name": "an enum value is not a string",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", 2]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": false,
+        "errorsContain": ["values must be strings"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "values must be strings"
+      }
+    },
+    {
+      "name": "an enum has no values",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum"
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": false,
+        "errorsContain": ["requires non-empty 'values'"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "requires non-empty 'values'"
+      }
+    },
+    {
+      "name": "a list of enums has no values",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum"
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": false,
+        "errorsContain": ["requires non-empty 'values'"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "requires non-empty 'values'"
+      }
+    },
+    {
+      "name": "a bound on a non-numeric param",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true,
+                "minimum": 1
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": false,
+        "errorsContain": ["applies only to numeric types"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "applies only to numeric types"
+      }
+    },
+    {
+      "name": "a bound that is not a number",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": "1",
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": false,
+        "errorsContain": ["must be a number"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "must be a number"
+      }
+    },
+    {
+      "name": "minimum above maximum",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 10,
+                "maximum": 5
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": false,
+        "errorsContain": ["has minimum > maximum"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "has minimum > maximum"
+      }
+    },
+    {
+      "name": "two commands share an id",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          },
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "publish": {
+        "valid": false,
+        "errorsContain": ["duplicate"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "duplicate"
+      }
+    }
+  ]
+}

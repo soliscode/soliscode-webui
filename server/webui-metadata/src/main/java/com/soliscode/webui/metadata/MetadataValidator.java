@@ -1267,9 +1267,6 @@ public final class MetadataValidator {
                     err(base + "/source", "unknown data source: " + source);
                 }
                 requireRoles(base, node);
-                if (!node.path("timeoutMs").isInt() && !node.path("timeoutMs").isLong()) {
-                    err(base + "/timeoutMs", "command requires an integer 'timeoutMs'");
-                }
                 // R12 / forms.md T10: every command needs failover guidance for COMMAND_TIMEOUT.
                 if (node.path("unknownOutcomeGuidance").asText("").isBlank()) {
                     err(base + "/unknownOutcomeGuidance", "command requires 'unknownOutcomeGuidance'");
@@ -1295,6 +1292,9 @@ public final class MetadataValidator {
                     }
                 }
             });
+            // timeoutMs, the adapter group and the param declarations: the rules the catalog compile
+            // enforces at activation and boot, from one copy (#313).
+            CommandRules.check(root, this::err);
         }
 
         /**

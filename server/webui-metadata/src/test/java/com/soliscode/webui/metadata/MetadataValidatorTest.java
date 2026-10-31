@@ -18,7 +18,8 @@ class MetadataValidatorTest {
      * The placeholder "view that needs nothing" since #273 withdrew {@code custom}: a table view over a
      * one-column fixture table, which every type-agnostic test (layout, ids, menus, actions) can carry.
      */
-    private static final String FIXTURE_TABLE = " \"dataSources\": [ { \"id\": \"fixture.src\", \"plugin\": \"p\" } ],"
+    private static final String FIXTURE_TABLE =
+            " \"dataSources\": [ { \"id\": \"fixture.src\", \"plugin\": \"p\", \"adapterGroup\": \"g\" } ],"
             + " \"tables\": [ { \"id\": \"fixture.t\", \"type\": \"source\", \"source\": \"fixture.src\","
             + " \"columns\": [ { \"id\": \"k\", \"type\": \"string\" } ] } ],";
     private static final String FIXTURE_VIEW = "{ \"view\": { \"type\": \"table\", \"table\": \"fixture.t\" } }";
@@ -32,7 +33,7 @@ class MetadataValidatorTest {
               "app": { "id": "market-app", "version": "1.4.0", "requiredRoles": ["trader", "viewer"] },
               "dataSources": [
                 { "id": "src.marketdata", "plugin": "soliscode.kafka-consumer" },
-                { "id": "src.oms", "plugin": "soliscode.rest" }
+                { "id": "src.oms", "plugin": "soliscode.rest", "adapterGroup": "oms-adapters" }
               ],
               "tables": [
                 { "id": "table.quotes", "type": "source", "source": "src.marketdata", "key": ["symbol"],
@@ -125,7 +126,8 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" }, { "id": "dup", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" },
+                    { "id": "dup", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "dup", "title": "T", "view": { "type": "table", "table": "fixture.t" } } ] }
                 """,
                 "duplicate id: dup");
@@ -169,7 +171,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T",
                     "view": { "type": "table", "table": "fixture.t" },
                     "layout": { "children": [ { "view": { "type": "table", "table": "fixture.t" } } ] } } ] }
@@ -184,7 +186,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": { "children": [
                     { "view": { "id": "dup", "type": "table", "table": "fixture.t" } },
                     { "view": { "id": "dup", "type": "table", "table": "fixture.t" } } ] } } ] }
@@ -203,7 +205,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": { "children": [
                     { "view": { "id": 123, "type": "table", "table": "fixture.t" } },
                     { "view": { "id": "view0", "type": "table", "table": "fixture.t" } } ] } } ] }
@@ -219,7 +221,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T",
                     "view": { "id": "a/b", "type": "table", "table": "fixture.t" } } ] }
                 """,
@@ -235,7 +237,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": { "children": [
                     { "view": { "id": "view0", "type": "table", "table": "fixture.t" } },
                     { "view": { "type": "table", "table": "fixture.t" } } ] } } ] }
@@ -250,7 +252,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": { "children": [
                     { "view": { "id": "", "type": "table", "table": "fixture.t" } },
                     { "view": { "id": "", "type": "table", "table": "fixture.t" } } ] } } ] }
@@ -266,7 +268,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": {
                     "direction": "horizontal", "children": [
                     { "view": { "type": "table", "table": "fixture.t" } } ] } } ] }
@@ -280,7 +282,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": {
                     "direction": "row", "children": [
                     { "size": 2, "view": { "type": "table", "table": "fixture.t" } },
@@ -297,7 +299,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": { "children": [
                     { "size": 0, "view": { "type": "table", "table": "fixture.t" } } ] } } ] }
                 """,
@@ -311,7 +313,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": { "children": [
                     { "size": "3", "view": { "type": "table", "table": "fixture.t" } } ] } } ] }
                 """,
@@ -327,7 +329,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "layout": {
                     "direction": null, "children": [
                     { "size": null, "view": { "type": "table", "table": "fixture.t" } } ] } } ] }
@@ -374,7 +376,7 @@ class MetadataValidatorTest {
     private static String chartDef(final String config) {
         return """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s",
                     "columns": [ { "id": "ts", "type": "timestamp" }, { "id": "px", "type": "decimal" } ] } ],
                   "panels": [ { "id": "p", "title": "C", "view": { "type": "chart", "table": "t",
@@ -497,7 +499,7 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s",
                     "columns": [ { "id": "c", "type": "money" } ] } ] }
                 """,
@@ -577,7 +579,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": true, "title": "T", "view": { "type": "table", "table": "fixture.t" } } ] }
                 """,
                 "id must be a string");
@@ -588,7 +590,7 @@ class MetadataValidatorTest {
         final String json =
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
                     "columns": [ { "id": "sym", "type": "string" } ] } ],
                   "contextTypes": [ { "type": "org.soliscode.account", "fields": { "id": "string" } } ],
@@ -609,7 +611,7 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
                     "columns": [ { "id": "sym", "type": "string" } ] } ],
                   "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
@@ -624,7 +626,7 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
                     "columns": [ { "id": "sym", "type": "string" } ] } ],
                   "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
@@ -641,7 +643,7 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
                     "columns": [ { "id": "sym", "type": "string" } ] } ],
                   "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
@@ -656,7 +658,7 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
                     "columns": [ { "id": "sym", "type": "string" } ] } ],
                   "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
@@ -673,7 +675,7 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
                     "columns": [ { "id": "sym", "type": "string" } ] } ],
                   "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
@@ -689,7 +691,7 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
                     "columns": [ { "id": "sym", "type": "string" } ] } ],
                   "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
@@ -706,7 +708,7 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [
                     { "id": "base", "type": "source", "source": "s", "key": ["sym"],
                       "columns": [ { "id": "sym", "type": "string" } ] },
@@ -726,7 +728,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "commands": [ { "id": "cmd.x", "title": "X", "source": "fixture.src", "timeoutMs": 5000,
                       "unknownOutcomeGuidance": "Check first.", "params": [] } ],
                   "panels": [ { "id": "p", "title": "T", "view": { "type": "form", "table": "nope",
@@ -741,7 +743,7 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
                     "columns": [ { "id": "sym", "type": "string" } ] } ],
                   "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
@@ -760,7 +762,8 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" }, { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" },
+                    { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "panel.blotter", "title": "Blotter", "intents": ["navigate"],
                     "view": { "type": "table", "table": "fixture.t" } } ],
                   "commands": [ { "id": "cmd.x", "title": "X", "source": "s", "timeoutMs": 1000,
@@ -798,7 +801,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "actions": [ { "name": "go", "target": { "intent": "navigate" } } ],
                   "panels": [ { "id": "p", "title": "T", "intents": ["navigate"],
                     "view": { "type": "table", "table": "fixture.t" } } ] }
@@ -814,7 +817,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "intents": ["ViewChart"],
                     "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "c", "target": { "intent": "ViewChart",
@@ -829,7 +832,7 @@ class MetadataValidatorTest {
         final String ok =
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "commands": [ { "id": "c", "title": "C", "source": "s", "timeoutMs": 1000,
                     "unknownOutcomeGuidance": "g",
                     "params": [ { "id": "ids", "type": "list", "items": "string" } ] } ] }
@@ -838,7 +841,7 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "commands": [ { "id": "c", "title": "C", "source": "s", "timeoutMs": 1000,
                     "unknownOutcomeGuidance": "g",
                     "params": [ { "id": "ids", "type": "list" } ] } ] }
@@ -847,7 +850,7 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "commands": [ { "id": "c", "title": "C", "source": "s", "timeoutMs": 1000,
                     "unknownOutcomeGuidance": "g",
                     "params": [ { "id": "ids", "type": "list", "items": "list" } ] } ] }
@@ -881,7 +884,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "intents": "navigate",
                     "view": { "type": "table", "table": "fixture.t" } } ] }
                 """,
@@ -891,7 +894,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "intents": [""],
                     "view": { "type": "table", "table": "fixture.t" } } ] }
                 """,
@@ -907,7 +910,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "guarded", "target": { "openPanel": "p" },
                     "enabledWhen": "sel.size > 0", "selection": { "min": 1 } } ] }
@@ -923,7 +926,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [
                     { "name": "dup", "target": { "openPanel": "p" } },
@@ -940,7 +943,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "legacy-menu:m:0", "target": { "openPanel": "p" } } ] }
                 """,
@@ -974,7 +977,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "x", "target": { "openPanel": "p", "command": "cmd.y" } } ] }
                 """,
@@ -1009,7 +1012,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": true, "target": { "openPanel": "p" } } ] }
                 """,
@@ -1077,7 +1080,7 @@ class MetadataValidatorTest {
             final String rowActions) {
         return """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["k"],
                     "columns": [ { "id": "k", "type": "string" } ] } ],
                   "commands": [ { "id": "cmd.x", "title": "X", "source": "s", "timeoutMs": 1000,
@@ -1158,7 +1161,7 @@ class MetadataValidatorTest {
         // `array` (#67 slice 3): ONE command whose `list` param is collected from the selection.
         final String json = """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "commands": [ { "id": "cmd.bulk", "title": "B", "source": "s", "timeoutMs": 1000,
                     "unknownOutcomeGuidance": "g",
                     "params": [ { "id": "ids", "type": "list", "items": "string" } ] } ],
@@ -1187,7 +1190,7 @@ class MetadataValidatorTest {
         // restriction went with the deferral that created it — the rule was never about `array`.
         final String json = """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "commands": [ { "id": "cmd.bulk", "title": "B", "source": "s", "timeoutMs": 1000,
                     "unknownOutcomeGuidance": "g",
                     "params": [ { "id": "ids", "type": "list", "items": "string" } ] } ],
@@ -1222,7 +1225,7 @@ class MetadataValidatorTest {
         // named `key` would be shadowed — reject it at the table level.
         assertRejected("""
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["k"],
                     "columns": [ { "id": "k", "type": "string" }, { "id": "key", "type": "string" } ] } ] }
                 """,
@@ -1235,7 +1238,7 @@ class MetadataValidatorTest {
         // would still be shadowed (and its typed value coerced) — reject it regardless.
         assertRejected("""
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["key"],
                     "columns": [ { "id": "key", "type": "int64" } ] } ] }
                 """,
@@ -1360,7 +1363,7 @@ class MetadataValidatorTest {
         assertRejected("""
             { "metadataVersion": "1.0",
               "app": { "id": "union-app", "version": "1.0.0" },
-              "dataSources": [ { "id": "s", "plugin": "p" } ],
+              "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
               "tables": [
                 { "id": "eu", "type": "source", "source": "s", "key": ["id"],
                   "columns": [ {"id":"id","type":"string"} ] },
@@ -1381,7 +1384,7 @@ class MetadataValidatorTest {
         final List<MetadataError> errors = validator.validate("""
             { "metadataVersion": "1.0",
               "app": { "id": "union-app", "version": "1.0.0" },
-              "dataSources": [ { "id": "s", "plugin": "p" } ],
+              "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
               "tables": [
                 { "id": "eu", "type": "source", "source": "s", "key": ["id"],
                   "columns": [ {"id":"id","type":"string"} ] },
@@ -1396,7 +1399,7 @@ class MetadataValidatorTest {
         return """
             { "metadataVersion": "1.0",
               "app": { "id": "union-app", "version": "1.0.0" },
-              "dataSources": [ { "id": "s", "plugin": "p" } ],
+              "dataSources": [ { "id": "s", "plugin": "p", "adapterGroup": "g" } ],
               "tables": [
                 { "id": "eu", "type": "source", "source": "s", "key": ["id"],
                   "columns": [ {"id":"id","type":"string"}, {"id":"px","type":"decimal"} ] },
@@ -1561,7 +1564,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "intents": ["navigate"],
                     "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "go", "icon": { "asset": "https://evil.example/px.gif" },
@@ -1575,7 +1578,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "icon": { "asset": "//evil.example/px.gif" },
                     "view": { "type": "table", "table": "fixture.t" } } ] }
                 """, "icon asset must be a same-origin relative path");
@@ -1629,7 +1632,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.1", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "intents": ["navigate"],
                     "icon": { "asset": "icons/panel.svg" }, "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "go", "icon": { "asset": "/icons/go.svg" },
@@ -1649,7 +1652,7 @@ class MetadataValidatorTest {
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "tables": [ { "id": "fixture.t", "type": "source", "source": "fixture.src",
                       "columns": [ { "id": "k", "type": "string" } ] } ],
-                  "dataSources": [ { "id": "fixture.src", "plugin": "p" } ],
+                  "dataSources": [ { "id": "fixture.src", "plugin": "p", "adapterGroup": "g" } ],
                   "panels": [ { "id": "p", "title": "T", "intents": ["navigate"],
                     "view": { "type": "table", "table": "fixture.t" } } ],
                   "actions": [ { "name": "go", "icon": "table", "target": { "intent": "navigate" } } ] }
