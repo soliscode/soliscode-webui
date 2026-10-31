@@ -467,6 +467,7 @@ const document: Described = obj(
             title: leaf('The field label.'),
             type: leaf('The param type.'),
             required: leaf('Whether it must be given.'),
+            sensitive: leaf('Whether its value is redacted from the audit log.'),
             minimum: leaf('The lowest value.'),
             maximum: leaf('The highest value.'),
             values: arr('An enum param: its values.', leaf('A value.')),

@@ -40,6 +40,27 @@ rate-limit check (session limiter) → role intersection → param validation. F
 `COMMAND_REJECT{code, field_errors[]}` immediately without touching the transport; `field_errors`
 carry param ids for form mapping (doc 08).
 
+**Publish refuses what the compile refuses (#313).** The declaration rules the compile needs (the
+target source has an `adapterGroup`, a positive integer `timeoutMs`, `params` an array of unique ids,
+boolean `required`/`sensitive`, string and non-empty enum `values`, and finite, ordered numeric
+`minimum`/`maximum` on numeric types only, a list param being checked as its `items` type) live in ONE
+class, `CommandRules` (`webui-metadata`). The validator reports every violation at publish; the compile
+runs it first and throws on the first. Before, 13 shapes published cleanly, and the compile then
+stopped the monolith at boot (`MarketDataBackend.start`) or, on a hot-swap, logged and kept the
+previous catalog (`MetadataService.activateCommands`), so the new document ran with stale commands.
+
+Each rule reads the document as the compile did, so every document that published and compiled before
+still does, to the same catalog, but for the first change below. What changes: a non-empty OBJECT `params` is refused at both gates
+(publish never checked its entries, reading `params` only as an array, so a bad entry published and
+then failed the compile, and a valid one compiled into a validator no client fills, since the client
+reads only an array), while `{}` or a scalar stays "no params" at both, as it always
+compiled; a floating bound past the double range (`1e400`) is a publish error, where it made the
+compile throw; and the compile now also refuses a non-integer `timeoutMs` (`"5000"`), which it used to
+coerce and publish already refused. The compile refuses a non-array `commands` itself, so it fails
+closed without relying on publish. `metadata/vectors/command-compile/cases.json` runs every
+case against both gates (`CommandCompileVectorTest`), with the invariant that a document that
+publishes compiles.
+
 **Correlation and idempotency.** The client-assigned `correlation` is unique per session
 (doc 08). The router keeps a per-session idempotency window: `correlation → CommandState` in a
 time-bounded map (TTL = 2 × command timeout, capped count). A duplicate `correlation` inside the

@@ -64,7 +64,9 @@ otherwise, and nothing has ever implemented it. A wrong key is discovered by the
 }
 ```
 
-`adapterGroup` assigns the source to an adapter-server group (static assignment, doc 04).
+`adapterGroup` assigns the source to an adapter-server group (static assignment, doc 04). A source
+that a command targets **must** have one, since the command is routed to that group; publish refuses
+it otherwise (#313, command-router.md §Validation).
 `${...}` placeholders resolve from server environment at instantiation — secrets never live in
 metadata. An **unset** variable resolves to empty and the reconciler logs a warning naming the source,
 the key and the variable: without it the plugin reports a missing option, which names the wrong cause.
@@ -694,6 +696,11 @@ framework-owned panel state in the Workspace (`panels[p].framework.linkSources`)
   ]
 }
 ```
+
+Publish refuses a command the server could not route or validate: its source needs an `adapterGroup`,
+`timeoutMs` a positive integer, `params` an array (not a non-empty object) of unique ids, and each param boolean
+`required`/`sensitive`, non-empty string `values` on an enum, and finite, ordered `minimum`/`maximum`
+on a numeric type only (component spec command-router.md §Validation, #313).
 
 ### How a value is rendered (ADR-0034)
 

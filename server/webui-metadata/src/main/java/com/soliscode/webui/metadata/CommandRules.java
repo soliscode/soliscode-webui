@@ -1,0 +1,163 @@
+package com.soliscode.webui.metadata;
+
+import java.math.BigDecimal;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BiConsumer;
+
+import com.fasterxml.jackson.databind.JsonNode;
+
+/**
+ * The command declaration rules that both gates a command crosses enforce (#313): publish
+ * ({@code MetadataValidator}, reporting every error) and the catalog compile that activation and boot run
+ * ({@code CommandCatalog.compile}, throwing on the first). One copy, so the two cannot drift: before
+ * this, 13 kinds of declaration published cleanly and then stopped the monolith at boot, or left a
+ * hot-swapped document running the previous catalog.
+ *
+ * <p>Each rule reads the document as the compile does (Jackson {@code asText("")}, a JSON {@code null}
+ * as absent), so every document that published and compiled before still does, to the same catalog,
+ * but for (1). What changes:
+ * <ol>
+ *   <li>a non-empty OBJECT {@code params} is refused at both gates. Publish never checked its entries
+ *       (it reads {@code params} only as an array), so a bad entry published and then failed the
+ *       compile, and a valid one compiled into a validator no client fills (the client reads only an
+ *       array). {@code {}} or a scalar stays "no params" at both, as it always compiled;</li>
+ *   <li>a floating bound past the double range ({@code 1e400}) is a publish error, where it made the
+ *       compile throw;</li>
+ *   <li>the compile also refuses a non-integer {@code timeoutMs} ({@code "5000"}), which it used to
+ *       coerce and publish already refused.</li>
+ * </ol>
+ * Ids, sources and param types stay with the validator's own rules: a command with a blank or unknown
+ * source gets no adapter-group error, and a param with no id or an unknown type or {@code items} gets no
+ * further checks here. The pinning fixture is
+ * {@code metadata/vectors/command-compile/cases.json}, run against both gates by
+ * {@code CommandCompileVectorTest}.
+ */
+public final class CommandRules {
+
+    /** A command param's type (the validator's PARAM_TYPES check reads this). */
+    static final Set<String> PARAM_TYPES =
+            Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum", "list");
+    /** A command param's element scalar types, also the valid {@code items} of a {@code list} param (#67). */
+    static final Set<String> LIST_ITEM_TYPES =
+            Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum");
+    private static final Set<String> NUMERIC = Set.of("int64", "float64", "decimal");
+
+    private CommandRules() { }
+
+    /** Report every rule violation in {@code root}'s {@code commands[]} as {@code (JSON pointer, message)}. */
+    public static void check(final JsonNode root, final BiConsumer<String, String> err) {
+        final Map<String, String> groupBySource = new HashMap<>();
+        for (final JsonNode source : root.path("dataSources")) {
+            final String id = source.path("id").asText("");
+            if (!id.isEmpty()) {
+                groupBySource.put(id, source.path("adapterGroup").asText("")); // last wins, as the compile reads it
+            }
+        }
+        final JsonNode commands = root.path("commands");
+        for (int i = 0; commands.isArray() && i < commands.size(); i++) {
+            command(commands.get(i), "/commands/" + i, groupBySource, err);
+        }
+    }
+
+    private static void command(final JsonNode command, final String base, final Map<String, String> groupBySource,
+            final BiConsumer<String, String> err) {
+        final String id = command.path("id").asText("");
+        final String source = command.path("source").asText("");
+        final JsonNode timeout = command.path("timeoutMs");
+        if (!timeout.isInt() && !timeout.isLong()) {
+            err.accept(base + "/timeoutMs", "command requires an integer 'timeoutMs'");
+        } else if (timeout.asLong() <= 0) {
+            err.accept(base + "/timeoutMs", "command '" + id + "' requires a positive timeoutMs");
+        }
+        // A command is routed to its source's adapter group (CommandRouter → CommandClient.send); with none
+        // there is nowhere to send it. A blank or unknown source is the validator's own error.
+        if (!source.isBlank() && groupBySource.containsKey(source) && groupBySource.get(source).isBlank()) {
+            err.accept(base + "/source", "command '" + id + "' source '" + source + "' has no adapterGroup");
+        }
+        final JsonNode params = command.path("params");
+        if (params.isObject() && !params.isEmpty()) {
+            err.accept(base + "/params", "command '" + id + "' 'params' must be an array");
+            return;
+        }
+        final Set<String> paramIds = new HashSet<>();
+        for (int j = 0; params.isArray() && j < params.size(); j++) {
+            final JsonNode param = params.get(j);
+            final String pbase = base + "/params/" + j;
+            final String pid = param.path("id").asText("");
+            if (!pid.isEmpty() && !paramIds.add(pid)) {
+                err.accept(pbase + "/id", "command '" + id + "' has duplicate param id: " + pid);
+            }
+            param(id, pid, param, pbase, err);
+        }
+    }
+
+    private static void param(final String commandId, final String id, final JsonNode param, final String base,
+            final BiConsumer<String, String> err) {
+        // A param the validator refuses for its id or type is not checked further (the compile refuses it too).
+        final String type = param.path("type").asText("");
+        final String scalar = "list".equals(type) ? param.path("items").asText("") : type;
+        final boolean known = PARAM_TYPES.contains(type)
+                && (!"list".equals(type) || LIST_ITEM_TYPES.contains(scalar));
+        if (id.isEmpty() || !known) {
+            return;
+        }
+        for (final String field : new String[] {"required", "sensitive"}) {
+            final JsonNode value = param.get(field);
+            if (value != null && !value.isNull() && !value.isBoolean()) {
+                err.accept(base + "/" + field, "command '" + commandId + "' param '" + id + "' field '" + field
+                        + "' must be a boolean");
+            }
+        }
+        // A list param's elements are checked as its `items` type, with the list's own values and bounds
+        // (CommandCatalog.compileParam).
+        if ("enum".equals(scalar)) {
+            boolean any = false;
+            for (final JsonNode value : param.path("values")) {
+                any = true;
+                if (!value.isTextual()) {
+                    err.accept(base + "/values", "command '" + commandId + "' enum param '" + id
+                            + "' values must be strings");
+                    break;
+                }
+            }
+            if (!any) {
+                err.accept(base + "/values", "command '" + commandId + "' enum param '" + id
+                        + "' requires non-empty 'values'");
+            }
+        }
+        final BigDecimal minimum = bound(commandId, id, param, "minimum", NUMERIC.contains(scalar), base, err);
+        final BigDecimal maximum = bound(commandId, id, param, "maximum", NUMERIC.contains(scalar), base, err);
+        if (minimum != null && maximum != null && minimum.compareTo(maximum) > 0) {
+            err.accept(base + "/minimum", "command '" + commandId + "' param '" + id + "' has minimum > maximum");
+        }
+    }
+
+    private static BigDecimal bound(final String commandId, final String id, final JsonNode param,
+            final String field, final boolean numeric, final String base, final BiConsumer<String, String> err) {
+        final JsonNode value = param.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (!numeric) {
+            err.accept(base + "/" + field, "command '" + commandId + "' param '" + id + "' field '" + field
+                    + "' applies only to numeric types");
+            return null;
+        }
+        if (!value.isNumber()) {
+            err.accept(base + "/" + field, "command '" + commandId + "' param '" + id + "' field '" + field
+                    + "' must be a number");
+            return null;
+        }
+        // A double past its range parses as Infinity, and decimalValue() would throw. Only a FLOATING
+        // number: a 400-digit integer is a BigIntegerNode, exact, and compiles.
+        if (value.isFloatingPointNumber() && !Double.isFinite(value.doubleValue())) {
+            err.accept(base + "/" + field, "command '" + commandId + "' param '" + id + "' field '" + field
+                    + "' must be a finite number");
+            return null;
+        }
+        return value.decimalValue();
+    }
+}

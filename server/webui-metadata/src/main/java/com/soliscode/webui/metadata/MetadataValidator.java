@@ -36,11 +36,6 @@ public final class MetadataValidator {
     static final Set<String> COLUMN_TYPES =
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "bytes", "enum");
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    // A command param's element scalar types (also the valid `items` types of a `list` param, #67).
-    private static final Set<String> LIST_ITEM_TYPES =
-            Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum");
-    private static final Set<String> PARAM_TYPES =
-            Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum", "list");
     // A view's content type. Multi-view panels are expressed by a panel's layout tree, so `composite`
     // is no longer a type; `editor` is reserved (Phase 2) but accepted by the schema.
     // No `custom` or `editor`: no client renders either, so publish must not accept them (ADR-0045 D2, #273).
@@ -1267,9 +1262,6 @@ public final class MetadataValidator {
                     err(base + "/source", "unknown data source: " + source);
                 }
                 requireRoles(base, node);
-                if (!node.path("timeoutMs").isInt() && !node.path("timeoutMs").isLong()) {
-                    err(base + "/timeoutMs", "command requires an integer 'timeoutMs'");
-                }
                 // R12 / forms.md T10: every command needs failover guidance for COMMAND_TIMEOUT.
                 if (node.path("unknownOutcomeGuidance").asText("").isBlank()) {
                     err(base + "/unknownOutcomeGuidance", "command requires 'unknownOutcomeGuidance'");
@@ -1280,21 +1272,24 @@ public final class MetadataValidator {
                     for (int j = 0; j < params.size(); j++) {
                         requireId(base + "/params/" + j + "/id", params.get(j).path("id"));
                         final String ptype = params.get(j).path("type").asText("");
-                        if (!PARAM_TYPES.contains(ptype)) {
+                        if (!CommandRules.PARAM_TYPES.contains(ptype)) {
                             err(base + "/params/" + j + "/type", "unknown param type: " + ptype);
                         } else if ("list".equals(ptype)) {
                             // A `list` param needs an `items` scalar type (#67) — one of the seven scalars,
                             // never `list` (no nested lists), so the client's compiled item contract is valid.
                             final String items = params.get(j).path("items").asText("");
-                            if (!LIST_ITEM_TYPES.contains(items)) {
+                            if (!CommandRules.LIST_ITEM_TYPES.contains(items)) {
                                 err(base + "/params/" + j + "/items",
                                         "a list param requires an 'items' scalar type (one of "
-                                                + LIST_ITEM_TYPES + "): " + items);
+                                                + CommandRules.LIST_ITEM_TYPES + "): " + items);
                             }
                         }
                     }
                 }
             });
+            // timeoutMs, the adapter group and the param declarations: the rules the catalog compile
+            // enforces at activation and boot, from one copy (#313).
+            CommandRules.check(root, this::err);
         }
 
         /**

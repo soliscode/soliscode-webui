@@ -66,7 +66,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -209,7 +210,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -282,7 +284,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -426,7 +429,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -556,7 +560,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -699,7 +704,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -843,7 +849,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -985,7 +992,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -1131,7 +1139,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -1275,7 +1284,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -1419,7 +1429,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -1562,7 +1573,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -1698,7 +1710,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -1844,7 +1857,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -1988,7 +2002,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -2132,7 +2147,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -2279,7 +2295,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -2423,7 +2440,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -2572,7 +2590,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -2708,7 +2727,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -2834,7 +2854,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -2971,7 +2992,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -3121,7 +3143,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -3253,7 +3276,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -3374,7 +3398,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -3529,7 +3554,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -3684,7 +3710,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -3842,7 +3869,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -3941,7 +3969,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -4066,7 +4095,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -4236,7 +4266,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -4402,7 +4433,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -4586,7 +4618,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -4772,7 +4805,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -4974,7 +5008,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -5158,7 +5193,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -5332,7 +5368,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -5497,7 +5534,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -5671,7 +5709,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -5856,7 +5895,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -6023,7 +6063,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -6199,7 +6240,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -6373,7 +6415,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -6558,7 +6601,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -6727,7 +6771,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -6914,7 +6959,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -7089,7 +7135,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -7264,7 +7311,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -7449,7 +7497,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -7634,7 +7683,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
@@ -7819,7 +7869,8 @@
         "dataSources": [
           {
             "id": "s1",
-            "plugin": "p"
+            "plugin": "p",
+            "adapterGroup": "g"
           }
         ],
         "tables": [
