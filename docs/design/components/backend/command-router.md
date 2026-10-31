@@ -41,16 +41,22 @@ rate-limit check (session limiter) → role intersection → param validation. F
 carry param ids for form mapping (doc 08).
 
 **Publish refuses what the compile refuses (#313).** The declaration rules the compile needs (the
-target source has an `adapterGroup`, a positive integer `timeoutMs`, unique param ids, boolean
-`required`/`sensitive`, string and non-empty enum `values`, and numeric, ordered `minimum`/`maximum` on
-numeric types only, a list param being checked as its `items` type) live in ONE class,
-`CommandRules` (`webui-metadata`). The validator reports every violation at publish; the compile runs
-it first and throws on the first. Before, these 13 shapes published cleanly, and the compile then
+target source has an `adapterGroup`, a positive integer `timeoutMs`, `params` an array of unique ids,
+boolean `required`/`sensitive`, string and non-empty enum `values`, and finite, ordered numeric
+`minimum`/`maximum` on numeric types only, a list param being checked as its `items` type) live in ONE
+class, `CommandRules` (`webui-metadata`). The validator reports every violation at publish; the compile
+runs it first and throws on the first. Before, 13 shapes published cleanly, and the compile then
 stopped the monolith at boot (`MarketDataBackend.start`) or, on a hot-swap, logged and kept the
 previous catalog (`MetadataService.activateCommands`), so the new document ran with stale commands.
-Every document the rules refuse already failed the compile, so no document that worked is refused.
-`metadata/vectors/command-compile/cases.json` runs every case against both gates
-(`CommandCompileVectorTest`), with the invariant that a document that publishes compiles.
+
+Each rule reads the document as the compile did, so every array-form document keeps its compile
+verdict and its compiled catalog. Two inputs the compile used to COERCE are now refused at both gates:
+an object-form `params` (the compile iterated its values unchecked, compiling an unrestricted enum or an
+unredacted "sensitive" param; the client never read them) and a floating bound past the double range
+(`1e400`, which made `decimalValue()` throw). The compile also refuses a non-array `commands` itself, so
+it fails closed without relying on publish. `metadata/vectors/command-compile/cases.json` runs every
+case against both gates (`CommandCompileVectorTest`), with the invariant that a document that
+publishes compiles.
 
 **Correlation and idempotency.** The client-assigned `correlation` is unique per session
 (doc 08). The router keeps a per-session idempotency window: `correlation → CommandState` in a

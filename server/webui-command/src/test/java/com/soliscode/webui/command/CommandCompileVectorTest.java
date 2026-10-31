@@ -9,6 +9,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.metadata.AppDefinition;
@@ -33,7 +34,11 @@ final class CommandCompileVectorTest {
     private static final Path FILE =
             Path.of("..", "..", "metadata", "vectors", "command-compile", "cases.json");
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    // Floats read as BigDecimal so a case's document re-serializes as written: the default mapper turns
+    // 1e400 into the double Infinity and writes it back as the STRING "Infinity", which would pin the
+    // non-number rule instead of the finite-number one.
+    private final ObjectMapper mapper =
+            new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 
     @TestFactory
     Stream<DynamicTest> publishAndCompileAgree() throws Exception {
@@ -52,9 +57,9 @@ final class CommandCompileVectorTest {
         final AppDefinition app = new AppDefinition("a", "1", "etag", json);
 
         final boolean publishes = errors.isEmpty();
-        assertEquals(vector.path("publish").path("valid").asBoolean(), publishes,
+        assertEquals(vector.path("server").path("valid").asBoolean(), publishes,
                 () -> name + ": publish verdict, errors " + errors);
-        for (final JsonNode want : vector.path("publish").path("errorsContain")) {
+        for (final JsonNode want : vector.path("server").path("errorsContain")) {
             assertTrue(errors.stream().anyMatch(e -> e.message().contains(want.asText())),
                     () -> name + ": expected an error containing \"" + want.asText() + "\" but got " + errors);
         }

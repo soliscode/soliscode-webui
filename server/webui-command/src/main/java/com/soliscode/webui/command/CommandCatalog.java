@@ -58,8 +58,14 @@ public final class CommandCatalog {
                 adapterGroupBySource.put(id, source.path("adapterGroup").asText(""));
             }
         }
+        // Publish refuses a non-array `commands`; refused here too, so the compile fails closed on its own
+        // rather than compiling an object's values that CommandRules (arrays only) never checked.
+        final JsonNode list = root.path("commands");
+        if (!list.isMissingNode() && !list.isNull() && !list.isArray()) {
+            throw new IllegalArgumentException("'commands' must be an array");
+        }
         final Map<String, CompiledCommand> commands = new LinkedHashMap<>();
-        for (final JsonNode command : root.path("commands")) {
+        for (final JsonNode command : list) {
             final CompiledCommand compiled = compileCommand(command, adapterGroupBySource);
             if (commands.put(compiled.commandId(), compiled) != null) {
                 throw new IllegalArgumentException("duplicate command id: " + compiled.commandId());
