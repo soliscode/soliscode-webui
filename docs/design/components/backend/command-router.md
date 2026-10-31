@@ -49,12 +49,14 @@ runs it first and throws on the first. Before, 13 shapes published cleanly, and 
 stopped the monolith at boot (`MarketDataBackend.start`) or, on a hot-swap, logged and kept the
 previous catalog (`MetadataService.activateCommands`), so the new document ran with stale commands.
 
-Each rule reads the document as the compile did, so every array-form document keeps its compile
-verdict and its compiled catalog. Two inputs the compile used to COERCE are now refused at both gates:
-an object-form `params` (the compile iterated its values unchecked, compiling an unrestricted enum or an
-unredacted "sensitive" param; the client never read them) and a floating bound past the double range
-(`1e400`, which made `decimalValue()` throw). The compile also refuses a non-array `commands` itself, so
-it fails closed without relying on publish. `metadata/vectors/command-compile/cases.json` runs every
+Each rule reads the document as the compile did, so every document that published and compiled before
+still does, to the same catalog, but for the first change below. What changes: a non-empty OBJECT `params` is refused at both gates (the
+compile iterated its values unchecked, compiling an unrestricted enum or an unredacted "sensitive"
+param; the client never read them), while `{}` or a scalar stays "no params" at both, as it always
+compiled; a floating bound past the double range (`1e400`) is a publish error, where it made the
+compile throw; and the compile now also refuses a non-integer `timeoutMs` (`"5000"`), which it used to
+coerce and publish already refused. The compile refuses a non-array `commands` itself, so it fails
+closed without relying on publish. `metadata/vectors/command-compile/cases.json` runs every
 case against both gates (`CommandCompileVectorTest`), with the invariant that a document that
 publishes compiles.
 

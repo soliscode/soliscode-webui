@@ -17,10 +17,13 @@ import com.fasterxml.jackson.databind.JsonNode;
  * hot-swapped document running the previous catalog.
  *
  * <p>Each rule reads the document as the compile does (Jackson {@code asText("")}, a JSON {@code null} as
- * absent), so an array-form document the compile accepted is still accepted. Two tightenings, each of
- * input the compile used to coerce rather than check: {@code params} must be an array (the compile also
- * iterated an OBJECT's values, which the client never reads), and a floating bound must be finite
- * ({@code 1e400} reads as Infinity, which made {@code decimalValue()} throw). Ids, sources and param
+ * absent), so every document that published and compiled before still does, to the same catalog, but
+ * for (1). What changes: (1) a non-empty OBJECT {@code params} is refused at both gates; the compile iterated its
+ * values unchecked (an unrestricted enum, an unredacted sensitive param) and the client never reads
+ * them, while {@code {}} or a scalar stays "no params" at both, as it always compiled; (2) a floating
+ * bound past the double range ({@code 1e400}) is a publish error, where it made the compile throw; (3)
+ * the compile now also refuses a non-integer {@code timeoutMs} ({@code "5000"}), which it used to coerce
+ * and publish already refused. Ids, sources and param
  * types stay with the validator's own rules: a command with a blank or unknown source gets no
  * adapter-group error, and a param with no id or an unknown type or {@code items} gets no further
  * checks here. The pinning fixture is
@@ -29,6 +32,12 @@ import com.fasterxml.jackson.databind.JsonNode;
  */
 public final class CommandRules {
 
+    /** A command param's type (the validator's PARAM_TYPES check reads this). */
+    static final Set<String> PARAM_TYPES =
+            Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum", "list");
+    /** A command param's element scalar types, also the valid {@code items} of a {@code list} param (#67). */
+    static final Set<String> LIST_ITEM_TYPES =
+            Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum");
     private static final Set<String> NUMERIC = Set.of("int64", "float64", "decimal");
 
     private CommandRules() { }
@@ -64,7 +73,7 @@ public final class CommandRules {
             err.accept(base + "/source", "command '" + id + "' source '" + source + "' has no adapterGroup");
         }
         final JsonNode params = command.path("params");
-        if (!params.isMissingNode() && !params.isNull() && !params.isArray()) {
+        if (params.isObject() && !params.isEmpty()) {
             err.accept(base + "/params", "command '" + id + "' 'params' must be an array");
             return;
         }
@@ -85,8 +94,8 @@ public final class CommandRules {
         // A param the validator refuses for its id or type is not checked further (the compile refuses it too).
         final String type = param.path("type").asText("");
         final String scalar = "list".equals(type) ? param.path("items").asText("") : type;
-        final boolean known = MetadataValidator.PARAM_TYPES.contains(type)
-                && (!"list".equals(type) || MetadataValidator.LIST_ITEM_TYPES.contains(scalar));
+        final boolean known = PARAM_TYPES.contains(type)
+                && (!"list".equals(type) || LIST_ITEM_TYPES.contains(scalar));
         if (id.isEmpty() || !known) {
             return;
         }

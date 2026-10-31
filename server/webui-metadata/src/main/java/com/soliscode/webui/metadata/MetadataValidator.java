@@ -35,12 +35,6 @@ public final class MetadataValidator {
     static final Pattern ID = Pattern.compile("^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$");
     static final Set<String> COLUMN_TYPES =
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "bytes", "enum");
-    // A command param's element scalar types (also the valid `items` types of a `list` param, #67).
-    // Package-private for CommandRules, which skips a param these refuse (#313).
-    static final Set<String> LIST_ITEM_TYPES =
-            Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum");
-    static final Set<String> PARAM_TYPES =
-            Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum", "list");
     private static final ObjectMapper MAPPER = new ObjectMapper();
     // A view's content type. Multi-view panels are expressed by a panel's layout tree, so `composite`
     // is no longer a type; `editor` is reserved (Phase 2) but accepted by the schema.
@@ -1278,16 +1272,16 @@ public final class MetadataValidator {
                     for (int j = 0; j < params.size(); j++) {
                         requireId(base + "/params/" + j + "/id", params.get(j).path("id"));
                         final String ptype = params.get(j).path("type").asText("");
-                        if (!PARAM_TYPES.contains(ptype)) {
+                        if (!CommandRules.PARAM_TYPES.contains(ptype)) {
                             err(base + "/params/" + j + "/type", "unknown param type: " + ptype);
                         } else if ("list".equals(ptype)) {
                             // A `list` param needs an `items` scalar type (#67) — one of the seven scalars,
                             // never `list` (no nested lists), so the client's compiled item contract is valid.
                             final String items = params.get(j).path("items").asText("");
-                            if (!LIST_ITEM_TYPES.contains(items)) {
+                            if (!CommandRules.LIST_ITEM_TYPES.contains(items)) {
                                 err(base + "/params/" + j + "/items",
                                         "a list param requires an 'items' scalar type (one of "
-                                                + LIST_ITEM_TYPES + "): " + items);
+                                                + CommandRules.LIST_ITEM_TYPES + "): " + items);
                             }
                         }
                     }

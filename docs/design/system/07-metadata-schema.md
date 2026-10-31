@@ -698,7 +698,7 @@ framework-owned panel state in the Workspace (`panels[p].framework.linkSources`)
 ```
 
 Publish refuses a command the server could not route or validate: its source needs an `adapterGroup`,
-`timeoutMs` a positive integer, `params` an array of unique ids, and each param boolean
+`timeoutMs` a positive integer, `params` an array (not a non-empty object) of unique ids, and each param boolean
 `required`/`sensitive`, non-empty string `values` on an enum, and finite, ordered `minimum`/`maximum`
 on a numeric type only (component spec command-router.md §Validation, #313).
 

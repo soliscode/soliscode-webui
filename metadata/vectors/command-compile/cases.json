@@ -1631,7 +1631,73 @@
       }
     },
     {
-      "name": "params is an object, not an array",
+      "name": "an empty-object params is no params, as it always compiled",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": {}
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true
+      }
+    },
+    {
+      "name": "a scalar params is no params, as it always compiled",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": "x"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true
+      }
+    },
+    {
+      "name": "params is a non-empty object, not an array",
       "metadata": {
         "metadataVersion": "1.25",
         "app": {
