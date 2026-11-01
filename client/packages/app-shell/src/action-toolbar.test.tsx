@@ -309,7 +309,7 @@ describe('ActionToolbar — bound toggle (`state.table`, ADR-0029 §2, slice 1b-
           command: () => ({
             id: 'cmd.setActive',
             title: 'Set',
-            params: [],
+            params: [{ id: 'on', type: 'bool' }],
             timeoutMs: 5000,
             unknownOutcomeGuidance: 'g',
           }),
@@ -436,7 +436,11 @@ describe('ActionToolbar — bound toggle (`state.table`, ADR-0029 §2, slice 1b-
     act(() => {
       fireEvent.click(button());
     });
-    expect(submit).toHaveBeenCalledWith('cmd.setActive', { on: false }, { timeoutMs: 5000 });
+    expect(submit).toHaveBeenCalledWith(
+      'cmd.setActive',
+      { on: { t: 'bool', v: false } },
+      { timeoutMs: 5000 }
+    );
     expect(button()).toHaveAttribute('aria-pressed', 'true'); // never an optimistic flip
     expect(button()).toHaveAttribute('aria-busy', 'true');
   });

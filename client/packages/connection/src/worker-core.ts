@@ -1583,8 +1583,8 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         break;
       }
       case 'command': {
-        // Encode FIRST, before a route or a sequence number exists. A param that is not a
-        // CommandValue (a raw bound `true` handed over under a cast, #321) used to throw here after
+        // Encode FIRST, before a route or a sequence number exists. A param whose tag the encoder does
+        // not know (a raw bound `true` handed over under a cast, #321) used to throw here after
         // the route was registered: no frame, no reply, and the caller waited out its whole client
         // deadline to be told "unknown". It was never sent, so say so now — a REJECT, which the
         // tracker reports as "not executed", naming the param that could not be encoded.
