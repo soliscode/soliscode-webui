@@ -28,7 +28,11 @@ interface ScopedTableState {
 export function mountScopedTableView(
   container: HTMLElement,
   view: ViewModel,
-  mountInner: (host: HTMLElement, scope: ViewScope) => MountedView,
+  mountInner: (
+    into: HTMLElement,
+    scope: ViewScope,
+    innerHost: PanelHost | undefined
+  ) => MountedView,
   host?: PanelHost
 ): MountedView & { params: ParamSink } {
   const declared = view.params ?? {};
@@ -37,6 +41,31 @@ export function mountScopedTableView(
   // because this wrapper owns the values and nothing else remembers them.
   let values: Record<string, string | undefined> = restore(host?.initialViewState, declared);
   let inner: MountedView | undefined;
+  // The ONE stored view state, shared with the inner grid. The host's `setViewState` REPLACES, and
+  // the grid writes only its own keys (sort, filter, columns…) while this wrapper writes `params`, so
+  // writing through the host separately had each erase the other: one sort dropped the persisted
+  // scope, and a re-scope dropped the sort and layout (#317 review). Both now write this merge.
+  let stored: Record<string, unknown> = isRecord(host?.initialViewState)
+    ? { ...host.initialViewState }
+    : {};
+  const save = (): void => {
+    host?.setViewState(stored);
+  };
+  /**
+   * The host the inner grid sees: its writes keep the params, and its `initialViewState` is the state
+   * NOW — a re-scope remounts the grid, and the outer host's value is the one from panel mount.
+   */
+  const innerHost = (): PanelHost | undefined =>
+    host === undefined
+      ? undefined
+      : {
+          ...host,
+          initialViewState: { ...stored },
+          setViewState: (state: unknown) => {
+            stored = { ...(isRecord(state) ? state : {}), ...paramsOf(stored) };
+            save();
+          },
+        };
 
   const body = document.createElement('div');
   body.style.cssText = 'height:100%;min-height:0;display:flex;flex-direction:column';
@@ -64,7 +93,7 @@ export function mountScopedTableView(
     const host = document.createElement('div');
     host.style.cssText = 'flex:1;min-height:0';
     body.replaceChildren(host);
-    inner = mountInner(host, scope);
+    inner = mountInner(host, scope, innerHost());
   };
 
   render();
@@ -93,7 +122,9 @@ export function mountScopedTableView(
           return; // re-delivering the same context must not tear down and re-open a subscription
         }
         values = complete;
-        host?.setViewState({ params: complete } satisfies ScopedTableState);
+        // Merged, not replaced: the grid's sort and layout outlive a re-scope.
+        stored = { ...stored, params: complete } satisfies ScopedTableState;
+        save();
         render();
       },
     },
@@ -117,4 +148,14 @@ function restore(
     }
   }
   return out;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The `params` entry of a stored state, or nothing — so a merge never writes `params: undefined`. */
+function paramsOf(state: Record<string, unknown>): ScopedTableState {
+  const params = state['params'];
+  return isRecord(params) ? { params: params as Record<string, string> } : {};
 }

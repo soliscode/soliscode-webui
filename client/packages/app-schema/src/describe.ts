@@ -281,10 +281,10 @@ const view: Described = obj(
       })
     ),
     params: map(
-      "The view's params (1.11, ADR-0033 §View parameters): each a filter on the table, with its control.",
+      "The view's params (record views 1.11, table views 1.15; doc 07 §View parameters): named state that scopes the view's subscription.",
       obj('A view param.', {
-        scopes: leaf('Which subscriptions the param scopes.'),
-        control: obj('The control the user sets it with.', {
+        scopes: leaf("The column of the view's own table that the param's value scopes."),
+        control: obj('The control the user sets it with (record views only).', {
           kind: leaf('The control kind.', ['dropdown']),
           label: leaf("The control's label."),
           from: obj('Where a select control takes its choices.', {

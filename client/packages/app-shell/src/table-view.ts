@@ -196,6 +196,11 @@ export function mountTableView(
   // than subscribing on the default sort and then correcting); fall back to the view's default sort.
   const sort: SortSpec[] =
     viewState.sort ?? view.defaultSort.map((spec) => ({ column: spec.column, dir: spec.dir }));
+  // The scope's filter clauses: the view's BASE scope (ADR-0033 §5). They ride the FIRST SUBSCRIBE,
+  // as the record view's do, because nothing else is guaranteed to send them: the post-SUBSCRIBED
+  // filter update fires only for a persisted user filter, a search or a link overlay, so a scope
+  // left to it was served UNSCOPED whenever the user had none of those (#317).
+  const baseFilter: GridFilter = { clauses: [...(scope?.clauses ?? [])] };
   const subscribeSpec: SubscribeSpec = {
     tableRef: view.table,
     sort,
@@ -207,6 +212,7 @@ export function mountTableView(
     ...(scope !== undefined && Object.keys(scope.params).length > 0
       ? { params: scope.params }
       : {}),
+    ...(baseFilter.clauses.length > 0 ? { filter: serializeFilter(baseFilter) } : {}),
   };
   // Tree view: send the hierarchy descriptor + the persisted expand set on SUBSCRIBE (doc 08 §Tree
   // views). The expand toggle UI (slice H4) mutates expandedKeys; here we just restore it.
@@ -261,12 +267,13 @@ export function mountTableView(
       grid?.refreshDensity();
     }
   });
-  // Filter + search state (tables.md T8/T9). The initial SUBSCRIBE is filter-less; a persisted filter is
-  // applied as a post-SUBSCRIBED update so a stale one can't wedge the panel — it just reverts.
+  // Filter + search state (tables.md T8/T9). The initial SUBSCRIBE carries only the scope's base clauses
+  // (none for an unscoped table); a persisted filter is applied as a post-SUBSCRIBED update so a stale
+  // one can't wedge the panel — it just reverts.
   // committedFilter is the combined (per-column AND + search OR) filter the server is believed to hold;
   // pendingRevert is the value to roll back to on a reject. columnFilter/searchQuery are the two UI inputs
   // that combine into it.
-  let committedFilter: GridFilter = { clauses: [] };
+  let committedFilter: GridFilter = baseFilter;
   let columnFilter: GridFilter = { clauses: [] };
   let searchQuery = '';
   // The user's committed filter/search that the server last accepted — tracked SEPARATELY from the
@@ -873,8 +880,11 @@ export function mountTableView(
       // CURRENT link overlay (not the old combined snapshot, which could carry a stale link — Codex). Edits
       // are only debounced, not strictly serialized, so with overlapping in-flight updates the revert
       // target can itself be a filter the server rejects; guard against re-sending the very filter that was
-      // just rejected (which would loop: resend → reject → resend …) by falling back to the always-valid
-      // EMPTY user state (and an empty resend), so any further reject in a storm settles, never loops.
+      // just rejected (which would loop: resend → reject → resend …) by falling back to the EMPTY user
+      // state, whose resend is the view's BASE scope (no filter at all for an unscoped table), so any
+      // further reject in a storm settles, never loops. The base is always accepted: the server compiles
+      // an update's filter against the field types it stored once at SUBSCRIBE, and the SUBSCRIBE that
+      // carried this same base was accepted (a terminal reject otherwise, never this branch).
       const rejected = serializeFilter(committedFilter);
       let revertUser: GridFilter = pendingRevertUser;
       let revertSearch = pendingRevertSearch;
@@ -882,7 +892,10 @@ export function mountTableView(
       if (serializeFilter(resend) === rejected) {
         revertUser = { clauses: [] };
         revertSearch = '';
-        resend = { clauses: [] };
+        // The floor is the BASE scope, never an empty filter: the scope may never be widened past
+        // (ADR-0033 §5), and an empty resend would serve every scope's rows (#317). The base is what
+        // the SUBSCRIBE carried and the server accepted.
+        resend = { clauses: [...baseFilter.clauses] };
       }
       columnFilter = { clauses: [...revertUser.clauses] };
       // Through the one home, because this revert can re-apply a query the box no longer shows.
