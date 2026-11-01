@@ -723,8 +723,10 @@ client sees them; the server reads an integer exactly and a fraction as a double
   client skips a bound it cannot read as the server does, as the int64 path already does for an unsafe
   or fractional number: an integer-valued number past ±(2^53−1) is skipped on `decimal` too. A number
   bound is written out in plain digits before the decimal comparison, and they are `String(n)`'s
-  digits with the exponent shifted out: the shortest round-trip digits, which are what the server's
-  `decimalValue()` (`BigDecimal.valueOf(double)`) reads. (`String(1e-8)` is `"1e-8"`, which the decimal
+  digits with the exponent shifted out: for a normal double, the shortest round-trip digits, which are
+  what the server's `decimalValue()` (`BigDecimal.valueOf(double)`) reads. A non-finite or subnormal
+  number bound is skipped too (Java picks two digits where a subnormal's shortest form has one, so
+  `5e-324` reads as `4.9E-324`). (`String(1e-8)` is `"1e-8"`, which the decimal
   comparison mis-ordered, refusing every value below 2000 against a `0.00000001` minimum; and
   `toFixed(20)` would write `0.1` as `0.10000000000000000555`, refusing `"0.1"`.) The server stays
   authoritative, so a skipped bound only moves the error from the form to the server's reply. (A decimal

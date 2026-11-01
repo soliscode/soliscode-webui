@@ -39,6 +39,13 @@
     { "name": "decimal maximum -0.00 admits zero", "type": "decimal", "maximum": "-0.00", "value": "0", "valid": true },
     { "name": "decimal minimum 0 admits -0", "type": "decimal", "minimum": "0", "value": "-0", "valid": true },
     { "name": "decimal number minimum 0.1 admits 0.1 (shortest digits, not toFixed)", "type": "decimal", "minimum": 0.1, "value": "0.1", "valid": true },
-    { "name": "int64 number maximum past 2^53 is skipped by the client, exact on the server", "type": "int64", "maximum": 9007199254740993, "value": "9007199254740993", "valid": true }
+    { "name": "int64 number maximum past 2^53 is skipped by the client, exact on the server", "type": "int64", "maximum": 9007199254740993, "value": "9007199254740993", "valid": true },
+    { "name": "decimal negative below a negative minimum", "type": "decimal", "minimum": "-1", "value": "-5", "valid": false },
+    { "name": "decimal negative above a negative maximum", "type": "decimal", "maximum": "-2", "value": "-1.5", "valid": false },
+    { "name": "decimal negative under a zero maximum", "type": "decimal", "maximum": "0", "value": "-0.5", "valid": true },
+    { "name": "decimal number minimum 1.5e-7 admits its own plain digits", "type": "decimal", "minimum": 1.5e-7, "value": "0.00000015", "valid": true },
+    { "name": "decimal number minimum 1.5e-7 refuses a value just below", "type": "decimal", "minimum": 1.5e-7, "value": "0.000000149", "valid": false },
+    { "name": "decimal 401-digit number maximum (Infinity to the browser) is skipped by the client", "type": "decimal", "maximum": 99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999, "value": "123456789", "valid": true },
+    { "name": "decimal subnormal number minimum is skipped by the client (Java and JS digits differ)", "type": "decimal", "minimum": 5e-324, "value": "0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000049", "valid": true }
   ]
 }

@@ -184,8 +184,9 @@ public final class CommandRules {
 
     /**
      * A bound's value, the ONE conversion both gates use (#320): an exact string through
-     * {@link DecimalValues#parseBounded}, a number through {@code decimalValue()}. Only for a bound
-     * {@link #check} accepted; the compile calls it after the rules have run, so it never sees another.
+     * {@link DecimalValues#parseBounded}, a number through {@code decimalValue()}. Meant for a bound
+     * {@link #check} accepted. The compile also reaches it for a param the rules skip (a blank id), where a
+     * malformed bound throws; that is an IllegalArgumentException, so the compile still fails closed.
      */
     public static BigDecimal boundValue(final JsonNode value) {
         return value.isTextual() ? DecimalValues.parseBounded(value.asText(), MAX_BOUND_TEXT) : value.decimalValue();

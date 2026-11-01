@@ -107,6 +107,8 @@ const INT_RE = /^-?\d+$/;
 // maximises backtracking): 100k -> 0.7ms, 1M -> 5.8ms.
 // eslint-disable-next-line security/detect-unsafe-regex
 const DECIMAL_RE = /^-?\d+(\.\d+)?$/;
+/** The smallest positive normal double (`2^-1022`); below it a double is subnormal. */
+const MIN_NORMAL = 2.2250738585072014e-308;
 
 /** Absence = null/undefined only — an empty string is a present value (matches the server, which treats
  * only null as absent). */
@@ -169,9 +171,9 @@ function compareMagnitude(a: string, b: string): number {
 }
 
 /**
- * A number written out in plain digits: `String(n)`'s digits with any exponent shifted out. These are
- * the shortest round-trip digits, the ones the server reads (`BigDecimal.valueOf(double)`), so a number
- * bound compares as the server compares it (doc 07 §Commands, #320). `String(1e-8)` is `"1e-8"`, which
+ * A number written out in plain digits: `String(n)`'s digits with any exponent shifted out. For a normal
+ * double these are the shortest round-trip digits, the ones the server reads (`BigDecimal.valueOf(double)`),
+ * so a number bound compares as the server compares it (a subnormal is skipped, see `decBound`) (doc 07 §Commands, #320). `String(1e-8)` is `"1e-8"`, which
  * {@link compareDecimal} mis-ordered; `toFixed` would write the double's binary digits instead
  * (`0.1` → `0.10000000000000000555`).
  */
@@ -215,14 +217,19 @@ export function compileField(declaration: ParamDeclaration): FieldContract {
   const intBound = (bound: number | string | undefined): bigint | undefined =>
     bound === undefined ? undefined : parseInt64(typeof bound === 'number' ? bound : bound.trim());
   // A decimal bound the client cannot read as the server does is SKIPPED, as an unsafe int64 bound is:
-  // an integer-valued number past ±(2^53−1) was rounded by JSON.parse, so comparing against it would
-  // refuse values the server accepts. The client is never stricter than the server about a bound (#320).
+  // a non-finite number (a 401-digit integer is Infinity to JSON.parse), an integer-valued number past
+  // ±(2^53−1) (rounded by JSON.parse), or a subnormal. Comparing against any of them could refuse values
+  // the server accepts; the client is never stricter than the server about a bound (#320).
   const decBound = (bound: number | string | undefined): string | undefined => {
     if (bound === undefined) {
       return undefined;
     }
     if (typeof bound === 'number') {
-      return Number.isFinite(bound) && !(Number.isInteger(bound) && !Number.isSafeInteger(bound))
+      const unsafeInteger = Number.isInteger(bound) && !Number.isSafeInteger(bound);
+      // A subnormal's shortest digits can differ from Java's: for a one-digit shortest form, JDK 19+
+      // `Double.toString` picks the closest two-digit one (5e-324 → 4.9E-324), so skip those too.
+      const subnormal = bound !== 0 && Math.abs(bound) < MIN_NORMAL;
+      return Number.isFinite(bound) && !unsafeInteger && !subnormal
         ? plainDigits(bound)
         : undefined;
     }
