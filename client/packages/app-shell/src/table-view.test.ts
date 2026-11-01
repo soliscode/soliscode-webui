@@ -1570,7 +1570,10 @@ describe('a scoped table view persists its params and its grid state together (#
     { id: 'runId', type: 1 },
   ];
 
-  function mount(h: Harness, stored: Map<string, unknown>): { set: (run: string) => void } {
+  function mount(
+    h: Harness,
+    stored: Map<string, unknown>
+  ): { set: (run: string) => void; dispose: () => void } {
     const host = createPanelHost(
       'view0',
       stored,
@@ -1603,6 +1606,9 @@ describe('a scoped table view persists its params and its grid state together (#
     return {
       set: (run) => {
         mounted.params.set({ run });
+      },
+      dispose: () => {
+        mounted.dispose();
       },
     };
   }
@@ -1641,6 +1647,7 @@ describe('a scoped table view persists its params and its grid state together (#
     const sent = JSON.parse(h.updateFilterCalls.at(-1) ?? '{}') as { all?: unknown[] };
     expect(sent.all).toContainEqual({ col: 'runId', op: 'eq', values: ['R2'] });
     expect(sent.all).toContainEqual(expect.objectContaining({ col: 'symbol', values: ['AAP'] }));
+    scoped.dispose();
   });
 
   it('a reload restores both: the scope from params and the filter from the grid state', () => {
@@ -1654,7 +1661,7 @@ describe('a scoped table view persists its params and its grid state together (#
         },
       ],
     ]);
-    mount(h, stored);
+    const scoped = mount(h, stored);
     expect(JSON.parse(h.subscribeSpecs[0]?.filter ?? '{}')).toEqual({
       v: 1,
       all: [{ col: 'runId', op: 'eq', values: ['R7'] }],
@@ -1664,5 +1671,6 @@ describe('a scoped table view persists its params and its grid state together (#
     const sent = JSON.parse(h.updateFilterCalls.at(-1) ?? '{}') as { all?: unknown[] };
     expect(sent.all).toContainEqual({ col: 'runId', op: 'eq', values: ['R7'] });
     expect(sent.all).toContainEqual(expect.objectContaining({ col: 'symbol', values: ['X'] }));
+    scoped.dispose();
   });
 });
