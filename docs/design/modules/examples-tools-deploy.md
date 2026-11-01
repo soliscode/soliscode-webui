@@ -10,8 +10,10 @@ The non-framework trees of the monorepo
   (`client/apps/demo`, which has no app-specific code since ADR-0049). It is the release's proof that an
   application needs no client code.
 - **Key contents** (no code: metadata, configuration and docs only):
-  - `metadata/market.json` (metadataVersion 1.25): one market-simulator source serving every table, so
-    one symbol is one instrument everywhere (`prices`, `blotter`, `ohlc-bars`, `book`, `trades`); the
+  - `metadata/market.json` (metadataVersion 1.25): one market-simulator source serving every table, with
+    `pricesFromBook` (#302), so one symbol is one market everywhere: the watchlist price, the candle
+    close, the last trade and a market order's fills come from one order-book model (`prices`,
+    `blotter`, `ohlc-bars`, `book`, `trades`); the
     watchlist, the blotter with hierarchy and the order-entry form (core types); the finance pack's
     candlestick, order book, depth chart, depth ladder (with click-to-trade mapped to `cmd.limitOrder`,
     ADR-0048) and time and sales; a `defaultWorkspace` opening all eight with the six followers linked

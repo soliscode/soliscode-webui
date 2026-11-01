@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -15,6 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
@@ -66,8 +68,10 @@ import com.soliscode.webui.plugin.spi.ActionPlugin;
  * <p>And it serves {@code book} and {@code trades} (#294): one simulated limit order book per instrument
  * ({@link OrderBookMarket}), streamed by one {@link MarketFeed}. Both tables derive from that one model
  * and converge on it; delivery is not atomic across the two. They share it only when one source serves
- * both, and it is separate from {@code prices} and {@code ohlc-bars} (#302). Design:
- * docs/design/modules/server-apps-and-plugins.md, "Order-book and trade tables".
+ * both. With {@code pricesFromBook} (#302), {@code prices}, {@code ohlc-bars} and the blotter's
+ * market-order fills are projections of the same model for the modelled symbols, so every table shows
+ * one market; the unmodelled symbols keep the walk. Design: docs/design/modules/server-apps-and-plugins.md,
+ * "Order-book and trade tables" and "One market for every table".
  *
  * <p>Config keys: {@code instrumentCount} (default 100), {@code ticksPerSecond} (default 50),
  * {@code updatesPerTick} (default min(count, 50)), {@code seed} (default 42), {@code fillsPerOrder}
@@ -76,7 +80,8 @@ import com.soliscode.webui.plugin.spi.ActionPlugin;
  * {@code bookInstruments} (default min(count, 100): the book models the first N symbols),
  * {@code bookDepth} (default 10, clamped to [1, 50]), {@code tradeHistory} (default 50, clamped to
  * [1, 1000]), {@code bookEventsPerTick} (default 10, clamped to [1, 1000]) and {@code tickSize}
- * (default 0.01; a malformed one refuses {@code init}). A book over its row, event-rate or
+ * (default 0.01; a malformed one refuses {@code init}), and {@code pricesFromBook} (default false; only
+ * {@code true} or {@code false}, any other value refuses {@code init}). A book over its row, event-rate or
  * row-evaluation budget refuses {@code init} ({@link #checkBookBudget}).
  */
 public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlugin {
@@ -236,10 +241,17 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private int bookInstruments;
     private int bookTicksPerSecond;
     private BigDecimal tickSize;
-    // Built on the first book/trades subscription, not at init: a load config of 10k instruments that
+    // Built on the first book/trades subscription (or, with pricesFromBook, prices/ohlc-bars subscription
+    // or model-priced fill), not at init: a load config of 10k instruments that
     // never reads the book should not hold one. Guarded by marketLock.
     private final Object marketLock = new Object();
     private MarketFeed marketFeed;
+    /** Set by {@code stop()}: a fill scheduled before it must not build a new feed after it (#302). */
+    private boolean marketStopped;
+    // #302: prices, ohlc-bars and market-order fills for the modelled symbols come from the model.
+    private boolean pricesFromBook;
+    /** The modelled symbols, by exact name, to their model index: a client's symbol is matched exactly. */
+    private final Map<String, Integer> modelledSymbols = new HashMap<>();
 
     /** Table ids this instance serves that are keyed by {@link #COL_SYMBOL}; populated by subscribe. */
     private final Set<String> symbolKeyedTables = ConcurrentHashMap.newKeySet();
@@ -303,6 +315,27 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
                 context.config().getInt("bookInstruments", Math.min(instrumentCount, DEFAULT_BOOK_INSTRUMENTS))));
         this.bookTicksPerSecond = Math.min(ticksPerSecond, MAX_BOOK_TICKS_PER_SECOND);
         checkBookBudget(bookInstruments, bookDepth, tradeHistory, bookTicksPerSecond, bookEventsPerTick);
+        this.pricesFromBook = strictBool("pricesFromBook", context.config().getString("pricesFromBook", "false"));
+        modelledSymbols.clear();
+        for (int i = 0; i < bookInstruments; i++) {
+            modelledSymbols.put(symbol(i), i);
+        }
+    }
+
+    /**
+     * {@code true} or {@code false}, trimmed and in any case; anything else (an empty value included: an
+     * unset {@code ${VAR}} resolves to empty) refuses {@code init}. The SPI's {@code getBool} would read a
+     * typo as {@code false}, silently turning the option off (#302).
+     */
+    static boolean strictBool(final String key, final String raw) {
+        final String value = raw == null ? "" : raw.trim();
+        if ("true".equalsIgnoreCase(value)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(value)) {
+            return false;
+        }
+        throw new IllegalArgumentException(key + " must be true or false: '" + raw + "'");
     }
 
     /**
@@ -353,6 +386,13 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         return bookInstruments;
     }
 
+    /** Whether a market feed is built: a test reads it to see that a fill after stop builds none (#302). */
+    boolean marketBuilt() {
+        synchronized (marketLock) {
+            return marketFeed != null;
+        }
+    }
+
     private static int clamp(final int value, final int max) {
         return Math.max(1, Math.min(max, value));
     }
@@ -385,12 +425,16 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
 
     @Override
     public void start() {
+        synchronized (marketLock) {
+            marketStopped = false;
+        }
         health.set(HealthStatus.up());
     }
 
     @Override
     public void stop() {
         synchronized (marketLock) {
+            marketStopped = true;
             if (marketFeed != null) {
                 marketFeed.stop();
                 marketFeed = null;
@@ -486,7 +530,9 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
             return subscribeBlotter(listener);
         }
         if (OHLC_TABLE.equals(table.tableId())) {
-            return subscribeOhlc(listener);
+            return pricesFromBook
+                    ? withModel(MarketFeed.Table.OHLC, listener, () -> subscribeOhlc(listener))
+                    : subscribeOhlc(listener);
         }
         if (BOOK_TABLE.equals(table.tableId())) {
             return marketFeed().subscribe(MarketFeed.Table.BOOK, listener);
@@ -494,20 +540,59 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         if (TRADES_TABLE.equals(table.tableId())) {
             return marketFeed().subscribe(MarketFeed.Table.TRADES, listener);
         }
-        return subscribePrices(listener);
+        return pricesFromBook
+                ? withModel(MarketFeed.Table.PRICES, listener, () -> subscribePrices(listener))
+                : subscribePrices(listener);
     }
 
-    /** The order-book feed, built on the first book or trades subscription. */
+    /** The order-book feed, built on first use: a book or trades subscription, or a pricesFromBook one. */
     private MarketFeed marketFeed() {
         synchronized (marketLock) {
             if (marketFeed == null) {
                 final OrderBookMarket market = new OrderBookMarket(bookInstruments, bookDepth, tradeHistory,
                         tickSize, seed, MarketSimulatorPlugin::nowMicros);
                 marketFeed = new MarketFeed(market, ctx.scheduler(),
-                        Duration.ofNanos(1_000_000_000L / bookTicksPerSecond), bookEventsPerTick, ctx.logger());
+                        Duration.ofNanos(1_000_000_000L / bookTicksPerSecond), bookEventsPerTick, ctx.logger(),
+                        (long) barIntervalMs * 1_000L);
             }
             return marketFeed;
         }
+    }
+
+    /** The feed for pricing a fill, built if none is yet; null after {@code stop()}, so the fill is dropped. */
+    private MarketFeed feedForFill() {
+        synchronized (marketLock) {
+            return marketStopped ? null : marketFeed();
+        }
+    }
+
+    /**
+     * A {@code prices} or {@code ohlc-bars} subscription with {@code pricesFromBook} (#302): the feed's tap
+     * for the modelled symbols, registered FIRST, then the walk for the rest, so a refused tap leaves no
+     * walk running (#94, "register last"). Closing it closes both.
+     */
+    private Subscription withModel(final MarketFeed.Table table, final SubscriptionListener listener,
+            final Supplier<Subscription> walk) {
+        final Subscription tap = marketFeed().subscribe(table, listener);
+        if (bookInstruments >= instrumentCount) {
+            return tap; // every symbol is modelled: no walk
+        }
+        final Subscription rest;
+        try {
+            rest = walk.get();
+        } catch (final RuntimeException e) {
+            tap.close();
+            throw e;
+        }
+        return () -> {
+            tap.close();
+            rest.close();
+        };
+    }
+
+    /** The first symbol the walk serves: past the modelled ones with {@code pricesFromBook}, else 0. */
+    private int walkFrom() {
+        return pricesFromBook ? bookInstruments : 0;
     }
 
     private Subscription subscribePrices(final SubscriptionListener listener) {
@@ -524,8 +609,11 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
             askSizes[i] = 100L * (1 + rnd.nextInt(50));
         }
 
+        // The walk serves [from, count): every symbol by default, the unmodelled ones with pricesFromBook.
+        // The draws above are for EVERY symbol either way, so the default's sequence is today's.
+        final int from = walkFrom();
         final SimSubscription subscription = new SimSubscription();
-        final AtomicInteger seedCursor = new AtomicInteger();
+        final AtomicInteger seedCursor = new AtomicInteger(from);
         final Duration period = Duration.ofNanos(1_000_000_000L / ticksPerSecond);
         final ScheduledHandle handle = ctx.scheduler().scheduleAtFixedRate(() -> {
             if (seedCursor.get() < instrumentCount) {
@@ -550,7 +638,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
                 if (subscription.closed()) {
                     return;
                 }
-                final int i = rnd.nextInt(instrumentCount);
+                final int i = from + rnd.nextInt(instrumentCount - from);
                 prices[i] = nextPrice(prices[i], rnd);
                 listener.onPatch(keys[i], FieldMap.builder()
                         .decimal(COL_PRICE, prices[i])
@@ -588,8 +676,9 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
                     .setScale(PRICE_SCALE, RoundingMode.HALF_UP);
         }
 
+        final int from = walkFrom(); // as in subscribePrices
         final SimSubscription subscription = new SimSubscription();
-        final AtomicInteger seedCursor = new AtomicInteger();
+        final AtomicInteger seedCursor = new AtomicInteger(from);
         final Duration period = Duration.ofNanos(1_000_000_000L / ticksPerSecond);
         final ScheduledHandle handle = ctx.scheduler().scheduleAtFixedRate(() -> {
             if (seedCursor.get() < instrumentCount) {
@@ -614,7 +703,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
                 if (subscription.closed()) {
                     return;
                 }
-                final int i = rnd.nextInt(instrumentCount);
+                final int i = from + rnd.nextInt(instrumentCount - from);
                 prices[i] = nextPrice(prices[i], rnd);
                 final long tickVolume = 100L * (1 + rnd.nextInt(20));
                 final long bucket = nowMicros() / intervalMicros * intervalMicros;
@@ -702,17 +791,30 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         // cmd.limitOrder declares a price: the router forwards undeclared params, so cmd.order ignores one.
         final BigDecimal limit = LIMIT_ORDER_COMMAND_ID.equals(request.commandId())
                 ? request.params().getDecimal(COL_PRICE) : null;
-        final BigDecimal base = limit != null ? limit : basePrice(orderSymbol);
+        // #302: a market order on a modelled symbol fills from the model, priced as each fill is emitted
+        // (fillPrices stay null); a limit order, or any other symbol, keeps the drawn fills.
+        final Integer modelled = pricesFromBook && limit == null ? modelledSymbols.get(orderSymbol) : null;
+        final MarketFeed feed = modelled == null ? null : feedForFill();
+        if (modelled != null && feed == null) {
+            // Stopped: the result was already sent, and there is no market to price the order from.
+            ctx.logger().log(System.Logger.Level.DEBUG, "order " + orderId + " not booked: the plugin is stopped");
+            return;
+        }
+        final boolean buy = !"SELL".equals(orderSide);
+        final BigDecimal base = limit != null ? limit
+                : feed != null ? feed.fillPrice(modelled, buy) : basePrice(orderSymbol);
         final long[] fillQtys = splitQty(qty, fillsPerOrder);
         final BigDecimal[] fillPrices = new BigDecimal[fillsPerOrder];
-        final Random rnd = new Random(seed * 31L + id);
-        BigDecimal price = base;
-        for (int k = 0; k < fillsPerOrder; k++) {
-            price = limit != null ? limit : nextPrice(price, rnd);
-            fillPrices[k] = price;
+        if (feed == null) {
+            final Random rnd = new Random(seed * 31L + id);
+            BigDecimal price = base;
+            for (int k = 0; k < fillsPerOrder; k++) {
+                price = limit != null ? limit : nextPrice(price, rnd);
+                fillPrices[k] = price;
+            }
         }
         final OrderState state = new OrderState(orderId, orderSymbol, orderSide, qty, base, nowMicros(),
-                fillQtys, fillPrices);
+                fillQtys, fillPrices, modelled == null ? -1 : modelled);
         synchronized (blotterLock) {
             orders.put(orderId, state);
             final FieldMap row = orderRow(state);
@@ -753,6 +855,15 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
 
     /** Emit one fill: an execution child row + the order-row patch (filledQty/status); notify on full. */
     private void emitFill(final OrderState state, final int index) {
+        // A model-priced fill reads the feed BEFORE the blotter lock, never inside it: one lock order.
+        BigDecimal modelPrice = null;
+        if (state.modelIndex >= 0) {
+            final MarketFeed feed = feedForFill();
+            if (feed == null) {
+                return; // stopped: drop the fill, as a fill whose order is gone is dropped
+            }
+            modelPrice = feed.fillPrice(state.modelIndex, !"SELL".equals(state.side));
+        }
         final boolean full;
         synchronized (blotterLock) {
             if (!orders.containsKey(state.id)) {
@@ -762,7 +873,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
             if (fillQty <= 0) {
                 return; // a zero-sized split (qty < fills) — nothing to fill on this tick
             }
-            final BigDecimal fillPrice = state.fillPrices[index - 1];
+            final BigDecimal fillPrice = modelPrice != null ? modelPrice : state.fillPrices[index - 1];
             final String execId = state.id + "-E" + index;
             state.filledQty += fillQty;
             full = state.filledQty >= state.qty;
@@ -870,13 +981,15 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         private final long createdMicros;
         private final long[] fillQtys;
         private final BigDecimal[] fillPrices;
+        /** The symbol's model index when its fills are priced from the model (#302), else -1. */
+        private final int modelIndex;
         private final List<RecordedExec> execs = new ArrayList<>();
         private long filledQty;
         private String status = STATUS_NEW;
 
         OrderState(final String orderId, final String orderSymbol, final String orderSide,
                 final long orderQty, final BigDecimal basePrice, final long created,
-                final long[] qtys, final BigDecimal[] prices) {
+                final long[] qtys, final BigDecimal[] prices, final int modelled) {
             this.id = orderId;
             this.symbol = orderSymbol;
             this.side = orderSide;
@@ -885,6 +998,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
             this.createdMicros = created;
             this.fillQtys = qtys;
             this.fillPrices = prices;
+            this.modelIndex = modelled;
         }
     }
 

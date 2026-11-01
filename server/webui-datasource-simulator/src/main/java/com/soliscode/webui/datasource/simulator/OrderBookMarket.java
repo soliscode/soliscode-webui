@@ -72,6 +72,8 @@ final class OrderBookMarket {
     private final long[][] bidOrders;
     private final long[][] askOrders;
     private final long[] lastTick;
+    /** Each symbol's start price, its initial best bid: the {@code prices} price before a first trade (#302). */
+    private final long[] startTick;
     private final long[] seq;
     private final FieldMap[][] ring;
     /** The plugin-wide trade counter: increasing across every symbol, so a mixed tape sorts by it. */
@@ -100,6 +102,7 @@ final class OrderBookMarket {
         this.bidOrders = new long[count][depth];
         this.askOrders = new long[count][depth];
         this.lastTick = new long[count];
+        this.startTick = new long[count];
         this.seq = new long[count];
         this.ring = new FieldMap[count][history];
         this.volume = new Map[count];
@@ -110,6 +113,7 @@ final class OrderBookMarket {
                     .divide(tick, 0, RoundingMode.HALF_UP).longValueExact();
             bestBid[i] = start;
             bestAsk[i] = start + 1;
+            startTick[i] = start;
             for (int k = 0; k < depth; k++) {
                 bidSize[i][k] = lots(MAX_LEVEL_LOTS);
                 bidOrders[i][k] = orders();
@@ -230,6 +234,34 @@ final class OrderBookMarket {
             }
         }
         return rows;
+    }
+
+    /** The last trade's price in ticks, or before the first trade the start price (#302). */
+    long lastPriceTicks(final int i) {
+        return lastTick[i] >= 0 ? lastTick[i] : startTick[i];
+    }
+
+    /** The resting size at the best bid (the {@code prices} table's {@code bidSize}, #302). */
+    long bestBidSize(final int i) {
+        return bidSize[i][0];
+    }
+
+    long bestAskSize(final int i) {
+        return askSize[i][0];
+    }
+
+    String symbol(final int i) {
+        return symbols[i];
+    }
+
+    /** The model's clock, which stamps every trade's {@code time}: one clock for every projection (#302). */
+    long nowMicros() {
+        return clockMicros.getAsLong();
+    }
+
+    /** A price in ticks as the decimal the tables carry, at scale 2. */
+    BigDecimal priceOf(final long ticks) {
+        return price(ticks);
     }
 
     long bestBidTicks(final int i) {

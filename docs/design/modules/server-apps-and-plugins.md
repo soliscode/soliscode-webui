@@ -140,8 +140,8 @@ is served as the prices table, whose id metadata chooses (`prices` in the bundle
 
 **One market model per plugin instance.** `book` and `trades` are two projections of one model. They
 share it only when **one source serves both tables**: each metadata `dataSource` is its own plugin
-instance. `prices` and `ohlc-bars` keep their own per-subscription walks and do not match the book
-today; moving them onto the model is #302.
+instance. By default `prices` and `ohlc-bars` keep their own per-subscription walks and do not match
+the book; with `pricesFromBook` they are projections of the same model (#302, below).
 
 **The two tables converge; they are not atomic together.** Each event's changes are emitted under one
 lock, in subscription order, so each table on its own always ends a tick equal to the model (as the
@@ -155,7 +155,8 @@ on cross-table atomicity.
 - The model is deterministic in `seed`: the event sequence depends only on the seed, not on when
   anyone subscribes. It models the first `bookInstruments` symbols of the universe (`SIM00000`
   onward), and ticks `min(ticksPerSecond, 1000)` times a second, `bookEventsPerTick` events per tick,
-  only while a `book` or `trades` subscription is open. It pauses the moment the last one closes,
+  only while one of its tables has a subscriber (`book` or `trades`, and
+  with `pricesFromBook` also `prices` and `ohlc-bars`). It pauses the moment the last one closes,
   even mid-tick from inside that subscriber's own callback (the feed rechecks before every event), and
   resumes where it stopped.
 - Prices are integer multiples of `tickSize`. A symbol's book holds `bookDepth` levels per side,
@@ -170,6 +171,95 @@ on cross-table atomicity.
   depletion widens the spread, and the narrowing closes it from either side. Without the five-tick
   cap, the spread passed five ticks 505 times in 5,000,000 events on seed 1, reaching nine.
 - Near the price floor the aggressor is forced to buy, so no price reaches zero.
+
+**One market for every table: `pricesFromBook` (#302).** With `"pricesFromBook": "true"` on a source,
+`prices`, `ohlc-bars` and the blotter's market-order fills are projections of the model for the
+modelled symbols (the first `bookInstruments`), so a symbol's watchlist price, candle close, last trade
+and fill price come from one market. The default is `false`, today's behaviour. The value is read as a
+string, trimmed and compared case-insensitively to `true` or `false`; anything else refuses `init`,
+including an empty one (an unset `${VAR}` resolves to empty, doc 07), because the SPI's `getBool`
+would read a typo as `false`, silently. Default off because turning it on changes the default walk
+that `M1SpikeFreshnessTest` (its own 10,000-instrument config) and the determinism tests pin, and
+the bundled `demo.json` and `dev-harness.json` run `prices` alone at 5,000 updates a second
+(dev-harness puts `ohlc-bars` and `book` on separate sources, so the option would change nothing
+there). The market example (`examples/market`) turns it on. A one-source document without it still
+serves disagreeing tables, as before.
+
+- **`prices`**, per modelled symbol: `price` is the last trade's price, or before the first trade the
+  symbol's start price (its initial best bid, which cannot move before a first trade: the spread
+  starts at one tick, and only a trade's depletion widens it); `bidSize` and `askSize` are the sizes
+  at the best bid and best ask; `lastUpdate` is the wall clock of the event that last changed the row
+  (the same clock read as a trade's `time`; at construction, the construction time). An event that
+  changes any of the three sends a patch of the changed columns and `lastUpdate`.
+- **`ohlc-bars`**, per modelled symbol: one current bar, aggregated from the model's trades, by each
+  trade's own `time` (the model's clock, so bars agree with the tape and a test clock drives them).
+  A trade in the bar's bucket patches `high`, `low`, `close` and `volume` (its size added); a trade
+  in any other bucket (later, or earlier if the clock stepped back, as today's walk does on `!=`)
+  rolls the bar: one patch with the new `barStart` and `open = high = low = close` = its price,
+  `volume` = its size. The first bar starts at the model's construction, at the start price with
+  volume 0, and is a doji until the first trade. After that a bucket with no trade gets no bar: the
+  row stays on its last bar until the next trade. The bar state lives in the feed and updates on
+  every event, whoever is subscribed; a subscriber that failed is repaired by its resync (a full row),
+  not by the walk's per-subscriber advance-on-success.
+- **Market-order fills** (`cmd.order`, not `cmd.limitOrder`, which fills at its price as before), per
+  modelled symbol: each fill is priced when it is emitted, at the model's best ask for a `BUY` and
+  best bid for a `SELL` (another side as a `BUY`), read under the feed lock; the order row's `price`
+  is that price when the order is placed. A fill does not take liquidity from the model: the book is
+  not an exchange, and the order is the user's own, not the model's flow. The feed lock is taken
+  before the blotter lock, never inside it, so the two locks have one order. A modelled symbol is
+  an exact member of the model's symbol set (`SIM5` or `sim00005` from a client is not one, and takes
+  the walk). With no feed built yet (nothing subscribed), the fill path builds it; a feed with no
+  subscriber does not tick, so fills price at the paused book. After `stop()` it builds none: the fill
+  is dropped, as today's `emitFill` drops a fill whose order is gone.
+- **Unmodelled symbols** (`SIM` index ≥ `bookInstruments`, or a symbol outside the universe for an
+  order) keep the walk: per subscription over those symbols only at `updatesPerTick`, and today's fill
+  walk; with every symbol modelled there is no walk task. Modelled symbols update at the model's event
+  rate instead.
+- **Delivery.** The projections are two more table kinds of `MarketFeed`, emitted in the same pass
+  and under the same lock as `book` and `trades`, so at every event boundary a synced subscriber of
+  each holds the same last price for the symbol (the convergence of the two tables above, now over
+  four). A `prices` or `ohlc-bars` subscription is a feed tap for the modelled symbols plus the walk
+  for the rest: the tap is registered FIRST and the walk scheduled last, so a refused tap leaves
+  nothing running (the #94 "register last" rule), and both halves are tracked so `stop()` and
+  `close()` end both. The two call one listener concurrently, which the SPI allows for different keys
+  (`SubscriptionListener`: "calls for the same key must not run concurrently … cross-key is free";
+  plugin-spi.md), and their keys are disjoint by construction; every host layer serialises
+  (`ThrottlingListener`'s lock, `SourceIngestBridge`'s write lock). Their sync sends every modelled
+  row with `onRecord` and no `onClear`: the keys are the fixed symbols, so with an unchanged
+  `instrumentCount` a full row replaces any stale one, and a clear would also wipe the walk's rows,
+  which the other producer owns. (Shrinking `instrumentCount` leaves the dropped symbols' rows in the
+  host cache, as today's walk does.) A subscriber is synced on the next feed tick, as `book` is, so
+  its unmodelled rows can arrive first.
+- **The model ticks while any of its tables has a subscriber**, and pauses when the last one leaves,
+  as before. `init` already checks the model's own budget (`checkBookBudget` runs whether or not the
+  option is on); building a projection adds a constant amount of work per event and subscriber. The
+  budget covers the model, not the host's handling of four tables' deliveries on the one tick
+  thread: that is measured in the implementation, at the budget's maximum with four synced taps.
+- **Determinism.** The event sequence is still the seed's. As with `book`, what a subscriber holds
+  is the model's state when it synced, so two `prices` subscribers no longer replay the same walk for
+  modelled symbols: they see the same market. The walk part stays deterministic per subscriber. A
+  modelled symbol's market-order fills follow the model at the moment each is emitted, so they are no
+  longer reproducible from the seed (today they are drawn at placement from `seed × 31 + id`);
+  unmodelled and out-of-universe symbols keep that walk (`MarketSimulatorBlotterTest` uses `AAPL`).
+- **Pinned by:**
+  - a `MarketFeedTest` case, on a manual scheduler: at every event boundary, for every modelled
+    symbol, `prices.price` = `ohlc.close` = the last trade's price = the price of the book row whose
+    `last` is true, and `prices.bidSize`/`askSize` = the best levels' sizes (mutation: feed `prices`
+    from the walk → red);
+  - a `MarketFeedTest` OHLC case on a manual scheduler and a test clock: the first-bar doji, a trade
+    in the bucket (high/low/close/volume), a roll to a later bucket and to an earlier one (the patch
+    carries the new `barStart` with `open = high = low = close` and the trade's volume), and no bar
+    for a bucket with no trade (mutations: roll only on a later bucket; a roll patch without
+    `barStart` → red);
+  - a prices counterpart of `aNewSubscriberStartsFromAClearNotOnTopOfStaleRows`: a stale row is
+    replaced by the sync's full row, with no clear;
+  - TCK subclasses for `prices` and `ohlc-bars` with the option on and `instrumentCount >
+    bookInstruments`, so `perKeyDeliveryIsNotConcurrent` and `listenerExceptionDoesNotBreakTheStream`
+    run against both producers;
+  - plugin tests for the strict boolean, the subscribe order (a refused tap schedules no walk), and a
+    market order on a modelled symbol filling at the model's best opposite price;
+  - the market example's e2e asserts no cross-table agreement, since each table is conflated
+    separately on its way to the browser; the server tests are where agreement is checked.
 
 **`book`**: one row per price from the deepest bid to the deepest ask, gap prices included, so a
 ladder gets contiguous rows: at most `2 × bookDepth + 4` rows per symbol between events (104 at the
@@ -213,8 +303,8 @@ Arabic-Indic digits, which would change every symbol, key and link.
 
 **Delivery.** A new subscriber is registered under the model's lock and synced on the next tick,
 never inside `subscribe`, so a listener that throws on its first callback (the TCK's
-`listenerExceptionDoesNotBreakTheStream`) cannot fail the subscribe call. A sync is `onClear`, then
-every current row, and **every subscriber starts with one**, not only a failed one. The host's cache
+`listenerExceptionDoesNotBreakTheStream`) cannot fail the subscribe call. A `book` or `trades` sync is `onClear`, then
+every current row, and **every subscriber of those two starts with one**, not only a failed one. The host's cache
 outlives a stream and a plugin instance (`SourceRuntime`: "the cache … outlive[s] the plugin
 instance"), and an unscoped release evicts nothing. So a new stream can face rows from an earlier one:
 book prices the market has since left (the book closed while `trades` kept the model moving), or
