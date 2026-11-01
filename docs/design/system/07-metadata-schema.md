@@ -716,9 +716,11 @@ every declared param. A pick on a view whose params all have values re-states th
 values. While some param still has **no** value, a pick is held as that control's **draft**: the
 dropdown shows it, the view stays UNSET, and the strip writes once the picks and the values cover
 every param (#323). Without the draft, a view with two controlled params and no link could never
-leave UNSET, since no single pick is a whole answer. A value that arrives from a link or a restore
-supersedes the draft for its param; drafts are discarded once a whole answer is applied, and are not
-persisted, so a reload drops a half-made choice (ADR-0033 §1, amended).
+leave UNSET, since no single pick is a whole answer. While the view is UNSET a draft beats a value
+from a partial restore, since the pick is newer; once the view holds a whole answer, from a link or a
+pick, every draft is discarded. Drafts are not persisted, so a reload drops a half-made choice
+(ADR-0033 §1, amended). A view mixing a controlled param with a link-only one leaves UNSET only
+when the link delivers: its whole answer carries every param, so the control's draft is discarded.
 
 Both `emits` and `consumes` use the same `fields` map (the direction is fixed by role: emits map
 context-path ← column; consumes map column ← context-path). Reactions are `filter` | `resubscribe` | `highlight` | `parameter` (Phase 2 adds the separate

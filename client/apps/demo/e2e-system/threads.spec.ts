@@ -227,9 +227,13 @@ test('the dropdown scopes the list, and a LINK moves the dropdown (#323)', async
   // or the raw pid: a process outside the top 200 is injected labelled by its value (ADR-0033 §2).
   await linkPanelTo(page, 'panel.process-threads', 'Processes');
   await show(page, 'Processes', PROCESSES);
-  const linked = await selectProcess(page, 1);
-  // The control has to MOVE for the assertion below to mean anything.
-  test.skip(linked === picked, 'the link selected the process the dropdown already showed');
+  // The control has to MOVE for the assertion below to mean anything, so a row that re-sorted onto
+  // the process the dropdown already shows is passed over rather than skipping this half.
+  let linked = await selectProcess(page, 1);
+  for (let row = 2; linked === picked && row < 6; row += 1) {
+    linked = await selectProcess(page, row);
+  }
+  expect(linked).not.toBe(picked);
   const name = (
     (await page.locator(`${PROCESSES} .sc-row.sc-selected [data-col="name"]`).textContent()) ?? ''
   ).trim();

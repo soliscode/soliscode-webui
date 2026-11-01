@@ -67,7 +67,7 @@ const INERT: ParamControls = {
 };
 
 /**
- * The answer a pick makes: every declared param, each from the view's value or else its draft, with
+ * The answer a pick makes: every declared param, each from its draft or else the view's value, with
  * the picked one replaced. Undefined while some param has neither — that pick is not a whole answer
  * yet (ADR-0033 §1), and the caller holds it as a draft rather than writing half a key.
  */
@@ -80,7 +80,7 @@ function answerFor(
 ): Record<string, string> | undefined {
   const next: Record<string, string> = {};
   for (const param of Object.keys(declared)) {
-    const value = param === name ? picked : (current[param] ?? drafts.get(param));
+    const value = param === name ? picked : (drafts.get(param) ?? current[param]);
     if (value === undefined) {
       return undefined;
     }
@@ -120,22 +120,29 @@ export function mountParamControls(opts: ParamControlsOptions): ParamControls {
   /**
    * Picks held while the view is UNSET (ADR-0033 §1, amended by #323). With two controlled params
    * and no link, no single pick is a whole answer, so without these the view could never leave
-   * UNSET. They cannot contradict a scope in use, because an UNSET view has none. A view value
-   * wins over the draft for its param wherever both exist (and a value, once set, is never unset);
-   * a whole answer clears them all; they are never persisted.
+   * UNSET. They cannot contradict a scope in use, because an UNSET view has none.
+   *
+   * A draft WINS over the view's value for its param. A view that is UNSET with some values has
+   * those from a partial restore, and a pick is newer than a restore: the value winning would snap
+   * the dropdown back and then write the restored value in place of the user's pick (#323 review).
+   * Once the view holds a whole answer, from a link or from the strip, every draft is discarded —
+   * the view is scoped, and from then on it is the one state. Never persisted.
    */
   const drafts = new Map<string, string>();
 
   const renderControls = (): void => {
     const now = values();
+    if (Object.keys(declared).every((param) => now[param] !== undefined)) {
+      drafts.clear();
+    }
     portal.render(
       withControl.map(([name, param]) => {
         const source = param.control?.from;
         const feed = feeds.get(name);
-        // What the dropdown SHOWS: the view's value, or else this control's draft. The injected
+        // What the dropdown SHOWS: this control's draft, or else the view's value. The injected
         // "(not in the list)" entry below keys on this, so a drafted row the feed has since dropped
         // still shows as picked.
-        const current = now[name] ?? drafts.get(name);
+        const current = drafts.get(name) ?? now[name];
         const choices: ParamChoice[] = [];
         const seen = new Set<string>();
         const optionFormatter = (columnId: string): ColumnFormatter =>
@@ -187,10 +194,8 @@ export function mountParamControls(opts: ParamControlsOptions): ParamControls {
               renderControls();
               return;
             }
-            // Consumed. Not observable by any test — once the view holds a whole answer, every
-            // param has a value and a value always wins over a draft — but it keeps the strip's
-            // state what the spec says it is. The view re-renders the strip on its own change.
-            drafts.clear();
+            // The drafts are consumed by the re-render the view runs on this change (above): a
+            // draft exists only while the view is UNSET, so this answer is never a repeat it ignores.
             setParams(answer);
           },
         });

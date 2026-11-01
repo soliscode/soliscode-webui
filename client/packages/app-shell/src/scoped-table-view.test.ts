@@ -302,7 +302,7 @@ describe('mountScopedTableView — re-scoping (#317)', () => {
       expect(controlsOf(p.last()).map((control) => control.value)).toEqual(['R2', 'E2']);
     });
 
-    it('a draft fills the gap a partial restore leaves, and never overrides a restored value', () => {
+    it('a draft fills the gap a partial restore leaves', () => {
       const { r, p } = mountControlled(
         { run: controlled('Run', 'runId'), env: controlled('Env', 'envCol') },
         { params: { run: 'R7' } }
@@ -314,6 +314,33 @@ describe('mountScopedTableView — re-scoping (#317)', () => {
         { column: 'runId', op: 'eq', values: ['R7'] },
         { column: 'envCol', op: 'eq', values: ['E1'] },
       ]);
+    });
+
+    it('a pick beats a PARTIAL restore for its own param — the dropdown and the write keep it', () => {
+      // Restored {run: R7} with `env` unset (a document that added a param after the state was
+      // saved). The user's pick is newer than the restore: if the restored value won, the dropdown
+      // would snap back to R7 and the next pick would write R7 in place of R8.
+      const { r, p } = mountControlled(
+        { run: controlled('Run', 'runId'), env: controlled('Env', 'envCol') },
+        { params: { run: 'R7' } }
+      );
+      controlsOf(p.last())[0]?.onPick('R8');
+      expect(controlsOf(p.last())[0]?.value).toBe('R8');
+      controlsOf(p.last())[1]?.onPick('E1');
+      expect(r.mounts[0]?.scope.clauses).toEqual([
+        { column: 'runId', op: 'eq', values: ['R8'] },
+        { column: 'envCol', op: 'eq', values: ['E1'] },
+      ]);
+    });
+
+    it('a link while a draft is held supersedes the draft: once scoped, the view is the one state', () => {
+      const { p, view } = mountControlled({
+        run: controlled('Run', 'runId'),
+        env: controlled('Env', 'envCol'),
+      });
+      controlsOf(p.last())[0]?.onPick('R1'); // a draft: env has no value yet
+      view.params.set({ run: 'R2', env: 'E2' });
+      expect(controlsOf(p.last()).map((control) => control.value)).toEqual(['R2', 'E2']);
     });
 
     it('dispose closes the choice feed and removes the strip', () => {

@@ -82,9 +82,12 @@ the two-state failure this ADR exists to avoid.
 > UNSET. So while the slot is empty, a control shows its own **draft** pick, and the strip writes one
 > whole answer once the drafts and the values cover every param. This does not reopen the two-state
 > failure: an UNSET view has no subscription, so no value is in use that the draft could contradict.
-> Drafts are discarded once a whole answer is applied, a value from a link or a restore supersedes
-> the draft for its param, and drafts are not persisted (a reload drops a half-made choice). The
-> rule applies to the record view and, from #323, to the scoped table view.
+> While the view is UNSET a draft **beats** a value its param already has: such a value can only come
+> from a partial restore, and the pick is newer (the value winning would snap the dropdown back and
+> write the restored value in place of the pick). Once the view holds a whole answer, from a link or
+> from the strip, every draft is discarded and the view is the one state again. Drafts are not
+> persisted (a reload drops a half-made choice). The rule applies to the record view and, from #323,
+> to the scoped table view.
 
 **Writes are atomic across a param SET.** A composite key needs every part changed together: applying
 `pid` and then `startTime` from one context as two writes opens a subscription scoped to a
