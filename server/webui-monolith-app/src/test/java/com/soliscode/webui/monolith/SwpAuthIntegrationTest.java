@@ -721,7 +721,13 @@ class SwpAuthIntegrationTest {
             final SwpFrame err = await(client, MsgType.MSG_TYPE_ERROR, 5_000);
             assertNotNull(err, "expected ERROR");
             assertEquals(ErrorCode.ERROR_CODE_UNSUPPORTED_VERSION, ((Error) err.payload()).getCode());
+            // Names both versions, and of this server's only the major (doc 08 §Versioning, #319).
+            assertEquals("unsupported protocol version 2.0: this server speaks protocol 1",
+                    ((Error) err.payload()).getMessage());
             assertTrue(client.closed.await(5, TimeUnit.SECONDS), "connection should close");
+            // The close reason is the client's fallback signal when the ERROR cannot be decoded, so it
+            // is pinned too: the client matches this exact text.
+            assertEquals("unsupported protocol version", client.closeReason.getReasonPhrase());
         } finally {
             session.close();
         }
