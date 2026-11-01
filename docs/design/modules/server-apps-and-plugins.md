@@ -155,8 +155,8 @@ on cross-table atomicity.
 - The model is deterministic in `seed`: the event sequence depends only on the seed, not on when
   anyone subscribes. It models the first `bookInstruments` symbols of the universe (`SIM00000`
   onward), and ticks `min(ticksPerSecond, 1000)` times a second, `bookEventsPerTick` events per tick,
-  only while one of its tables has a subscriber (`book` or `trades`, and with `pricesFromBook` also
-  `prices` and `ohlc-bars`). It pauses the moment the last one closes,
+  only while one of its tables has a subscriber (`book` or `trades`, and
+  with `pricesFromBook` also `prices` and `ohlc-bars`). It pauses the moment the last one closes,
   even mid-tick from inside that subscriber's own callback (the feed rechecks before every event), and
   resumes where it stopped.
 - Prices are integer multiples of `tickSize`. A symbol's book holds `bookDepth` levels per side,
@@ -206,7 +206,11 @@ serves disagreeing tables, as before.
   best bid for a `SELL` (another side as a `BUY`), read under the feed lock; the order row's `price`
   is that price when the order is placed. A fill does not take liquidity from the model: the book is
   not an exchange, and the order is the user's own, not the model's flow. The feed lock is taken
-  before the blotter lock, never inside it, so the two locks have one order.
+  before the blotter lock, never inside it, so the two locks have one order. A modelled symbol is
+  an exact member of the model's symbol set (`SIM5` or `sim00005` from a client is not one, and takes
+  the walk). With no feed built yet (nothing subscribed), the fill path builds it; a feed with no
+  subscriber does not tick, so fills price at the paused book. After `stop()` it builds none: the fill
+  is dropped, as today's `emitFill` drops a fill whose order is gone.
 - **Unmodelled symbols** (`SIM` index ≥ `bookInstruments`, or a symbol outside the universe for an
   order) keep the walk: per subscription over those symbols only at `updatesPerTick`, and today's fill
   walk; with every symbol modelled there is no walk task. Modelled symbols update at the model's event
@@ -233,12 +237,20 @@ serves disagreeing tables, as before.
   thread: that is measured in the implementation, at the budget's maximum with four synced taps.
 - **Determinism.** The event sequence is still the seed's. As with `book`, what a subscriber holds
   is the model's state when it synced, so two `prices` subscribers no longer replay the same walk for
-  modelled symbols: they see the same market. The walk part stays deterministic per subscriber.
+  modelled symbols: they see the same market. The walk part stays deterministic per subscriber. A
+  modelled symbol's market-order fills follow the model at the moment each is emitted, so they are no
+  longer reproducible from the seed (today they are drawn at placement from `seed × 31 + id`);
+  unmodelled and out-of-universe symbols keep that walk (`MarketSimulatorBlotterTest` uses `AAPL`).
 - **Pinned by:**
   - a `MarketFeedTest` case, on a manual scheduler: at every event boundary, for every modelled
     symbol, `prices.price` = `ohlc.close` = the last trade's price = the price of the book row whose
     `last` is true, and `prices.bidSize`/`askSize` = the best levels' sizes (mutation: feed `prices`
     from the walk → red);
+  - a `MarketFeedTest` OHLC case on a manual scheduler and a test clock: the first-bar doji, a trade
+    in the bucket (high/low/close/volume), a roll to a later bucket and to an earlier one (the patch
+    carries the new `barStart` with `open = high = low = close` and the trade's volume), and no bar
+    for a bucket with no trade (mutations: roll only on a later bucket; a roll patch without
+    `barStart` → red);
   - a prices counterpart of `aNewSubscriberStartsFromAClearNotOnTopOfStaleRows`: a stale row is
     replaced by the sync's full row, with no clear;
   - TCK subclasses for `prices` and `ohlc-bars` with the option on and `instrumentCount >
