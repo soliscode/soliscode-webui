@@ -704,36 +704,50 @@ on a numeric type only (component spec command-router.md §Validation, #313).
 
 **A bound's exact form (#320).** On an `int64` or `decimal` param (or a `list` of either), `minimum` and
 `maximum` may be a JSON number or a **string** holding the exact value: `"9007199254740993"`,
-`"1.0000000000000000001"`. A safe integer and a plain-range fraction read the same as a number on both
-sides, but beyond that only the string is exact on both. The browser's `JSON.parse` makes every number
-a double, so an integer at or past ±2^53 and a decimal past 15 significant digits are already rounded
-when the client sees them; the server reads an integer exactly and a fraction as a double.
+`"1.0000000000000000001"`. A safe integer and a fraction read the same as a number on both sides, but
+beyond that only the string is exact on both. The browser's `JSON.parse` makes every number a double,
+so an integer at or past ±2^53 and a decimal past 15 significant digits may already be rounded when the
+client sees them; the server reads an integer exactly and a fraction as a double.
 
 - **The string's form.** It must match the client's own patterns, whole-string, ASCII, no surrounding
   space: `-?\d+` for `int64`, `-?\d+(\.\d+)?` for `decimal` (no exponent, no `+`, no `.5` or `5.`),
-  and be at most 1000 characters, the cap Jackson already puts on a number token (a longer one would
-  cost `new BigDecimal` seconds at every publish and compile). Anything else is refused at publish. On
-  any other type, `float64` included (a double is its carrier anyway), a string bound is refused as
-  before. `"-0"` is zero: both sides compare a zero magnitude unsigned.
-- **One rule, one conversion.** `CommandRules` checks the form and converts the bound (a string with
-  `new BigDecimal`, a number with `decimalValue()`); the compile calls that same conversion, so the
-  two gates cannot read one bound two ways.
-- **The number form stays valid, and the client is never stricter than the server.** The client skips
-  a bound it cannot hold exactly, as the int64 path already does for an unsafe or fractional number:
-  an integer-valued number past ±(2^53−1) is skipped on `decimal` too, and a number bound is written
-  out in plain digits before comparing (`String(1e-8)` is `"1e-8"`, which the decimal comparison
-  mis-ordered, refusing every value below 2000 against a `0.00000001` minimum). The server stays
-  authoritative, so a skipped bound only moves the error from the form to the server's reply.
+  and be at most 1000 characters, the size of number token Jackson already accepts (an uncapped one
+  would cost `new BigDecimal` seconds at every publish and compile; it is parsed with
+  `DecimalValues.parseBounded`, which bounds the text before the parse). Anything else is refused at
+  publish. On any other type, `float64` included (a double is its carrier anyway), a string bound is
+  refused as before. `"-0"` is zero: both sides compare a zero magnitude unsigned.
+- **One rule, one conversion.** `CommandRules` checks the form and converts the bound (a string through
+  `parseBounded`, a number with `decimalValue()`); the compile calls that same conversion, so the two
+  gates cannot read one bound two ways.
+- **The number form stays valid, and the client is never stricter than the server about a bound.** The
+  client skips a bound it cannot read as the server does, as the int64 path already does for an unsafe
+  or fractional number: an integer-valued number past ±(2^53−1) is skipped on `decimal` too. A number
+  bound is written out in plain digits before the decimal comparison, and they are `String(n)`'s
+  digits with the exponent shifted out: the shortest round-trip digits, which are what the server's
+  `decimalValue()` (`BigDecimal.valueOf(double)`) reads. (`String(1e-8)` is `"1e-8"`, which the decimal
+  comparison mis-ordered, refusing every value below 2000 against a `0.00000001` minimum; and
+  `toFixed(20)` would write `0.1` as `0.10000000000000000555`, refusing `"0.1"`.) The server stays
+  authoritative, so a skipped bound only moves the error from the form to the server's reply. (A decimal
+  VALUE is a separate contract: the server takes `"1e3"`, the form does not, by design.)
 - **Pinned** by the shared forms vector (`protocol/swp/vectors/forms/param-cases-v1.json`), which the
   client's `compileField` runs and which now also crosses both declaration gates (`FormParamDriftTest`
-  publishes and compiles each case's declaration, then validates with the COMPILED validator). Its
-  exactness cases have bounds that are not doubles (`"9007199254740993"`, `"1.0000000000000000001"`),
-  so a compile that parsed the string through a double fails them; `metadata/vectors/command-compile`
-  pins the refusals and a pair ordered only under exact comparison.
-- **Rollout.** A server before #320 refuses a string bound whatever the `metadataVersion` (its compile
-  always did), so there is no version bump: a bump would change no verdict, only the error. Adopt
-  string bounds only once every instance runs #320; on an older one, a hot-swap logs and keeps the old
-  catalog, and a boot fails.
+  publishes and compiles each case's declaration, then validates with the COMPILED validator):
+  - exactness cases whose bounds are not doubles (`"9007199254740993"`, `"1.0000000000000000001"`, a
+    list case), failed by a compile that parsed the string through a double;
+  - one case per client fix, each a value inside the exact bound but outside the rounded one: a
+    `0.00000001` number minimum against `"0.5"` (no write-out), a `12345678901234567891` number maximum
+    against `"12345678901234567500"` (no decimal skip), `"-0"` and `"-0.00"` maxima against `"0"` and a
+    `"0"` minimum against `"-0"` (signed zero), a `0.1` minimum against `"0.1"` (`toFixed` digits), and a
+    `9007199254740993` number int64 maximum against `"9007199254740993"` (rounding, not skipping).
+
+  `metadata/vectors/command-compile` pins the refusals and a pair ordered only under exact comparison.
+- **Rollout: no metadataVersion fence, today.** The only release, v0.1.1, checks no bound at publish,
+  and only its compile refuses a string bound; later builds refuse it at publish. A fence (string
+  bounds only at a new minor) would make an older server refuse the new minor at publish instead. But
+  an instance activates only its own bundled document, at boot (`MetadataService` publishes it; the
+  hot-swap path is dev-only, `DevMetadataController`), so an older build given a string-bound document
+  fails its boot either way, fence or not. Revisit, and fence it, when cross-instance activation or the
+  RBAC publish API lands.
 
 ### How a value is rendered (ADR-0034)
 
