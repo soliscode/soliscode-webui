@@ -6,6 +6,7 @@ import {
   type DecodedDelta,
   type SubscribeRejection,
   type SubscribedInfo,
+  type SubscribeSpec,
   type SubscriptionChannel,
   type SubscriptionState,
   INITIAL_SUBSCRIPTION_STATE,
@@ -32,6 +33,8 @@ interface Harness {
   /** Push what this subscription is SHOWING (ADR-0035 §4) at the view. */
   emitState: (state: SubscriptionState) => void;
   updateFilterCalls: string[];
+  /** Every SUBSCRIBE this view opened, in order — what reached the wire before any update. */
+  subscribeSpecs: SubscribeSpec[];
 }
 
 function makeHarness(): Harness {
@@ -41,6 +44,7 @@ function makeHarness(): Harness {
   let deltaCb: ((delta: DecodedDelta) => void) | undefined;
   let stateCb: ((state: SubscriptionState) => void) | undefined;
   const updateFilterCalls: string[] = [];
+  const subscribeSpecs: SubscribeSpec[] = [];
   const channel: SubscriptionChannel = {
     subId: 1,
     onSubscribed: (cb) => {
@@ -75,7 +79,10 @@ function makeHarness(): Harness {
     unsubscribe: vi.fn(),
   };
   const connection = {
-    subscribe: (): SubscriptionChannel => channel,
+    subscribe: (spec: SubscribeSpec): SubscriptionChannel => {
+      subscribeSpecs.push(spec);
+      return channel;
+    },
   } as unknown as ConnectionClient;
   return {
     connection,
@@ -85,6 +92,7 @@ function makeHarness(): Harness {
     emitDelta: (delta) => deltaCb?.(delta),
     emitState: (state) => stateCb?.(state),
     updateFilterCalls,
+    subscribeSpecs,
   };
 }
 
@@ -1399,5 +1407,139 @@ describe('mountTableView — the column chooser entry point (#230)', () => {
       )
     ).toEqual(['symbol', 'price']);
     mounted.dispose();
+  });
+});
+
+/**
+ * A table view scoped by a param on a column that is NOT a source param (#317). The scope travels
+ * as filter clauses — the view's BASE scope (ADR-0033 §5) — and a user filter and the search box AND
+ * onto it and may never widen past it. Before #317 those clauses reached the wire only if something
+ * ELSE sent a filter update, so a master-detail list with no user filter was served unscoped.
+ */
+describe('mountTableView — a param scope carried as filter clauses (#317)', () => {
+  let container: HTMLElement;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    container.remove();
+  });
+
+  const RUN = { column: 'runId', op: 'eq' as const, values: ['R1'] };
+  const scoped = { clauses: [RUN], params: {} };
+  /** The wire form of a filter, parsed, so assertions read clauses rather than substrings. */
+  const wire = (filter: string | undefined): { all?: unknown[]; any?: unknown[] } =>
+    filter === undefined || filter === ''
+      ? {}
+      : (JSON.parse(filter) as { all?: unknown[]; any?: unknown[] });
+  const RUN_WIRE = { col: 'runId', op: 'eq', values: ['R1'] };
+  const schema = [
+    { id: 'symbol', type: 1 },
+    { id: 'runId', type: 1 },
+  ];
+
+  function mountScoped(h: Harness, config: TableViewConfig, host?: PanelHost): () => void {
+    const { dispose } = mountTableView(
+      container,
+      view(config),
+      h.connection,
+      createFrameScheduler(),
+      host,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      scoped
+    );
+    return dispose;
+  }
+
+  it('carries the scope on the FIRST subscribe, with no user filter, search or link to send it', () => {
+    const h = makeHarness();
+    const dispose = mountScoped(h, tableConfig());
+    h.emitSubscribed({ schema, totalRows: 3 });
+
+    expect(h.subscribeSpecs).toHaveLength(1);
+    expect(wire(h.subscribeSpecs[0]?.filter).all).toEqual([RUN_WIRE]);
+    // A clause scope is not a source param: it must not be smuggled into `params`.
+    expect(h.subscribeSpecs[0]?.params).toBeUndefined();
+    dispose();
+  });
+
+  it('an unscoped table still subscribes with no filter at all', () => {
+    const h = makeHarness();
+    const { dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler()
+    );
+    expect(h.subscribeSpecs[0]?.filter).toBeUndefined();
+    dispose();
+  });
+
+  it('a user filter ANDs onto the scope, and clearing it falls back to the scope, not to nothing', () => {
+    const h = makeHarness();
+    const dispose = mountScoped(h, tableConfig());
+    h.emitSubscribed({ schema, totalRows: 3 });
+    const input = container.querySelector<HTMLInputElement>('.sc-filter-row [data-col="symbol"]');
+    expect(input).not.toBeNull();
+    if (input) {
+      input.value = 'AAP';
+      input.dispatchEvent(new Event('input'));
+    }
+    vi.advanceTimersByTime(300);
+    const narrowed = wire(h.updateFilterCalls.at(-1)).all;
+    expect(narrowed).toContainEqual(RUN_WIRE);
+    expect(narrowed).toHaveLength(2);
+
+    if (input) {
+      input.value = '';
+      input.dispatchEvent(new Event('input'));
+    }
+    vi.advanceTimersByTime(300);
+    expect(wire(h.updateFilterCalls.at(-1)).all).toEqual([RUN_WIRE]);
+    dispose();
+  });
+
+  it('a search ORs within the scope: the scope stays an AND clause beside it', () => {
+    const h = makeHarness();
+    const host = panelHost({ initialViewState: { search: 'AAPL' } });
+    const dispose = mountScoped(h, tableConfig({ search: true }), host);
+    h.emitSubscribed({ schema, totalRows: 3 });
+
+    const sent = wire(h.updateFilterCalls.at(-1));
+    expect(sent.all).toEqual([RUN_WIRE]);
+    expect(sent.any).toEqual([{ col: 'symbol', op: 'contains', values: ['AAPL'] }]);
+    // The scope is never persisted as the user's own filter: it is metadata, re-derived each mount.
+    const persisted = vi.mocked(host.setViewState).mock.calls.at(-1)?.[0] as { filter?: unknown };
+    expect(persisted.filter).toBeUndefined();
+    dispose();
+  });
+
+  it('a reject storm settles on the scope, never on an empty filter that would widen past it', () => {
+    const h = makeHarness();
+    const dispose = mountScoped(h, tableConfig());
+    h.emitSubscribed({ schema, totalRows: 3 });
+    const input = container.querySelector<HTMLInputElement>('.sc-filter-row [data-col="symbol"]');
+    for (const value of ['AAA', 'BBB']) {
+      if (input) {
+        input.value = value;
+        input.dispatchEvent(new Event('input'));
+      }
+      vi.advanceTimersByTime(300);
+    }
+    for (let i = 0; i < 5; i += 1) {
+      h.emitReject({ code: 4, message: 'bad', terminal: false, stale: false });
+    }
+    expect(h.updateFilterCalls).not.toContain('');
+    expect(wire(h.updateFilterCalls.at(-1)).all).toEqual([RUN_WIRE]);
+    dispose();
   });
 });
