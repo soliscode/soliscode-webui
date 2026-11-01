@@ -19,6 +19,7 @@
       "config": {
         "instrumentCount": "20",
         "bookInstruments": "20",
+        "pricesFromBook": "true",
         "ticksPerSecond": "20",
         "updatesPerTick": "10",
         "bookDepth": "10",

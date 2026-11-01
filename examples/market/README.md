@@ -29,7 +29,9 @@ Unlink a finance panel and it keeps the instrument it was showing: its link rule
 there after a reload. Link it again and it follows the watchlist once more.
 
 The data is the market simulator, one source for every table, so a symbol selected in the watchlist is
-the same instrument in the book, the tape and the bars. Its scenario (20 instruments, a 10-level book, a
+the same instrument in the book, the tape and the bars. With `"pricesFromBook": "true"` it is the same
+market too: the watchlist price is the last trade, the bars are built from the tape, and a market order
+fills at the book's best opposite price. Its scenario (20 instruments, a 10-level book, a
 lively tape, 2-second bars, three fills per order) is the source's `config` in the document.
 
 ## Run it

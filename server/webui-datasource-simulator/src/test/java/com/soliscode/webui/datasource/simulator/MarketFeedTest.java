@@ -397,6 +397,224 @@ class MarketFeedTest {
      * The panels' draw rule on the whole result, so {@code total() === rows().length} holds: the worst
      * case for the window check. {@link BookStateOracle} is pinned to the panels' copy by the shared vector.
      */
+    /**
+     * #302: the four projections agree at EVERY event boundary (one event per tick here), for every
+     * symbol. prices.price = ohlc.close = the newest trade's price = the price of the book row whose
+     * {@code last} is true, and prices.bidSize/askSize = the best levels' sizes. Before a symbol's first
+     * trade, prices.price = ohlc.close = its start price. Mutation: diffPrices never patches (prices left
+     * on its sync, as a walk-fed price would drift from the book) → red.
+     */
+    @Test
+    void theFourTablesShowOneMarketAtEveryEvent() {
+        final MarketFeed oneAtATime = new MarketFeed(market, new ManualScheduler(), Duration.ofMillis(10), 1,
+                System.getLogger("test"), 1_000L);
+        final Replica book = new Replica();
+        final Replica trades = new Replica();
+        final Replica prices = new Replica();
+        final Replica bars = new Replica();
+        oneAtATime.subscribe(MarketFeed.Table.BOOK, book);
+        oneAtATime.subscribe(MarketFeed.Table.TRADES, trades);
+        oneAtATime.subscribe(MarketFeed.Table.PRICES, prices);
+        oneAtATime.subscribe(MarketFeed.Table.OHLC, bars);
+        int traded = 0;
+        for (int t = 0; t < 600; t++) {
+            oneAtATime.tick();
+            for (int i = 0; i < COUNT; i++) {
+                final String symbol = MarketSimulatorPlugin.symbol(i);
+                final FieldMap quote = prices.rows.get(symbol);
+                final BigDecimal price = quote.getDecimal(MarketSimulatorPlugin.COL_PRICE);
+                assertEquals(price, bars.rows.get(symbol).getDecimal(MarketSimulatorPlugin.COL_OHLC_CLOSE),
+                        symbol + " candle close at event " + t);
+                FieldMap newest = null;
+                for (final FieldMap trade : trades.rows.values()) {
+                    if (symbol.equals(trade.getString(OrderBookMarket.COL_SYMBOL)) && (newest == null
+                            || trade.getLong(OrderBookMarket.COL_SEQ) > newest.getLong(OrderBookMarket.COL_SEQ))) {
+                        newest = trade;
+                    }
+                }
+                BigDecimal bestBid = null;
+                BigDecimal bestAsk = null;
+                long bidSize = 0;
+                long askSize = 0;
+                for (final FieldMap level : book.rows.values()) {
+                    if (!symbol.equals(level.getString(OrderBookMarket.COL_SYMBOL))) {
+                        continue;
+                    }
+                    final BigDecimal p = level.getDecimal(OrderBookMarket.COL_PRICE);
+                    if (level.getBool(OrderBookMarket.COL_LAST)) {
+                        assertEquals(price, p, symbol + " book last row at event " + t);
+                    }
+                    if (level.getLong(OrderBookMarket.COL_BID_SIZE) > 0
+                            && (bestBid == null || p.compareTo(bestBid) > 0)) {
+                        bestBid = p;
+                        bidSize = level.getLong(OrderBookMarket.COL_BID_SIZE);
+                    }
+                    if (level.getLong(OrderBookMarket.COL_ASK_SIZE) > 0
+                            && (bestAsk == null || p.compareTo(bestAsk) < 0)) {
+                        bestAsk = p;
+                        askSize = level.getLong(OrderBookMarket.COL_ASK_SIZE);
+                    }
+                }
+                if (newest != null) {
+                    traded++;
+                    assertEquals(newest.getDecimal(OrderBookMarket.COL_PRICE), price, symbol + " tape at event " + t);
+                }
+                assertEquals(bidSize, quote.getLong(MarketSimulatorPlugin.COL_BID_SIZE), symbol + " bid at " + t);
+                assertEquals(askSize, quote.getLong(MarketSimulatorPlugin.COL_ASK_SIZE), symbol + " ask at " + t);
+            }
+        }
+        assertTrue(traded > COUNT * 100, "the symbols traded, so the tape checks ran");
+        assertTrue(prices.patches > 100 && bars.patches > 100, "prices and bars moved");
+        assertEquals(0, prices.clears + bars.clears, "prices and bars sync without a clear");
+    }
+
+    /**
+     * #302: a bar is built from trades by each trade's own time. Recomputed here from the tape (the first
+     * bar a doji at the start price, volume 0; a trade in the bar's bucket extends it; one in ANY other
+     * bucket, the clock stepping back included, rolls it), with no bar for a bucket without a trade. A
+     * roll patch carries the new barStart and every price column. Mutations: roll only on a later bucket
+     * → the step-back case diverges; a roll patch of only the changed columns → the shape check fails.
+     */
+    @Test
+    void barsAreBuiltFromTradesByTheirOwnTime() {
+        final long[] clock = {10_000L};
+        final OrderBookMarket timed =
+                new OrderBookMarket(COUNT, DEPTH, HISTORY, new BigDecimal("0.01"), 21L, () -> clock[0]);
+        final MarketFeed bars = new MarketFeed(timed, new ManualScheduler(), Duration.ofMillis(10), 3,
+                System.getLogger("test"), 1_000L);
+        final Map<String, FieldMap> expected = new HashMap<>();
+        for (int i = 0; i < COUNT; i++) {
+            final BigDecimal start = timed.priceOf(timed.lastPriceTicks(i));
+            expected.put(timed.symbol(i), bar(timed.symbol(i), 10_000L, start, start, start, start, 0L));
+        }
+        final Replica replica = new Replica();
+        final List<FieldMap> rolls = new ArrayList<>();
+        final SubscriptionListener ohlc = new SubscriptionListener() {
+            @Override
+            public void onRecord(final RecordKey key, final FieldMap fields) {
+                replica.onRecord(key, fields);
+            }
+
+            @Override
+            public void onPatch(final RecordKey key, final FieldMap changed) {
+                if (changed.get(MarketSimulatorPlugin.COL_OHLC_BAR_START) != null) {
+                    rolls.add(changed);
+                }
+                replica.onPatch(key, changed);
+            }
+
+            @Override
+            public void onDelete(final RecordKey key) {
+                replica.onDelete(key);
+            }
+
+            @Override
+            public void onClear() {
+                replica.onClear();
+            }
+        };
+        final SubscriptionListener tape = new SubscriptionListener() {
+            @Override
+            public void onRecord(final RecordKey key, final FieldMap trade) {
+                final String symbol = trade.getString(OrderBookMarket.COL_SYMBOL);
+                final BigDecimal p = trade.getDecimal(OrderBookMarket.COL_PRICE);
+                final long size = trade.getLong(OrderBookMarket.COL_SIZE);
+                final long bucket = Math.floorDiv(trade.getLong(OrderBookMarket.COL_TIME), 1_000L) * 1_000L;
+                final FieldMap old = expected.get(symbol);
+                expected.put(symbol, bucket != old.getLong(MarketSimulatorPlugin.COL_OHLC_BAR_START)
+                        ? bar(symbol, bucket, p, p, p, p, size)
+                        : bar(symbol, bucket, old.getDecimal(MarketSimulatorPlugin.COL_OHLC_OPEN),
+                                old.getDecimal(MarketSimulatorPlugin.COL_OHLC_HIGH).max(p),
+                                old.getDecimal(MarketSimulatorPlugin.COL_OHLC_LOW).min(p), p,
+                                old.getLong(MarketSimulatorPlugin.COL_OHLC_VOLUME) + size));
+            }
+
+            @Override
+            public void onPatch(final RecordKey key, final FieldMap changed) {
+                throw new AssertionError("trades only sends full rows");
+            }
+
+            @Override
+            public void onDelete(final RecordKey key) {
+                throw new AssertionError("trades never deletes");
+            }
+
+            @Override
+            public void onClear() {
+                // the sync's clear: the ring is empty at the start
+            }
+        };
+        bars.subscribe(MarketFeed.Table.OHLC, ohlc);
+        bars.subscribe(MarketFeed.Table.TRADES, tape);
+        final long[] steps = {0L, 300L, 400L, 900L, -2_500L, 1_200L, 0L, 5_000L};
+        for (int t = 0; t < 400; t++) {
+            clock[0] += steps[t % steps.length];
+            bars.tick();
+            assertEquals(expected, replica.rows, "bars after tick " + t);
+        }
+        assertTrue(rolls.size() > COUNT * 10, "bars rolled, the step back among them");
+        for (final FieldMap roll : rolls) {
+            for (final String column : List.of(MarketSimulatorPlugin.COL_OHLC_OPEN, MarketSimulatorPlugin.COL_OHLC_HIGH,
+                    MarketSimulatorPlugin.COL_OHLC_LOW, MarketSimulatorPlugin.COL_OHLC_CLOSE,
+                    MarketSimulatorPlugin.COL_OHLC_VOLUME)) {
+                assertTrue(roll.get(column) != null, "a roll carries " + column + ": " + roll);
+            }
+            assertEquals(roll.getDecimal(MarketSimulatorPlugin.COL_OHLC_OPEN),
+                    roll.getDecimal(MarketSimulatorPlugin.COL_OHLC_CLOSE), "a new bar opens at its first trade");
+        }
+    }
+
+    /** A doji until the first trade: a fresh feed's synced bars are the start price with volume 0. */
+    @Test
+    void theFirstBarIsADojiAtTheStartPrice() {
+        final MarketFeed fresh = new MarketFeed(new OrderBookMarket(COUNT, DEPTH, HISTORY, new BigDecimal("0.01"),
+                21L, () -> 4_321L), new ManualScheduler(), Duration.ofMillis(10), 0, System.getLogger("test"),
+                1_000L);
+        final Replica bars = new Replica();
+        fresh.subscribe(MarketFeed.Table.OHLC, bars);
+        fresh.tick(); // syncs; zero events per tick, so nothing trades
+        for (int i = 0; i < COUNT; i++) {
+            final String symbol = MarketSimulatorPlugin.symbol(i);
+            final BigDecimal start = market.priceOf(market.lastPriceTicks(i)); // same seed, unstepped
+            assertEquals(bar(symbol, 4_000L, start, start, start, start, 0L), bars.rows.get(symbol), symbol);
+        }
+    }
+
+    /**
+     * #302: a prices sync replaces a stale row with a full one and sends NO clear, so a row the plugin's
+     * walk owns (an unmodelled symbol) survives. Mutation: send a clear first → the walk's row is gone.
+     */
+    @Test
+    void aPricesSyncReplacesStaleRowsWithoutAClear() {
+        final Replica replica = new Replica();
+        replica.rows.put("SIM00000", FieldMap.builder().string(MarketSimulatorPlugin.COL_SYMBOL, "SIM00000")
+                .decimal(MarketSimulatorPlugin.COL_PRICE, new BigDecimal("999.99")).build());
+        final FieldMap walkRow = FieldMap.builder().string(MarketSimulatorPlugin.COL_SYMBOL, "SIM00099").build();
+        replica.rows.put("SIM00099", walkRow);
+        feed.subscribe(MarketFeed.Table.PRICES, replica);
+        feed.tick();
+        assertEquals(0, replica.clears);
+        assertEquals(walkRow, replica.rows.get("SIM00099"), "the walk's row is not this feed's to clear");
+        for (int i = 0; i < COUNT; i++) {
+            final String symbol = MarketSimulatorPlugin.symbol(i);
+            assertEquals(market.priceOf(market.lastPriceTicks(i)),
+                    replica.rows.get(symbol).getDecimal(MarketSimulatorPlugin.COL_PRICE), symbol);
+        }
+    }
+
+    private static FieldMap bar(final String symbol, final long start, final BigDecimal open, final BigDecimal high,
+            final BigDecimal low, final BigDecimal close, final long volume) {
+        return FieldMap.builder()
+                .string(MarketSimulatorPlugin.COL_SYMBOL, symbol)
+                .int64(MarketSimulatorPlugin.COL_OHLC_BAR_START, start)
+                .decimal(MarketSimulatorPlugin.COL_OHLC_OPEN, open)
+                .decimal(MarketSimulatorPlugin.COL_OHLC_HIGH, high)
+                .decimal(MarketSimulatorPlugin.COL_OHLC_LOW, low)
+                .decimal(MarketSimulatorPlugin.COL_OHLC_CLOSE, close)
+                .int64(MarketSimulatorPlugin.COL_OHLC_VOLUME, volume)
+                .build();
+    }
+
     private static boolean looksLikeOneBook(final Map<String, FieldMap> rows) {
         return BookStateOracle.BOOK.equals(BookStateOracle.verdict(rows.values(), rows.size()));
     }

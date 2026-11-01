@@ -1,5 +1,6 @@
 package com.soliscode.webui.datasource.simulator;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -16,11 +17,15 @@ import com.soliscode.webui.datasource.spi.Subscription;
 import com.soliscode.webui.datasource.spi.SubscriptionListener;
 
 /**
- * Streams one {@link OrderBookMarket} as the {@code book} and {@code trades} tables (#294).
+ * Streams one {@link OrderBookMarket} as the {@code book} and {@code trades} tables (#294) and, with the
+ * plugin's {@code pricesFromBook}, as the modelled symbols' {@code prices} and {@code ohlc-bars} rows
+ * (#302): four projections of one market, emitted in one pass per event.
  *
  * <p>Everything happens under one lock: registering, closing, and every tick's deliveries. So a tick
- * never interleaves with a subscribe or a close, deliveries are never concurrent, and nothing is
- * delivered once {@link Subscription#close()} has returned.
+ * never interleaves with a subscribe or a close, the feed's own deliveries are never concurrent, and
+ * nothing is delivered once {@link Subscription#close()} has returned. (A {@code prices} or
+ * {@code ohlc-bars} listener also receives the plugin's walk for the unmodelled symbols, on another
+ * thread; their keys are disjoint, which is all the SPI asks.)
  *
  * <p>A subscriber is synced on the next tick, never inside {@code subscribe}, so a listener that throws
  * on its first callback cannot fail the subscribe call. A sync is {@code onClear}, then every current
@@ -37,7 +42,10 @@ import com.soliscode.webui.datasource.spi.SubscriptionListener;
 final class MarketFeed {
 
     /** Which table a subscriber reads. */
-    enum Table { BOOK, TRADES }
+    enum Table { BOOK, TRADES, PRICES, OHLC }
+
+    /** The OHLC bucket width when none is given: the plugin's default {@code barIntervalMs}. */
+    private static final long DEFAULT_BAR_INTERVAL_MICROS = 60_000_000L;
 
     private final Object lock = new Object();
     private final OrderBookMarket market;
@@ -48,19 +56,47 @@ final class MarketFeed {
 
     /** The book rows as of the last event, per symbol: what a synced subscriber holds. */
     private final List<Map<String, FieldMap>> book = new ArrayList<>();
+    /** The {@code prices} row and the current {@code ohlc-bars} bar, per symbol, as of the last event. */
+    private final FieldMap[] prices;
+    private final FieldMap[] bars;
+    private final long barIntervalMicros;
     private final List<Tap> taps = new ArrayList<>();
     private ScheduledHandle handle;
     private boolean stopped;
 
     MarketFeed(final OrderBookMarket orderBookMarket, final Scheduler tickScheduler, final Duration tickPeriod,
             final int events, final System.Logger logger) {
+        this(orderBookMarket, tickScheduler, tickPeriod, events, logger, DEFAULT_BAR_INTERVAL_MICROS);
+    }
+
+    MarketFeed(final OrderBookMarket orderBookMarket, final Scheduler tickScheduler, final Duration tickPeriod,
+            final int events, final System.Logger logger, final long barMicros) {
         this.market = orderBookMarket;
         this.scheduler = tickScheduler;
         this.period = tickPeriod;
         this.eventsPerTick = events;
         this.log = logger;
-        for (int i = 0; i < market.instrumentCount(); i++) {
+        this.barIntervalMicros = barMicros;
+        final int count = market.instrumentCount();
+        this.prices = new FieldMap[count];
+        this.bars = new FieldMap[count];
+        final long now = market.nowMicros();
+        for (int i = 0; i < count; i++) {
             book.add(market.bookRows(i));
+            prices[i] = pricesRow(i, now);
+            // The first bar starts now, at the start price with volume 0: a doji until the first trade.
+            final BigDecimal start = market.priceOf(market.lastPriceTicks(i));
+            bars[i] = barRow(market.symbol(i), bucket(now), start, start, start, start, 0L);
+        }
+    }
+
+    /**
+     * The price to fill a market order at (#302): the best ask for a buy, the best bid for a sell, read
+     * under the lock. The order is the user's own, so it takes no liquidity from the model.
+     */
+    BigDecimal fillPrice(final int i, final boolean buy) {
+        synchronized (lock) {
+            return market.priceOf(buy ? market.bestAskTicks(i) : market.bestBidTicks(i));
         }
     }
 
@@ -129,21 +165,42 @@ final class MarketFeed {
                     return;
                 }
                 final OrderBookMarket.Event event = market.step();
-                final List<Delta> bookDeltas = diffBook(event.symbol());
+                final int i = event.symbol();
+                final List<Delta> bookDeltas = diffBook(i);
+                // The projections update on every event, whoever is subscribed, so a later sync is current.
+                final FieldMap pricesPatch = diffPrices(i, event.trade());
+                final FieldMap barPatch = event.trade() == null ? null : nextBar(i, event.trade());
+                final RecordKey symbolKey = RecordKey.of(market.symbol(i));
                 for (final Tap tap : List.copyOf(taps)) {
                     if (!tap.synced || tap.closed) {
                         continue;
                     }
                     try {
-                        if (tap.table == Table.BOOK) {
-                            for (final Delta delta : bookDeltas) {
-                                if (tap.closed) {
-                                    break;
+                        switch (tap.table) {
+                            case BOOK -> {
+                                for (final Delta delta : bookDeltas) {
+                                    if (tap.closed) {
+                                        break;
+                                    }
+                                    delta.deliver(tap.listener);
                                 }
-                                delta.deliver(tap.listener);
                             }
-                        } else if (event.trade() != null) {
-                            tap.listener.onRecord(RecordKey.of(event.tradeKey()), event.trade());
+                            case TRADES -> {
+                                if (event.trade() != null) {
+                                    tap.listener.onRecord(RecordKey.of(event.tradeKey()), event.trade());
+                                }
+                            }
+                            case PRICES -> {
+                                if (pricesPatch != null) {
+                                    tap.listener.onPatch(symbolKey, pricesPatch);
+                                }
+                            }
+                            case OHLC -> {
+                                if (barPatch != null) {
+                                    tap.listener.onPatch(symbolKey, barPatch);
+                                }
+                            }
+                            default -> throw new IllegalStateException("unknown table " + tap.table);
                         }
                     } catch (final RuntimeException failure) {
                         failed(tap, failure);
@@ -159,6 +216,10 @@ final class MarketFeed {
      * holds two symbols or is a single ask row, and never looks like one instrument's whole book.
      */
     private void sync(final Tap tap) {
+        if (tap.table == Table.PRICES || tap.table == Table.OHLC) {
+            syncSymbolRows(tap);
+            return;
+        }
         try {
             tap.listener.onClear();
             final List<Iterator<Map.Entry<String, FieldMap>>> symbols = new ArrayList<>();
@@ -184,6 +245,99 @@ final class MarketFeed {
         } catch (final RuntimeException failure) {
             failed(tap, failure);
         }
+    }
+
+    /**
+     * A {@code prices} or {@code ohlc-bars} sync (#302): every modelled symbol's full row, and NO clear.
+     * The keys are the fixed symbols, so a full row replaces any stale one, and a clear would also wipe
+     * the rows of the plugin's walk for the unmodelled symbols, which this feed does not own.
+     */
+    private void syncSymbolRows(final Tap tap) {
+        try {
+            final FieldMap[] rows = tap.table == Table.PRICES ? prices : bars;
+            for (int i = 0; i < rows.length; i++) {
+                if (tap.closed) {
+                    return;
+                }
+                tap.listener.onRecord(RecordKey.of(market.symbol(i)), rows[i]);
+            }
+            tap.synced = true;
+        } catch (final RuntimeException failure) {
+            failed(tap, failure);
+        }
+    }
+
+    /**
+     * Symbol {@code i}'s {@code prices} row after an event: the changed columns and {@code lastUpdate}, or
+     * null when the price and best sizes did not change. A trade stamps it with the trade's own time.
+     */
+    private FieldMap diffPrices(final int i, final FieldMap trade) {
+        final long now = trade != null ? trade.getLong(OrderBookMarket.COL_TIME) : market.nowMicros();
+        final FieldMap next = pricesRow(i, now);
+        final FieldMap old = prices[i];
+        if (sameQuote(old, next)) {
+            return null;
+        }
+        prices[i] = next;
+        return changed(old, next);
+    }
+
+    private static boolean sameQuote(final FieldMap a, final FieldMap b) {
+        return Objects.equals(a.get(MarketSimulatorPlugin.COL_PRICE), b.get(MarketSimulatorPlugin.COL_PRICE))
+                && Objects.equals(a.get(MarketSimulatorPlugin.COL_BID_SIZE), b.get(MarketSimulatorPlugin.COL_BID_SIZE))
+                && Objects.equals(a.get(MarketSimulatorPlugin.COL_ASK_SIZE), b.get(MarketSimulatorPlugin.COL_ASK_SIZE));
+    }
+
+    private FieldMap pricesRow(final int i, final long now) {
+        return FieldMap.builder()
+                .string(MarketSimulatorPlugin.COL_SYMBOL, market.symbol(i))
+                .decimal(MarketSimulatorPlugin.COL_PRICE, market.priceOf(market.lastPriceTicks(i)))
+                .int64(MarketSimulatorPlugin.COL_BID_SIZE, market.bestBidSize(i))
+                .int64(MarketSimulatorPlugin.COL_ASK_SIZE, market.bestAskSize(i))
+                .int64(MarketSimulatorPlugin.COL_LAST_UPDATE, now)
+                .build();
+    }
+
+    /**
+     * Fold a trade into symbol {@code i}'s current bar, by the trade's own time (#302). A trade in the
+     * bar's bucket extends it (high, low, close, volume); one in any other bucket, later or earlier,
+     * rolls it: a new {@code barStart} with {@code open = high = low = close} at the trade's price.
+     */
+    private FieldMap nextBar(final int i, final FieldMap trade) {
+        final FieldMap bar = bars[i];
+        final BigDecimal price = trade.getDecimal(OrderBookMarket.COL_PRICE);
+        final long size = trade.getLong(OrderBookMarket.COL_SIZE);
+        final long bucket = bucket(trade.getLong(OrderBookMarket.COL_TIME));
+        final FieldMap next;
+        if (bucket != bar.getLong(MarketSimulatorPlugin.COL_OHLC_BAR_START)) {
+            next = barRow(market.symbol(i), bucket, price, price, price, price, size);
+        } else {
+            next = barRow(market.symbol(i), bucket, bar.getDecimal(MarketSimulatorPlugin.COL_OHLC_OPEN),
+                    bar.getDecimal(MarketSimulatorPlugin.COL_OHLC_HIGH).max(price),
+                    bar.getDecimal(MarketSimulatorPlugin.COL_OHLC_LOW).min(price), price,
+                    bar.getLong(MarketSimulatorPlugin.COL_OHLC_VOLUME) + size);
+        }
+        bars[i] = next;
+        // A roll sends the whole new bar, as the walk does: a client upserts candles by barStart, and a
+        // column equal to the old bar's would otherwise be left out of the patch.
+        return bucket != bar.getLong(MarketSimulatorPlugin.COL_OHLC_BAR_START) ? next : changed(bar, next);
+    }
+
+    private long bucket(final long micros) {
+        return Math.floorDiv(micros, barIntervalMicros) * barIntervalMicros;
+    }
+
+    private static FieldMap barRow(final String symbol, final long barStart, final BigDecimal open,
+            final BigDecimal high, final BigDecimal low, final BigDecimal close, final long volume) {
+        return FieldMap.builder()
+                .string(MarketSimulatorPlugin.COL_SYMBOL, symbol)
+                .int64(MarketSimulatorPlugin.COL_OHLC_BAR_START, barStart)
+                .decimal(MarketSimulatorPlugin.COL_OHLC_OPEN, open)
+                .decimal(MarketSimulatorPlugin.COL_OHLC_HIGH, high)
+                .decimal(MarketSimulatorPlugin.COL_OHLC_LOW, low)
+                .decimal(MarketSimulatorPlugin.COL_OHLC_CLOSE, close)
+                .int64(MarketSimulatorPlugin.COL_OHLC_VOLUME, volume)
+                .build();
     }
 
     private void failed(final Tap tap, final RuntimeException failure) {
