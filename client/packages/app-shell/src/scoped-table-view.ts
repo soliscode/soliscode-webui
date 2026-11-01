@@ -1,6 +1,9 @@
+import type { ConnectionClient, FrameScheduler } from '@soliscode/connection';
+
 import type { ViewModel } from './interpreter.js';
 import type { ParamSink } from './link-coordinator.js';
 import type { MountedView, PanelHost } from './panel-host.js';
+import { mountParamControls, type ParamControlsHost } from './param-controls.js';
 import { splitViewScope, type ViewScope } from './view-scope.js';
 
 /** What a scoped table view persists: the same shape the record view stores (ADR-0033). */
@@ -33,7 +36,14 @@ export function mountScopedTableView(
     scope: ViewScope,
     innerHost: PanelHost | undefined
   ) => MountedView,
-  host?: PanelHost
+  host?: PanelHost,
+  /**
+   * Where a param's `control` renders, and what its choice list subscribes through (#323): the
+   * record view's strip, in the view toolbar. It sits OUTSIDE the grid this wrapper remounts on a
+   * re-scope, so a pick re-scopes the list without tearing down the dropdown that made it. Absent ⇒
+   * every param is link-driven only.
+   */
+  controls?: ParamControlsHost & { connection: ConnectionClient; frames: FrameScheduler }
 ): MountedView & { params: ParamSink } {
   const declared = view.params ?? {};
   // Restore the persisted scope, DECLARED params only — a stale document's leftovers are not this
@@ -98,36 +108,59 @@ export function mountScopedTableView(
 
   render();
 
+  /** The ONE writer: the strip's picks and a `parameter` reaction both land here. */
+  let refreshControls: () => void = () => undefined;
+  const setParams = (next: Readonly<Record<string, string | undefined>>): void => {
+    // A WHOLE answer or nothing — the same rule the record view applies, and it was only a
+    // comment here while the code merged partials. Composing a scope from a partial write opens
+    // a subscription on a half-updated key: it matches nothing, or worse matches the wrong rows
+    // for one frame (ADR-0033 §3, the reason ParamSink takes a whole set at all).
+    const complete: Record<string, string> = {};
+    for (const name of Object.keys(declared)) {
+      const value = next[name];
+      if (value === undefined) {
+        return; // not a whole answer for this view — ignore it rather than compose one
+      }
+      complete[name] = value;
+    }
+    if (Object.keys(complete).every((name) => values[name] === complete[name])) {
+      return; // re-delivering the same context must not tear down and re-open a subscription
+    }
+    values = complete;
+    // Merged, not replaced: the grid's sort and layout outlive a re-scope.
+    stored = { ...stored, params: complete } satisfies ScopedTableState;
+    save();
+    render();
+    // A link moves the dropdown: the strip renders the slot, so it re-reads it on every change.
+    refreshControls();
+  };
+
+  const paramControls =
+    controls === undefined
+      ? undefined
+      : mountParamControls({
+          viewId: view.id,
+          declared,
+          connection: controls.connection,
+          frames: controls.frames,
+          host,
+          controls,
+          values: () => values,
+          setParams,
+        });
+  if (paramControls !== undefined) {
+    refreshControls = paramControls.refresh;
+  }
+
   return {
     dispose: () => {
+      refreshControls = () => undefined;
+      paramControls?.dispose();
       inner?.dispose();
       inner = undefined;
       body.remove();
     },
-    params: {
-      set: (next) => {
-        // A WHOLE answer or nothing — the same rule the record view applies, and it was only a
-        // comment here while the code merged partials. Composing a scope from a partial write opens
-        // a subscription on a half-updated key: it matches nothing, or worse matches the wrong rows
-        // for one frame (ADR-0033 §3, the reason ParamSink takes a whole set at all).
-        const complete: Record<string, string> = {};
-        for (const name of Object.keys(declared)) {
-          const value = next[name];
-          if (value === undefined) {
-            return; // not a whole answer for this view — ignore it rather than compose one
-          }
-          complete[name] = value;
-        }
-        if (Object.keys(complete).every((name) => values[name] === complete[name])) {
-          return; // re-delivering the same context must not tear down and re-open a subscription
-        }
-        values = complete;
-        // Merged, not replaced: the grid's sort and layout outlive a re-scope.
-        stored = { ...stored, params: complete } satisfies ScopedTableState;
-        save();
-        render();
-      },
-    },
+    params: { set: setParams },
   };
 }
 

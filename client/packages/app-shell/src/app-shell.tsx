@@ -1083,7 +1083,10 @@ function mountViewContent(
             contentHost,
             view,
             (into, scope, innerHost) => mountTable(into, scope, innerHost),
-            host
+            host,
+            // A param's `control` renders in the view toolbar, as on a record view (#323) — outside
+            // the grid the wrapper remounts, so a pick re-scopes without tearing down its dropdown.
+            { toolbarHost, mountPortal, connection, frames }
           )
         : undefined;
     const mounted: MountedView = scoped ?? mountTable(contentHost);
