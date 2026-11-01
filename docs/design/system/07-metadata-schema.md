@@ -652,15 +652,17 @@ selected run, scoped by `runId`, rather than every run's agents served in full a
   no-op.
 - **A control (#323).** A table view's param may declare the same `control` a record view's does
   (below), and it renders the same way: in the view toolbar strip, writing the one param slot a
-  `parameter` reaction writes, so a pick re-scopes the list exactly as a link does and an incoming link
-  moves the dropdown. A pick is a whole answer: with several params, it re-states the others' current
-  values, and while any of them has no value the pick changes nothing (the view stays UNSET). The
-  control sits outside the scoped grid, so a re-scope remounts the grid and not the control.
-  **Publish checks it from 1.26** with the record view's rules (`from.table` declared, `value` and
-  `label` and `orderBy.column` columns of it, `direction` `asc`/`desc`, `limit` in 1..1000). Below 1.26
-  the control renders but publish does not check it: the client drops a structurally malformed one
-  (leaving the param link-driven), one whose `from.table` the server refuses shows "list
-  unavailable", and one naming a column its table lacks offers an empty list. The fence is there because a new refusal stops a bundled document from booting.
+  `parameter` reaction writes, so a pick re-scopes the list exactly as a link does and an incoming
+  link moves the dropdown. The control sits outside the scoped grid, so a re-scope remounts the grid
+  and not the control. **Publish checks it from 1.26** with the record view's rules (`kind` is
+  `dropdown`; `from` is an object; `from.table` is a declared **source** table; `value`, `label` and
+  `orderBy.column` are columns of it; `direction` is `asc` or `desc`; `limit` is an integer in
+  1..1000). Below 1.26 the control renders but publish does not check it. The client drops a
+  structurally malformed one, leaving the param link-driven. Of a well-formed one: a `from.table`
+  the server refuses shows "list unavailable"; an unknown `value` column offers an empty list; an
+  unknown `label` column labels each choice by its value; an unknown `orderBy.column` offers the
+  first `limit` rows by key rather than by the authored order. The fence is there because a new
+  refusal stops a bundled document from booting.
 
 Record-view publish rules, all of which exist to make "a record view shows exactly ONE row" true by
 construction rather than by hope — a scope on a non-key column can legitimately match many, and a
@@ -700,12 +702,21 @@ replayed context on restore overwrites the persisted one.
 ```
 
 It renders in the view toolbar strip, so a one-view panel folds it into the panel header. `from.table`
-may be any declared table — a detail panel fed from a list table is the normal case. `orderBy` is
+may be any declared **source** table — a detail panel fed from a list table is the normal case
+(a virtual table is refused as unknown; #323 keeps that rule rather than widening it). `orderBy` is
 structured `{column, direction}` and `limit` an integer in **1..1000**, both **required**: the choice
 list is a real subscription with no column projection, so requiring them makes the data-plane cost
 authored rather than defaulted. The control writes and renders the SAME param slot a `parameter`
 reaction writes, which is what makes an incoming link move it. A param with no control is
 link-driven only.
+
+A write is a **whole answer** (ADR-0033 §1): the view applies a set of values only when it covers
+every declared param. A pick on a view whose params all have values re-states the others' current
+values. While some param still has **no** value, a pick is held as that control's **draft**: the
+dropdown shows it, the view stays UNSET, and the strip writes once the picks and the values cover
+every param (#323). Without the draft, a view with two controlled params and no link could never
+leave UNSET, since no single pick is a whole answer. A value that arrives from a link or a restore
+supersedes the draft for its param.
 
 Both `emits` and `consumes` use the same `fields` map (the direction is fixed by role: emits map
 context-path ← column; consumes map column ← context-path). Reactions are `filter` | `resubscribe` | `highlight` | `parameter` (Phase 2 adds the separate

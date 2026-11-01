@@ -165,7 +165,7 @@ Per client subscription, pinned to its table's shard set:
    needs a multi-frame transaction first (#307).
 
    How each client consumer reads frames (`rg -n "\.onDelta\(" client/apps client/packages/app-shell/src`):
-   `table-view`, `chart-view`, `pack-view`, `bound-toggle`, the record view's feed and the dev harness
+   `table-view`, `chart-view`, `pack-view`, `bound-toggle`, the param-control choice feed and the dev harness
    hand each frame to a `PanelStore`, which applies every pending frame before it notifies
    (`PanelStore.flush`, once per animation frame), so they render whole frames. `chart-history`
    accumulates a one-shot history load and renders nothing per frame. The record view's subscription
