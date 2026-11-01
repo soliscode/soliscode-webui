@@ -128,14 +128,22 @@ function parseInt64(value: unknown): bigint | undefined {
   return undefined;
 }
 
-/** Compare two decimal strings exactly (sign + integer magnitude + zero-padded fraction). */
+/** A decimal string's magnitude is zero (`0`, `000`, `0.00`): its sign then means nothing (#320). */
+function isZeroMagnitude(text: string): boolean {
+  return /^0+(\.0+)?$/.test(text);
+}
+
+/**
+ * Compare two decimal strings exactly (sign + integer magnitude + zero-padded fraction). A zero is
+ * unsigned, as the server's `BigDecimal.compareTo` treats it: `"-0"` equals `"0"` (#320).
+ */
 function compareDecimal(a: string, b: string): number {
-  const negA = a.startsWith('-');
-  const negB = b.startsWith('-');
+  const negA = a.startsWith('-') && !isZeroMagnitude(a.slice(1));
+  const negB = b.startsWith('-') && !isZeroMagnitude(b.slice(1));
   if (negA !== negB) {
     return negA ? -1 : 1;
   }
-  const magnitude = compareMagnitude(negA ? a.slice(1) : a, negB ? b.slice(1) : b);
+  const magnitude = compareMagnitude(a.replace(/^-/, ''), b.replace(/^-/, ''));
   return negA ? -magnitude : magnitude;
 }
 
@@ -154,6 +162,32 @@ function compareMagnitude(a: string, b: string): number {
   const af = aFrac.padEnd(width, '0');
   const bf = bFrac.padEnd(width, '0');
   return af === bf ? 0 : af < bf ? -1 : 1;
+}
+
+/**
+ * A number written out in plain digits: `String(n)`'s digits with any exponent shifted out. These are
+ * the shortest round-trip digits, the ones the server reads (`BigDecimal.valueOf(double)`), so a number
+ * bound compares as the server compares it (doc 07 §Commands, #320). `String(1e-8)` is `"1e-8"`, which
+ * {@link compareDecimal} mis-ordered; `toFixed` would write the double's binary digits instead
+ * (`0.1` → `0.10000000000000000555`).
+ */
+function plainDigits(n: number): string {
+  const text = String(n);
+  const e = text.indexOf('e');
+  if (e < 0) {
+    return text;
+  }
+  const sign = text.startsWith('-') ? '-' : '';
+  const [whole = '', frac = ''] = text.slice(sign.length, e).split('.');
+  const digits = whole + frac;
+  const point = whole.length + Number(text.slice(e + 1)); // where the decimal point falls in `digits`
+  if (point <= 0) {
+    return `${sign}0.${'0'.repeat(-point)}${digits}`;
+  }
+  if (point >= digits.length) {
+    return sign + digits + '0'.repeat(point - digits.length);
+  }
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
 }
 
 /** Compile one parameter declaration into its client contract (mirrors webui-command ParamValidator). */
@@ -176,8 +210,20 @@ export function compileField(declaration: ParamDeclaration): FieldContract {
 
   const intBound = (bound: number | string | undefined): bigint | undefined =>
     bound === undefined ? undefined : parseInt64(typeof bound === 'number' ? bound : bound.trim());
-  const decBound = (bound: number | string | undefined): string | undefined =>
-    bound === undefined ? undefined : String(bound).trim();
+  // A decimal bound the client cannot read as the server does is SKIPPED, as an unsafe int64 bound is:
+  // an integer-valued number past ±(2^53−1) was rounded by JSON.parse, so comparing against it would
+  // refuse values the server accepts. The client is never stricter than the server about a bound (#320).
+  const decBound = (bound: number | string | undefined): string | undefined => {
+    if (bound === undefined) {
+      return undefined;
+    }
+    if (typeof bound === 'number') {
+      return Number.isFinite(bound) && !(Number.isInteger(bound) && !Number.isSafeInteger(bound))
+        ? plainDigits(bound)
+        : undefined;
+    }
+    return bound.trim();
+  };
 
   const validate = (value: unknown): string | undefined => {
     if (isAbsent(value)) {
