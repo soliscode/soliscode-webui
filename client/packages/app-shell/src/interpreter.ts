@@ -390,11 +390,12 @@ export interface ConsumeRule {
 }
 
 /**
- * One declared view PARAMETER (ADR-0033): named state that scopes the view's subscription.
+ * One declared view PARAMETER (ADR-0033; on a table view from 1.15, ADR-0035): named state that
+ * scopes the view's subscription.
  *
  * `scopes` names a column on the view's own bound table; the param's value scopes the subscription
- * to `<column> = <value>` through the same `SUBSCRIBE_UPDATE` path the `resubscribe` reaction uses.
- * There is deliberately no `default`: an arbitrary starting row is a wrong answer that looks like a
+ * to `<column> = <value>`, as a source param or a filter clause on a fresh SUBSCRIBE
+ * (`splitViewScope`), never a `SUBSCRIBE_UPDATE`. There is deliberately no `default`: an arbitrary starting row is a wrong answer that looks like a
  * right one. A control (`params.<name>.control`) arrives at metadataVersion 1.12.
  */
 export interface ViewParam {

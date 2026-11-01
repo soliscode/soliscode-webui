@@ -583,10 +583,11 @@ view, 16 views per panel). Below 1.25 the key is ignored by the
 validator and the client. A kept rule's values (the strings at its context paths) are stored in the
 user's workspace: declare `keep` only on a rule whose paths carry nothing secret.
 
-### View parameters (1.11, ADR-0033)
+### View parameters (1.11 record views, 1.15 table views; ADR-0033, ADR-0035)
 
-A **`record`** view declares `params`: named state that scopes its subscription. Each param names a
-column on the view's own bound table; its value scopes the subscription to `<column> = <value>`.
+A **`record`** view, and from **1.15** a **`table`** view, declares `params`: named state that scopes
+its subscription. Each param names a column on the view's own bound table; its value scopes the
+subscription to `<column> = <value>`.
 
 ```jsonc
 {
@@ -602,13 +603,52 @@ column on the view's own bound table; its value scopes the subscription to `<col
 }
 ```
 
-`params` is an object keyed by param name, and is valid on a **`record` view and nowhere else**: a
-param on a table view would have to compose with that view's user filter, its search box and its link
-overlays, and that composition is deliberately unspecified until something needs it.
+`params` is an object keyed by param name, valid on a **`record`** view (1.11) and a **`table`** view
+(1.15) and refused on every other view type. A param whose column is a **source param** of the table
+(1.14, below) travels as a `Subscribe.params` entry, since it says which data exists; any other param
+travels as a filter clause on the same SUBSCRIBE. Either way the join is on the COLUMN, never on the
+name.
 
-Publish rules, all of which exist to make "a record view shows exactly ONE row" true by construction
-rather than by hope — a scope on a non-key column can legitimately match many, and a view that
-rendered the first of them would be a wrong answer that looks like a right one:
+**A table view's params (1.15)** make a master-detail list a scoped subscription: the agents of the
+selected run, scoped by `runId`, rather than every run's agents served in full and narrowed by a
+`filter` link in the client.
+
+```jsonc
+{
+  "id": "agents",
+  "type": "table",
+  "table": "agents",
+  "params": { "run": { "scopes": "runId" } },
+  "linking": {
+    "consumes": [
+      { "type": "org.example.run", "reaction": "parameter", "fields": { "run": "id.runId" } }
+    ]
+  },
+  "config": { "userFilter": true, "search": true, "...": "table view config" }
+}
+```
+
+- **Publish rules.** Each param `scopes` a column of the bound table, and no two scope the same
+  column. Unlike a record view, the params need not cover the key: a list scoped to one run leaves
+  the agent column free. A table whose source param is `required` must be scoped by a view param
+  (otherwise the view is UNSET forever). From 1.21, no view param may scope a `literal` or
+  `principal` param's column (ADR-0035 §6). The `filter`/`resubscribe` rule below applies too;
+  `highlight` is allowed.
+- **Composition (ADR-0033 §5).** The param scope is the view's **base scope**. The user filter ANDs
+  onto it and the search box's `contains` match ORs across the searchable columns *within* it.
+  Neither can widen past it: clearing the filter, or a rejected filter update rolling back, falls
+  back to the base scope, never to an empty filter. The base is not written into `viewState` as the
+  user's filter; it is re-derived from the params on every mount.
+- **Re-scoping.** A new param value (a new selection in a linked panel) **remounts** the table on
+  the new scope: the old subscription closes and a fresh SUBSCRIBE opens, so selection, scroll and
+  pending edits never point at another scope's rows (ADR-0035 §4). Re-delivering the same value is a
+  no-op.
+- **Link-driven only, today.** A `control` on a table view's param is not rendered: the dropdown is
+  record-view-only. Set a table view's params from a `parameter` reaction.
+
+Record-view publish rules, all of which exist to make "a record view shows exactly ONE row" true by
+construction rather than by hope — a scope on a non-key column can legitimately match many, and a
+view that rendered the first of them would be a wrong answer that looks like a right one:
 
 - the bound table declares a **non-empty** key (otherwise the coverage rule below passes vacuously);
 - **every** key column is scoped by a param, and **no two** params scope the same column (two scopes
