@@ -130,7 +130,7 @@ public final class CommandCatalog {
     }
 
     private static BigDecimal bound(final JsonNode value) {
-        return value == null || value.isNull() ? null : value.decimalValue();
+        return value == null || value.isNull() ? null : CommandRules.boundValue(value);
     }
 
     private static FieldType fieldType(final String commandId, final String paramId, final String typeName) {

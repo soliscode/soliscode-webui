@@ -6,8 +6,10 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.soliscode.webui.common.field.DecimalValues;
 
 /**
  * The command declaration rules that both gates a command crosses enforce (#313): publish
@@ -29,6 +31,9 @@ import com.fasterxml.jackson.databind.JsonNode;
  *   <li>the compile also refuses a non-integer {@code timeoutMs} ({@code "5000"}), which it used to
  *       coerce and publish already refused.</li>
  * </ol>
+ * A bound on an int64 or decimal param may be the exact string form (#320, doc 07 §Commands): the
+ * client's own pattern, at most {@link #MAX_BOUND_TEXT} characters, converted by {@link #boundValue}, the
+ * one conversion the compile also uses.
  * Ids, sources and param types stay with the validator's own rules: a command with a blank or unknown
  * source gets no adapter-group error, and a param with no id or an unknown type or {@code items} gets no
  * further checks here. The pinning fixture is
@@ -43,7 +48,14 @@ public final class CommandRules {
     /** A command param's element scalar types, also the valid {@code items} of a {@code list} param (#67). */
     static final Set<String> LIST_ITEM_TYPES =
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum");
+    /** The longest exact-string bound: the size of number token Jackson accepts (doc 07 §Commands, #320). */
+    static final int MAX_BOUND_TEXT = 1000;
     private static final Set<String> NUMERIC = Set.of("int64", "float64", "decimal");
+    // The client's own INT_RE / DECIMAL_RE (field-contract.ts), matched over the WHOLE string, ASCII only
+    // (`[0-9]`, not `\d`): Java's find() would accept a trailing newline, and new BigDecimal alone accepts
+    // `+5`, `1e3`, `.5`, `5.` and non-ASCII digits, none of which the client reads.
+    private static final Pattern INT_TEXT = Pattern.compile("-?[0-9]+");
+    private static final Pattern DECIMAL_TEXT = Pattern.compile("-?[0-9]+(\\.[0-9]+)?");
 
     private CommandRules() { }
 
@@ -128,36 +140,57 @@ public final class CommandRules {
                         + "' requires non-empty 'values'");
             }
         }
-        final BigDecimal minimum = bound(commandId, id, param, "minimum", NUMERIC.contains(scalar), base, err);
-        final BigDecimal maximum = bound(commandId, id, param, "maximum", NUMERIC.contains(scalar), base, err);
+        final BigDecimal minimum = bound(commandId, id, param, "minimum", scalar, base, err);
+        final BigDecimal maximum = bound(commandId, id, param, "maximum", scalar, base, err);
         if (minimum != null && maximum != null && minimum.compareTo(maximum) > 0) {
             err.accept(base + "/minimum", "command '" + commandId + "' param '" + id + "' has minimum > maximum");
         }
     }
 
     private static BigDecimal bound(final String commandId, final String id, final JsonNode param,
-            final String field, final boolean numeric, final String base, final BiConsumer<String, String> err) {
+            final String field, final String scalar, final String base, final BiConsumer<String, String> err) {
         final JsonNode value = param.get(field);
         if (value == null || value.isNull()) {
             return null;
         }
-        if (!numeric) {
-            err.accept(base + "/" + field, "command '" + commandId + "' param '" + id + "' field '" + field
-                    + "' applies only to numeric types");
+        final String where = "command '" + commandId + "' param '" + id + "' field '" + field + "'";
+        if (!NUMERIC.contains(scalar)) {
+            err.accept(base + "/" + field, where + " applies only to numeric types");
             return null;
         }
+        if (value.isTextual() && ("int64".equals(scalar) || "decimal".equals(scalar))) {
+            // The exact form (#320): only the client's own pattern, and bounded before it is parsed.
+            final Pattern form = "int64".equals(scalar) ? INT_TEXT : DECIMAL_TEXT;
+            if (value.asText().length() > MAX_BOUND_TEXT || !form.matcher(value.asText()).matches()) {
+                err.accept(base + "/" + field, where + " as a string must be an exact " + scalar + " ("
+                        + ("int64".equals(scalar) ? "-?digits" : "-?digits[.digits]") + ", at most "
+                        + MAX_BOUND_TEXT + " characters)");
+                return null;
+            }
+            return boundValue(value);
+        }
         if (!value.isNumber()) {
-            err.accept(base + "/" + field, "command '" + commandId + "' param '" + id + "' field '" + field
-                    + "' must be a number");
+            err.accept(base + "/" + field, where + " must be a number");
             return null;
         }
         // A double past its range parses as Infinity, and decimalValue() would throw. Only a FLOATING
         // number: a 400-digit integer is a BigIntegerNode, exact, and compiles.
         if (value.isFloatingPointNumber() && !Double.isFinite(value.doubleValue())) {
-            err.accept(base + "/" + field, "command '" + commandId + "' param '" + id + "' field '" + field
-                    + "' must be a finite number");
+            err.accept(base + "/" + field, where + " must be a finite number");
             return null;
         }
-        return value.decimalValue();
+        return boundValue(value);
+    }
+
+    /**
+     * A bound's value, the ONE conversion both gates use (#320): an exact string through
+     * {@link DecimalValues#parseBounded}, a number through {@code decimalValue()}. Meant for a bound
+     * {@link #check} accepted. The compile also reaches it for the one param the rules skip that it does
+     * not refuse first, an empty id: a malformed string there reads as null ({@code parseBounded}) and the
+     * compile then fails on the id itself ({@code ParamValidator}: "param id must not be blank"); a
+     * non-finite number throws first, also an IllegalArgumentException. Either way it fails closed.
+     */
+    public static BigDecimal boundValue(final JsonNode value) {
+        return value.isTextual() ? DecimalValues.parseBounded(value.asText(), MAX_BOUND_TEXT) : value.decimalValue();
     }
 }

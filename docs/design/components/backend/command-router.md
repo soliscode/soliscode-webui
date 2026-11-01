@@ -42,8 +42,9 @@ carry param ids for form mapping (doc 08).
 
 **Publish refuses what the compile refuses (#313).** The declaration rules the compile needs (the
 target source has an `adapterGroup`, a positive integer `timeoutMs`, `params` an array of unique ids,
-boolean `required`/`sensitive`, string and non-empty enum `values`, and finite, ordered numeric
-`minimum`/`maximum` on numeric types only, a list param being checked as its `items` type) live in ONE
+boolean `required`/`sensitive`, string and non-empty enum `values`, and finite, ordered
+`minimum`/`maximum` on numeric types only (a number, or on `int64`/`decimal` the exact string form,
+doc 07 §Commands, #320), a list param being checked as its `items` type) live in ONE
 class, `CommandRules` (`webui-metadata`). The validator reports every violation at publish; the compile
 runs it first and throws on the first. Before, 13 shapes published cleanly, and the compile then
 stopped the monolith at boot (`MarketDataBackend.start`) or, on a hot-swap, logged and kept the

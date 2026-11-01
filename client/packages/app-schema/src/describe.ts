@@ -468,8 +468,12 @@ const document: Described = obj(
             type: leaf('The param type.'),
             required: leaf('Whether it must be given.'),
             sensitive: leaf('Whether its value is redacted from the audit log.'),
-            minimum: leaf('The lowest value.'),
-            maximum: leaf('The highest value.'),
+            minimum: leaf(
+              'The lowest value: a number, or on int64/decimal the exact value as a string.'
+            ),
+            maximum: leaf(
+              'The highest value: a number, or on int64/decimal the exact value as a string.'
+            ),
             values: arr('An enum param: its values.', leaf('A value.')),
             items: leaf('An array param: its item type.'),
           })

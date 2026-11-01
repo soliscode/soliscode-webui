@@ -1,5 +1,5 @@
 {
-  "description": "Shared command-parameter validation cases run by BOTH the client field contract (@soliscode/components compileField) and the server validator (webui-command ParamValidator), so client and server can't drift. `value` is omitted for the absent/missing case. int64/decimal values are strings (exact); float64 is a JSON number; bool is a JSON boolean. timestamp is excluded (form millis vs wire micros differ by design).",
+  "description": "Shared command-parameter validation cases run by BOTH the client field contract (@soliscode/components compileField) and the server validator (webui-command ParamValidator), so client and server can't drift. `value` is omitted for the absent/missing case. int64/decimal values are strings (exact), and so may be an int64/decimal minimum/maximum (the exact form, doc 07 §Commands, #320; a number bound is valid too); float64 is a JSON number; bool is a JSON boolean. timestamp is excluded (form millis vs wire micros differ by design).",
   "cases": [
     { "name": "required string missing", "type": "string", "required": true, "valid": false },
     { "name": "optional string missing", "type": "string", "required": false, "valid": true },
@@ -28,6 +28,24 @@
     { "name": "list of int64 in range", "type": "list", "items": "int64", "minimum": 1, "value": ["5", "10"], "valid": true },
     { "name": "list of int64 with an element below minimum", "type": "list", "items": "int64", "minimum": 1, "value": ["5", "0"], "valid": false },
     { "name": "list of enum all in values", "type": "list", "items": "enum", "values": ["BUY", "SELL"], "value": ["BUY", "SELL"], "valid": true },
-    { "name": "list of enum with a non-member element", "type": "list", "items": "enum", "values": ["BUY", "SELL"], "value": ["BUY", "HOLD"], "valid": false }
+    { "name": "list of enum with a non-member element", "type": "list", "items": "enum", "values": ["BUY", "SELL"], "value": ["BUY", "HOLD"], "valid": false },
+    { "name": "int64 exact string maximum one past 2^53 admits itself", "type": "int64", "maximum": "9007199254740993", "value": "9007199254740993", "valid": true },
+    { "name": "decimal exact string maximum admits itself", "type": "decimal", "maximum": "1.0000000000000000001", "value": "1.0000000000000000001", "valid": true },
+    { "name": "decimal exact string minimum refuses a value just below it", "type": "decimal", "minimum": "1.0000000000000000001", "value": "1.00000000000000000005", "valid": false },
+    { "name": "list of decimals under an exact string maximum", "type": "list", "items": "decimal", "maximum": "1.0000000000000000001", "value": ["1.0000000000000000001", "0.5"], "valid": true },
+    { "name": "decimal tiny number minimum (written out, not 1e-8)", "type": "decimal", "minimum": 0.00000001, "value": "0.5", "valid": true },
+    { "name": "decimal number maximum past 2^53 is skipped by the client, exact on the server", "type": "decimal", "maximum": 12345678901234567891, "value": "12345678901234567500", "valid": true },
+    { "name": "decimal maximum -0 admits zero", "type": "decimal", "maximum": "-0", "value": "0", "valid": true },
+    { "name": "decimal maximum -0.00 admits zero", "type": "decimal", "maximum": "-0.00", "value": "0", "valid": true },
+    { "name": "decimal minimum 0 admits -0", "type": "decimal", "minimum": "0", "value": "-0", "valid": true },
+    { "name": "decimal number minimum 0.1 admits 0.1 (shortest digits, not toFixed)", "type": "decimal", "minimum": 0.1, "value": "0.1", "valid": true },
+    { "name": "int64 number maximum past 2^53 is skipped by the client, exact on the server", "type": "int64", "maximum": 9007199254740993, "value": "9007199254740993", "valid": true },
+    { "name": "decimal negative below a negative minimum", "type": "decimal", "minimum": "-1", "value": "-5", "valid": false },
+    { "name": "decimal negative above a negative maximum", "type": "decimal", "maximum": "-2", "value": "-1.5", "valid": false },
+    { "name": "decimal negative under a zero maximum", "type": "decimal", "maximum": "0", "value": "-0.5", "valid": true },
+    { "name": "decimal number minimum 1.5e-7 admits its own plain digits", "type": "decimal", "minimum": 1.5e-7, "value": "0.00000015", "valid": true },
+    { "name": "decimal number minimum 1.5e-7 refuses a value just below", "type": "decimal", "minimum": 1.5e-7, "value": "0.000000149", "valid": false },
+    { "name": "decimal 401-digit number maximum (Infinity to the browser) is skipped by the client", "type": "decimal", "maximum": 99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999, "value": "123456789", "valid": true },
+    { "name": "decimal subnormal number minimum is skipped by the client (Java and JS digits differ)", "type": "decimal", "minimum": 5e-324, "value": "0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000049", "valid": true }
   ]
 }

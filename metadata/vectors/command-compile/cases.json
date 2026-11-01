@@ -859,7 +859,7 @@
               {
                 "id": "qty",
                 "type": "int64",
-                "minimum": "1",
+                "minimum": true,
                 "maximum": 1000000
               },
               {
@@ -1536,7 +1536,7 @@
                 "id": "qty",
                 "type": "int64",
                 "minimum": 1,
-                "maximum": "5"
+                "maximum": false
               },
               {
                 "id": "note",
@@ -2112,6 +2112,1977 @@
       "compile": {
         "ok": false,
         "errorContains": "has unknown type"
+      }
+    },
+    {
+      "name": "an int64 string bound is the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": "1",
+                "maximum": "9007199254740993"
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true
+      }
+    },
+    {
+      "name": "a decimal string bound is the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "px",
+                "type": "decimal",
+                "minimum": "-0.00",
+                "maximum": "1.0000000000000000001"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true
+      }
+    },
+    {
+      "name": "a list of decimals takes a string bound",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "pxs",
+                "type": "list",
+                "items": "decimal",
+                "maximum": "99.5"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true
+      }
+    },
+    {
+      "name": "string bounds ordered only under exact comparison",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": "9007199254740993",
+                "maximum": "9007199254740992"
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["has minimum > maximum"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "has minimum > maximum"
+      },
+      "note": "both read as the same double; a gate that parsed through a double would accept them"
+    },
+    {
+      "name": "a string bound on float64",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "w",
+                "type": "float64",
+                "maximum": "1.5"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a number"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "must be a number"
+      }
+    },
+    {
+      "name": "a string bound on a list of float64",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "ws",
+                "type": "list",
+                "items": "float64",
+                "minimum": "0"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a number"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "must be a number"
+      }
+    },
+    {
+      "name": "a decimal string bound over 1000 characters",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "big",
+                "type": "decimal",
+                "maximum": "99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["at most 1000 characters"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "at most 1000 characters"
+      }
+    },
+    {
+      "name": "a 1000-character decimal string bound",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "big",
+                "type": "decimal",
+                "maximum": "9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true
+      }
+    },
+    {
+      "name": "an int64 string bound \" 5\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": " 5",
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact int64"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact int64"
+      }
+    },
+    {
+      "name": "an int64 string bound \"5 \" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": "5 ",
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact int64"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact int64"
+      }
+    },
+    {
+      "name": "an int64 string bound \"5\\n\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": "5\n",
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact int64"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact int64"
+      }
+    },
+    {
+      "name": "an int64 string bound \"+5\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": "+5",
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact int64"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact int64"
+      }
+    },
+    {
+      "name": "an int64 string bound \"1e3\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": "1e3",
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact int64"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact int64"
+      }
+    },
+    {
+      "name": "an int64 string bound \".5\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": ".5",
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact int64"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact int64"
+      }
+    },
+    {
+      "name": "an int64 string bound \"5.\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": "5.",
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact int64"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact int64"
+      }
+    },
+    {
+      "name": "an int64 string bound \"\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": "",
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact int64"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact int64"
+      }
+    },
+    {
+      "name": "an int64 string bound \"-\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": "-",
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact int64"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact int64"
+      }
+    },
+    {
+      "name": "an int64 string bound \"\\u0665\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": "\u0665",
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact int64"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact int64"
+      }
+    },
+    {
+      "name": "an int64 string bound \"1.5\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": "1.5",
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact int64"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact int64"
+      }
+    },
+    {
+      "name": "a decimal string bound \"1e3\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "px",
+                "type": "decimal",
+                "maximum": "1e3"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact decimal"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact decimal"
+      }
+    },
+    {
+      "name": "a decimal string bound \"+1.5\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "px",
+                "type": "decimal",
+                "maximum": "+1.5"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact decimal"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact decimal"
+      }
+    },
+    {
+      "name": "a decimal string bound \".5\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "px",
+                "type": "decimal",
+                "maximum": ".5"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact decimal"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact decimal"
+      }
+    },
+    {
+      "name": "a decimal string bound \"5.\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "px",
+                "type": "decimal",
+                "maximum": "5."
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact decimal"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact decimal"
+      }
+    },
+    {
+      "name": "a decimal string bound \" 1.5\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "px",
+                "type": "decimal",
+                "maximum": " 1.5"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact decimal"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact decimal"
+      }
+    },
+    {
+      "name": "a decimal string bound \"1.5 \" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "px",
+                "type": "decimal",
+                "maximum": "1.5 "
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact decimal"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact decimal"
+      }
+    },
+    {
+      "name": "a decimal string bound \"1.5\\n\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "px",
+                "type": "decimal",
+                "maximum": "1.5\n"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact decimal"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact decimal"
+      }
+    },
+    {
+      "name": "a decimal string bound \"1..5\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "px",
+                "type": "decimal",
+                "maximum": "1..5"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact decimal"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact decimal"
+      }
+    },
+    {
+      "name": "a decimal string bound \"-\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "px",
+                "type": "decimal",
+                "maximum": "-"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact decimal"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact decimal"
+      }
+    },
+    {
+      "name": "a decimal string bound \"\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "px",
+                "type": "decimal",
+                "maximum": ""
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact decimal"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact decimal"
+      }
+    },
+    {
+      "name": "a decimal string bound \"\\u0665\" is not the exact form",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              {
+                "id": "note",
+                "type": "string",
+                "sensitive": true
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "enum",
+                "values": ["a", "b"]
+              },
+              {
+                "id": "px",
+                "type": "decimal",
+                "maximum": "\u0665"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["as a string must be an exact decimal"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "as a string must be an exact decimal"
       }
     },
     {
