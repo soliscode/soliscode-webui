@@ -46,6 +46,9 @@ final class ViewParams {
     /** The hard cap on a control's choice list (ADR-0033 §2), mirrored by the client's clamp. */
     private static final int MAX_CHOICES = 1000;
 
+    /** The minor from which a table view's param controls are checked at publish (#323). */
+    private static final int TABLE_CONTROLS_MINOR = 26;
+
     /**
      * The reactions that SCOPE a view's subscription (ADR-0033 §5). None of them may coexist with
      * {@code params}: two scoping mechanisms over one subscription have no defined composition, and
@@ -204,6 +207,30 @@ final class ViewParams {
         }
     }
 
+    /**
+     * A table view's param controls get the record view's {@link #checkControl} from 1.26 (#323).
+     *
+     * <p>A separate pass rather than a line in {@link #checkTableViewParams}, because that method
+     * returns early for a virtual table (its columns are not statically known), and a control is
+     * checked against the WHOLE table set, not the view's own table: skipping it there would leave a
+     * virtual-table listing's control unchecked.
+     *
+     * <p><b>Fenced at 1.26</b> for the reason {@link #checkNothingScopesAFixedParam} is fenced: a new
+     * publish refusal stops a bundled document from booting. Below the fence the client still renders
+     * the control, and a bad choice table surfaces at runtime as a refused list.
+     */
+    private static void checkTableViewControls(final JsonNode view, final String base,
+            final Map<String, Map<String, String>> tableColumns, final String version,
+            final BiConsumer<String, String> err) {
+        if (MetadataVersions.below(version, 1, TABLE_CONTROLS_MINOR)) {
+            return;
+        }
+        for (final Map.Entry<String, JsonNode> entry : view.path("params").properties()) {
+            checkControl(entry.getValue().path("control"),
+                    base + "/params/" + entry.getKey() + "/control", tableColumns, err);
+        }
+    }
+
     private static boolean versionBelow(final String version) {
         return MetadataVersions.below(version, 1, 15);
     }
@@ -274,6 +301,7 @@ final class ViewParams {
         // case the widening exists for.
         if (TABLE_VIEW.equals(type)) {
             checkTableViewParams(view, base, columns, err);
+            checkTableViewControls(view, base, tableColumns, version, err);
             return;
         }
         // A keyless table would satisfy "every key column is scoped" VACUOUSLY, which is the one way

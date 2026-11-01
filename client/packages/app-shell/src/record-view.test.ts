@@ -410,6 +410,55 @@ describe('the param control choice feed (ADR-0033 §2)', () => {
     expect(h.specs).toHaveLength(0);
     mounted.dispose();
   });
+
+  it('two controlled key params: a pick is a DRAFT until the picks cover the key (#323)', () => {
+    // Without the draft no single pick is a whole answer, so a composite-key record with two
+    // dropdowns and no link could never leave UNSET. The sink still only ever sees whole answers.
+    const h = harness();
+    const spy = portalSpy();
+    const dropdown = (label: string, value: string) => ({
+      kind: 'dropdown' as const,
+      label,
+      from: {
+        table: 'processes',
+        value,
+        label: 'name',
+        orderBy: { column: 'cpuPercent', direction: 'desc' as const },
+        limit: 5,
+      },
+    });
+    const view = recordView({
+      params: {
+        pid: { scopes: 'pid', control: dropdown('Process', 'pid') },
+        started: { scopes: 'startTime', control: dropdown('Started', 'startTime') },
+      },
+    });
+    const mounted = mountRecordView(container, view, h.connection, frames, undefined, {
+      toolbarHost: document.createElement('div'),
+      mountPortal: spy.mountPortal,
+    });
+    const controls = (): { value?: string; onPick: (v: string) => void }[] =>
+      (spy.rendered() as { props: { value?: string; onPick: (v: string) => void } }[]).map(
+        (element) => element.props
+      );
+    const recordSpecs = (): number => h.specs.filter((spec) => spec.filter !== undefined).length;
+
+    controls()[0]?.onPick('4821');
+    expect(recordSpecs()).toBe(0);
+    expect(state()).toBe('unset');
+    expect(controls().map((control) => control.value)).toEqual(['4821', undefined]);
+    controls()[1]?.onPick('1000');
+    expect(recordSpecs()).toBe(1);
+    expect(h.specs.find((spec) => spec.filter !== undefined)?.filter).toBe(
+      serialize({
+        clauses: [
+          { column: 'pid', op: 'eq', values: ['4821'] },
+          { column: 'startTime', op: 'eq', values: ['1000'] },
+        ],
+      })
+    );
+    mounted.dispose();
+  });
 });
 
 describe('mountRecordView', () => {

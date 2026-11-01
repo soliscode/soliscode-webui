@@ -1,0 +1,906 @@
+{
+  "description": "#323 — a table view's param control (ADR-0033 §2 on a table view, ADR-0035). Publish checks it with the record view's rules from metadataVersion 1.26 and not before (the fence); the client, which has no publish step, keeps a structurally well-formed control at every version and drops a malformed one, leaving the param link-driven. Each case is fed to BOTH ViewParamsVectorTest (server) and view-params-vectors.test.ts (client).",
+  "cases": [
+    {
+      "name": "a table view's param control from another table is valid at 1.26, and the client keeps it",
+      "comment": "The accept direction first: without it every rejection below passes against a validator that rejects every table-view control.",
+      "metadata": {
+        "metadataVersion": "1.26",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "key": ["runId"],
+            "columns": [
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              },
+              {
+                "id": "started",
+                "type": "timestamp"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "key": ["agentId"],
+            "columns": [
+              {
+                "id": "agentId",
+                "type": "string"
+              },
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "agents",
+              "config": {},
+              "params": {
+                "run": {
+                  "scopes": "runId",
+                  "control": {
+                    "kind": "dropdown",
+                    "label": "Run",
+                    "from": {
+                      "table": "runs",
+                      "value": "runId",
+                      "label": "name",
+                      "orderBy": {
+                        "column": "started",
+                        "direction": "desc"
+                      },
+                      "limit": 200
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "params": {
+          "run": "runId"
+        },
+        "controlLabels": ["Run"]
+      }
+    },
+    {
+      "name": "a table view's control naming an unknown choice table is rejected at 1.26",
+      "comment": "The client keeps it: it has no publish step and does not check tables. At runtime the server refuses the choice subscription and the control says 'list unavailable'.",
+      "metadata": {
+        "metadataVersion": "1.26",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "key": ["runId"],
+            "columns": [
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              },
+              {
+                "id": "started",
+                "type": "timestamp"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "key": ["agentId"],
+            "columns": [
+              {
+                "id": "agentId",
+                "type": "string"
+              },
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "agents",
+              "config": {},
+              "params": {
+                "run": {
+                  "scopes": "runId",
+                  "control": {
+                    "kind": "dropdown",
+                    "label": "Run",
+                    "from": {
+                      "table": "nope",
+                      "value": "runId",
+                      "label": "name",
+                      "orderBy": {
+                        "column": "started",
+                        "direction": "desc"
+                      },
+                      "limit": 200
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown table"]
+      },
+      "client": {
+        "params": {
+          "run": "runId"
+        },
+        "controlLabels": ["Run"]
+      }
+    },
+    {
+      "name": "a table view's control whose label column is not on the choice table is rejected at 1.26",
+      "metadata": {
+        "metadataVersion": "1.26",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "key": ["runId"],
+            "columns": [
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              },
+              {
+                "id": "started",
+                "type": "timestamp"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "key": ["agentId"],
+            "columns": [
+              {
+                "id": "agentId",
+                "type": "string"
+              },
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "agents",
+              "config": {},
+              "params": {
+                "run": {
+                  "scopes": "runId",
+                  "control": {
+                    "kind": "dropdown",
+                    "label": "Run",
+                    "from": {
+                      "table": "runs",
+                      "value": "runId",
+                      "label": "title",
+                      "orderBy": {
+                        "column": "started",
+                        "direction": "desc"
+                      },
+                      "limit": 200
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["column 'title' not found on table 'runs'"]
+      }
+    },
+    {
+      "name": "a table view's control with no orderBy is rejected at 1.26, and the client drops the control",
+      "metadata": {
+        "metadataVersion": "1.26",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "key": ["runId"],
+            "columns": [
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              },
+              {
+                "id": "started",
+                "type": "timestamp"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "key": ["agentId"],
+            "columns": [
+              {
+                "id": "agentId",
+                "type": "string"
+              },
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "agents",
+              "config": {},
+              "params": {
+                "run": {
+                  "scopes": "runId",
+                  "control": {
+                    "kind": "dropdown",
+                    "label": "Run",
+                    "from": {
+                      "table": "runs",
+                      "value": "runId",
+                      "label": "name",
+                      "limit": 200
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires an 'orderBy'"]
+      },
+      "client": {
+        "params": {
+          "run": "runId"
+        },
+        "controlLabels": []
+      }
+    },
+    {
+      "name": "a table view's control with a limit outside 1..1000 is rejected at 1.26",
+      "metadata": {
+        "metadataVersion": "1.26",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "key": ["runId"],
+            "columns": [
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              },
+              {
+                "id": "started",
+                "type": "timestamp"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "key": ["agentId"],
+            "columns": [
+              {
+                "id": "agentId",
+                "type": "string"
+              },
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "agents",
+              "config": {},
+              "params": {
+                "run": {
+                  "scopes": "runId",
+                  "control": {
+                    "kind": "dropdown",
+                    "label": "Run",
+                    "from": {
+                      "table": "runs",
+                      "value": "runId",
+                      "label": "name",
+                      "orderBy": {
+                        "column": "started",
+                        "direction": "desc"
+                      },
+                      "limit": 1001
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'limit' in 1..1000"]
+      }
+    },
+    {
+      "name": "a table view's control of another kind is rejected at 1.26, and the client drops it",
+      "metadata": {
+        "metadataVersion": "1.26",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "key": ["runId"],
+            "columns": [
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              },
+              {
+                "id": "started",
+                "type": "timestamp"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "key": ["agentId"],
+            "columns": [
+              {
+                "id": "agentId",
+                "type": "string"
+              },
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "agents",
+              "config": {},
+              "params": {
+                "run": {
+                  "scopes": "runId",
+                  "control": {
+                    "kind": "text",
+                    "label": "Run",
+                    "from": {
+                      "table": "runs",
+                      "value": "runId",
+                      "label": "name",
+                      "orderBy": {
+                        "column": "started",
+                        "direction": "desc"
+                      },
+                      "limit": 200
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["kind must be 'dropdown'"]
+      },
+      "client": {
+        "params": {
+          "run": "runId"
+        },
+        "controlLabels": []
+      }
+    },
+    {
+      "name": "below 1.26 a table view's control is NOT checked at publish — the fence — and the client still keeps it",
+      "comment": "The fence exists because a new publish refusal stops a bundled document from booting. The client renders the control at every version; the bad choice table surfaces at runtime as a refused list.",
+      "metadata": {
+        "metadataVersion": "1.25",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "key": ["runId"],
+            "columns": [
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              },
+              {
+                "id": "started",
+                "type": "timestamp"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "key": ["agentId"],
+            "columns": [
+              {
+                "id": "agentId",
+                "type": "string"
+              },
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "agents",
+              "config": {},
+              "params": {
+                "run": {
+                  "scopes": "runId",
+                  "control": {
+                    "kind": "dropdown",
+                    "label": "Run",
+                    "from": {
+                      "table": "nope",
+                      "value": "runId",
+                      "label": "name",
+                      "orderBy": {
+                        "column": "started",
+                        "direction": "desc"
+                      },
+                      "limit": 200
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "params": {
+          "run": "runId"
+        },
+        "controlLabels": ["Run"]
+      }
+    },
+    {
+      "name": "a table view over a VIRTUAL table still has its control checked at 1.26",
+      "comment": "The view's own columns are not statically known for a virtual table, and the param-scope check skips it; the control is checked against the whole table set, so it must not be skipped with it.",
+      "metadata": {
+        "metadataVersion": "1.26",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "key": ["runId"],
+            "columns": [
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              },
+              {
+                "id": "started",
+                "type": "timestamp"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "key": ["agentId"],
+            "columns": [
+              {
+                "id": "agentId",
+                "type": "string"
+              },
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "vt",
+            "type": "virtual",
+            "source": "agents",
+            "pipeline": [
+              {
+                "op": "filter",
+                "expr": "true"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "vt",
+              "config": {},
+              "params": {
+                "run": {
+                  "scopes": "runId",
+                  "control": {
+                    "kind": "dropdown",
+                    "label": "Run",
+                    "from": {
+                      "table": "nope",
+                      "value": "runId",
+                      "label": "name",
+                      "orderBy": {
+                        "column": "started",
+                        "direction": "desc"
+                      },
+                      "limit": 200
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown table"]
+      }
+    },
+    {
+      "name": "…and over a virtual table a well-formed control is valid — the accept direction for the same rule",
+      "metadata": {
+        "metadataVersion": "1.26",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "key": ["runId"],
+            "columns": [
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              },
+              {
+                "id": "started",
+                "type": "timestamp"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "key": ["agentId"],
+            "columns": [
+              {
+                "id": "agentId",
+                "type": "string"
+              },
+              {
+                "id": "runId",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "vt",
+            "type": "virtual",
+            "source": "agents",
+            "pipeline": [
+              {
+                "op": "filter",
+                "expr": "true"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "vt",
+              "config": {},
+              "params": {
+                "run": {
+                  "scopes": "runId",
+                  "control": {
+                    "kind": "dropdown",
+                    "label": "Run",
+                    "from": {
+                      "table": "runs",
+                      "value": "runId",
+                      "label": "name",
+                      "orderBy": {
+                        "column": "started",
+                        "direction": "desc"
+                      },
+                      "limit": 200
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "params": {
+          "run": "runId"
+        },
+        "controlLabels": ["Run"]
+      }
+    }
+  ]
+}

@@ -650,8 +650,19 @@ selected run, scoped by `runId`, rather than every run's agents served in full a
   the new scope: the old subscription closes and a fresh SUBSCRIBE opens, so selection, scroll and
   pending edits never point at another scope's rows (ADR-0035 §4). Re-delivering the same value is a
   no-op.
-- **Link-driven only, today.** A `control` on a table view's param is not rendered: the dropdown is
-  record-view-only (#323). Set a table view's params from a `parameter` reaction.
+- **A control (#323).** A table view's param may declare the same `control` a record view's does
+  (below), and it renders the same way: in the view toolbar strip, writing the one param slot a
+  `parameter` reaction writes, so a pick re-scopes the list exactly as a link does and an incoming
+  link moves the dropdown. The control sits outside the scoped grid, so a re-scope remounts the grid
+  and not the control. **Publish checks it from 1.26** with the record view's rules (`kind` is
+  `dropdown`; `from` is an object; `from.table` is a declared **source** table; `value`, `label` and
+  `orderBy.column` are columns of it; `direction` is `asc` or `desc`; `limit` is an integer in
+  1..1000). Below 1.26 the control renders but publish does not check it. The client drops a
+  structurally malformed one, leaving the param link-driven. Of a well-formed one: a `from.table`
+  the server refuses shows "list unavailable"; an unknown `value` column offers an empty list; an
+  unknown `label` column labels each choice by its value; an unknown `orderBy.column` offers the
+  first `limit` rows by key rather than by the authored order. The fence is there because a new
+  refusal stops a bundled document from booting.
 
 Record-view publish rules, all of which exist to make "a record view shows exactly ONE row" true by
 construction rather than by hope — a scope on a non-key column can legitimately match many, and a
@@ -691,12 +702,25 @@ replayed context on restore overwrites the persisted one.
 ```
 
 It renders in the view toolbar strip, so a one-view panel folds it into the panel header. `from.table`
-may be any declared table — a detail panel fed from a list table is the normal case. `orderBy` is
+may be any declared **source** table — a detail panel fed from a list table is the normal case
+(a virtual table is refused as unknown; #323 keeps that rule rather than widening it). `orderBy` is
 structured `{column, direction}` and `limit` an integer in **1..1000**, both **required**: the choice
 list is a real subscription with no column projection, so requiring them makes the data-plane cost
 authored rather than defaulted. The control writes and renders the SAME param slot a `parameter`
-reaction writes, which is what makes an incoming link move it. A param with no control is
+reaction writes (or, while the view is UNSET, its draft; below), which is what makes an incoming link
+move it. A param with no control is
 link-driven only.
+
+A write is a **whole answer** (ADR-0033 §1): the view applies a set of values only when it covers
+every declared param. A pick on a view whose params all have values re-states the others' current
+values. While some param still has **no** value, a pick is held as that control's **draft**: the
+dropdown shows it, the view stays UNSET, and the strip writes once the picks and the values cover
+every param (#323). Without the draft, a view with two controlled params and no link could never
+leave UNSET, since no single pick is a whole answer. While the view is UNSET a draft beats a value
+from a partial restore, since the pick is newer; once the view holds a whole answer, from a link or a
+pick, every draft is discarded. Drafts are not persisted, so a reload drops a half-made choice
+(ADR-0033 §1, amended). A view mixing a controlled param with a link-only one leaves UNSET only
+when the link delivers: its whole answer carries every param, so the control's draft is discarded.
 
 Both `emits` and `consumes` use the same `fields` map (the direction is fixed by role: emits map
 context-path ← column; consumes map column ← context-path). Reactions are `filter` | `resubscribe` | `highlight` | `parameter` (Phase 2 adds the separate
@@ -1270,7 +1294,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.25** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.26** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -1283,7 +1307,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
   ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217; **1.19** a view column's
   `searchable` must name a TEXT column, #223; **1.20** a view column's `hidden` — ADR-0042, #230;
   **1.21** a `literal` table param's `value` — ADR-0035 §6, #187; **1.22** panel-pack view types, `bind` and
-  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314 — each extends ADR-0015): the server
+  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

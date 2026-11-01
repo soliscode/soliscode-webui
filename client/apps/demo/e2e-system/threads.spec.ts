@@ -191,3 +191,58 @@ test('the scope survives a sort — a full-state SUBSCRIBE_UPDATE must not withd
   await page.waitForTimeout(6_000);
   expect(await shownPids(page)).toEqual([target]);
 });
+
+test('the dropdown scopes the list, and a LINK moves the dropdown (#323)', async ({ page }) => {
+  test.setTimeout(150_000);
+  // A table view's `control` used to parse and render nothing: authored state that looked configured
+  // and did nothing. This proves the shell mounts it on a table view and that it writes the ONE slot
+  // the `parameter` reaction writes — the pick re-scopes the grid, and a link moves the control.
+  await boot(page);
+  await openThreads(page);
+  const control = page.locator(`${THREADS} [data-param-control="Process"]`);
+  const combo = control.locator('.ant-select');
+  await expect(combo).toBeVisible({ timeout: 20_000 });
+
+  // Pick from the list (the top 200 by CPU). Not the FIRST option: the busiest process is often a
+  // build worker that exits between the pick and the answer (measured: the first run of this test
+  // picked one, which left the list and showed no threads). A quieter one further down is usually a
+  // long-lived daemon. Each retry moves further down rather than re-picking the same casualty.
+  let attempt = 0;
+  await expect(async () => {
+    attempt += 1;
+    await combo.click();
+    const option = page
+      .locator('.ant-select-dropdown:visible .ant-select-item-option')
+      .nth(10 + attempt * 7);
+    await option.scrollIntoViewIfNeeded();
+    await option.click();
+    await expect(page.locator(`${THREADS} [data-testid="scoped-table-unset"]`)).toBeHidden({
+      timeout: 10_000,
+    });
+    await expect.poll(async () => (await shownPids(page)).length, { timeout: 10_000 }).toBe(1);
+  }).toPass({ timeout: 90_000 });
+  const [picked] = await shownPids(page);
+
+  // Now the link drives the SAME slot, and the control has to follow it. Either the option's label
+  // or the raw pid: a process outside the top 200 is injected labelled by its value (ADR-0033 §2).
+  await linkPanelTo(page, 'panel.process-threads', 'Processes');
+  await show(page, 'Processes', PROCESSES);
+  // The control has to MOVE for the assertion below to mean anything, so a row that re-sorted onto
+  // the process the dropdown already shows is passed over rather than skipping this half.
+  let linked = await selectProcess(page, 1);
+  for (let row = 2; linked === picked && row < 6; row += 1) {
+    linked = await selectProcess(page, row);
+  }
+  expect(linked).not.toBe(picked);
+  const name = (
+    (await page.locator(`${PROCESSES} .sc-row.sc-selected [data-col="name"]`).textContent()) ?? ''
+  ).trim();
+  await show(page, 'Threads', THREADS);
+  await expect
+    .poll(async () => (await shownPids(page)).join(','), { timeout: 30_000 })
+    .toBe(linked);
+  const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  await expect(control).toContainText(
+    new RegExp(name === '' ? escape(linked) : `${escape(name)}|${escape(linked)}`)
+  );
+});

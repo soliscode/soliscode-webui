@@ -77,6 +77,18 @@ overrides until the next context arrives. There is no detach mode and no precede
 precedence rule would mean the control could display a value the subscription is not using, which is
 the two-state failure this ADR exists to avoid.
 
+> **Amended (#323): a draft while the view is UNSET.** When some param has no value, a pick cannot be
+> a whole answer (below), and with two controlled params and no link the view could never leave
+> UNSET. So while the slot is empty, a control shows its own **draft** pick, and the strip writes one
+> whole answer once the drafts and the values cover every param. This does not reopen the two-state
+> failure: an UNSET view has no subscription, so no value is in use that the draft could contradict.
+> While the view is UNSET a draft **beats** a value its param already has: such a value can only come
+> from a partial restore, and the pick is newer (the value winning would snap the dropdown back and
+> write the restored value in place of the pick). Once the view holds a whole answer, from a link or
+> from the strip, every draft is discarded and the view is the one state again. Drafts are not
+> persisted (a reload drops a half-made choice). The rule applies to the record view and, from #323,
+> to the scoped table view.
+
 **Writes are atomic across a param SET.** A composite key needs every part changed together: applying
 `pid` and then `startTime` from one context as two writes opens a subscription scoped to a
 half-updated key, which matches nothing or — worse — matches the wrong record for one frame. One

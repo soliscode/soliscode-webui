@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.24",
+  "metadataVersion": "1.26",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
@@ -597,7 +597,21 @@
         "table": "threads",
         "params": {
           "pid": {
-            "scopes": "pid"
+            "scopes": "pid",
+            "control": {
+              "kind": "dropdown",
+              "label": "Process",
+              "from": {
+                "table": "processes",
+                "value": "pid",
+                "label": "name",
+                "orderBy": {
+                  "column": "cpuPercent",
+                  "direction": "desc"
+                },
+                "limit": 200
+              }
+            }
           }
         },
         "linking": {
