@@ -38,4 +38,4 @@ The project's standard loop for one issue. `CLAUDE.md` holds the conventions; th
     (not a per-issue record; GitLab holds that).
 11. **Report** to the user, outcome first: what shipped, what running found that review could not,
     the review outcome, the verification, and next options — every issue or MR number with a short
-    title beside it.
+    title beside it — and, in one line, whether to clear the context (CLAUDE.md, "Context").

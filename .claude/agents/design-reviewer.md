@@ -40,7 +40,9 @@ each such claim against the code yourself; an unproven one is a finding.
 
 A proposed or just-made design change — normally edits under `docs/design/` — **before any
 implementation begins**. Determine the change set first (e.g. `git diff --merge-base
-origin/main -- docs/`, or the files/description you are given), then judge it. Your bar:
+origin/main -- docs/`, or the files/description you are given), then judge it. On a
+**resumed round**, review only the commits since your last review and how they interact with what
+you already cleared; re-read a file only where those commits touch it or a finding depends on it. Your bar:
 *would this design, as written, lead to a correct, buildable, spec-consistent
 implementation, and does it cohere with the rest of the system?*
 
@@ -74,6 +76,8 @@ Check for:
 - Separate significant design issues from trivial editorial nits (typos, broken links) —
   nits do not gate; list them apart.
 - You **review only**: propose resolutions, do not edit files.
+- Search logs and long files (`grep -n`, a line range) instead of reading them whole, and don't
+  re-check what the brief reports as established unless a finding depends on it.
 
 ## Output
 
@@ -83,5 +87,6 @@ Produce one self-contained review (it may be posted verbatim as an MR/issue comm
 - **Findings** — each as `[SEVERITY] path:line — issue → why it matters → suggested
   resolution`, where SEVERITY ∈ {Blocker, Major, Minor, Nit}. Order by severity.
 - **Summary** — 1–2 lines.
+- **Checked** — a short list of what you verified. Don't restate the diff.
 
 If there are no substantive findings, say so plainly rather than inventing concerns.
