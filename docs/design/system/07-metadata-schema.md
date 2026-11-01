@@ -734,7 +734,7 @@ client sees them; the server reads an integer exactly and a fraction as a double
   publishes and compiles each case's declaration, then validates with the COMPILED validator):
   - exactness cases whose bounds are not doubles (`"9007199254740993"`, `"1.0000000000000000001"`, a
     list case), failed by a compile that parsed the string through a double;
-  - one case per client fix, each a value inside the exact bound but outside the rounded one: a
+  - one case per client fix, each a value the server accepts and the unfixed client refuses: a
     `0.00000001` number minimum against `"0.5"` (no write-out), a `12345678901234567891` number maximum
     against `"12345678901234567500"` (no decimal skip), `"-0"` and `"-0.00"` maxima against `"0"` and a
     `"0"` minimum against `"-0"` (signed zero), a `0.1` minimum against `"0.1"` (`toFixed` digits), and a
@@ -742,12 +742,12 @@ client sees them; the server reads an integer exactly and a fraction as a double
 
   `metadata/vectors/command-compile` pins the refusals and a pair ordered only under exact comparison.
 - **Rollout: no metadataVersion fence, today.** The only release, v0.1.1, checks no bound at publish,
-  and only its compile refuses a string bound; later builds refuse it at publish. A fence (string
+  and only its compile refuses a string bound; builds from #313 until #320 refuse it at publish. A fence (string
   bounds only at a new minor) would make an older server refuse the new minor at publish instead. But
   an instance activates only its own bundled document, at boot (`MetadataService` publishes it; the
   hot-swap path is dev-only, `DevMetadataController`), so an older build given a string-bound document
   fails its boot either way, fence or not. Revisit, and fence it, when cross-instance activation or the
-  RBAC publish API lands.
+  RBAC publish API lands (see the note for whoever builds that API, above).
 
 ### How a value is rendered (ADR-0034)
 
