@@ -1977,6 +1977,8 @@ interface SchemaGates {
   v124: boolean;
   /** 1.25+: a consume rule's `onUnlink` (ADR-0050, #314). */
   v125: boolean;
+  /** 1.27+: a hierarchy table view may not be scoped by params (#324). */
+  v127: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -2123,6 +2125,7 @@ export function parseAppModel(json: string): AppModel {
     v123: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 23,
     v124: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 24,
     v125: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 25,
+    v127: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 27,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -3591,6 +3594,14 @@ function interpretView(
     .map((s) => ({ column: str(s['column']), dir: s['dir'] === 'desc' ? 'desc' : 'asc' }));
 
   const type = str(v['type']);
+  // `record` views always; `table` views from 1.15 (ADR-0035 §7). Every other type, and a `table`
+  // view in an older document, is one publish rejects — interpreting its params here would give it
+  // a behaviour on the client that publish denies, which is how the two ends of one rule start to
+  // disagree.
+  const params =
+    type === RECORD_VIEW_TYPE || (type === 'table' && gates.v115)
+      ? interpretViewParams(v['params'], gates)
+      : undefined;
   const chartConfig =
     type === 'chart' ? interpretChartConfig(config, table ?? '', tables, gates) : undefined;
   // Trimmed: a declared title is rendered in a nowrap band, where leading space is just a dent.
@@ -3616,22 +3627,18 @@ function interpretView(
     command: str(config['command']) || str(v['command']) || undefined,
     columns,
     defaultSort,
-    // `record` views always; `table` views from 1.15 (ADR-0035 §7). Every other type, and a `table`
-    // view in an older document, is one publish rejects — interpreting its params here would give it
-    // a behaviour on the client that publish denies, which is how the two ends of one rule start to
-    // disagree.
-    params:
-      type === RECORD_VIEW_TYPE || (type === 'table' && gates.v115)
-        ? interpretViewParams(v['params'], gates)
-        : undefined,
+    params,
     // A `record` view builds one TOO. It resolves the same column model a table view does
     // (ADR-0033 §4: "a column labelled, ordered or hidden one way in a list is the same in a
     // detail") — which it could not, while this line handed it `undefined` and it fell back to raw
     // schema order. That also made every declared `format` on a record view invisible.
-    tableConfig:
+    tableConfig: unscopedTree(
+      id,
       type === 'table' || type === RECORD_VIEW_TYPE
         ? interpretTableConfig(config, gates, tables.get(str(v['table'])))
         : undefined,
+      gates.v127 && type === 'table' && (params !== undefined || (bound?.params.length ?? 0) > 0)
+    ),
     chartConfig: chartConfig,
     chartHistory:
       chartConfig === undefined
@@ -3644,6 +3651,33 @@ function interpretView(
     ...(gates.v122 ? interpretPackKeys(v, type) : {}),
     ...(gates.v123 && isPackViewType(type) ? interpretPackCommands(v, id) : {}),
   };
+}
+
+/**
+ * A scoped table view's config with its hierarchy dropped (#324, 1.27).
+ *
+ * A tree takes no scope — its membership is its parent/child closure — so SUBSCRIBE refuses a
+ * hierarchy over view params or over a table that declares params, and publish refuses the pair from
+ * 1.27. A client holding such a document drops the HIERARCHY, never the params: a flat scoped listing
+ * is narrower than the document asked for, while dropping the params would serve every scope at once.
+ * Below 1.27 both are kept and the panel shows the SUBSCRIBE refusal, which is what publish allowed.
+ * Table views only: a record view also builds a table config, but never subscribes as a tree.
+ */
+function unscopedTree(
+  viewId: string,
+  config: TableViewConfig | undefined,
+  scoped: boolean
+): TableViewConfig | undefined {
+  if (!scoped || config?.hierarchy === undefined) {
+    return config;
+  }
+  // Said rather than silent: the view renders as an ordinary scoped table (flat, with its user
+  // filter, search and link filters back), which is not what the document drew.
+  console.warn(
+    `[metadata] view "${viewId}": a hierarchy view cannot be scoped by params (1.27, #324); ` +
+      'showing it as a flat table'
+  );
+  return { ...config, hierarchy: undefined };
 }
 
 /**

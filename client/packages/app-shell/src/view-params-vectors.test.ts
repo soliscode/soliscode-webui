@@ -40,6 +40,8 @@ interface ViewParamCase {
      * honouring a scope publish refuses.
      */
     tableParams?: Record<string, Record<string, string>>;
+    /** The ids of the table views that kept a hierarchy (#324: dropped from a scoped one at 1.27+). */
+    hierarchies?: string[];
   };
 }
 
@@ -104,6 +106,12 @@ describe('view-params vectors — the client half of ADR-0033', () => {
             }
           }
           expect(actual).toEqual(expected.tableParams);
+        }
+        if (expected.hierarchies) {
+          const actual = views
+            .filter((v) => v.tableConfig?.hierarchy !== undefined)
+            .map((v) => v.id);
+          expect(actual.sort()).toEqual([...expected.hierarchies].sort());
         }
         if (expected.consumeReactions) {
           const actual = views.flatMap((v) => (v.linking?.consumes ?? []).map((c) => c.reaction));
