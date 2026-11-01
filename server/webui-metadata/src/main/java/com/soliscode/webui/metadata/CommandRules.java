@@ -186,9 +186,9 @@ public final class CommandRules {
      * A bound's value, the ONE conversion both gates use (#320): an exact string through
      * {@link DecimalValues#parseBounded}, a number through {@code decimalValue()}. Meant for a bound
      * {@link #check} accepted. The compile also reaches it for the one param the rules skip that it does
-     * not refuse first, a blank id: there a malformed string reads as null ({@code parseBounded}) and a
-     * non-finite number throws, and either way the compile fails closed on the id itself
-     * ({@code ParamValidator}: "param id must not be blank").
+     * not refuse first, an empty id: a malformed string there reads as null ({@code parseBounded}) and the
+     * compile then fails on the id itself ({@code ParamValidator}: "param id must not be blank"); a
+     * non-finite number throws first, also an IllegalArgumentException. Either way it fails closed.
      */
     public static BigDecimal boundValue(final JsonNode value) {
         return value.isTextual() ? DecimalValues.parseBounded(value.asText(), MAX_BOUND_TEXT) : value.decimalValue();
