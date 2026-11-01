@@ -128,9 +128,13 @@ function parseInt64(value: unknown): bigint | undefined {
   return undefined;
 }
 
-/** A decimal string's magnitude is zero (`0`, `000`, `0.00`): its sign then means nothing (#320). */
+/**
+ * A decimal string's magnitude is zero (`0`, `000`, `0.00`): its sign then means nothing (#320). Only zeros
+ * and points, with a zero among them; the input is already a decimal (DECIMAL_RE, or a bound publish
+ * checked), so this need not re-check the shape, and a single character class keeps it linear.
+ */
 function isZeroMagnitude(text: string): boolean {
-  return /^0+(\.0+)?$/.test(text);
+  return /^[0.]+$/.test(text) && text.includes('0');
 }
 
 /**
