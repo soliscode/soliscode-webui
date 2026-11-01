@@ -80,6 +80,35 @@ cd ~/.soliscode/webui-src/0.1.N && pnpm install --frozen-lockfile && SC_CLIENT_V
 `SC_CLIENT_VERSION` is the version the browser reports in its handshake. Without it the build takes the
 release tag on the checked-out commit, and refuses a value that contradicts that tag.
 
+**The gateway URL is built in, and the CSP must name the same one.** `VITE_SWP_URL` is substituted into
+the bundle when you build; unset, the shell dials port `8080` on whatever host served the page. Changing
+it later means rebuilding. Whatever serves the shell sends the Content-Security-Policy, and its
+`connect-src` must allow that same origin, or the browser blocks the socket:
+
+- **`vite preview`** computes the CSP from its *own* environment when it starts, not from the build. Give
+  it the same `VITE_SWP_URL` you built with: `VITE_SWP_URL=ws://localhost:<gateway port>/swp pnpm preview`
+  (the gateway's port, not the preview server's). A `VITE_SWP_URL` in the app's `.env` file is read by
+  both, which avoids the mismatch. Built with one and previewed without it, the bundle dials your
+  gateway while the CSP allows only `:8080`. `SWP_WS_ORIGINS` (comma-separated origins) overrides the
+  CSP's socket origins outright.
+- **Your own web server** sends the policy itself: put the gateway's `ws://`/`wss://` origin in
+  `connect-src` (doc 11, §Security headers).
+- **Tabs left open on the old build keep the old URL.** The connection runs in a SharedWorker, and a
+  build with a new URL is a new worker script, so a reloaded tab gets it. A tab still open on the old
+  build keeps the old worker, and new tabs of that build join it. Close every tab of the shell after
+  rebuilding.
+
+A blocked socket shows as `connection: connecting` and `disconnected` in turn, retrying, with the reason
+in the status line's tooltip: the socket to that URL never opened, because no server is there, a proxy
+refused the upgrade, or the CSP does not allow it. When the shell gives up waiting for its definition,
+its error says the same. The browser logs the CSP violation in the SharedWorker's own console
+(`chrome://inspect/#workers`), not the page's, except on the fallback path, where the connection runs
+in a page.
+
+**Which builds work together.** The shell and the server must speak the same protocol **major**. The
+handshake refuses a different one at once, naming both versions. A different protocol minor or a
+different release version is not refused: they interoperate (doc 08, §Versioning and compatibility).
+
 **Read the javadoc.** Every release carries **sources and javadoc jars**. The contracts of this SPI
 live there, not in prose documents: what `stop()` promises about in-flight callbacks, why
 `ScheduledHandle.cancel()` is non-interrupting, what a refusal message may and may not say. With the
