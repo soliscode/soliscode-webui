@@ -73,9 +73,10 @@ import com.soliscode.webui.plugin.spi.ActionPlugin;
  * one market; the unmodelled symbols keep the walk. Design: docs/design/modules/server-apps-and-plugins.md,
  * "Order-book and trade tables" and "One market for every table".
  *
- * <p>Config keys: {@code instrumentCount} (default 100), {@code ticksPerSecond} (default 50),
- * {@code updatesPerTick} (default min(count, 50)), {@code seed} (default 42), {@code fillsPerOrder}
- * (default 3), {@code fillDelayMs} (default 250), {@code barIntervalMs} (default 60000, the OHLC bucket),
+ * <p>Config keys: {@code instrumentCount} (default 100), {@code ticksPerSecond} (default 50, clamped
+ * to [1, 1000]), {@code updatesPerTick} (default min(count, 50)), {@code seed} (default 42),
+ * {@code fillsPerOrder} (default 3), {@code fillDelayMs} (default 250), {@code barIntervalMs} (default
+ * 60000, the OHLC bucket),
  * {@code maxBlotterOrders} (default 500, the bounded blotter retention), and for the order book
  * {@code bookInstruments} (default min(count, 100): the book models the first N symbols),
  * {@code bookDepth} (default 10, clamped to [1, 50]), {@code tradeHistory} (default 50, clamped to
@@ -139,8 +140,12 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private static final int MAX_GAP_ROWS = 4;
     /** Budget for the book's retained entries: book rows, trades and volume-at-price, over every symbol. */
     private static final long MAX_BOOK_ROWS = 250_000L;
-    /** The book ticks at most this often, whatever {@code ticksPerSecond} the prices table uses. */
-    private static final int MAX_BOOK_TICKS_PER_SECOND = 1000;
+    /**
+     * Every tick loop runs at most this often: {@code ticksPerSecond} is clamped to [1, 1000] (#303), a 1 ms
+     * period. Unclamped, a value above 10^9 made the period {@code 1_000_000_000 / ticksPerSecond} zero,
+     * which {@code scheduleAtFixedRate} refuses, so every prices and ohlc-bars subscribe threw.
+     */
+    private static final int MAX_TICKS_PER_SECOND = 1000;
     /** Budget for the book's events per second. */
     private static final long MAX_BOOK_EVENTS_PER_SECOND = 100_000L;
     /**
@@ -295,7 +300,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     public void init(final PluginContext context) {
         this.ctx = context;
         this.instrumentCount = Math.max(1, context.config().getInt("instrumentCount", 100));
-        this.ticksPerSecond = Math.max(1, context.config().getInt("ticksPerSecond", 50));
+        this.ticksPerSecond = clamp(context.config().getInt("ticksPerSecond", 50), MAX_TICKS_PER_SECOND);
         this.updatesPerTick = Math.max(1, Math.min(instrumentCount,
                 context.config().getInt("updatesPerTick", Math.min(instrumentCount, 50))));
         this.seed = context.config().getLong("seed", 42L);
@@ -313,7 +318,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         this.tickSize = tickSize(context.config().getString("tickSize").orElse(null));
         this.bookInstruments = Math.max(1, Math.min(instrumentCount,
                 context.config().getInt("bookInstruments", Math.min(instrumentCount, DEFAULT_BOOK_INSTRUMENTS))));
-        this.bookTicksPerSecond = Math.min(ticksPerSecond, MAX_BOOK_TICKS_PER_SECOND);
+        this.bookTicksPerSecond = ticksPerSecond; // the book ticks at the clamped ticksPerSecond (#303)
         checkBookBudget(bookInstruments, bookDepth, tradeHistory, bookTicksPerSecond, bookEventsPerTick);
         this.pricesFromBook = strictBool("pricesFromBook", context.config().getString("pricesFromBook", "false"));
         modelledSymbols.clear();
