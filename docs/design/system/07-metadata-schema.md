@@ -704,18 +704,36 @@ on a numeric type only (component spec command-router.md §Validation, #313).
 
 **A bound's exact form (#320).** On an `int64` or `decimal` param (or a `list` of either), `minimum` and
 `maximum` may be a JSON number or a **string** holding the exact value: `"9007199254740993"`,
-`"1.0000000000000000001"`. The string is the only form both sides read exactly. The browser's
-`JSON.parse` turns every number into a double, so the client drops an `int64` bound past ±2^53
-(`parseInt64` refuses an unsafe number) and rounds a decimal past 17 significant digits; the server
-reads an integer exactly but a fraction as a double. A string bound must match the client's own
-patterns with no surrounding space: `-?\d+` for `int64`, `-?\d+(\.\d+)?` for `decimal` (no exponent,
-no `+`). Anything else is refused at publish, and on any other type (`float64` included, where a
-double is the carrier anyway) a string bound is refused as before. Both gates take this one rule from
-`CommandRules`, the compile reads the string with `new BigDecimal`, and the shared forms vector
-(`protocol/swp/vectors/forms/param-cases-v1.json`) crosses both declaration gates
-(`FormParamDriftTest`) as well as the client's `compileField`. A number bound keeps its meaning:
-an `int64` bound past ±2^53 written as a number is still enforced exactly by the server, while the
-client's form check skips it (the server is authoritative, so this costs only an early form error).
+`"1.0000000000000000001"`. A safe integer and a plain-range fraction read the same as a number on both
+sides, but beyond that only the string is exact on both. The browser's `JSON.parse` makes every number
+a double, so an integer at or past ±2^53 and a decimal past 15 significant digits are already rounded
+when the client sees them; the server reads an integer exactly and a fraction as a double.
+
+- **The string's form.** It must match the client's own patterns, whole-string, ASCII, no surrounding
+  space: `-?\d+` for `int64`, `-?\d+(\.\d+)?` for `decimal` (no exponent, no `+`, no `.5` or `5.`),
+  and be at most 1000 characters, the cap Jackson already puts on a number token (a longer one would
+  cost `new BigDecimal` seconds at every publish and compile). Anything else is refused at publish. On
+  any other type, `float64` included (a double is its carrier anyway), a string bound is refused as
+  before. `"-0"` is zero: both sides compare a zero magnitude unsigned.
+- **One rule, one conversion.** `CommandRules` checks the form and converts the bound (a string with
+  `new BigDecimal`, a number with `decimalValue()`); the compile calls that same conversion, so the
+  two gates cannot read one bound two ways.
+- **The number form stays valid, and the client is never stricter than the server.** The client skips
+  a bound it cannot hold exactly, as the int64 path already does for an unsafe or fractional number:
+  an integer-valued number past ±(2^53−1) is skipped on `decimal` too, and a number bound is written
+  out in plain digits before comparing (`String(1e-8)` is `"1e-8"`, which the decimal comparison
+  mis-ordered, refusing every value below 2000 against a `0.00000001` minimum). The server stays
+  authoritative, so a skipped bound only moves the error from the form to the server's reply.
+- **Pinned** by the shared forms vector (`protocol/swp/vectors/forms/param-cases-v1.json`), which the
+  client's `compileField` runs and which now also crosses both declaration gates (`FormParamDriftTest`
+  publishes and compiles each case's declaration, then validates with the COMPILED validator). Its
+  exactness cases have bounds that are not doubles (`"9007199254740993"`, `"1.0000000000000000001"`),
+  so a compile that parsed the string through a double fails them; `metadata/vectors/command-compile`
+  pins the refusals and a pair ordered only under exact comparison.
+- **Rollout.** A server before #320 refuses a string bound whatever the `metadataVersion` (its compile
+  always did), so there is no version bump: a bump would change no verdict, only the error. Adopt
+  string bounds only once every instance runs #320; on an older one, a hot-swap logs and keeps the old
+  catalog, and a boot fails.
 
 ### How a value is rendered (ADR-0034)
 
