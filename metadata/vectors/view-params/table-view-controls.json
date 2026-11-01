@@ -21,9 +21,7 @@
           {
             "id": "runs",
             "type": "source",
-            "key": [
-              "runId"
-            ],
+            "key": ["runId"],
             "columns": [
               {
                 "id": "runId",
@@ -43,9 +41,7 @@
           {
             "id": "agents",
             "type": "source",
-            "key": [
-              "agentId"
-            ],
+            "key": ["agentId"],
             "columns": [
               {
                 "id": "agentId",
@@ -102,9 +98,7 @@
         "params": {
           "run": "runId"
         },
-        "controlLabels": [
-          "Run"
-        ]
+        "controlLabels": ["Run"]
       }
     },
     {
@@ -127,9 +121,7 @@
           {
             "id": "runs",
             "type": "source",
-            "key": [
-              "runId"
-            ],
+            "key": ["runId"],
             "columns": [
               {
                 "id": "runId",
@@ -149,9 +141,7 @@
           {
             "id": "agents",
             "type": "source",
-            "key": [
-              "agentId"
-            ],
+            "key": ["agentId"],
             "columns": [
               {
                 "id": "agentId",
@@ -203,17 +193,13 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "unknown table"
-        ]
+        "errorsContain": ["unknown table"]
       },
       "client": {
         "params": {
           "run": "runId"
         },
-        "controlLabels": [
-          "Run"
-        ]
+        "controlLabels": ["Run"]
       }
     },
     {
@@ -235,9 +221,7 @@
           {
             "id": "runs",
             "type": "source",
-            "key": [
-              "runId"
-            ],
+            "key": ["runId"],
             "columns": [
               {
                 "id": "runId",
@@ -257,9 +241,7 @@
           {
             "id": "agents",
             "type": "source",
-            "key": [
-              "agentId"
-            ],
+            "key": ["agentId"],
             "columns": [
               {
                 "id": "agentId",
@@ -311,9 +293,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "column 'title' not found on table 'runs'"
-        ]
+        "errorsContain": ["column 'title' not found on table 'runs'"]
       }
     },
     {
@@ -335,9 +315,7 @@
           {
             "id": "runs",
             "type": "source",
-            "key": [
-              "runId"
-            ],
+            "key": ["runId"],
             "columns": [
               {
                 "id": "runId",
@@ -357,9 +335,7 @@
           {
             "id": "agents",
             "type": "source",
-            "key": [
-              "agentId"
-            ],
+            "key": ["agentId"],
             "columns": [
               {
                 "id": "agentId",
@@ -407,9 +383,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "requires an 'orderBy'"
-        ]
+        "errorsContain": ["requires an 'orderBy'"]
       },
       "client": {
         "params": {
@@ -437,9 +411,7 @@
           {
             "id": "runs",
             "type": "source",
-            "key": [
-              "runId"
-            ],
+            "key": ["runId"],
             "columns": [
               {
                 "id": "runId",
@@ -459,9 +431,7 @@
           {
             "id": "agents",
             "type": "source",
-            "key": [
-              "agentId"
-            ],
+            "key": ["agentId"],
             "columns": [
               {
                 "id": "agentId",
@@ -513,9 +483,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'limit' in 1..1000"
-        ]
+        "errorsContain": ["'limit' in 1..1000"]
       }
     },
     {
@@ -537,9 +505,7 @@
           {
             "id": "runs",
             "type": "source",
-            "key": [
-              "runId"
-            ],
+            "key": ["runId"],
             "columns": [
               {
                 "id": "runId",
@@ -559,9 +525,7 @@
           {
             "id": "agents",
             "type": "source",
-            "key": [
-              "agentId"
-            ],
+            "key": ["agentId"],
             "columns": [
               {
                 "id": "agentId",
@@ -613,9 +577,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "kind must be 'dropdown'"
-        ]
+        "errorsContain": ["kind must be 'dropdown'"]
       },
       "client": {
         "params": {
@@ -644,9 +606,7 @@
           {
             "id": "runs",
             "type": "source",
-            "key": [
-              "runId"
-            ],
+            "key": ["runId"],
             "columns": [
               {
                 "id": "runId",
@@ -666,9 +626,7 @@
           {
             "id": "agents",
             "type": "source",
-            "key": [
-              "agentId"
-            ],
+            "key": ["agentId"],
             "columns": [
               {
                 "id": "agentId",
@@ -725,9 +683,7 @@
         "params": {
           "run": "runId"
         },
-        "controlLabels": [
-          "Run"
-        ]
+        "controlLabels": ["Run"]
       }
     },
     {
@@ -750,9 +706,7 @@
           {
             "id": "runs",
             "type": "source",
-            "key": [
-              "runId"
-            ],
+            "key": ["runId"],
             "columns": [
               {
                 "id": "runId",
@@ -772,9 +726,7 @@
           {
             "id": "agents",
             "type": "source",
-            "key": [
-              "agentId"
-            ],
+            "key": ["agentId"],
             "columns": [
               {
                 "id": "agentId",
@@ -837,9 +789,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "unknown table"
-        ]
+        "errorsContain": ["unknown table"]
       }
     },
     {
@@ -861,9 +811,7 @@
           {
             "id": "runs",
             "type": "source",
-            "key": [
-              "runId"
-            ],
+            "key": ["runId"],
             "columns": [
               {
                 "id": "runId",
@@ -883,9 +831,7 @@
           {
             "id": "agents",
             "type": "source",
-            "key": [
-              "agentId"
-            ],
+            "key": ["agentId"],
             "columns": [
               {
                 "id": "agentId",
@@ -953,9 +899,7 @@
         "params": {
           "run": "runId"
         },
-        "controlLabels": [
-          "Run"
-        ]
+        "controlLabels": ["Run"]
       }
     }
   ]
