@@ -169,6 +169,12 @@ epoch change (the dead leader cannot run its `failAll*` paths): each resolves it
 default or rejects fast. In-flight commands surface `commandDisconnected` — the connection never
 retries a command (D1).
 
+A command with a param the worker cannot encode (no known `CommandValue` tag: a raw value, `null`,
+or a list holding one) is never sent: the worker answers at once with a `commandReject` (code
+`CLIENT_UNENCODABLE`, naming the param) before registering a route, rather than leaving the caller
+to wait out its deadline (#321). A correctly tagged value with a wrong payload is not caught here;
+the typed callers cannot build one.
+
 **Follower liveness.** The SharedWorker path learns of window death from `portClosing`
 (`pagehide`) — a crash leaks only until the browser reaps the port. Synthetic bus ports have no
 such backstop, so followers send `FOLLOWER_PING` every 5 s; the leader detaches a synthetic port

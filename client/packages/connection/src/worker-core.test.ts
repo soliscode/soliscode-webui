@@ -1921,6 +1921,41 @@ describe('worker command transport', () => {
     expect(reject?.kind === 'commandReject' && reject.fieldErrors[0]?.field).toBe('amount');
   });
 
+  it.each([
+    ['a raw bound bool', true],
+    ['null', null],
+    ['a list with a raw element', { t: 'list', v: [{ t: 'int64', v: 1n }, 2] }],
+  ])(
+    'REJECTS a param that is not a CommandValue (%s) at once, sending nothing (#321)',
+    (_, bad) => {
+      // It used to throw after the route was registered: no frame, no reply, and the tracker waited
+      // out its client deadline to report "unknown" for a command that was never sent.
+      const { posted, send } = connectReady();
+      const framesBefore = socket().sent.length;
+      send({
+        type: 'command',
+        correlation: 77,
+        commandId: 'cmd.setActive',
+        params: { orderId: { t: 'string', v: 'o1' }, active: bad as never },
+      });
+      expect(socket().sent.length).toBe(framesBefore);
+      expect(commandEvents(posted)).toEqual([
+        {
+          kind: 'commandReject',
+          correlation: 77,
+          code: 'CLIENT_UNENCODABLE',
+          message: 'The command could not be sent.',
+          fieldErrors: [{ field: 'active', message: 'is not a value this command can carry' }],
+        },
+      ]);
+      // The worker is still usable: the next well-formed command goes out, on the FIRST wire
+      // correlation, so the refused one took no sequence number and registered no route.
+      send({ type: 'command', correlation: 78, commandId: 'cmd.ping', params: {} });
+      expect(lastFrame(socket().sent).type).toBe(MsgType.COMMAND);
+      expect(lastFrame(socket().sent).correlation).toBe(1n);
+    }
+  );
+
   it('routes a server TIMEOUT terminal', () => {
     const { posted, send } = connectReady();
     send({ type: 'command', correlation: 8, commandId: 'cmd.ping', params: {} });

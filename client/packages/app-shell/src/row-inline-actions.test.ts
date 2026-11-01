@@ -260,7 +260,7 @@ describe('data-backed toggles on the inline surface (ADR-0029 §2, slice 1b-1b)'
   const command: CommandDefinition = {
     id: 'cmd.setActive',
     title: 'Set active',
-    params: [],
+    params: [{ id: 'on', type: 'bool' }],
     timeoutMs: 5000,
     unknownOutcomeGuidance: 'unknown',
   };
@@ -318,7 +318,11 @@ describe('data-backed toggles on the inline surface (ADR-0029 §2, slice 1b-1b)'
     const { handle, submit, button } = buildToggle();
     handle.update(row({ status: 'ACTIVE' }));
     button()?.click();
-    expect(submit).toHaveBeenCalledWith('cmd.setActive', { on: false }, { timeoutMs: 5000 });
+    expect(submit).toHaveBeenCalledWith(
+      'cmd.setActive',
+      { on: { t: 'bool', v: false } },
+      { timeoutMs: 5000 }
+    );
     handle.dispose();
   });
 
@@ -646,7 +650,7 @@ describe('bound toggles on the inline surface (`state.table`, ADR-0029 §2, slic
         command: () => ({
           id: 'cmd.setActive',
           title: 'Set active',
-          params: [],
+          params: [{ id: 'on', type: 'bool' }],
           timeoutMs: 5000,
           unknownOutcomeGuidance: 'unknown',
         }),
@@ -911,7 +915,7 @@ describe('bound inline toggles — subject identity and pending (round 3)', () =
         command: () => ({
           id: 'cmd.setActive',
           title: 'Set',
-          params: [],
+          params: [{ id: 'on', type: 'bool' }],
           timeoutMs: 5000,
           unknownOutcomeGuidance: 'g',
         }),

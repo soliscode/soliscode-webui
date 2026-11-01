@@ -1,5 +1,5 @@
 import type { CommandDefinition } from '@soliscode/components';
-import type { CommandHandle, CommandState } from '@soliscode/data';
+import { CommandTracker, type CommandHandle, type CommandState } from '@soliscode/data';
 import { compile } from '@soliscode/expr';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -19,7 +19,13 @@ const target = (bind: Record<string, string>): CommandTarget => ({
 const command: CommandDefinition = {
   id: 'cmd.setActive',
   title: 'Set active',
-  params: [],
+  // Declared like a real command: the send converts each bound value through its param's type, and an
+  // undeclared bind is not sent. A fixture with `params: []` is how raw values went unnoticed (#321).
+  params: [
+    { id: 'orderId', type: 'string' },
+    { id: 'active', type: 'bool' },
+    { id: 'was', type: 'bool' },
+  ],
   timeoutMs: 5000,
   unknownOutcomeGuidance: 'Check the blotter before retrying.',
 };
@@ -60,7 +66,7 @@ describe('submitToggle (ADR-0029 §2)', () => {
     // inverts twice; a SET is idempotent.
     expect(d.submit).toHaveBeenCalledWith(
       'cmd.setActive',
-      { orderId: 'o1', active: false },
+      { orderId: { t: 'string', v: 'o1' }, active: { t: 'bool', v: false } },
       { timeoutMs: 5000 }
     );
   });
@@ -68,7 +74,11 @@ describe('submitToggle (ADR-0029 §2)', () => {
   it('exposes `state.current` too, for a compare-and-set', () => {
     const d = deps({ current: true, next: false });
     submitToggle(target({ was: 'state.current' }), command, ctx, d);
-    expect(d.submit).toHaveBeenCalledWith('cmd.setActive', { was: true }, { timeoutMs: 5000 });
+    expect(d.submit).toHaveBeenCalledWith(
+      'cmd.setActive',
+      { was: { t: 'bool', v: true } },
+      { timeoutMs: 5000 }
+    );
   });
 
   it('sends what the SURFACE rendered, not a value recomputed here', () => {
@@ -76,7 +86,64 @@ describe('submitToggle (ADR-0029 §2)', () => {
     // authoritative value moved between the render and the click.
     const d = deps({ current: false, next: true });
     submitToggle(target({ active: 'state.next' }), command, ctx, d); // ctx says ACTIVE; request says otherwise
-    expect(d.submit).toHaveBeenCalledWith('cmd.setActive', { active: true }, { timeoutMs: 5000 });
+    expect(d.submit).toHaveBeenCalledWith(
+      'cmd.setActive',
+      { active: { t: 'bool', v: true } },
+      { timeoutMs: 5000 }
+    );
+  });
+
+  it('hands a REAL tracker typed command values, not the raw bound ones (#321)', () => {
+    // The stubbed tracker above accepts anything. The real one forwards params to the connection
+    // as-is, and the worker encoder refuses a raw `true` ("unencodable command value") without sending
+    // a frame, so the control sat pending until the client deadline. Pin what reaches the transport.
+    const submitCommand = vi.fn();
+    const tracker = new CommandTracker({
+      submitCommand,
+      onCommandEvent: () => () => undefined,
+      releaseCommand: vi.fn(),
+    });
+    const d = deps({ current: true, next: false });
+    try {
+      expect(
+        submitToggle(target({ orderId: 'row.key', active: 'state.next' }), command, ctx, {
+          ...d,
+          tracker,
+        })
+      ).toBe(true);
+    } finally {
+      tracker.close();
+    }
+    expect(submitCommand).toHaveBeenCalledTimes(1);
+    expect(submitCommand.mock.calls[0]?.[2]).toEqual({
+      orderId: { t: 'string', v: 'o1' },
+      active: { t: 'bool', v: false },
+    });
+  });
+
+  it('refuses, clears pending and says why when a bound value fails its declared type', () => {
+    // `active` is a bool; binding it to a string is a value the server would reject and the worker
+    // could not encode. Reported and not sent, the same all-or-nothing rule as the other paths.
+    const d = deps({ current: true, next: false });
+    expect(submitToggle(target({ active: 'row.status' }), command, ctx, d)).toBe(false);
+    expect(d.submit).not.toHaveBeenCalled();
+    expect(d.pending.isPending('k', true)).toBe(false);
+    expect(d.onFailure).toHaveBeenCalledWith('active: must be true or false');
+  });
+
+  it('a rejection reports its field errors, not only the top-level message', async () => {
+    const d = deps({ current: true, next: false });
+    submitToggle(target({}), command, ctx, d);
+    d.settle({
+      phase: 'reject',
+      code: 'VALIDATION',
+      message: 'Rejected',
+      fieldErrors: [{ field: 'active', message: 'locked' }],
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(d.pending.isPending('k', true)).toBe(false);
+    expect(d.onFailure).toHaveBeenCalledWith('Rejected (active: locked)');
   });
 
   it('marks the toggle pending, and does NOT clear it on command success', async () => {

@@ -11,6 +11,7 @@ import type { CommandTracker } from '@soliscode/data';
 import type { ExprContext } from '@soliscode/expr';
 
 import type { ActionModel, ActionTarget } from './interpreter.js';
+import { submitCommand } from './submit-invoke.js';
 import type { TogglePendingStore } from './toggle-pending.js';
 
 /** A `command` target, narrowed — the only target kind that can carry a desired state. */
@@ -68,7 +69,10 @@ export interface ToggleSubmitDeps {
    * locally derived `!observed` can never equal `observed`.
    */
   request: { current: boolean | undefined; next: boolean };
-  /** Surfaced when the command is rejected or times out; the toggle itself only clears its pending. */
+  /**
+   * Surfaced when the command cannot be built or sent, is rejected, times out, or succeeds without its
+   * state arriving before the confirmation deadline; the toggle itself only clears its pending.
+   */
   onFailure?: (message: string) => void;
   /** Injectable for tests; defaults to `setTimeout`. */
   schedule?: (fn: () => void, ms: number) => void;
@@ -139,26 +143,22 @@ export function submitToggle(
     return false;
   }
   // `begin` has already been called, so EVERY path out of here from this point has to clear it. A
-  // submit that throws — no transport, a tracker torn down mid-click — would otherwise leave the
-  // control pending with nothing coming to settle it: not a lost command, a stuck control.
-  let handle;
-  try {
-    handle = deps.tracker.submit(command.id, params as never, { timeoutMs: command.timeoutMs });
-  } catch (error) {
+  // command that cannot be built or sent — a bound value its declaration rejects, no transport, a
+  // tracker torn down mid-click — would otherwise leave the control pending with nothing coming to
+  // settle it: not a lost command, a stuck control.
+  //
+  // The send is the shared form-less one, which converts the raw bound values through the command's
+  // declared param types. This path used to hand the tracker the raw map under an `as never` cast: a
+  // bound `true` is not the tracker's `{ t: 'bool', v: true }`, so the worker refused to encode it,
+  // no frame went out, and the control sat pending until the client deadline called it unknown (#321).
+  const started = submitCommand(command, params, deps.tracker);
+  if (!started.sent) {
     failAll();
-    deps.onFailure?.(error instanceof Error ? error.message : 'The command could not be sent.');
+    deps.onFailure?.(started.message);
     return false;
   }
-  const unknownOutcome = (): void => {
-    if (failAll()) {
-      deps.onFailure?.(command.unknownOutcomeGuidance ?? 'The outcome of this command is unknown.');
-    }
-  };
-  // ONE chain, with the rejection handler as `then`'s second argument rather than a `.catch()` beside
-  // it. A separate `.catch` on `settled` leaves the `.then`'s OWN derived promise unhandled, which is
-  // an unhandled rejection reported nowhere near the cause — the test for the rejecting tracker is
-  // what surfaced that, having been written for the tracker and having caught the handler instead.
-  void handle.settled.then((state) => {
+  // `settled` never rejects: `submitCommand` folds a rejected handle into `unknown`.
+  void started.settled.then((terminal) => {
     // A terminal SUCCESS deliberately does not clear pending: the command is acknowledged, but the
     // state is not the acknowledgement, and clearing here would re-enable a control still showing the
     // old value (ADR-0029 §2). Only the data clears it. A failure has no state coming at all.
@@ -167,14 +167,10 @@ export function submitToggle(
     // the data already settled this toggle belongs to nobody, and `fail` returning false is how it
     // says so. Reporting the failure regardless would tell the user a set failed that they had
     // already watched succeed.
-    if (state.phase === 'reject') {
+    if (terminal.kind !== 'done') {
       if (failAll()) {
-        deps.onFailure?.(state.message);
+        deps.onFailure?.(terminal.message);
       }
-      return;
-    }
-    if (state.phase === 'timeout') {
-      unknownOutcome();
       return;
     }
     // Terminal SUCCESS, and the data still owns the clear — but not forever. If the row is deleted, or
@@ -191,7 +187,7 @@ export function submitToggle(
       },
       Math.max(command.timeoutMs, MIN_CONFIRM_MS)
     );
-  }, unknownOutcome);
+  });
   return true;
 }
 
