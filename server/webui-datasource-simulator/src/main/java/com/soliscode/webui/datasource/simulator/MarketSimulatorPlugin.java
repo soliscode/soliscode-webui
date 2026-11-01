@@ -241,7 +241,8 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private int bookInstruments;
     private int bookTicksPerSecond;
     private BigDecimal tickSize;
-    // Built on the first book/trades subscription, not at init: a load config of 10k instruments that
+    // Built on the first book/trades subscription (or, with pricesFromBook, prices/ohlc-bars subscription
+    // or model-priced fill), not at init: a load config of 10k instruments that
     // never reads the book should not hold one. Guarded by marketLock.
     private final Object marketLock = new Object();
     private MarketFeed marketFeed;
@@ -544,7 +545,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
                 : subscribePrices(listener);
     }
 
-    /** The order-book feed, built on the first book or trades subscription. */
+    /** The order-book feed, built on first use: a book or trades subscription, or a pricesFromBook one. */
     private MarketFeed marketFeed() {
         synchronized (marketLock) {
             if (marketFeed == null) {
@@ -795,7 +796,9 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         final Integer modelled = pricesFromBook && limit == null ? modelledSymbols.get(orderSymbol) : null;
         final MarketFeed feed = modelled == null ? null : feedForFill();
         if (modelled != null && feed == null) {
-            return; // stopped: no order to book
+            // Stopped: the result was already sent, and there is no market to price the order from.
+            ctx.logger().log(System.Logger.Level.DEBUG, "order " + orderId + " not booked: the plugin is stopped");
+            return;
         }
         final boolean buy = !"SELL".equals(orderSide);
         final BigDecimal base = limit != null ? limit

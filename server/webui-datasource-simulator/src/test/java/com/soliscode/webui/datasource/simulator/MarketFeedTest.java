@@ -394,10 +394,6 @@ class MarketFeedTest {
     }
 
     /**
-     * The panels' draw rule on the whole result, so {@code total() === rows().length} holds: the worst
-     * case for the window check. {@link BookStateOracle} is pinned to the panels' copy by the shared vector.
-     */
-    /**
      * #302: the four projections agree at EVERY event boundary (one event per tick here), for every
      * symbol. prices.price = ohlc.close = the newest trade's price = the price of the book row whose
      * {@code last} is true, and prices.bidSize/askSize = the best levels' sizes. Before a symbol's first
@@ -602,6 +598,79 @@ class MarketFeedTest {
         }
     }
 
+    /**
+     * Every prices patch carries {@code lastUpdate}, and after a trade it is the trade's own time (the
+     * model's clock). Mutation: send only the changed columns → a same-millisecond patch lacks it.
+     */
+    @Test
+    void everyPricesPatchCarriesLastUpdateAtTheTradesTime() {
+        final long[] clock = {1_000L};
+        final OrderBookMarket timed =
+                new OrderBookMarket(COUNT, DEPTH, HISTORY, new BigDecimal("0.01"), 21L, () -> clock[0]);
+        final MarketFeed oneAtATime = new MarketFeed(timed, new ManualScheduler(), Duration.ofMillis(10), 1,
+                System.getLogger("test"), 1_000L);
+        final List<FieldMap> patches = new ArrayList<>();
+        final Map<String, Long> lastTradeTime = new HashMap<>();
+        final Replica prices = new Replica();
+        oneAtATime.subscribe(MarketFeed.Table.PRICES, new SubscriptionListener() {
+            @Override
+            public void onRecord(final RecordKey key, final FieldMap fields) {
+                prices.onRecord(key, fields);
+            }
+
+            @Override
+            public void onPatch(final RecordKey key, final FieldMap changed) {
+                patches.add(changed);
+                prices.onPatch(key, changed);
+            }
+
+            @Override
+            public void onDelete(final RecordKey key) {
+                prices.onDelete(key);
+            }
+
+            @Override
+            public void onClear() {
+                prices.onClear();
+            }
+        });
+        oneAtATime.subscribe(MarketFeed.Table.TRADES, new SubscriptionListener() {
+            @Override
+            public void onRecord(final RecordKey key, final FieldMap fields) {
+                lastTradeTime.put(fields.getString(OrderBookMarket.COL_SYMBOL),
+                        fields.getLong(OrderBookMarket.COL_TIME));
+            }
+
+            @Override
+            public void onPatch(final RecordKey key, final FieldMap changed) {
+                // trades sends full rows only
+            }
+
+            @Override
+            public void onDelete(final RecordKey key) {
+                // never
+            }
+
+            @Override
+            public void onClear() {
+                // the sync's clear
+            }
+        });
+        for (int t = 0; t < 300; t++) {
+            clock[0] += t % 3 == 0 ? 1 : 0; // most events share a clock reading with the one before
+            oneAtATime.tick();
+        }
+        assertTrue(patches.size() > 100, "prices moved");
+        for (final FieldMap patch : patches) {
+            assertTrue(patch.get(MarketSimulatorPlugin.COL_LAST_UPDATE) != null,
+                    "a patch without lastUpdate: " + patch);
+        }
+        for (final Map.Entry<String, Long> trade : lastTradeTime.entrySet()) {
+            final long lastUpdate = prices.rows.get(trade.getKey()).getLong(MarketSimulatorPlugin.COL_LAST_UPDATE);
+            assertTrue(lastUpdate >= trade.getValue(), trade.getKey() + " lastUpdate is at or after its last trade");
+        }
+    }
+
     private static FieldMap bar(final String symbol, final long start, final BigDecimal open, final BigDecimal high,
             final BigDecimal low, final BigDecimal close, final long volume) {
         return FieldMap.builder()
@@ -615,6 +684,10 @@ class MarketFeedTest {
                 .build();
     }
 
+    /**
+     * The panels' draw rule on the whole result, so {@code total() === rows().length} holds: the worst
+     * case for the window check. {@link BookStateOracle} is pinned to the panels' copy by the shared vector.
+     */
     private static boolean looksLikeOneBook(final Map<String, FieldMap> rows) {
         return BookStateOracle.BOOK.equals(BookStateOracle.verdict(rows.values(), rows.size()));
     }

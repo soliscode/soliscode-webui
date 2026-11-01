@@ -6,6 +6,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -111,6 +113,98 @@ class MarketSimulatorPricesFromBookTest {
         assertFalse(plugin.marketBuilt(), "a fill after stop built a feed");
     }
 
+    /**
+     * Each fill is priced when it is EMITTED, at the book as it is then: the market moves between fills
+     * here (the feed ticks), and every execution's price is the best ask a book subscriber holds at that
+     * moment. Mutation: price every fill at the placement price → a later fill disagrees.
+     */
+    @Test
+    void eachFillIsPricedAtTheBookWhenItIsEmitted() {
+        final Deferred scheduler = new Deferred();
+        final MarketSimulatorPlugin plugin = started(scheduler, config(true));
+        final Capture blotter = new Capture();
+        final Capture book = new Capture();
+        plugin.subscribe(TableSpec.of(MarketSimulatorPlugin.BOOK_TABLE, List.of(OrderBookMarket.COL_SYMBOL,
+                OrderBookMarket.COL_PRICE)), book);
+        plugin.subscribe(TableSpec.of(MarketSimulatorPlugin.BLOTTER_TABLE, List.of(MarketSimulatorPlugin.COL_ID)),
+                blotter);
+        scheduler.runRepeating(0); // the feed's first tick: syncs the book
+        plugin.execute(order("SIM00001", "BUY"), new Quiet());
+        final List<BigDecimal> expected = new ArrayList<>();
+        for (int fill = 0; fill < 3; fill++) {
+            for (int t = 0; t < 40; t++) {
+                scheduler.runRepeating(0); // the market moves before each fill
+            }
+            expected.add(bestAsk(book, "SIM00001"));
+            scheduler.runNext();
+        }
+        assertEquals(expected, blotter.execPrices("ORD-1"));
+        assertTrue(expected.stream().distinct().count() > 1, "precondition: the ask moved between fills");
+    }
+
+    /**
+     * The split between producers: the feed's tap writes only the modelled symbols (SIM00000–SIM00002 with
+     * bookInstruments 3), the walk only the rest, and an all-modelled config schedules the feed alone.
+     * Mutations: walkFrom() → 0 (both write the modelled keys); `>=` → `>` in withModel (a walk over none).
+     */
+    @Test
+    void theModelServesTheModelledSymbolsAndTheWalkTheRest() {
+        final Deferred scheduler = new Deferred();
+        final MarketSimulatorPlugin plugin = started(scheduler, Map.of("instrumentCount", "8", "bookInstruments",
+                "3", "pricesFromBook", "true", "updatesPerTick", "4"));
+        final Set<String> seen = new TreeSet<>();
+        final SubscriptionListener prices = new SubscriptionListener() {
+            @Override
+            public void onRecord(final RecordKey key, final FieldMap fields) {
+                seen.add(key.value());
+            }
+
+            @Override
+            public void onPatch(final RecordKey key, final FieldMap changed) {
+                seen.add(key.value());
+            }
+
+            @Override
+            public void onDelete(final RecordKey key) {
+                throw new AssertionError("prices never deletes");
+            }
+
+            @Override
+            public void onClear() {
+                throw new AssertionError("prices never clears");
+            }
+        };
+        plugin.subscribe(TableSpec.of("prices", List.of(MarketSimulatorPlugin.COL_SYMBOL)), prices);
+        assertEquals(2, scheduler.repeating, "the feed's tick and the walk");
+        for (int t = 0; t < 20; t++) {
+            scheduler.runRepeating(0);
+        }
+        assertEquals(Set.of("SIM00000", "SIM00001", "SIM00002"), seen, "the feed writes the modelled");
+        seen.clear();
+        for (int t = 0; t < 20; t++) {
+            scheduler.runRepeating(1);
+        }
+        assertEquals(Set.of("SIM00003", "SIM00004", "SIM00005", "SIM00006", "SIM00007"), seen,
+                "the walk writes the rest");
+
+        final Deferred allModelled = new Deferred();
+        started(allModelled, Map.of("instrumentCount", "3", "pricesFromBook", "true"))
+                .subscribe(TableSpec.of("prices", List.of(MarketSimulatorPlugin.COL_SYMBOL)), prices);
+        assertEquals(1, allModelled.repeating, "every symbol modelled: the feed alone, no walk");
+    }
+
+    private static BigDecimal bestAsk(final Capture book, final String symbol) {
+        BigDecimal best = null;
+        for (final FieldMap level : book.rows.values()) {
+            if (symbol.equals(level.getString(OrderBookMarket.COL_SYMBOL))
+                    && level.getLong(OrderBookMarket.COL_ASK_SIZE) > 0) {
+                final BigDecimal p = level.getDecimal(OrderBookMarket.COL_PRICE);
+                best = best == null || p.compareTo(best) < 0 ? p : best;
+            }
+        }
+        return best;
+    }
+
     private static List<BigDecimal> fills(final boolean fromBook, final String symbol) {
         final Deferred scheduler = new Deferred();
         final MarketSimulatorPlugin plugin = started(scheduler, config(fromBook));
@@ -144,6 +238,7 @@ class MarketSimulatorPricesFromBookTest {
     private static final class Deferred implements Scheduler {
 
         private final List<Runnable> queued = new ArrayList<>();
+        private final List<Runnable> repeatingTasks = new ArrayList<>();
         private int repeating;
 
         @Override
@@ -161,7 +256,18 @@ class MarketSimulatorPricesFromBookTest {
         public ScheduledHandle scheduleAtFixedRate(final Runnable task, final Duration initialDelay,
                 final Duration period) {
             repeating++;
+            repeatingTasks.add(task);
             return handle();
+        }
+
+        /** Run the repeating task registered {@code nth} (0-based), once. */
+        void runRepeating(final int nth) {
+            repeatingTasks.get(nth).run();
+        }
+
+        /** Run the next queued one-shot task. */
+        void runNext() {
+            queued.remove(0).run();
         }
 
         void runAll() {

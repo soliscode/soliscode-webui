@@ -28,13 +28,15 @@ import com.soliscode.webui.datasource.spi.SubscriptionListener;
  * thread; their keys are disjoint, which is all the SPI asks.)
  *
  * <p>A subscriber is synced on the next tick, never inside {@code subscribe}, so a listener that throws
- * on its first callback cannot fail the subscribe call. A sync is {@code onClear}, then every current
- * row, and it is how EVERY subscriber starts, not only one that failed: the host's cache outlives a
+ * on its first callback cannot fail the subscribe call. A {@code book} or {@code trades} sync is
+ * {@code onClear}, then every current row, and it is how EVERY such subscriber starts, not only one that
+ * failed (a {@code prices} or {@code ohlc-bars} sync sends its full rows with no clear, see
+ * {@code syncSymbolRows}): the host's cache outlives a
  * stream and a plugin instance ({@code SourceRuntime}), and closing an unscoped stream evicts nothing,
  * so a new stream may face rows from an earlier one: book prices the market has since left, or trades
  * a restarted instance's empty ring no longer has. A listener that throws is synced again on the
- * following tick, the whole clear-and-image sequence. Both tables are unscoped, so the clear is
- * allowed.
+ * following tick, the whole clear-and-image sequence. Both of those tables are unscoped, so the
+ * clear is allowed.
  *
  * <p>The market ticks only while someone is subscribed; it pauses when the last subscriber leaves and
  * resumes where it stopped.
@@ -211,7 +213,8 @@ final class MarketFeed {
     }
 
     /**
-     * Clear the subscriber, then send it every current row, one row per instrument in turn. The host may
+     * Sync a subscriber. For {@code book} and {@code trades}: clear it, then send it every current row, one
+     * row per instrument in turn ({@code prices} and {@code ohlc-bars} go to {@link #syncSymbolRows}). The host may
      * show a client any prefix of this, so instruments are interleaved: with two or more, every prefix
      * holds two symbols or is a single ask row, and never looks like one instrument's whole book.
      */
@@ -279,7 +282,12 @@ final class MarketFeed {
             return null;
         }
         prices[i] = next;
-        return changed(old, next);
+        // Always with lastUpdate: the clock is in whole milliseconds, so two changes in one millisecond
+        // would otherwise send a patch without it.
+        final FieldMap.Builder patch = FieldMap.builder();
+        changed(old, next).columns().forEach(column -> patch.put(column, next.get(column)));
+        patch.put(MarketSimulatorPlugin.COL_LAST_UPDATE, next.get(MarketSimulatorPlugin.COL_LAST_UPDATE));
+        return patch.build();
     }
 
     private static boolean sameQuote(final FieldMap a, final FieldMap b) {
