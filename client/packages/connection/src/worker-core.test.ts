@@ -28,6 +28,7 @@ import {
   NotificationGapSchema,
   NotificationSchema,
   NotificationsSchema,
+  PROTOCOL_VERSION,
   type Range,
   RangedSchema,
   Severity,
@@ -3275,7 +3276,9 @@ describe('connection failures (#319)', () => {
     const status = lastStatus(posted);
     expect(status?.state).toBe('disconnected');
     expect(status?.failure?.kind).toBe('refused');
-    expect(status?.failure?.message).toContain("this client's protocol version 1.21");
+    expect(status?.failure?.message).toContain(
+      `this client's protocol version ${PROTOCOL_VERSION}`
+    );
     expect(status?.failure?.message).toContain('this server speaks protocol 2');
     expect(metadataFailures(posted)).toEqual([
       { kind: 'metadataFailed', correlation: 7, message: status?.failure?.message },
@@ -3409,6 +3412,78 @@ describe('connection failures (#319)', () => {
     socket(1).emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r' })));
     expect(metadataFailures(posted)).toEqual([]);
     expect(sentTypes(socket(1))).toContain(MsgType.METADATA_GET);
+  });
+
+  it('a RESUMED clears the failure', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket(0).open();
+    socket(0).emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r' })));
+    socket(0).closeFromServer(''); // a live session drops
+    vi.advanceTimersByTime(250);
+    socket(1).open();
+    refuse(socket(1), 'unsupported protocol version 1.21: this server speaks protocol 2');
+    expect(lastStatus(posted)?.failure?.kind).toBe('refused');
+    // The server is rolled back: the next attempt resumes the session.
+    vi.advanceTimersByTime(500);
+    socket(2).open();
+    socket(2).emit(serverFrame(2, MsgType.RESUMED, 0, create(ResumedSchema, { subs: [] })));
+    expect(lastStatus(posted)).toMatchObject({ state: 'connected', resumed: true });
+    // A `connected` status never carries a failure, so the clear shows on the next ordinary drop:
+    // an opened socket leaves a `refused` standing, so only the RESUMED can have cleared it.
+    socket(2).closeFromServer('');
+    expect(lastStatus(posted)).toEqual({ state: 'disconnected' });
+  });
+
+  it('an UNSUPPORTED_VERSION after the handshake is not a refusal', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r' })));
+    socket().emit(
+      serverFrame(2, MsgType.ERROR, 0, create(ErrorSchema, { code: ErrorCode.UNSUPPORTED_VERSION }))
+    );
+    socket().closeFromServer('');
+    expect(lastStatus(posted)).toEqual({ state: 'disconnected' });
+    expect(metadataFailures(posted)).toEqual([]);
+  });
+
+  it('a socket that opens disproves an earlier unreachable, but not an earlier refusal', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket(0).failWithoutClose();
+    vi.advanceTimersByTime(250);
+    socket(1).open();
+    socket(1).closeFromServer('service unavailable');
+    expect(lastStatus(posted)?.failure).toBeUndefined();
+
+    vi.advanceTimersByTime(500);
+    socket(2).open();
+    refuse(socket(2), 'unsupported protocol version 1.21: this server speaks protocol 2');
+    vi.advanceTimersByTime(1_000);
+    socket(3).open();
+    socket(3).closeFromServer('service unavailable');
+    expect(lastStatus(posted)?.failure?.kind).toBe('refused');
+  });
+
+  it('a still-connecting socket the worker closes itself (forceReconnect) is no failure', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    send({ type: 'forceReconnect' }); // the fake fires close at once; never opened
+    expect(lastStatus(posted)).toEqual({ state: 'disconnected' });
+    vi.advanceTimersByTime(250);
+    expect(FakeWebSocket.instances).toHaveLength(2); // it still reconnects
+  });
+
+  it('a self-closed socket whose events arrive after a new start is no failure', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    const first = socket(0);
+    first.close = (): void => {}; // a browser delivers close() events later, not synchronously
+    send({ type: 'logout' });
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' }); // wantConnected re-armed
+    first.failThenClose(); // the late events of the socket we closed
+    expect(lastStatus(posted)?.failure).toBeUndefined();
   });
 
   it('logout clears the failure, and a socket closed by logout is not one', () => {

@@ -408,6 +408,10 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
   let failure: ConnFailure | undefined;
   // A refusal the server sent during the CURRENT attempt, read by that attempt's teardown.
   let attemptRefusal: ConnFailure | undefined;
+  // The socket this worker closed itself (logout, forceReconnect). Its teardown is no failure: a
+  // still-CONNECTING socket closed by us fires error/close like one that could not connect, and in
+  // a browser those arrive later, possibly after a new `start` has re-armed `wantConnected`.
+  let closedByUs: WebSocket | undefined;
   let seq = 0n;
   let ready = false;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -1451,13 +1455,20 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
           (closeReason === REFUSAL_CLOSE_REASON ? refusedFailure(undefined) : undefined))
         : undefined;
       attemptRefusal = undefined;
-      // Only an attempt we still wanted can fail: a socket closed by logout is not a failure. An
-      // attempt that opened and dropped for another reason leaves the last failure standing.
-      if (wantConnected) {
+      const ours = closedByUs === ws;
+      if (ours) {
+        closedByUs = undefined;
+      }
+      // Only an attempt we still wanted can fail: a socket we closed ourselves is not a failure. An
+      // attempt that opened and dropped for another reason disproves an earlier `unreachable` (the
+      // socket did open), and leaves an earlier `refused` standing: it is no evidence either way.
+      if (wantConnected && !ours) {
         if (!opened) {
           failure = unreachableFailure(target);
         } else if (refusal !== undefined) {
           failure = refusal;
+        } else if (failure?.kind === 'unreachable') {
+          failure = undefined;
         }
       }
       broadcast(withFailure({ state: 'disconnected' }));
@@ -1855,6 +1866,7 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
     }
     tokens = undefined;
     forgetSession(); // wantConnected=false before close, so onclose won't auto-reconnect
+    closedByUs = socket;
     socket?.close();
     broadcastAuth('unauthenticated');
   };
@@ -2010,6 +2022,7 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
       case 'forceReconnect':
         // Drop the socket to exercise reconnect + resume (diagnostics / the kill-and-resume gate).
         // onclose schedules the backoff reconnect while wantConnected; HELLO.resume replays the buffer.
+        closedByUs = socket;
         socket?.close();
         return;
       case 'command':

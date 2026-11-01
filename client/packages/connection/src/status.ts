@@ -498,7 +498,6 @@ export interface WsEntryData {
   modifiedMs: number;
 }
 
-/** Worker→window reply to a metadataGet (matched by correlation); the Application Definition JSON. */
 /**
  * Worker→window: a metadata request will get no reply, because the connection attempt it waited for
  * was refused (#319). Sent only by the worker, which alone knows which attempt a request waited for.
@@ -509,6 +508,7 @@ export interface MetadataFailedMessage {
   message: string;
 }
 
+/** Worker→window reply to a metadataGet (matched by correlation); the Application Definition JSON. */
 export interface MetadataMessage {
   kind: 'metadata';
   correlation: number;

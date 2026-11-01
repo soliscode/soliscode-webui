@@ -66,9 +66,9 @@ registry enforces it); nothing is shared after transfer. Small control messages 
 `ACTION_LOG`/`CLIENT_METRICS` accumulate into ≤ 1 batch/s on the lowest-priority lane, while
 `COMMAND` frames flush immediately (D1).
 
-**Reconnect + resume.** Exponential backoff from 250 ms (×2, capped at 5 s, no jitter: `RECONNECT_MAX_MS`). On socket loss
-the worker pushes `DISCONNECTED` to all windows immediately (panels overlay stale within 500 ms —
-L9) and marks every subscription `STALE`. Reconnect sends `HELLO` carrying the resume token and
+**Reconnect + resume.** Exponential backoff from 250 ms (×2, capped at 5 s, no jitter:
+`RECONNECT_MAX_MS`). On socket loss the worker pushes `DISCONNECTED` to all windows immediately
+(panels overlay stale within 500 ms — L9) and marks every subscription `STALE`. Reconnect sends `HELLO` carrying the resume token and
 last processed server `seq` per active `sub_id`; per the `RESUMED` verdict each subscription is
 either `CONTINUOUS` (replay applies transparently) or `GAP` (worker re-sends `SUBSCRIBE`, window
 keeps stale rows rendered until the fresh `SNAPSHOT` swaps in).
@@ -249,9 +249,11 @@ of a `MessagePort`. Token custody moves to the main process (doc 09); no leader 
 
   **Lifecycle.** A failure is replaced by the next attempt's failure, of either kind, and stays on
   the `connecting` of each retry (otherwise the retry would erase the reason). An attempt that opens
-  and then closes for another reason (`service unavailable`, `malformed HELLO`) leaves the last
-  failure standing: it is no evidence either way. It is cleared by a
-  `WELCOME` or `RESUMED`, and by `forgetSession` (logout, expiry). It is not part of
+  and then closes for another reason (`service unavailable`, `malformed HELLO`) clears an earlier
+  `unreachable`, which the open disproves, and leaves an earlier `refused` standing, since it is no
+  evidence either way. A socket the worker closes itself (logout, `forceReconnect`) is no failure,
+  even when it had not yet opened and its events arrive after a new `start`. A failure is cleared by
+  a `WELCOME` or `RESUMED`, and by `forgetSession` (logout, expiry). It is not part of
   `HostSnapshot`, so a leader-fallback successor starts with none; a follower window gets the
   leader's status, `failure` included. The status's `failure` is for display only: no window acts on
   it, because a status cannot say whether its failure is new (it is carried on every retry and
@@ -260,13 +262,14 @@ of a `MessagePort`. Token custody moves to the main process (doc 09); no leader 
   **What fails because of it.** The worker decides, because only it knows which attempt failed and
   which requests were waiting for it. When an attempt is `refused`, the worker fails every metadata
   request still queued for the handshake at that moment (a `metadataFailed` message to its window,
-  carrying the failure's message), and removes it from the queue. A request made afterwards waits
-  for the next attempt (at most 5 s), so a stale failure never fails it: the server may have been
-  fixed since. A request already sent on a socket that later dropped is not queued but in flight
-  (`metadataPorts`); it is not swept, and waits out its timeout. The shell therefore reports the version instead of a metadata timeout. On
-  `unreachable` nothing fails early (the server may simply not be up yet): the request waits out
-  its timeout, and the window's timeout error then carries the status's failure message. The shells
-  show the message in that boot error, and as the status line's tooltip.
+  carrying the failure's message), and removes it from the queue, so the shell reports the version
+  instead of a metadata timeout. A request made afterwards waits for the next attempt (at most 5 s),
+  so a stale failure never fails it: the server may have been fixed since. A request already sent on
+  a socket that later dropped is not queued but in flight (`metadataPorts`); it is not swept, and
+  waits out its timeout. On `unreachable` nothing fails early (the server may simply not be up yet):
+  the request waits out its timeout, and the window's timeout error then carries the status's
+  failure message. The shells show the message in that boot error, and as the status line's
+  tooltip.
 
   Backoff reconnect continues for both kinds.
 
