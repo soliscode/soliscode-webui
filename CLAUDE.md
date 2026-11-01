@@ -116,6 +116,18 @@ issue `#N` is task `N`. Resume by reading open issues; don't mirror the plan loc
    and merge again. Confirm `glab mr view <N>` says `merged`, then `git checkout main && git pull
    --ff-only`, comment the MR on the issue, and close it.
 
+## Context
+
+Claude recommends clearing the context (`/clear`, or a new session) in one line of its closing report,
+and never clears it itself:
+
+- after a task merges and its issue is closed, before the next task starts (the issue, `CLAUDE.md`, the
+  skills and memory carry what the next task needs);
+- after a release and any message sent about it;
+- before a task in an unrelated area, even mid-session;
+- when the session has been compacted and a new task is about to start;
+- never in the middle of a task: its review rounds, test runs and merge belong to one context.
+
 ## Operational notes
 
 - pnpm's global `minimumReleaseAge` needs registry network; if it times out on cached packages, use

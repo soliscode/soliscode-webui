@@ -36,7 +36,10 @@ git fetch -q origin 2>/dev/null; git diff --merge-base origin/main
 ```
 
 (or review the diff / file list / MR you are given). Read every changed file in full, plus
-enough surrounding code to judge correctness — not just the hunks.
+enough surrounding code to judge correctness — not just the hunks. On a **resumed round**, review
+only the commits since your last review (`git diff <reviewed>..HEAD`) and how they interact with what
+you already approved; re-read a file only where those commits touch it or one of your findings
+depends on it.
 
 ## What to check
 
@@ -70,7 +73,9 @@ enough surrounding code to judge correctness — not just the hunks.
   positives — a wrong finding costs more than a missed nit; state your confidence when
   unsure.
 - You may run **read-only** checks (`git diff`, `grep`, and the gate commands if it helps
-  confirm a finding) but **do not modify files**.
+  confirm a finding) but **do not modify files**. Don't re-run a gate or test the brief reports green
+  unless a finding depends on it.
+- Search logs and long files (`grep -n`, a line range) instead of reading them whole.
 - Prefer concrete, minimal suggested fixes over vague concerns.
 
 ## Output
@@ -81,5 +86,6 @@ Produce one self-contained review (it may be posted verbatim as an MR comment):
 - **Findings** — each as `[SEVERITY] path:line — issue → why → suggested fix`, where
   SEVERITY ∈ {Blocker, Major, Minor, Nit}. Order by severity.
 - **Summary** — 1–2 lines, calling out any gate you believe would fail.
+- **Checked** — a short list of what you verified. Don't restate the diff.
 
 If the change is clean, say so plainly rather than inventing concerns.
