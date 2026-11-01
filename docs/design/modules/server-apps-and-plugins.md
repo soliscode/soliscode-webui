@@ -154,7 +154,7 @@ on cross-table atomicity.
 
 - The model is deterministic in `seed`: the event sequence depends only on the seed, not on when
   anyone subscribes. It models the first `bookInstruments` symbols of the universe (`SIM00000`
-  onward), and ticks `min(ticksPerSecond, 1000)` times a second, `bookEventsPerTick` events per tick,
+  onward), and ticks `ticksPerSecond` times a second (at most 1000, #303), `bookEventsPerTick` events per tick,
   only while one of its tables has a subscriber (`book` or `trades`, and
   with `pricesFromBook` also `prices` and `ohlc-bars`). It pauses the moment the last one closes,
   even mid-tick from inside that subscriber's own callback (the feed rechecks before every event), and
@@ -413,7 +413,7 @@ Each key is clamped on its own, but the products cost memory and CPU, so three b
   ≤ 250,000, counting book rows, the trade ring and volume-at-price (kept within 10 × `bookDepth`
   ticks of the mid); the defaults give 27,500. Round 7 found the volume maps uncounted: at depth 50
   with one trade, 2,380 instruments passed while holding 2.38 million volume entries; now 226 do;
-- events: `min(ticksPerSecond, 1000) × bookEventsPerTick` ≤ 100,000 a second (the defaults give 500);
+- events: `ticksPerSecond × bookEventsPerTick` ≤ 100,000 a second (the defaults give 500);
 - row evaluations: events a second × `(2 × bookDepth + 4)` ≤ 600,000, since every event rebuilds and
   diffs its symbol's whole window (the defaults give 12,000). Measured on one thread, saturated, at
   about 1.3 million a second (63,600 events/s at depth 10, 12,800 at depth 50); the events budget
@@ -423,4 +423,4 @@ The inputs are clamped ints, so the products are computed in `long` and cannot o
 `init` takes the whole source down, as a malformed `tickSize` does: a mis-sized book is an operator
 error to fix, not one to run degraded. `ticksPerSecond` itself is clamped to [1, 1000] for every tick
 loop, the book's and the walks' (#303): before, the walks took it unbounded, and above 10⁹ their tick
-period was zero, which `scheduleAtFixedRate` refuses, so every `prices` subscribe threw.
+period was zero, which `scheduleAtFixedRate` refuses, so every `prices` and `ohlc-bars` subscribe threw.

@@ -73,10 +73,9 @@ import com.soliscode.webui.plugin.spi.ActionPlugin;
  * one market; the unmodelled symbols keep the walk. Design: docs/design/modules/server-apps-and-plugins.md,
  * "Order-book and trade tables" and "One market for every table".
  *
- * <p>Config keys: {@code instrumentCount} (default 100), {@code ticksPerSecond} (default 50, clamped to
- * [1, 1000]),
- * {@code updatesPerTick} (default min(count, 50)), {@code seed} (default 42), {@code fillsPerOrder}
- * (default 3), {@code fillDelayMs} (default 250), {@code barIntervalMs} (default 60000, the OHLC bucket),
+ * <p>Config keys: {@code instrumentCount} (default 100), {@code ticksPerSecond} (default 50, clamped
+ * to [1, 1000]), {@code updatesPerTick} (default min(count, 50)), {@code seed} (default 42),
+ * {@code fillsPerOrder} (default 3), {@code fillDelayMs} (default 250), {@code barIntervalMs} (default 60000, the OHLC bucket),
  * {@code maxBlotterOrders} (default 500, the bounded blotter retention), and for the order book
  * {@code bookInstruments} (default min(count, 100): the book models the first N symbols),
  * {@code bookDepth} (default 10, clamped to [1, 50]), {@code tradeHistory} (default 50, clamped to
@@ -318,7 +317,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         this.tickSize = tickSize(context.config().getString("tickSize").orElse(null));
         this.bookInstruments = Math.max(1, Math.min(instrumentCount,
                 context.config().getInt("bookInstruments", Math.min(instrumentCount, DEFAULT_BOOK_INSTRUMENTS))));
-        this.bookTicksPerSecond = ticksPerSecond; // the same clamp now bounds every tick loop (#303)
+        this.bookTicksPerSecond = ticksPerSecond; // the book ticks at the clamped ticksPerSecond (#303)
         checkBookBudget(bookInstruments, bookDepth, tradeHistory, bookTicksPerSecond, bookEventsPerTick);
         this.pricesFromBook = strictBool("pricesFromBook", context.config().getString("pricesFromBook", "false"));
         modelledSymbols.clear();
