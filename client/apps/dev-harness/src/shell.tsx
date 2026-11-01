@@ -50,6 +50,8 @@ const client = createConnectionClient(host, {
 client.onStatus((status) => {
   if (stateEl) {
     stateEl.textContent = status.state;
+    // Why it is not connected, when known (#319): the text stays the bare state, which tests read.
+    stateEl.setAttribute('title', status.failure?.message ?? '');
   }
 });
 
