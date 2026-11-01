@@ -707,7 +707,8 @@ may be any declared **source** table — a detail panel fed from a list table is
 structured `{column, direction}` and `limit` an integer in **1..1000**, both **required**: the choice
 list is a real subscription with no column projection, so requiring them makes the data-plane cost
 authored rather than defaulted. The control writes and renders the SAME param slot a `parameter`
-reaction writes, which is what makes an incoming link move it. A param with no control is
+reaction writes (or, while the view is UNSET, its draft; below), which is what makes an incoming link
+move it. A param with no control is
 link-driven only.
 
 A write is a **whole answer** (ADR-0033 §1): the view applies a set of values only when it covers
@@ -716,7 +717,8 @@ values. While some param still has **no** value, a pick is held as that control'
 dropdown shows it, the view stays UNSET, and the strip writes once the picks and the values cover
 every param (#323). Without the draft, a view with two controlled params and no link could never
 leave UNSET, since no single pick is a whole answer. A value that arrives from a link or a restore
-supersedes the draft for its param.
+supersedes the draft for its param; drafts are discarded once a whole answer is applied, and are not
+persisted, so a reload drops a half-made choice (ADR-0033 §1, amended).
 
 Both `emits` and `consumes` use the same `fields` map (the direction is fixed by role: emits map
 context-path ← column; consumes map column ← context-path). Reactions are `filter` | `resubscribe` | `highlight` | `parameter` (Phase 2 adds the separate
