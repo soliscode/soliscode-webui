@@ -15,7 +15,7 @@ Keep `-s read-only`; never add `--dangerously-bypass-approvals-and-sandbox` or a
 1. **Write the design first**: the `docs/design/` edits (and an ADR for a hard-to-reverse decision),
    with each structural claim carrying the command that proves it (CLAUDE.md, "Before designing a
    change").
-2. **Stage 1, the stand-in.** Run the `design-reviewer` agent (pass `effort: "max"`) with the issue,
+2. **Stage 1, the stand-in.** Run the `design-reviewer` agent (pass `effort: "high"`) with the issue,
    what the change is for, and anything the previous round raised. Address each finding (verify it
    first) and run it again until its verdict is ALL CLEAR.
 3. **Stage 2, Codex**, on the stand-in's clear design, in the background (minutes; wait for the

@@ -10,7 +10,7 @@ Codex's usage window is the scarce resource, so it is spent only on a branch tha
 The stand-in clears the findings a first pass finds; Codex is the final gate, run once on the
 stand-in's clear head, where it finds what the stand-in missed.
 
-**Stage 1, the stand-in.** Run the `code-reviewer` agent (pass `effort: "max"`) on the committed branch,
+**Stage 1, the stand-in.** Run the `code-reviewer` agent (pass `effort: "high"`) on the committed branch,
 with the MR, the issue and what the change is for. Tell it: "Do NOT modify any file in the repo; probe
 only in a fresh scratchpad dir with its own node_modules." Verify each finding, fix or answer it, re-run
 the affected gates, and run it again until it returns `APPROVE` with every finding fixed or answered
