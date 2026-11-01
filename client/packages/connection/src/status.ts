@@ -14,6 +14,24 @@ export interface ConnStatus {
    * on `connecting` / `disconnected` and from a pre-1.12 server; a window treats an unknown flag as off.
    */
   capabilities?: string[];
+  /**
+   * Why the connection is not up, from the attempt that failed (#319; connection.md §Failure
+   * modes). Carried on `disconnected` and on each retry's `connecting` until a WELCOME or RESUMED,
+   * or a logout, clears it. For display only: a status cannot say whether its failure is new (it is
+   * carried on every retry and replayed to a window that attaches), so nothing should act on it.
+   */
+  failure?: ConnFailure;
+}
+
+/** A connection attempt that failed, and why (#319). */
+export interface ConnFailure {
+  /**
+   * `refused`: the server refused this client's protocol major (doc 08 §Versioning).
+   * `unreachable`: the socket failed without ever opening (no server, a proxy, or the CSP).
+   */
+  kind: 'refused' | 'unreachable';
+  /** Names what was refused (both versions) or the URL that never opened, for the person reading it. */
+  message: string;
 }
 
 /**
@@ -478,6 +496,16 @@ export interface WsEntryData {
   document: string;
   revision: number;
   modifiedMs: number;
+}
+
+/**
+ * Worker→window: a metadata request will get no reply, because the connection attempt it waited for
+ * was refused (#319). Sent only by the worker, which alone knows which attempt a request waited for.
+ */
+export interface MetadataFailedMessage {
+  kind: 'metadataFailed';
+  correlation: number;
+  message: string;
 }
 
 /** Worker→window reply to a metadataGet (matched by correlation); the Application Definition JSON. */

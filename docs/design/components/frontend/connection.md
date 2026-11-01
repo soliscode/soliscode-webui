@@ -66,9 +66,9 @@ registry enforces it); nothing is shared after transfer. Small control messages 
 `ACTION_LOG`/`CLIENT_METRICS` accumulate into ≤ 1 batch/s on the lowest-priority lane, while
 `COMMAND` frames flush immediately (D1).
 
-**Reconnect + resume.** Exponential backoff from 250 ms (×2, jittered, cap 15 s). On socket loss
-the worker pushes `DISCONNECTED` to all windows immediately (panels overlay stale within 500 ms —
-L9) and marks every subscription `STALE`. Reconnect sends `HELLO` carrying the resume token and
+**Reconnect + resume.** Exponential backoff from 250 ms (×2, capped at 5 s, no jitter:
+`RECONNECT_MAX_MS`). On socket loss the worker pushes `DISCONNECTED` to all windows immediately
+(panels overlay stale within 500 ms — L9) and marks every subscription `STALE`. Reconnect sends `HELLO` carrying the resume token and
 last processed server `seq` per active `sub_id`; per the `RESUMED` verdict each subscription is
 either `CONTINUOUS` (replay applies transparently) or `GAP` (worker re-sends `SUBSCRIBE`, window
 keeps stale rows rendered until the fresh `SNAPSHOT` swaps in).
@@ -228,6 +228,50 @@ of a `MessagePort`. Token custody moves to the main process (doc 09); no leader 
 - Window crash: port death timeout cleans subscriptions; leader crash handled by lock takeover.
 - Auth expiry mid-session: silent refresh → `TOKEN_REFRESH`; failure ⇒ `AUTH_REQUIRED` broadcast.
 - Decode error / unknown type: respond `ERROR{UNSUPPORTED_TYPE}`, log, keep session (ADR-0015).
+- **A connection that cannot come up says why (#319).** The connection status carries
+  `failure: { kind, message }`, set by the attempt that failed. Two kinds:
+  - `refused`: the server refused the `HELLO`'s protocol major (doc 08 §Versioning), recognised by
+    `ERROR{UNSUPPORTED_VERSION}` or, if that cannot be decoded, by the close reason
+    `unsupported protocol version`. The message names the client's protocol version and the
+    server's major.
+  - `unreachable`: the socket failed without ever opening (an `error` or `close` before `open`, or a
+    constructor that throws). The browser does not say why, and the causes look alike from here: no
+    server at the URL, a proxy refusing the upgrade, or a CSP `connect-src` that does not allow it.
+    For a SharedWorker that is the policy the worker script was served with. Its violation is
+    logged, if at all, in the worker's own console, which the page's DevTools does not show. The
+    message names the URL and these causes.
+
+  **The socket is torn down on its first `error` or `close`, whichever comes first.** In Chromium a
+  CSP-blocked socket fires `error` and never `close` (probed in a page and a SharedWorker: still no
+  `close` after 20 s, `readyState` 3). A worker that tore down only on `close` sat at `connecting`
+  for good and never retried. The teardown runs once per socket: a later event of the same socket, or
+  of one already replaced, does nothing.
+
+  **Lifecycle.** A failure is replaced by the next attempt's failure, of either kind, and stays on
+  the `connecting` of each retry (otherwise the retry would erase the reason). An attempt that opens
+  and then closes for another reason (`service unavailable`, `malformed HELLO`) clears an earlier
+  `unreachable`, which the open disproves, and leaves an earlier `refused` standing, since it is no
+  evidence either way. A socket the worker closes itself (logout, `forceReconnect`) is no failure,
+  even when it had not yet opened and its events arrive after a new `start`. A failure is cleared by
+  a `WELCOME` or `RESUMED`, and by `forgetSession` (logout, expiry). It is not part of
+  `HostSnapshot`, so a leader-fallback successor starts with none; a follower window gets the
+  leader's status, `failure` included. The status's `failure` is for display only: no window acts on
+  it, because a status cannot say whether its failure is new (it is carried on every retry and
+  replayed to a window that attaches).
+
+  **What fails because of it.** The worker decides, because only it knows which attempt failed and
+  which requests were waiting for it. When an attempt is `refused`, the worker fails every metadata
+  request still queued for the handshake at that moment (a `metadataFailed` message to its window,
+  carrying the failure's message), and removes it from the queue, so the shell reports the version
+  instead of a metadata timeout. A request made afterwards waits for the next attempt (at most 5 s),
+  so a stale failure never fails it: the server may have been fixed since. A request already sent on
+  a socket that later dropped is not queued but in flight (`metadataPorts`); it is not swept, and
+  waits out its timeout. On `unreachable` nothing fails early (the server may simply not be up yet):
+  the request waits out its timeout, and the window's timeout error then carries the status's
+  failure message. The shells show the message in that boot error, and as the status line's
+  tooltip.
+
+  Backoff reconnect continues for both kinds.
 
 ## Performance notes
 

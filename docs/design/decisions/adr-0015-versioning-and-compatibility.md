@@ -74,3 +74,13 @@ matrix (current vs previous minor, both directions) is a permanent build cost.
 checklist in the MR template for changes under `protocol/`, transport encodings, and Flyway
 migrations; metadata schema version validation with clear errors on unsupported versions; buf
 breaking-change detection wired into the `codegen` CI stage.
+
+## Amendment 2026-11-01: the handshake refusal is stable across majors (#319)
+
+A server refuses a `HELLO` whose protocol major it does not speak, with `ERROR{UNSUPPORTED_VERSION}`
+and the close reason `unsupported protocol version`
+([08-protocol](../system/08-protocol.md), §Versioning and compatibility). That refusal is only ever
+seen across a major bump, so it has to be understood by a peer of the other major. A major bump
+therefore keeps these wire-stable, whatever else it breaks: the `Frame` envelope, `HELLO.proto`
+(`ProtocolVersion`), the `ERROR` message, and the refusal close reasons. The client recognises the
+refusal by the `ERROR`, or by the close reason alone when it cannot decode the `ERROR`.

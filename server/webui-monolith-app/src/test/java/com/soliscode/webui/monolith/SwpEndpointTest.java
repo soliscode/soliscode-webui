@@ -112,4 +112,16 @@ class SwpEndpointTest {
             session.close();
         }
     }
+
+    /**
+     * The refusal's text prints the client's uint32 version fields as sent: a major of {@code 2^32-1}
+     * arrives in Java as {@code -1}, and naming it as such would misreport what the client said (#319).
+     */
+    @Test
+    void theUnsupportedVersionMessagePrintsTheClientsVersionUnsigned() {
+        assertEquals("unsupported protocol version 4294967295.7: this server speaks protocol 1",
+                SwpEndpoint.unsupportedVersionMessage(-1, 7));
+        assertEquals("unsupported protocol version 2.0: this server speaks protocol 1",
+                SwpEndpoint.unsupportedVersionMessage(2, 0));
+    }
 }

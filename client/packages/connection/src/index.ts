@@ -22,6 +22,8 @@ export {
   type AuthMessage,
   type AuthState,
   type MetadataMessage,
+  type MetadataFailedMessage,
+  type ConnFailure,
   type MetadataUpdateMessage,
   type PortRequest,
   type SubMessage,

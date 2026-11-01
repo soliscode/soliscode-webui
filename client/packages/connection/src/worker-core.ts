@@ -33,6 +33,7 @@ import {
   MsgType,
   NotificationsGetSchema,
   PingSchema,
+  PROTOCOL_VERSION,
   PROTOCOL_VERSION_MAJOR,
   PROTOCOL_VERSION_MINOR,
   RangeSchema,
@@ -88,7 +89,9 @@ import {
   type AuthState,
   type ClientMetricEntry,
   type CommandValue,
+  type ConnFailure,
   type ConnStatus,
+  type MetadataFailedMessage,
   type DecodedColumn,
   type DecodedDelta,
   type DecodedRow,
@@ -326,6 +329,30 @@ export interface ConnectionWorkerOptions {
   onStateChange?: (snapshot: HostSnapshot) => void;
 }
 
+/** The server's fixed close reason for a refused protocol major (SwpEndpoint `Refusal`, #319). */
+const REFUSAL_CLOSE_REASON = 'unsupported protocol version';
+
+/** A refused protocol major: names this client's version and, from the server, its own (#319). */
+function refusedFailure(serverMessage: string | undefined): ConnFailure {
+  const said =
+    serverMessage !== undefined && serverMessage !== '' ? serverMessage : REFUSAL_CLOSE_REASON;
+  return {
+    kind: 'refused',
+    message: `the server refused this client's protocol version ${PROTOCOL_VERSION} (${said})`,
+  };
+}
+
+/** A socket that failed before it opened; the browser does not say why, so this names the suspects. */
+function unreachableFailure(url: string, thrown?: string): ConnFailure {
+  const why = thrown === undefined ? '' : ` (${thrown})`;
+  return {
+    kind: 'unreachable',
+    message:
+      `the socket to ${url} never opened${why}: no server there, a proxy refused the upgrade, ` +
+      `or the page's Content-Security-Policy connect-src does not allow it`,
+  };
+}
+
 export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerOptions = {}): void {
   // Trusted, build-time config. Endpoints + allowlist are never taken from window messages.
   const oidc = options.oidc;
@@ -376,6 +403,15 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
   }> = [];
   let socket: WebSocket | undefined;
   let status: ConnStatus = { state: 'disconnected' };
+  // Why the connection is not up, from the attempt that failed (#319). Carried on every status until
+  // a WELCOME/RESUMED or forgetSession clears it; a later failed attempt replaces it.
+  let failure: ConnFailure | undefined;
+  // A refusal the server sent during the CURRENT attempt, read by that attempt's teardown.
+  let attemptRefusal: ConnFailure | undefined;
+  // The socket this worker closed itself (logout, forceReconnect). Its teardown is no failure: a
+  // still-CONNECTING socket closed by us fires error/close like one that could not connect, and in
+  // a browser those arrive later, possibly after a new `start` has re-armed `wantConnected`.
+  let closedByUs: WebSocket | undefined;
   let seq = 0n;
   let ready = false;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -480,6 +516,31 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
     status = next;
     for (const port of ports) {
       port.postMessage(status);
+    }
+  };
+
+  // A status carrying the current failure, if any (#319). Absent rather than undefined, so a status
+  // without one keeps its old shape.
+  const withFailure = (next: ConnStatus): ConnStatus =>
+    failure === undefined ? next : { ...next, failure };
+
+  // Fail the metadata requests still queued for the handshake: the attempt they waited for was
+  // refused (#319). Only these: a request made later waits for the next attempt, so a stale refusal
+  // never fails it (connection.md §Failure modes). Removed from the queue, so no reply follows.
+  const failQueuedMetadata = (message: string): void => {
+    for (let i = pending.length - 1; i >= 0; i -= 1) {
+      const entry = pending[i];
+      if (entry?.request.type === 'metadataGet') {
+        if (entry.timer !== undefined) {
+          clearTimeout(entry.timer);
+        }
+        pending.splice(i, 1);
+        entry.port.postMessage({
+          kind: 'metadataFailed',
+          correlation: entry.request.correlation,
+          message,
+        } satisfies MetadataFailedMessage);
+      }
     }
   };
 
@@ -799,6 +860,7 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
   // is fresh and no stale subscription/route/ack leaks into it.
   const forgetSession = (): void => {
     wantConnected = false;
+    failure = undefined; // a logged-out worker has no failed attempt to explain
     ready = false;
     clearReconnect();
     resumeToken = undefined;
@@ -901,6 +963,7 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         capabilities = welcome?.capabilities ?? []; // 1.12+ feature flags; a pre-1.12 server sends none
         // A WELCOME after a reconnect means resume was NOT honoured (fresh session) — distinct from a
         // RESUMED. The first-ever WELCOME isn't a resume either.
+        failure = undefined;
         broadcast({ state: 'connected', sessionId, resumed: false, capabilities });
         startHeartbeat();
         reconnectAttempt = 0;
@@ -929,6 +992,7 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         // ones must re-subscribe (re-snapshot). The session is live again.
         const resumed = frame.payload as Resumed | undefined;
         // Resume replays the same session — the WELCOME's capabilities still hold (RESUMED carries none).
+        failure = undefined;
         broadcast({ state: 'connected', sessionId, resumed: true, capabilities });
         startHeartbeat();
         reconnectAttempt = 0;
@@ -1309,6 +1373,11 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         if (err?.code === ErrorCode.UNAUTHENTICATED || err?.code === ErrorCode.TOKEN_EXPIRED) {
           expire('expired', err.message || undefined);
         }
+        // The server refused this client's protocol major before the handshake (doc 08
+        // §Versioning, #319). Recorded for this attempt's teardown; the server closes next.
+        if (err?.code === ErrorCode.UNSUPPORTED_VERSION && !ready) {
+          attemptRefusal = refusedFailure(err.message);
+        }
         break;
       }
       default:
@@ -1320,12 +1389,29 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
     if (socket) {
       return;
     }
-    broadcast({ state: 'connecting' });
-    const ws = new WebSocket(url);
+    broadcast(withFailure({ state: 'connecting' }));
+    attemptRefusal = undefined;
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(url);
+    } catch (e) {
+      // A bad URL throws SyntaxError; an engine may throw SecurityError for a CSP block. Either
+      // way the socket never existed: report it and keep backing off like any failed attempt.
+      failure = unreachableFailure(url, errorMessage(e));
+      broadcast(withFailure({ state: 'disconnected' }));
+      if (wantConnected) {
+        scheduleReconnect();
+      }
+      return;
+    }
     ws.binaryType = 'arraybuffer';
     socket = ws;
+    const target = url;
+    let opened = false;
+    let tornDown = false;
 
     ws.onopen = (): void => {
+      opened = true;
       seq += 1n;
       // The access token travels in HELLO, never the URL (doc 09). In OIDC mode it is the token the
       // worker holds; in dev mode it is the configured dev token (default 'dev' for the skeleton).
@@ -1348,11 +1434,47 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
 
     ws.onmessage = onMessage;
 
-    ws.onclose = (): void => {
+    // Torn down on the FIRST of `error` and `close` (#319): in Chromium a CSP-blocked socket fires
+    // `error` and never `close`, so a teardown on `close` alone left the worker at `connecting` for
+    // good, never retrying. Once per socket. That also keeps a replaced socket's late event from
+    // tearing down its successor: only this teardown clears `socket`, so a socket has always torn
+    // down before another can replace it (the successor test pins it).
+    const teardown = (closeReason: string | undefined): void => {
+      if (tornDown) {
+        return;
+      }
+      tornDown = true;
       socket = undefined;
       ready = false;
       stopHeartbeat();
-      broadcast({ state: 'disconnected' });
+      // This attempt's refusal: the server's ERROR, or, when that could not be decoded (another
+      // major's framing), the close reason alone, which a major bump keeps stable (ADR-0015
+      // amendment, #319).
+      const refusal = opened
+        ? (attemptRefusal ??
+          (closeReason === REFUSAL_CLOSE_REASON ? refusedFailure(undefined) : undefined))
+        : undefined;
+      attemptRefusal = undefined;
+      const ours = closedByUs === ws;
+      if (ours) {
+        closedByUs = undefined;
+      }
+      // Only an attempt we still wanted can fail: a socket we closed ourselves is not a failure. An
+      // attempt that opened and dropped for another reason disproves an earlier `unreachable` (the
+      // socket did open), and leaves an earlier `refused` standing: it is no evidence either way.
+      if (wantConnected && !ours) {
+        if (!opened) {
+          failure = unreachableFailure(target);
+        } else if (refusal !== undefined) {
+          failure = refusal;
+        } else if (failure?.kind === 'unreachable') {
+          failure = undefined;
+        }
+      }
+      broadcast(withFailure({ state: 'disconnected' }));
+      if (wantConnected && refusal !== undefined) {
+        failQueuedMetadata(refusal.message);
+      }
       // Keep subPorts/subscriptions/lastSeq so a reconnect can resume + route replayed frames.
       // Show the data as stale meanwhile, and reconnect (with backoff) while we still want to be.
       markAllSubs('stale');
@@ -1365,6 +1487,12 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
       if (wantConnected) {
         scheduleReconnect();
       }
+    };
+    ws.onerror = (): void => {
+      teardown(undefined);
+    };
+    ws.onclose = (event?: { reason?: string }): void => {
+      teardown(event?.reason);
     };
   };
 
@@ -1738,6 +1866,7 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
     }
     tokens = undefined;
     forgetSession(); // wantConnected=false before close, so onclose won't auto-reconnect
+    closedByUs = socket;
     socket?.close();
     broadcastAuth('unauthenticated');
   };
@@ -1893,6 +2022,7 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
       case 'forceReconnect':
         // Drop the socket to exercise reconnect + resume (diagnostics / the kill-and-resume gate).
         // onclose schedules the backoff reconnect while wantConnected; HELLO.resume replays the buffer.
+        closedByUs = socket;
         socket?.close();
         return;
       case 'command':

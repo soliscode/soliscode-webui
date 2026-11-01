@@ -28,6 +28,7 @@ import {
   NotificationGapSchema,
   NotificationSchema,
   NotificationsSchema,
+  PROTOCOL_VERSION,
   type Range,
   RangedSchema,
   Severity,
@@ -76,7 +77,8 @@ class FakeWebSocket {
   readyState = FakeWebSocket.CONNECTING;
   onopen: (() => void) | null = null;
   onmessage: ((e: { data: ArrayBuffer }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event?: { reason?: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
   readonly sent: Uint8Array[] = [];
 
   constructor(readonly url: string) {
@@ -99,6 +101,22 @@ class FakeWebSocket {
   }
   emit(bytes: Uint8Array): void {
     this.onmessage?.({ data: bytes.buffer as ArrayBuffer });
+  }
+  /** The server closes with a reason (the reason is all a client of another major can read). */
+  closeFromServer(reason: string): void {
+    this.readyState = FakeWebSocket.CLOSED;
+    this.onclose?.({ reason });
+  }
+  /** Chromium's CSP block: `error`, and no `close` ever follows (#319). */
+  failWithoutClose(): void {
+    this.readyState = FakeWebSocket.CLOSED;
+    this.onerror?.();
+  }
+  /** No server: `error`, then `close` (1006), the order a browser fires them. */
+  failThenClose(): void {
+    this.readyState = FakeWebSocket.CLOSED;
+    this.onerror?.();
+    this.onclose?.({ reason: '' });
   }
 }
 
@@ -3206,5 +3224,276 @@ describe('worker port detach (portClosing full cleanup)', () => {
     );
     expect(a.posted).toHaveLength(0);
     expect(b.posted.some((m) => (m as { kind?: string }).kind === 'actionParams')).toBe(false);
+  });
+});
+
+// #319: a connection that cannot come up says why, and the socket is torn down on its first
+// `error` or `close` (connection.md §Failure modes).
+describe('connection failures (#319)', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const statuses = (
+    posted: unknown[]
+  ): Array<{ state: string; failure?: { kind: string; message: string } }> =>
+    posted.filter(
+      (m): m is { state: string; failure?: { kind: string; message: string } } =>
+        typeof m === 'object' && m !== null && 'state' in m && !('kind' in m)
+    );
+  const lastStatus = (posted: unknown[]) => statuses(posted).at(-1);
+  const metadataFailures = (posted: unknown[]) =>
+    posted.filter(
+      (m): m is { kind: 'metadataFailed'; correlation: number; message: string } =>
+        typeof m === 'object' && m !== null && (m as { kind?: string }).kind === 'metadataFailed'
+    );
+  const refuse = (ws: FakeWebSocket, message: string): void => {
+    ws.emit(
+      serverFrame(
+        1,
+        MsgType.ERROR,
+        0,
+        create(ErrorSchema, { code: ErrorCode.UNSUPPORTED_VERSION, message })
+      )
+    );
+    ws.closeFromServer('unsupported protocol version');
+  };
+
+  it('a refused protocol major is reported with both versions and fails the queued metadata request', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    send({ type: 'metadataGet', correlation: 7, appId: '', etag: '' });
+    socket().open();
+    refuse(socket(), 'unsupported protocol version 1.21: this server speaks protocol 2');
+
+    const status = lastStatus(posted);
+    expect(status?.state).toBe('disconnected');
+    expect(status?.failure?.kind).toBe('refused');
+    expect(status?.failure?.message).toContain(
+      `this client's protocol version ${PROTOCOL_VERSION}`
+    );
+    expect(status?.failure?.message).toContain('this server speaks protocol 2');
+    expect(metadataFailures(posted)).toEqual([
+      { kind: 'metadataFailed', correlation: 7, message: status?.failure?.message },
+    ]);
+  });
+
+  it('the close reason alone is recognised as a refusal when the ERROR cannot be read', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    send({ type: 'metadataGet', correlation: 8, appId: '', etag: '' });
+    socket().open();
+    socket().closeFromServer('unsupported protocol version');
+
+    expect(lastStatus(posted)?.failure?.kind).toBe('refused');
+    expect(metadataFailures(posted).map((m) => m.correlation)).toEqual([8]);
+  });
+
+  it('another pre-handshake close is not a refusal, and fails nothing', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    send({ type: 'metadataGet', correlation: 9, appId: '', etag: '' });
+    socket().open();
+    socket().closeFromServer('service unavailable');
+
+    expect(lastStatus(posted)?.state).toBe('disconnected');
+    expect(lastStatus(posted)?.failure).toBeUndefined();
+    expect(metadataFailures(posted)).toEqual([]);
+  });
+
+  it('a socket that errors and never closes (a CSP block) is torn down, reported, and retried', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    send({ type: 'metadataGet', correlation: 10, appId: '', etag: '' });
+    socket().failWithoutClose();
+
+    const status = lastStatus(posted);
+    expect(status?.state).toBe('disconnected');
+    expect(status?.failure?.kind).toBe('unreachable');
+    expect(status?.failure?.message).toContain('the socket to ws://x/swp never opened');
+    expect(status?.failure?.message).toContain('connect-src');
+    // Unreachable fails nothing early: the server may simply not be up yet.
+    expect(metadataFailures(posted)).toEqual([]);
+
+    // And it retries: before #319 the worker waited for a `close` that never came.
+    vi.advanceTimersByTime(250);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    // The retry's `connecting` keeps the reason, so the next attempt does not erase it.
+    expect(lastStatus(posted)).toMatchObject({
+      state: 'connecting',
+      failure: { kind: 'unreachable' },
+    });
+  });
+
+  it('error then close tears down once', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    const before = statuses(posted).length;
+    socket().failThenClose();
+
+    expect(
+      statuses(posted)
+        .slice(before)
+        .map((s) => s.state)
+    ).toEqual(['disconnected']);
+    vi.advanceTimersByTime(250);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    vi.advanceTimersByTime(10_000);
+    expect(FakeWebSocket.instances).toHaveLength(2); // one reconnect, not two
+  });
+
+  it("a replaced socket's late event does not tear down its successor", () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket(0).failWithoutClose();
+    vi.advanceTimersByTime(250);
+    socket(1).open();
+    socket(1).emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r' })));
+    expect(lastStatus(posted)?.state).toBe('connected');
+
+    socket(0).onclose?.({ reason: '' }); // the first socket's belated close
+    expect(lastStatus(posted)?.state).toBe('connected');
+  });
+
+  it('a constructor that throws is reported unreachable and retried', () => {
+    let throws = true;
+    class ThrowingWebSocket extends FakeWebSocket {
+      constructor(url: string) {
+        if (throws) {
+          throw new DOMException('blocked', 'SecurityError');
+        }
+        super(url);
+      }
+    }
+    vi.stubGlobal('WebSocket', ThrowingWebSocket);
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+
+    expect(lastStatus(posted)?.failure?.kind).toBe('unreachable');
+    expect(lastStatus(posted)?.failure?.message).toContain('(blocked)');
+    throws = false;
+    vi.advanceTimersByTime(250);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('a WELCOME clears the failure', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket(0).failWithoutClose();
+    vi.advanceTimersByTime(250);
+    socket(1).open();
+    socket(1).emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r' })));
+    expect(lastStatus(posted)?.failure).toBeUndefined();
+    // and a later ordinary drop of the live session reports no failure
+    socket(1).closeFromServer('');
+    expect(lastStatus(posted)).toEqual({ state: 'disconnected' });
+  });
+
+  it('a metadata request made after the refusal waits for the next attempt', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket(0).open();
+    refuse(socket(0), 'unsupported protocol version 1.21: this server speaks protocol 2');
+
+    // The refusal stands on the status, but this request did not wait for that attempt.
+    send({ type: 'metadataGet', correlation: 11, appId: '', etag: '' });
+    expect(metadataFailures(posted)).toEqual([]);
+
+    // The next attempt succeeds (a server rolled back): the request is sent, not failed.
+    vi.advanceTimersByTime(250);
+    socket(1).open();
+    socket(1).emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r' })));
+    expect(metadataFailures(posted)).toEqual([]);
+    expect(sentTypes(socket(1))).toContain(MsgType.METADATA_GET);
+  });
+
+  it('a RESUMED clears the failure', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket(0).open();
+    socket(0).emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r' })));
+    socket(0).closeFromServer(''); // a live session drops
+    vi.advanceTimersByTime(250);
+    socket(1).open();
+    refuse(socket(1), 'unsupported protocol version 1.21: this server speaks protocol 2');
+    expect(lastStatus(posted)?.failure?.kind).toBe('refused');
+    // The server is rolled back: the next attempt resumes the session.
+    vi.advanceTimersByTime(500);
+    socket(2).open();
+    socket(2).emit(serverFrame(2, MsgType.RESUMED, 0, create(ResumedSchema, { subs: [] })));
+    expect(lastStatus(posted)).toMatchObject({ state: 'connected', resumed: true });
+    // A `connected` status never carries a failure, so the clear shows on the next ordinary drop:
+    // an opened socket leaves a `refused` standing, so only the RESUMED can have cleared it.
+    socket(2).closeFromServer('');
+    expect(lastStatus(posted)).toEqual({ state: 'disconnected' });
+  });
+
+  it('an UNSUPPORTED_VERSION after the handshake is not a refusal', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r' })));
+    socket().emit(
+      serverFrame(2, MsgType.ERROR, 0, create(ErrorSchema, { code: ErrorCode.UNSUPPORTED_VERSION }))
+    );
+    socket().closeFromServer('');
+    expect(lastStatus(posted)).toEqual({ state: 'disconnected' });
+    expect(metadataFailures(posted)).toEqual([]);
+  });
+
+  it('a socket that opens disproves an earlier unreachable, but not an earlier refusal', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket(0).failWithoutClose();
+    vi.advanceTimersByTime(250);
+    socket(1).open();
+    socket(1).closeFromServer('service unavailable');
+    expect(lastStatus(posted)?.failure).toBeUndefined();
+
+    vi.advanceTimersByTime(500);
+    socket(2).open();
+    refuse(socket(2), 'unsupported protocol version 1.21: this server speaks protocol 2');
+    vi.advanceTimersByTime(1_000);
+    socket(3).open();
+    socket(3).closeFromServer('service unavailable');
+    expect(lastStatus(posted)?.failure?.kind).toBe('refused');
+  });
+
+  it('a still-connecting socket the worker closes itself (forceReconnect) is no failure', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    send({ type: 'forceReconnect' }); // the fake fires close at once; never opened
+    expect(lastStatus(posted)).toEqual({ state: 'disconnected' });
+    vi.advanceTimersByTime(250);
+    expect(FakeWebSocket.instances).toHaveLength(2); // it still reconnects
+  });
+
+  it('a self-closed socket whose events arrive after a new start is no failure', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    const first = socket(0);
+    first.close = (): void => {}; // a browser delivers close() events later, not synchronously
+    send({ type: 'logout' });
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' }); // wantConnected re-armed
+    first.failThenClose(); // the late events of the socket we closed
+    expect(lastStatus(posted)?.failure).toBeUndefined();
+  });
+
+  it('logout clears the failure, and a socket closed by logout is not one', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket(0).failWithoutClose();
+    expect(lastStatus(posted)?.failure).toBeDefined();
+    vi.advanceTimersByTime(250);
+    send({ type: 'logout' });
+    socket(1).failThenClose(); // closing a CONNECTING socket fires error + close in a browser
+    expect(lastStatus(posted)).toEqual({ state: 'disconnected' });
   });
 });

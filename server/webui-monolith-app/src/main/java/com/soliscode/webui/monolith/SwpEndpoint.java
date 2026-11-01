@@ -412,9 +412,13 @@ public final class SwpEndpoint {
             return;
         }
         // Reject an incompatible protocol major before the handshake (ADR-0015; additive minors ok).
+        // The message names the client's version and only this server's MAJOR (doc 08 §Versioning,
+        // #319): the major is already learnable by probing, the minor is told to no client, and this
+        // goes out before authentication. Both halves are integers, so nothing client-supplied but
+        // digits reaches the text.
         if (hello.getProto().getMajor() != SwpProtocol.VERSION_MAJOR) {
             sendPreHandshake(MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNSUPPORTED_VERSION,
-                    "unsupported protocol version"));
+                    unsupportedVersionMessage(hello.getProto().getMajor(), hello.getProto().getMinor())));
             refuse(src, Refusal.UNSUPPORTED_VERSION, null);
             return;
         }
@@ -473,6 +477,17 @@ public final class SwpEndpoint {
         // — and keep believing it, because it never asks again.
         session.bindActionParams(ActionParamsRegistry.instance());
         session.sendWelcome();
+    }
+
+    /**
+     * The refusal text for a protocol major this server does not speak (#319). The proto fields are
+     * {@code uint32}; {@link Integer#toUnsignedString} prints a value above {@code 2^31} as the client
+     * sent it rather than as a negative number.
+     */
+    static String unsupportedVersionMessage(final int clientMajor, final int clientMinor) {
+        return "unsupported protocol version " + Integer.toUnsignedString(clientMajor) + "."
+                + Integer.toUnsignedString(clientMinor) + ": this server speaks protocol "
+                + SwpProtocol.VERSION_MAJOR;
     }
 
     private void onTokenRefresh(final Session src, final SwpFrame frame) {

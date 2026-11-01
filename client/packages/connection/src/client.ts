@@ -31,6 +31,7 @@ import type {
   LinkContextMessage,
   ActionParamsMessage,
   LocatedMessage,
+  MetadataFailedMessage,
   MetadataMessage,
   MetadataUpdateMessage,
   NotificationMessage,
@@ -581,6 +582,7 @@ export function createConnectionClient(
       | SubMessage
       | AuthMessage
       | MetadataMessage
+      | MetadataFailedMessage
       | ActionParamsMessage
       | LocatedMessage
       | RefreshedMessage
@@ -714,6 +716,13 @@ export function createConnectionClient(
       }
       if (data.kind === 'metadata') {
         pendingMetadata.get(data.correlation)?.resolve(data);
+        pendingMetadata.delete(data.correlation);
+        return;
+      }
+      if (data.kind === 'metadataFailed') {
+        // The connection attempt this request waited for was refused (#319): the worker, which
+        // alone knows which attempt that was, says so instead of leaving it to time out.
+        pendingMetadata.get(data.correlation)?.reject(new Error(data.message));
         pendingMetadata.delete(data.correlation);
         return;
       }
@@ -909,7 +918,15 @@ export function createConnectionClient(
       const correlation = idBase + ++idCounter;
       const timer = setTimeout(() => {
         pendingMetadata.delete(correlation);
-        reject(new Error('metadata request timed out'));
+        // Say why when the connection is the reason (#319): "timed out" alone blamed the metadata for
+        // a socket that never opened.
+        const reason =
+          current.failure !== undefined
+            ? `: ${current.failure.message}`
+            : current.state === 'connected'
+              ? ''
+              : ` (connection: ${current.state})`;
+        reject(new Error(`metadata request timed out${reason}`));
       }, METADATA_TIMEOUT_MS);
       pendingMetadata.set(correlation, {
         resolve: (result) => {

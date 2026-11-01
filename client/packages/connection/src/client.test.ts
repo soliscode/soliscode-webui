@@ -10,6 +10,7 @@ import type {
   LinkContextMessage,
   ActionParamsMessage,
   LocatedMessage,
+  MetadataFailedMessage,
   MetadataMessage,
   PortRequest,
   RangedMessage,
@@ -243,6 +244,63 @@ describe('createConnectionClient', () => {
     const result = await promise;
     expect(result.version).toBe('1.4.0');
     expect(result.definition).toContain('market-app');
+  });
+
+  // #319: the worker, which knows which attempt a request waited for, fails it on a refusal.
+  it('getMetadata rejects at once with the message of a metadataFailed', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const promise = client.getMetadata();
+    const req = sent.find(
+      (m): m is Extract<PortRequest, { type: 'metadataGet' }> =>
+        (m as PortRequest).type === 'metadataGet'
+    );
+    emit({
+      kind: 'metadataFailed',
+      correlation: req?.correlation ?? -1,
+      message: "the server refused this client's protocol version 1.21",
+    } satisfies MetadataFailedMessage);
+    await expect(promise).rejects.toThrow("the server refused this client's protocol version 1.21");
+  });
+
+  // #319: a status's failure is display-only; it must not fail a request (it may be stale).
+  it('a refused status alone does not fail getMetadata, and the timeout then names it', async () => {
+    vi.useFakeTimers();
+    try {
+      const { worker, emit } = fakeWorker();
+      const client = createConnectionClient(worker, 'ws://x/swp');
+      emit({
+        state: 'disconnected',
+        failure: { kind: 'unreachable', message: 'the socket to ws://x/swp never opened' },
+      } satisfies ConnStatus);
+      const promise = client.getMetadata();
+      const settled = vi.fn();
+      promise.then(settled, settled);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(settled).not.toHaveBeenCalled();
+      const outcome = expect(promise).rejects.toThrow(
+        'metadata request timed out: the socket to ws://x/swp never opened'
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+      await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a metadata timeout with no failure names the connection state', async () => {
+    vi.useFakeTimers();
+    try {
+      const { worker } = fakeWorker();
+      const client = createConnectionClient(worker, 'ws://x/swp');
+      const outcome = expect(client.getMetadata()).rejects.toThrow(
+        'metadata request timed out (connection: connecting)'
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+      await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('channel.locate sends a locate request and resolves on the matching reply', async () => {
