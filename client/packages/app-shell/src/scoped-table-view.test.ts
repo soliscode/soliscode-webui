@@ -36,10 +36,13 @@ describe('mountScopedTableView — re-scoping (#317)', () => {
     };
   }
 
-  function host(initialViewState?: unknown): PanelHost {
+  function host(
+    initialViewState?: unknown,
+    setViewState: (state: unknown) => void = vi.fn()
+  ): PanelHost {
     return {
       initialViewState,
-      setViewState: vi.fn(),
+      setViewState,
       selection: createPanelSelection(),
       link: createPanelLinkOverlay(),
       requestReload: vi.fn(),
@@ -80,8 +83,13 @@ describe('mountScopedTableView — re-scoping (#317)', () => {
 
   it('a new value re-scopes: the old mount is disposed and a fresh one opens on the new scope', () => {
     const r = recorder();
-    const h = host();
-    const view = mountScopedTableView(container, agents(), r.mountInner, h);
+    const setViewState = vi.fn();
+    const view = mountScopedTableView(
+      container,
+      agents(),
+      r.mountInner,
+      host(undefined, setViewState)
+    );
 
     view.params.set({ run: 'R1' });
     expect(r.mounts.map((m) => m.scope)).toEqual([runClause('R1')]);
@@ -89,7 +97,7 @@ describe('mountScopedTableView — re-scoping (#317)', () => {
     view.params.set({ run: 'R2' });
     expect(r.mounts.map((m) => m.scope)).toEqual([runClause('R1'), runClause('R2')]);
     expect(r.mounts.map((m) => m.disposed)).toEqual([true, false]);
-    expect(h.setViewState).toHaveBeenLastCalledWith({ params: { run: 'R2' } });
+    expect(setViewState).toHaveBeenLastCalledWith({ params: { run: 'R2' } });
   });
 
   it('re-delivering the same value does not tear the subscription down and re-open it', () => {

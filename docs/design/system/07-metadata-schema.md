@@ -644,7 +644,7 @@ selected run, scoped by `runId`, rather than every run's agents served in full a
   pending edits never point at another scope's rows (ADR-0035 §4). Re-delivering the same value is a
   no-op.
 - **Link-driven only, today.** A `control` on a table view's param is not rendered: the dropdown is
-  record-view-only. Set a table view's params from a `parameter` reaction.
+  record-view-only (#323). Set a table view's params from a `parameter` reaction.
 
 Record-view publish rules, all of which exist to make "a record view shows exactly ONE row" true by
 construction rather than by hope — a scope on a non-key column can legitimately match many, and a

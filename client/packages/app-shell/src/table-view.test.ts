@@ -1510,7 +1510,8 @@ describe('mountTableView — a param scope carried as filter clauses (#317)', ()
 
   it('a search ORs within the scope: the scope stays an AND clause beside it', () => {
     const h = makeHarness();
-    const host = panelHost({ initialViewState: { search: 'AAPL' } });
+    const setViewState = vi.fn();
+    const host = panelHost({ initialViewState: { search: 'AAPL' }, setViewState });
     const dispose = mountScoped(h, tableConfig({ search: true }), host);
     h.emitSubscribed({ schema, totalRows: 3 });
 
@@ -1518,7 +1519,7 @@ describe('mountTableView — a param scope carried as filter clauses (#317)', ()
     expect(sent.all).toEqual([RUN_WIRE]);
     expect(sent.any).toEqual([{ col: 'symbol', op: 'contains', values: ['AAPL'] }]);
     // The scope is never persisted as the user's own filter: it is metadata, re-derived each mount.
-    const persisted = vi.mocked(host.setViewState).mock.calls.at(-1)?.[0] as { filter?: unknown };
+    const persisted = setViewState.mock.calls.at(-1)?.[0] as { filter?: unknown };
     expect(persisted.filter).toBeUndefined();
     dispose();
   });
