@@ -401,7 +401,8 @@ action with an `intent` target raises the intent, and the in-app resolver opens 
 disambiguates when several handle it); the server rejects an `intent` target no panel's `intents` covers.
 
 Hierarchical example (order blotter): `"hierarchy": { "parentKey": "parentOrderId" }` in a table
-view's config enables tree display over a self-referencing key. Chart view config names the chart
+view's config enables tree display over a self-referencing key. A tree takes no scope, so a
+hierarchy view may not be scoped by params (§View parameters, 1.27). Chart view config names the chart
 type, series→column bindings, and history depth; the known chart types are pinned cross-language
 by `metadata/vectors/charts` (features/charts.md T2). `chartType: "candlestick"`, and a series' `ohlc` or
 `volume` binding, are refused at every version since #274 with *"moved to the finance pack: use type
@@ -636,16 +637,20 @@ selected run, scoped by `runId`, rather than every run's agents served in full a
   param may scope a `literal` or `principal` param's column (ADR-0035 §6). The
   `filter`/`resubscribe` rule below applies too; `highlight` is allowed.
 - **Not a hierarchy.** A tree view takes no scope: its membership is its parent/child closure, not
-  a predicate. So a table view whose `config.hierarchy` names a `parentKey` may not declare `params`,
-  and its bound table may not declare `params` (1.14 source, 1.17 virtual), because the server
-  refuses both at SUBSCRIBE: a filter clause with *"filter is not supported with a hierarchy view"*,
-  and a table that declares params with *"a table that declares params cannot be subscribed as a
-  hierarchy view"*, whether or not the view declares any. **Publish refuses either from 1.27**
-  (#324). Below 1.27 the document still publishes and the panel shows the SUBSCRIBE refusal; the
-  fence is there because a new refusal stops a bundled document from booting. The client drops the
-  **hierarchy**, never the params, from a 1.27+ document carrying both: a flat scoped listing is a
-  narrower read than the document asked for, and dropping the params would serve every scope at
-  once, the read the params exist to prevent.
+  a predicate. A table view is a tree when `config.hierarchy.parentKey` is a non-empty **string**
+  (not trimmed; any other value names no tree on either side). Such a view may not declare `params`,
+  and its bound table may not declare `params` (1.14 source, 1.17 virtual, of any provenance),
+  because the server refuses both at SUBSCRIBE: a filter clause with *"filter is not supported with a
+  hierarchy view"*, and a table that declares params with *"a table that declares params cannot be
+  subscribed as a hierarchy view"*, whether or not the view supplies any. **Publish refuses either
+  from 1.27** (#324). A hierarchy over a table with a `required` param also gets the required-param
+  error above; both are reported, and binding a table without params clears both. Below 1.27 the
+  document still publishes and the panel shows the SUBSCRIBE refusal; the fence is there because a
+  new refusal stops a bundled document from booting. A client holding a 1.27+ table view that is a
+  tree and has view params **or** a table with params drops the **hierarchy**, never the params, and
+  logs a warning: the view becomes an ordinary scoped table (flat, with its user filter, search and
+  link filters back). That is a narrower read than the document asked for, whereas dropping the
+  params would serve every scope at once, the read the params exist to prevent.
 - **Composition (ADR-0033 §5).** The param scope is the view's **base scope**. The user filter ANDs
   onto it and the search box's `contains` match ORs across the searchable columns *within* it.
   Neither can widen past it: clearing the filter, or a rejected filter update rolling back, falls
