@@ -9,7 +9,7 @@ description: >-
   all-clear. Use it before merging any MR.
 tools: Read, Grep, Glob, Bash
 model: opus
-effort: max
+effort: high
 color: red
 ---
 

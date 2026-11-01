@@ -9,7 +9,7 @@ description: >-
   for that change.
 tools: Read, Grep, Glob, Bash
 model: opus
-effort: max
+effort: high
 color: purple
 ---
 
