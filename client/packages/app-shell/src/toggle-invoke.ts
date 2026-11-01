@@ -69,7 +69,10 @@ export interface ToggleSubmitDeps {
    * locally derived `!observed` can never equal `observed`.
    */
   request: { current: boolean | undefined; next: boolean };
-  /** Surfaced when the command is rejected or times out; the toggle itself only clears its pending. */
+  /**
+   * Surfaced when the command cannot be built or sent, is rejected, times out, or succeeds without its
+   * state arriving before the confirmation deadline; the toggle itself only clears its pending.
+   */
   onFailure?: (message: string) => void;
   /** Injectable for tests; defaults to `setTimeout`. */
   schedule?: (fn: () => void, ms: number) => void;

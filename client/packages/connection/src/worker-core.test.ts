@@ -1948,9 +1948,11 @@ describe('worker command transport', () => {
           fieldErrors: [{ field: 'active', message: 'is not a value this command can carry' }],
         },
       ]);
-      // The worker is still usable: the next well-formed command goes out.
+      // The worker is still usable: the next well-formed command goes out, on the FIRST wire
+      // correlation, so the refused one took no sequence number and registered no route.
       send({ type: 'command', correlation: 78, commandId: 'cmd.ping', params: {} });
       expect(lastFrame(socket().sent).type).toBe(MsgType.COMMAND);
+      expect(lastFrame(socket().sent).correlation).toBe(1n);
     }
   );
 
