@@ -75,7 +75,8 @@ import com.soliscode.webui.plugin.spi.ActionPlugin;
  *
  * <p>Config keys: {@code instrumentCount} (default 100), {@code ticksPerSecond} (default 50, clamped
  * to [1, 1000]), {@code updatesPerTick} (default min(count, 50)), {@code seed} (default 42),
- * {@code fillsPerOrder} (default 3), {@code fillDelayMs} (default 250), {@code barIntervalMs} (default 60000, the OHLC bucket),
+ * {@code fillsPerOrder} (default 3), {@code fillDelayMs} (default 250), {@code barIntervalMs} (default
+ * 60000, the OHLC bucket),
  * {@code maxBlotterOrders} (default 500, the bounded blotter retention), and for the order book
  * {@code bookInstruments} (default min(count, 100): the book models the first N symbols),
  * {@code bookDepth} (default 10, clamped to [1, 50]), {@code tradeHistory} (default 50, clamped to
