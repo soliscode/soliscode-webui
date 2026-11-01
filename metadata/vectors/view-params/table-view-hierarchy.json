@@ -549,7 +549,10 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": ["a hierarchy view cannot be scoped", "bind a table without params"]
+        "errorsContain": [
+          "a hierarchy view cannot be scoped",
+          "is required, so this view must declare a param"
+        ]
       },
       "client": {
         "hierarchies": []
@@ -638,6 +641,77 @@
           "big": {
             "dir": "dir"
           }
+        }
+      }
+    },
+    {
+      "name": "a WHITESPACE parentKey is a tree on both sides — not trimmed — so a scoped one is rejected at 1.27",
+      "comment": "The client's str() keeps \" \" and sends it as a parent key, which SUBSCRIBE then refuses; publish must see the same tree, so neither side trims.",
+      "metadata": {
+        "metadataVersion": "1.27",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": " "
+                }
+              },
+              "params": {
+                "desk": {
+                  "scopes": "desk"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a hierarchy view cannot be scoped"]
+      },
+      "client": {
+        "hierarchies": [],
+        "params": {
+          "desk": "desk"
         }
       }
     }
