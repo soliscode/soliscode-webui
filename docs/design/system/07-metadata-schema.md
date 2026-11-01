@@ -635,9 +635,17 @@ selected run, scoped by `runId`, rather than every run's agents served in full a
   session's) must be scoped by a view param, otherwise the view is UNSET forever. From 1.21, no view
   param may scope a `literal` or `principal` param's column (ADR-0035 §6). The
   `filter`/`resubscribe` rule below applies too; `highlight` is allowed.
-- **Not a hierarchy.** A table view with params cannot also declare `config.hierarchy`: the server
-  refuses either scope channel on a tree at SUBSCRIBE, and the panel shows the refusal. Publish does
-  not refuse it yet (#324).
+- **Not a hierarchy.** A tree view takes no scope: its membership is its parent/child closure, not
+  a predicate. So a table view whose `config.hierarchy` names a `parentKey` may not declare `params`,
+  and its bound table may not declare `params` (1.14 source, 1.17 virtual), because the server
+  refuses both at SUBSCRIBE: a filter clause with *"filter is not supported with a hierarchy view"*,
+  and a table that declares params with *"a table that declares params cannot be subscribed as a
+  hierarchy view"*, whether or not the view declares any. **Publish refuses either from 1.27**
+  (#324). Below 1.27 the document still publishes and the panel shows the SUBSCRIBE refusal; the
+  fence is there because a new refusal stops a bundled document from booting. The client drops the
+  **hierarchy**, never the params, from a 1.27+ document carrying both: a flat scoped listing is a
+  narrower read than the document asked for, and dropping the params would serve every scope at
+  once, the read the params exist to prevent.
 - **Composition (ADR-0033 §5).** The param scope is the view's **base scope**. The user filter ANDs
   onto it and the search box's `contains` match ORs across the searchable columns *within* it.
   Neither can widen past it: clearing the filter, or a rejected filter update rolling back, falls
@@ -1294,7 +1302,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.26** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.27** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -1307,7 +1315,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
   ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217; **1.19** a view column's
   `searchable` must name a TEXT column, #223; **1.20** a view column's `hidden` — ADR-0042, #230;
   **1.21** a `literal` table param's `value` — ADR-0035 §6, #187; **1.22** panel-pack view types, `bind` and
-  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323 — each extends ADR-0015): the server
+  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323; **1.27** a hierarchy table view may not be scoped by params, #324 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation
