@@ -145,6 +145,12 @@ const WS_QUEUE_TIMEOUT_MS = 15_000;
  */
 const COMMAND_ROUTE_GRACE_MS = 30_000;
 
+/**
+ * The reject code the worker uses for a command it refused to encode, so never sent (#321). Client-side
+ * only: the server never sees the command, so its code vocabulary is not involved.
+ */
+const COMMAND_UNENCODABLE = 'CLIENT_UNENCODABLE';
+
 /** Encode a typed {@link CommandValue} to its SWP {@link FieldValue} oneof (exact: decimal/int64 safe). */
 function encodeCommandValue(value: CommandValue): FieldValue {
   switch (value.t) {
@@ -1577,6 +1583,26 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         break;
       }
       case 'command': {
+        // Encode FIRST, before a route or a sequence number exists. A param that is not a
+        // CommandValue (a raw bound `true` handed over under a cast, #321) used to throw here after
+        // the route was registered: no frame, no reply, and the caller waited out its whole client
+        // deadline to be told "unknown". It was never sent, so say so now — a REJECT, which the
+        // tracker reports as "not executed", naming the param that could not be encoded.
+        const params: Record<string, FieldValue> = {};
+        for (const [key, value] of Object.entries(request.params)) {
+          try {
+            params[key] = encodeCommandValue(value);
+          } catch {
+            port.postMessage({
+              kind: 'commandReject',
+              correlation: request.correlation,
+              code: COMMAND_UNENCODABLE,
+              message: 'The command could not be sent.',
+              fieldErrors: [{ field: key, message: 'is not a value this command can carry' }],
+            });
+            return;
+          }
+        }
         commandSeq += 1n; // bigint end-to-end — no precision loss before the string key
         const wireCorr = commandSeq;
         const wireKey = wireCorr.toString();
@@ -1587,10 +1613,6 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         setTimeout(() => {
           commandPorts.delete(wireKey);
         }, routeTtlMs);
-        const params: Record<string, FieldValue> = {};
-        for (const [key, value] of Object.entries(request.params)) {
-          params[key] = encodeCommandValue(value);
-        }
         sendFrameCorr(
           MsgType.COMMAND,
           0,
