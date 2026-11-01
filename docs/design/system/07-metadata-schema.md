@@ -702,6 +702,21 @@ Publish refuses a command the server could not route or validate: its source nee
 `required`/`sensitive`, non-empty string `values` on an enum, and finite, ordered `minimum`/`maximum`
 on a numeric type only (component spec command-router.md §Validation, #313).
 
+**A bound's exact form (#320).** On an `int64` or `decimal` param (or a `list` of either), `minimum` and
+`maximum` may be a JSON number or a **string** holding the exact value: `"9007199254740993"`,
+`"1.0000000000000000001"`. The string is the only form both sides read exactly. The browser's
+`JSON.parse` turns every number into a double, so the client drops an `int64` bound past ±2^53
+(`parseInt64` refuses an unsafe number) and rounds a decimal past 17 significant digits; the server
+reads an integer exactly but a fraction as a double. A string bound must match the client's own
+patterns with no surrounding space: `-?\d+` for `int64`, `-?\d+(\.\d+)?` for `decimal` (no exponent,
+no `+`). Anything else is refused at publish, and on any other type (`float64` included, where a
+double is the carrier anyway) a string bound is refused as before. Both gates take this one rule from
+`CommandRules`, the compile reads the string with `new BigDecimal`, and the shared forms vector
+(`protocol/swp/vectors/forms/param-cases-v1.json`) crosses both declaration gates
+(`FormParamDriftTest`) as well as the client's `compileField`. A number bound keeps its meaning:
+an `int64` bound past ±2^53 written as a number is still enforced exactly by the server, while the
+client's form check skips it (the server is authoritative, so this costs only an early form error).
+
 ### How a value is rendered (ADR-0034)
 
 Every column renders by its **declared type** before any metadata says anything: a `timestamp` shows
