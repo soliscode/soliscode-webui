@@ -344,3 +344,32 @@ Command lifecycle:
   upgrades, O1/O4).
 - Unknown message types: receiver responds `ERROR{UNSUPPORTED_TYPE}` without closing; unknown
   payload fields are ignored (Protobuf default).
+- **What `HELLO` refuses (#319).** Only a protocol **major** this server does not speak (today: any
+  major but `SwpProtocol.VERSION_MAJOR`). The server answers `ERROR{UNSUPPORTED_VERSION}` with a
+  message naming the client's version and its own major
+  (`unsupported protocol version 2.0: this server speaks protocol 1`), then closes with
+  `CLOSE_PROTOCOL` and the fixed reason `unsupported protocol version`. The server's minor is not
+  sent: nothing tells a client the server's full protocol version today, before or after
+  authentication, and a pre-authentication message is held to doc 09's bar. Anyone can already learn
+  the major by probing (a supported major is answered by authentication), so naming it discloses
+  nothing new.
+  - A different **minor** is not refused, in either direction. The current and previous minor are
+    supported (above); an older one is served best-effort, by the version gates keyed on its
+    `HELLO.proto.minor`. A newer client's request the server does not know gets
+    `ERROR{UNSUPPORTED_TYPE}` (above), and the client gates its optional requests on the `WELCOME`
+    capabilities.
+  - A different **release** version (`HELLO.client.ver`) is not refused, and the server does not
+    compare it. Builds that speak the same protocol interoperate by design (ADR-0015 versions the
+    release and the protocol independently), and a rolling upgrade has mixed releases live.
+  - **Stable across majors**, so that the refusal can be understood from either side of a major
+    bump: the `Frame` envelope, `HELLO.proto` (`ProtocolVersion`), the `ERROR` message, and the
+    refusal close reasons. A client recognises the refusal by the `ERROR` or, failing that, by the
+    close reason alone (the close code is shared with other refusals). This narrows what a major
+    bump may break; it is recorded as an amendment to
+    [ADR-0015](../decisions/adr-0015-versioning-and-compatibility.md#amendment-2026-11-01-the-handshake-refusal-is-stable-across-majors-319).
+  - The client treats the refusal as a connection failure, not a transient drop: it reports it on
+    the connection status, and a pending metadata request fails with that message instead of
+    waiting out its timeout: the worker fails the requests queued for the refused attempt
+    ([connection](../components/frontend/connection.md), §Failure modes).
+    It keeps reconnecting with its backoff, so a server rolled back to a compatible version is
+    picked up without a reload.
