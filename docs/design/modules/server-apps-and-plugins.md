@@ -421,6 +421,6 @@ Each key is clamped on its own, but the products cost memory and CPU, so three b
 
 The inputs are clamped ints, so the products are computed in `long` and cannot overflow. A refused
 `init` takes the whole source down, as a malformed `tickSize` does: a mis-sized book is an operator
-error to fix, not one to run degraded. (`prices` has its own unbounded `ticksPerSecond`: above
-10⁹ its tick period is zero, and `scheduleAtFixedRate` refuses it. That predates this change and is
-#303.)
+error to fix, not one to run degraded. `ticksPerSecond` itself is clamped to [1, 1000] for every tick
+loop, the book's and the walks' (#303): before, the walks took it unbounded, and above 10⁹ their tick
+period was zero, which `scheduleAtFixedRate` refuses, so every `prices` subscribe threw.
