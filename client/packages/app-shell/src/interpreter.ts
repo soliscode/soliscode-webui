@@ -395,8 +395,9 @@ export interface ConsumeRule {
  *
  * `scopes` names a column on the view's own bound table; the param's value scopes the subscription
  * to `<column> = <value>`, as a source param or a filter clause on a fresh SUBSCRIBE
- * (`splitViewScope`), never a `SUBSCRIBE_UPDATE`. There is deliberately no `default`: an arbitrary starting row is a wrong answer that looks like a
- * right one. A control (`params.<name>.control`) arrives at metadataVersion 1.12.
+ * (`splitViewScope`), never a `SUBSCRIBE_UPDATE`. There is deliberately no `default`: an arbitrary
+ * starting row is a wrong answer that looks like a right one. A control (`params.<name>.control`)
+ * arrives at metadataVersion 1.12, and is rendered on record views only (#323).
  */
 export interface ViewParam {
   scopes: string;

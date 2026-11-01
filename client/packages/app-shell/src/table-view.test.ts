@@ -15,9 +15,11 @@ import type { TableViewConfig } from '@soliscode/components';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mountTableView } from './table-view.js';
+import { mountScopedTableView } from './scoped-table-view.js';
 import { createViewStateStore } from './view-state-store.js';
 import type { ViewModel } from './interpreter.js';
 import type { PanelHost } from './panel-host.js';
+import { createPanelHost } from './panel-host.js';
 import { createPanelLinkOverlay } from './panel-link-overlay.js';
 import { createPanelSelection } from './panel-selection.js';
 
@@ -1542,5 +1544,125 @@ describe('mountTableView — a param scope carried as filter clauses (#317)', ()
     expect(h.updateFilterCalls).not.toContain('');
     expect(wire(h.updateFilterCalls.at(-1)).all).toEqual([RUN_WIRE]);
     dispose();
+  });
+});
+
+/**
+ * The scoped wrapper and its grid share ONE persisted view state (#317 review). The shell's host
+ * REPLACES on every write, and before the merge the grid's write (sort, filter, columns) erased the
+ * persisted params — a reload came back UNSET — while a re-scope's write erased the grid's state.
+ * Driven through the real host, the real wrapper and the real grid, since each half alone is fine.
+ */
+describe('a scoped table view persists its params and its grid state together (#317)', () => {
+  let container: HTMLElement;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    container.remove();
+  });
+
+  const schema = [
+    { id: 'symbol', type: 1 },
+    { id: 'runId', type: 1 },
+  ];
+
+  function mount(h: Harness, stored: Map<string, unknown>): { set: (run: string) => void } {
+    const host = createPanelHost(
+      'view0',
+      stored,
+      () => undefined,
+      () => undefined,
+      new SettingsService().accessor({ appId: 'app', panelId: 'panel.p', viewId: 'view0' })
+    );
+    const scopedView: ViewModel = { ...view(tableConfig()), params: { run: { scopes: 'runId' } } };
+    const mounted = mountScopedTableView(
+      container,
+      scopedView,
+      (into, scope, innerHost) =>
+        mountTableView(
+          into,
+          scopedView,
+          h.connection,
+          createFrameScheduler(),
+          innerHost,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          scope
+        ),
+      host
+    );
+    return {
+      set: (run) => {
+        mounted.params.set({ run });
+      },
+    };
+  }
+
+  function typeFilter(value: string): void {
+    const input = container.querySelector<HTMLInputElement>('.sc-filter-row [data-col="symbol"]');
+    expect(input).not.toBeNull();
+    if (input) {
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+    }
+    vi.advanceTimersByTime(300);
+  }
+
+  it('a filter edit keeps the persisted params, and a re-scope keeps and re-applies the filter', () => {
+    const h = makeHarness();
+    const stored = new Map<string, unknown>();
+    const scoped = mount(h, stored);
+    scoped.set('R1');
+    h.emitSubscribed({ schema, totalRows: 3 });
+
+    typeFilter('AAP');
+    expect(stored.get('view0')).toMatchObject({
+      params: { run: 'R1' },
+      filter: { clauses: [{ column: 'symbol', values: ['AAP'] }] },
+    });
+
+    scoped.set('R2');
+    expect(stored.get('view0')).toMatchObject({
+      params: { run: 'R2' },
+      filter: { clauses: [{ column: 'symbol', values: ['AAP'] }] },
+    });
+    // The remounted grid starts from the state NOW, so the user's filter is re-applied on the new
+    // scope rather than lost to the panel-mount snapshot.
+    h.emitSubscribed({ schema, totalRows: 3 });
+    const sent = JSON.parse(h.updateFilterCalls.at(-1) ?? '{}') as { all?: unknown[] };
+    expect(sent.all).toContainEqual({ col: 'runId', op: 'eq', values: ['R2'] });
+    expect(sent.all).toContainEqual(expect.objectContaining({ col: 'symbol', values: ['AAP'] }));
+  });
+
+  it('a reload restores both: the scope from params and the filter from the grid state', () => {
+    const h = makeHarness();
+    const stored = new Map<string, unknown>([
+      [
+        'view0',
+        {
+          params: { run: 'R7' },
+          filter: { clauses: [{ column: 'symbol', op: 'contains', values: ['X'] }] },
+        },
+      ],
+    ]);
+    mount(h, stored);
+    expect(JSON.parse(h.subscribeSpecs[0]?.filter ?? '{}')).toEqual({
+      v: 1,
+      all: [{ col: 'runId', op: 'eq', values: ['R7'] }],
+    });
+    h.emitSubscribed({ schema, totalRows: 3 });
+    expect(stored.get('view0')).toMatchObject({ params: { run: 'R7' } });
+    const sent = JSON.parse(h.updateFilterCalls.at(-1) ?? '{}') as { all?: unknown[] };
+    expect(sent.all).toContainEqual({ col: 'runId', op: 'eq', values: ['R7'] });
+    expect(sent.all).toContainEqual(expect.objectContaining({ col: 'symbol', values: ['X'] }));
   });
 });

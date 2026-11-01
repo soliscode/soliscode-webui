@@ -628,17 +628,24 @@ selected run, scoped by `runId`, rather than every run's agents served in full a
 }
 ```
 
-- **Publish rules.** Each param `scopes` a column of the bound table, and no two scope the same
-  column. Unlike a record view, the params need not cover the key: a list scoped to one run leaves
-  the agent column free. A table whose source param is `required` must be scoped by a view param
-  (otherwise the view is UNSET forever). From 1.21, no view param may scope a `literal` or
-  `principal` param's column (ADR-0035 §6). The `filter`/`resubscribe` rule below applies too;
-  `highlight` is allowed.
+- **Publish rules.** Each param `scopes` a column of the bound table (not checked for a virtual
+  table, whose columns are reconcile's to know), and no two scope the same column. Unlike a record
+  view, the params need not cover the key: a list scoped to one run leaves the agent column free. A
+  `required` source param that a view can supply (not a `principal` one, whose value is the
+  session's) must be scoped by a view param, otherwise the view is UNSET forever. From 1.21, no view
+  param may scope a `literal` or `principal` param's column (ADR-0035 §6). The
+  `filter`/`resubscribe` rule below applies too; `highlight` is allowed.
+- **Not a hierarchy.** A table view with params cannot also declare `config.hierarchy`: the server
+  refuses either scope channel on a tree at SUBSCRIBE, and the panel shows the refusal. Publish does
+  not refuse it yet (#324).
 - **Composition (ADR-0033 §5).** The param scope is the view's **base scope**. The user filter ANDs
   onto it and the search box's `contains` match ORs across the searchable columns *within* it.
   Neither can widen past it: clearing the filter, or a rejected filter update rolling back, falls
   back to the base scope, never to an empty filter. The base is not written into `viewState` as the
   user's filter; it is re-derived from the params on every mount.
+- **Persistence.** The params and the grid's own state (sort, filter, search, column layout) are
+  one `viewState` entry, written as a merge: a sort keeps the persisted params, and a re-scope keeps
+  the sort and layout, which the remounted grid restores on the new scope.
 - **Re-scoping.** A new param value (a new selection in a linked panel) **remounts** the table on
   the new scope: the old subscription closes and a fresh SUBSCRIBE opens, so selection, scroll and
   pending edits never point at another scope's rows (ADR-0035 §4). Re-delivering the same value is a

@@ -1048,13 +1048,15 @@ function mountViewContent(
   };
   if (view.type === 'table') {
     const host = makeHost(viewKey);
-    const mountTable = (into: HTMLElement, scope?: ViewScope): MountedView =>
+    // `tableHost`: a scoped view's inner grid gets the wrapper's host, which merges the grid's state
+    // with the persisted params; it shares this host's selection and link overlay.
+    const mountTable = (into: HTMLElement, scope?: ViewScope, tableHost?: PanelHost): MountedView =>
       mountTableView(
         into,
         view,
         connection,
         frames,
-        host,
+        tableHost ?? host,
         editing,
         theme,
         visibility,
@@ -1077,7 +1079,12 @@ function mountViewContent(
     // scroll position pointing at rows that no longer mean what they meant.
     const scoped =
       view.params !== undefined && Object.keys(view.params).length > 0
-        ? mountScopedTableView(contentHost, view, (into, scope) => mountTable(into, scope), host)
+        ? mountScopedTableView(
+            contentHost,
+            view,
+            (into, scope, innerHost) => mountTable(into, scope, innerHost),
+            host
+          )
         : undefined;
     const mounted: MountedView = scoped ?? mountTable(contentHost);
     // Panel linking (ADR-0016): bridge this view's user selection + filter overlay ↔ the bus per its

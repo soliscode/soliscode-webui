@@ -880,8 +880,11 @@ export function mountTableView(
       // CURRENT link overlay (not the old combined snapshot, which could carry a stale link — Codex). Edits
       // are only debounced, not strictly serialized, so with overlapping in-flight updates the revert
       // target can itself be a filter the server rejects; guard against re-sending the very filter that was
-      // just rejected (which would loop: resend → reject → resend …) by falling back to the always-valid
-      // EMPTY user state (and an empty resend), so any further reject in a storm settles, never loops.
+      // just rejected (which would loop: resend → reject → resend …) by falling back to the EMPTY user
+      // state, whose resend is the view's BASE scope (no filter at all for an unscoped table), so any
+      // further reject in a storm settles, never loops. The base is always accepted: the server compiles
+      // an update's filter against the field types it stored once at SUBSCRIBE, and the SUBSCRIBE that
+      // carried this same base was accepted (a terminal reject otherwise, never this branch).
       const rejected = serializeFilter(committedFilter);
       let revertUser: GridFilter = pendingRevertUser;
       let revertSearch = pendingRevertSearch;
