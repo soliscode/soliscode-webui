@@ -171,9 +171,10 @@ function compareMagnitude(a: string, b: string): number {
 }
 
 /**
- * A number written out in plain digits: `String(n)`'s digits with any exponent shifted out. For a normal
- * double these are the shortest round-trip digits, the ones the server reads (`BigDecimal.valueOf(double)`),
- * so a number bound compares as the server compares it (a subnormal is skipped, see `decBound`) (doc 07 §Commands, #320). `String(1e-8)` is `"1e-8"`, which
+ * A number written out in plain digits: `String(n)`'s digits with any exponent shifted out. For a
+ * normal double these are the shortest round-trip digits, the ones the server reads
+ * (`BigDecimal.valueOf(double)`), so a number bound compares as the server compares it (a subnormal is
+ * skipped, see `decBound`; doc 07 §Commands, #320). `String(1e-8)` is `"1e-8"`, which
  * {@link compareDecimal} mis-ordered; `toFixed` would write the double's binary digits instead
  * (`0.1` → `0.10000000000000000555`).
  */
