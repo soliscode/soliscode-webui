@@ -440,7 +440,10 @@ refuses a non-string, non-null `command` at either key rather than read it diffe
 un-gated tightenings on the #72/#73 precedent (every bundled and every known consumer document already
 complies), and belong before the first public release, after which such a change would need a version.
 `metadata/vectors/panels/` pins the refusals and which command each side reads, including which key
-wins.
+wins. **Only a form view has a command** (#290): neither side reads `command` (at either key) on any
+other view type, so it is neither checked nor refused there, and a pack view type may declare an option
+named `command` (`metadata/vectors/packs/views.json`). Before #290 both sides read it on every view
+type, and publish refused such an option's value as an unknown command.
 
 ### `defaultWorkspace` and `chrome.eventLog` (1.24, ADR-0049)
 

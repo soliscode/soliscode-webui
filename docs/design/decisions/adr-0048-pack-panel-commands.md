@@ -79,7 +79,8 @@ Each fact names the command that proves it.
      itself (D3).
    - The live model is `modelRef.current` (`app-shell.tsx:1437-1439`), which the form's
      `editing.getCommand` already reads at submit time (`:3440`).
-8. **`config.command` is read as a view command for every view type** (#290): `ViewCommand.read`
+8. **`config.command` was read as a view command for every view type** (#290, since fixed: both
+   sides now read it for `form` views only, doc 07 §Panels and views): `ViewCommand.read`
    reads `/config/command` then `/command` (`ViewCommand.java:22-39`), called for every view
    (`MetadataValidator.java:868-875`).
    - Unaffected here: this design uses a new view key, `commands` (plural), never `command` or

@@ -872,8 +872,9 @@ public final class MetadataValidator {
             // reached from one, so there would be no way back (1.20).
             HiddenColumns.check(view, base, tableColumns,
                     root.path("metadataVersion").asText(""), this::err);
-            // A command may be named at the view top level or in its config (form views), read as the client does.
-            final String command = ViewCommand.read(view, base, this::err);
+            // Only a FORM names a command (#290), at the view top level or in its config, read as the client
+            // does. Any other type's `config.command` is its own (a pack option may be named `command`).
+            final String command = "form".equals(type) ? ViewCommand.read(view, base, this::err) : "";
             if (!command.isEmpty() && !commandIds.contains(command)) {
                 err(base + "/command", "unknown command: " + command);
             } else if (command.isEmpty() && "form".equals(type)) {
