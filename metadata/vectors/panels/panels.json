@@ -1889,6 +1889,94 @@
         "viewIds": ["t"],
         "viewCommands": [null]
       }
+    },
+    {
+      "name": "a CHART view's config.command is not read either: the gate is the form type alone, not a list of types (#290)",
+      "comment": "With only table and pack cases, a gate that also read the command for another core type would pass every vector.",
+      "metadata": {
+        "metadataVersion": "1.3",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "c",
+                    "type": "chart",
+                    "table": "cpu",
+                    "config": {
+                      "chartType": "line",
+                      "xAxis": {
+                        "column": "sampleTime",
+                        "type": "time"
+                      },
+                      "series": [
+                        {
+                          "id": "s",
+                          "column": "percent"
+                        }
+                      ],
+                      "command": "nope"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["c"],
+        "viewCommands": [null]
+      }
     }
   ]
 }
