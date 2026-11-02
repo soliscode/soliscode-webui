@@ -202,7 +202,9 @@ const viewConfig = obj(
       };
     })(),
     hierarchy: obj('A table view: rows nested by a parent key.', {
-      parentKey: leaf("The column holding each row's parent key."),
+      parentKey: leaf(
+        "The column holding each row's parent key. From 1.28 publish refuses one that is not a column of its source table."
+      ),
     }),
     rowActions: arr('A table view: actions offered per row.', ref('action')),
     search: leaf('A table view: offer Search over its searchable columns.'),

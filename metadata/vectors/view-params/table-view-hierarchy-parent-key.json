@@ -129,6 +129,86 @@
       }
     },
     {
+      "name": "the column is looked up on the view's OWN table: a parentKey that is a column of another source table is rejected at 1.28",
+      "comment": "Without a second table, a check against the wrong table's columns (or every table's) passes every other case.",
+      "metadata": {
+        "metadataVersion": "1.28",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          },
+          {
+            "id": "orders2",
+            "type": "source",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "parentId",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "parentId"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["hierarchy parentKey 'parentId' is not a column of table 'orders'"]
+      },
+      "client": {
+        "hierarchies": ["v"],
+        "warned": []
+      }
+    },
+    {
       "name": "below 1.28 an unknown parentKey still publishes (the fence)",
       "comment": "A new refusal would stop a bundled document from booting, so it is fenced at the minor that introduces it.",
       "metadata": {
@@ -519,6 +599,81 @@
       "client": {
         "hierarchies": ["v"],
         "warned": []
+      }
+    },
+    {
+      "name": "a RECORD view carrying a stray hierarchy with an unknown parentKey is untouched at 1.28: the rule is for table views",
+      "comment": "The table-only gate is shared with #324; this pins it for the column rule too.",
+      "metadata": {
+        "metadataVersion": "1.28",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "rec",
+              "type": "record",
+              "table": "orders",
+              "params": {
+                "desk": {
+                  "scopes": "desk"
+                },
+                "order": {
+                  "scopes": "orderId"
+                }
+              },
+              "config": {
+                "hierarchy": {
+                  "parentKey": "nope"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "hierarchies": ["rec"],
+        "warned": [],
+        "params": {
+          "desk": "desk",
+          "order": "orderId"
+        }
       }
     }
   ]
