@@ -97,7 +97,7 @@ public final class MetadataValidator {
     private static final Set<String> KNOWN_METADATA_VERSIONS =
             Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10",
                     "1.11", "1.12", "1.13", "1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20",
-                    "1.21", "1.22", "1.23", "1.24", "1.25", "1.26", "1.27");
+                    "1.21", "1.22", "1.23", "1.24", "1.25", "1.26", "1.27", "1.28");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -859,8 +859,9 @@ public final class MetadataValidator {
             ViewParams.checkSourceParams(view, base,
                     tableParams.getOrDefault(view.path("table").asText(""), List.of()),
                     root.path("metadataVersion").asText(""), this::err);
-            HierarchyViews.check(view, base, // 1.27: a tree takes no scope (#324)
+            HierarchyViews.check(view, base, // 1.27: no scope (#324); 1.28: parentKey is a column (#325)
                     tableParams.getOrDefault(view.path("table").asText(""), List.of()),
+                    tableColumns.get(view.path("table").asText("")),
                     root.path("metadataVersion").asText(""), this::err);
             ColumnFormats.check(view, base, tableColumns, root.path("metadataVersion").asText(""), this::err);
             // `searchable` is only meaningful on a text column, and since #223 it also decides whether

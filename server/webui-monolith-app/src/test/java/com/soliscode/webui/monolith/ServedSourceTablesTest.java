@@ -46,6 +46,9 @@ class ServedSourceTablesTest {
                 "declaration order, in-group only, source tables only");
         assertEquals(ColumnType.COLUMN_TYPE_FLOAT64, served.tables().get("b").get(1).getType());
         assertEquals(ColumnType.COLUMN_TYPE_TIMESTAMP, served.tables().get("a").get(1).getType());
+        // Exactly the declared ids, nothing added: publish checks a hierarchy parentKey against the
+        // declared columns (HierarchyViews, #325), so SUBSCRIBE must see the same set.
+        assertEquals(List.of("k", "v"), served.tables().get("b").stream().map(c -> c.getId()).toList());
         assertNull(served.treeSchema(), "no tree declared");
     }
 
