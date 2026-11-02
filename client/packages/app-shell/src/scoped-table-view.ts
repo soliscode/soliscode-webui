@@ -139,7 +139,6 @@ export function mountScopedTableView(
     controls === undefined
       ? undefined
       : mountParamControls({
-          viewId: view.id,
           declared,
           connection: controls.connection,
           frames: controls.frames,

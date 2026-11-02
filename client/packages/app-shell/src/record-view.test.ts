@@ -268,6 +268,7 @@ describe('the param control choice feed (ADR-0033 §2)', () => {
     const mounted = mountRecordView(container, controlledView(3), h.connection, frames, undefined, {
       toolbarHost,
       mountPortal: spy.mountPortal,
+      viewKey: 'p/v',
     });
     expect(h.specs).toHaveLength(1); // the feed; the record itself has no param value yet
     expect(h.specs[0]?.tableRef).toBe('processes');
@@ -288,6 +289,7 @@ describe('the param control choice feed (ADR-0033 §2)', () => {
     const mounted = mountRecordView(container, controlledView(2), h.connection, frames, undefined, {
       toolbarHost,
       mountPortal: spy.mountPortal,
+      viewKey: 'p/v',
     });
     h.emitDelta(
       rows([
@@ -313,6 +315,7 @@ describe('the param control choice feed (ADR-0033 §2)', () => {
     const mounted = mountRecordView(container, controlledView(2), h.connection, frames, undefined, {
       toolbarHost,
       mountPortal: spy.mountPortal,
+      viewKey: 'p/v',
     });
     h.emitDelta(
       rows([
@@ -335,6 +338,7 @@ describe('the param control choice feed (ADR-0033 §2)', () => {
     const mounted = mountRecordView(container, controlledView(4), h.connection, frames, undefined, {
       toolbarHost,
       mountPortal: spy.mountPortal,
+      viewKey: 'p/v',
     });
     // DISTINCT row keys with a repeated VALUE: same-keyed rows are ONE row to the store, so a
     // fixture reusing the key would be testing the store's upsert rather than this de-duplication.
@@ -364,6 +368,7 @@ describe('the param control choice feed (ADR-0033 §2)', () => {
     const mounted = mountRecordView(container, controlledView(2), h.connection, frames, undefined, {
       toolbarHost,
       mountPortal: spy.mountPortal,
+      viewKey: 'p/v',
     });
     h.emitDelta(
       rows(
@@ -391,6 +396,7 @@ describe('the param control choice feed (ADR-0033 §2)', () => {
     const mounted = mountRecordView(container, controlledView(3), h.connection, frames, undefined, {
       toolbarHost,
       mountPortal: spy.mountPortal,
+      viewKey: 'p/v',
     });
     h.emitReject({ message: 'unknown table: opts' });
     const props = (spy.rendered() as { props?: { busy?: boolean; refused?: string } }[])[0]?.props;
@@ -406,6 +412,7 @@ describe('the param control choice feed (ADR-0033 §2)', () => {
     const mounted = mountRecordView(container, recordView(), h.connection, frames, undefined, {
       toolbarHost,
       mountPortal: spy.mountPortal,
+      viewKey: 'p/v',
     });
     expect(h.specs).toHaveLength(0);
     mounted.dispose();
@@ -436,6 +443,7 @@ describe('the param control choice feed (ADR-0033 §2)', () => {
     const mounted = mountRecordView(container, view, h.connection, frames, undefined, {
       toolbarHost: document.createElement('div'),
       mountPortal: spy.mountPortal,
+      viewKey: 'p/v',
     });
     const controls = (): { value?: string; onPick: (v: string) => void }[] =>
       (spy.rendered() as { props: { value?: string; onPick: (v: string) => void } }[]).map(
@@ -1046,6 +1054,7 @@ describe('the choice feed swaps its epoch on a gap re-snapshot too (#262)', () =
     const mounted = mountRecordView(container, controlledView(2), h.connection, frames, undefined, {
       toolbarHost: document.createElement('div'),
       mountPortal: spy.mountPortal,
+      viewKey: 'p/v',
     });
     // No param set: the feed is the only subscription, so the harness's signals are its own.
     h.emitDelta(
