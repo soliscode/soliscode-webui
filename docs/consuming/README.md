@@ -396,9 +396,6 @@ Loading a plugin is not the same as running it: a source only starts when the **
 declares a `dataSource` naming your plugin id. Until it does, a discovered plugin is registered and
 inert — which is also how you stage one safely.
 
-Until it lands, a plugin can be developed and tested against the SPI and the TCK — which is most of
-the work — but not loaded into a running UI service.
-
 ## 6. Install panel packs
 
 A panel pack (the finance pack's `finance.candlestick`, or your own) is **installed on the UI server**,
