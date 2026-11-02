@@ -4639,3 +4639,106 @@ describe('AppShell — the Columns control (#230)', () => {
     mounted.unmount();
   });
 });
+
+/**
+ * #288: a view's param-control strip renders through the shell's portal registry, keyed per VIEW
+ * INSTANCE. A view id is unique only within its panel (it defaults to `view0`), so two panels
+ * showing a view with the same id must still get one strip each. Keyed by the bare view id, the
+ * second registration displaced the first, and one panel's strip rendered empty.
+ */
+describe('AppShell — param controls are keyed per panel (#288)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  const control = {
+    kind: 'dropdown',
+    label: 'Run',
+    from: {
+      table: 'runs',
+      value: 'runId',
+      label: 'name',
+      orderBy: { column: 'name', direction: 'asc' },
+      limit: 50,
+    },
+  };
+  const tables = [
+    {
+      id: 'runs',
+      type: 'source',
+      key: ['runId'],
+      columns: [
+        { id: 'runId', type: 'string' },
+        { id: 'name', type: 'string' },
+      ],
+      source: 's1',
+    },
+    {
+      id: 'agents',
+      type: 'source',
+      key: ['agentId'],
+      columns: [
+        { id: 'agentId', type: 'string' },
+        { id: 'runId', type: 'string' },
+      ],
+      source: 's1',
+    },
+  ];
+  const panel = (id: string, view: Record<string, unknown>): Record<string, unknown> => ({
+    id,
+    title: id,
+    view,
+  });
+
+  /** Mount the panels, then assert every one's strip rendered its control: one strip each, none empty. */
+  async function expectAStripPerPanel(views: Array<Record<string, unknown>>): Promise<void> {
+    const doc = {
+      metadataVersion: '1.26',
+      app: { id: 'dev-harness', version: '1' },
+      dataSources: [{ id: 's1', plugin: 'p', adapterGroup: 'g' }],
+      tables,
+      panels: views.map((view, i) => panel(`panel.p${String(i)}`, view)),
+      defaultWorkspace: { panels: views.map((_, i) => `panel.p${String(i)}`), links: {} },
+    };
+    const conn = makeConnection();
+    conn.setDefinition(JSON.stringify(doc));
+    const mounted = render(
+      <AppShell model={parseAppModel(JSON.stringify(doc))} connection={conn.client} />
+    );
+    await waitFor(() => {
+      const strips = [...document.querySelectorAll<HTMLElement>('.sc-param-controls')];
+      expect(strips).toHaveLength(views.length);
+      for (const strip of strips) {
+        expect(strip.childElementCount).toBeGreaterThan(0);
+      }
+    });
+    mounted.unmount();
+  }
+
+  const tableView = (id: string): Record<string, unknown> => ({
+    id,
+    type: 'table',
+    table: 'agents',
+    config: {},
+    params: { run: { scopes: 'runId', control } },
+  });
+
+  it('the harness renders a strip per panel when the view ids differ (the control case)', async () => {
+    // Without this, the two cases below would pass against a harness that renders no strip at all.
+    await expectAStripPerPanel([tableView('a'), tableView('b')]);
+  });
+
+  it('two scoped TABLE views with the same view id in two panels each render their control', async () => {
+    await expectAStripPerPanel([tableView('view0'), tableView('view0')]);
+  });
+
+  it('two RECORD views with the same view id in two panels each render their control', async () => {
+    const view = {
+      id: 'view0',
+      type: 'record',
+      table: 'runs',
+      params: { run: { scopes: 'runId', control } },
+    };
+    await expectAStripPerPanel([view, view]);
+  });
+});

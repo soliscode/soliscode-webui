@@ -24,10 +24,15 @@ import type { MountPortal } from './portal-mount.js';
 export interface ParamControlsHost {
   toolbarHost: HTMLElement;
   mountPortal: MountPortal;
+  /**
+   * The view INSTANCE's key (`panelId/viewId`), which the strip's portal is registered under. Not the
+   * bare view id: that is unique only within a panel (it defaults to `view0`), and two strips sharing
+   * a registry key displace each other, so one panel's control would render empty (#288).
+   */
+  viewKey: string;
 }
 
 export interface ParamControlsOptions {
-  viewId: string;
   declared: Readonly<Record<string, ViewParam>>;
   connection: ConnectionClient;
   frames: FrameScheduler;
@@ -97,7 +102,7 @@ function answerFor(
  * control, and the data layer has no column projection, so these rows arrive whole.
  */
 export function mountParamControls(opts: ParamControlsOptions): ParamControls {
-  const { viewId, declared, controls, values, setParams } = opts;
+  const { declared, controls, values, setParams } = opts;
   if (controls === undefined) {
     return INERT;
   }
@@ -112,7 +117,7 @@ export function mountParamControls(opts: ParamControlsOptions): ParamControls {
   // action toolbar renders through a React portal into the same host and leaves siblings it did not
   // create alone, so position is decided here rather than by which of us renders first.
   controls.toolbarHost.insertBefore(strip, controls.toolbarHost.firstChild);
-  const portal = controls.mountPortal(`${viewId}:params`, strip);
+  const portal = controls.mountPortal(`${controls.viewKey}:params`, strip);
 
   /** Per-param option state, fed by that param's own subscription. */
   const feeds = new Map<string, ChoiceFeed>();

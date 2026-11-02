@@ -230,7 +230,13 @@ describe('mountScopedTableView — re-scoping (#317)', () => {
       agents({ params }),
       r.mountInner,
       host(initialViewState),
-      { toolbarHost, mountPortal: p.mountPortal, connection: c.connection, frames }
+      {
+        toolbarHost,
+        mountPortal: p.mountPortal,
+        viewKey: 'panel.agents/agents',
+        connection: c.connection,
+        frames,
+      }
     );
     return { r, c, p, toolbarHost, action, view };
   }
@@ -240,7 +246,8 @@ describe('mountScopedTableView — re-scoping (#317)', () => {
       const { c, p, toolbarHost, action } = mountControlled({ run: controlled('Run', 'runId') });
       expect(toolbarHost.firstElementChild?.className).toBe('sc-param-controls');
       expect(toolbarHost.lastElementChild).toBe(action);
-      expect(p.mounts).toEqual(['agents:params']);
+      // Keyed by the view INSTANCE the host names, never the bare view id (#288).
+      expect(p.mounts).toEqual(['panel.agents/agents:params']);
       expect(c.specs).toEqual([
         expect.objectContaining({
           tableRef: 'runs',

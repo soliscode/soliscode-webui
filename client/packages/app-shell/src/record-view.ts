@@ -505,7 +505,6 @@ export function mountRecordView(
   // The strip only reads `values` and calls `setParams`, so a pick and a `parameter` reaction land in
   // the same slot (ADR-0033 §1). Shared with the scoped table view (#323).
   const paramControls = mountParamControls({
-    viewId: view.id,
     declared,
     connection,
     frames,

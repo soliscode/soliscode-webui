@@ -1086,7 +1086,7 @@ function mountViewContent(
             host,
             // A param's `control` renders in the view toolbar, as on a record view (#323) — outside
             // the grid the wrapper remounts, so a pick re-scopes without tearing down its dropdown.
-            { toolbarHost, mountPortal, connection, frames }
+            { toolbarHost, mountPortal, viewKey, connection, frames }
           )
         : undefined;
     const mounted: MountedView = scoped ?? mountTable(contentHost);
@@ -1175,6 +1175,7 @@ function mountViewContent(
       // exactly as #158 folds the toolbar — one strip, not a second one under it.
       toolbarHost,
       mountPortal,
+      viewKey,
     });
     // The view's own param sink is handed straight to `wireViewLinking`, which is the whole
     // one-state property in one argument: a `parameter` reaction writes exactly the state the view
