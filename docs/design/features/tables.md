@@ -115,7 +115,9 @@ strategy), protocol: [../system/08-protocol.md](../system/08-protocol.md).
 ### Hierarchy
 
 - T18. Views with a `hierarchy` config render a server-flattened tree: each row carries depth and
-  expandability; the expander column indents per depth. The client holds no tree structure.
+  expandability; the expander column indents per depth. The client holds no tree structure. A
+  hierarchy view takes no scope: publish refuses one with view params or over a table that declares
+  params from metadataVersion 1.27 (doc 07 §View parameters, #324).
 - T19. Expand/collapse toggles send `SUBSCRIBE_UPDATE {hierarchyExpand[]}`; the server re-emits
   affected viewport indices. Expand state persists in panel view state. Expand-all/collapse-all
   are available from the context menu (server may cap expansion by row limit with a notice).

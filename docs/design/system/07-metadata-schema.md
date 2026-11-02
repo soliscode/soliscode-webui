@@ -401,7 +401,8 @@ action with an `intent` target raises the intent, and the in-app resolver opens 
 disambiguates when several handle it); the server rejects an `intent` target no panel's `intents` covers.
 
 Hierarchical example (order blotter): `"hierarchy": { "parentKey": "parentOrderId" }` in a table
-view's config enables tree display over a self-referencing key. Chart view config names the chart
+view's config enables tree display over a self-referencing key. A tree takes no scope, so a
+hierarchy view may not be scoped by params (§View parameters, 1.27). Chart view config names the chart
 type, series→column bindings, and history depth; the known chart types are pinned cross-language
 by `metadata/vectors/charts` (features/charts.md T2). `chartType: "candlestick"`, and a series' `ohlc` or
 `volume` binding, are refused at every version since #274 with *"moved to the finance pack: use type
@@ -635,9 +636,21 @@ selected run, scoped by `runId`, rather than every run's agents served in full a
   session's) must be scoped by a view param, otherwise the view is UNSET forever. From 1.21, no view
   param may scope a `literal` or `principal` param's column (ADR-0035 §6). The
   `filter`/`resubscribe` rule below applies too; `highlight` is allowed.
-- **Not a hierarchy.** A table view with params cannot also declare `config.hierarchy`: the server
-  refuses either scope channel on a tree at SUBSCRIBE, and the panel shows the refusal. Publish does
-  not refuse it yet (#324).
+- **Not a hierarchy.** A tree view takes no scope: its membership is its parent/child closure, not
+  a predicate. A table view is a tree when `config.hierarchy.parentKey` is a non-empty **string**
+  (not trimmed; any other value names no tree on either side). Such a view may not declare `params`,
+  and its bound table may not declare `params` (1.14 source, 1.17 virtual, of any provenance),
+  because the server refuses both at SUBSCRIBE: a filter clause with *"filter is not supported with a
+  hierarchy view"*, and a table that declares params with *"a table that declares params cannot be
+  subscribed as a hierarchy view"*, whether or not the view supplies any. **Publish refuses either
+  from 1.27** (#324). A hierarchy over a table with a `required` param also gets the required-param
+  error above; both are reported, and binding a table without params clears both. Below 1.27 the
+  document still publishes and the panel shows the SUBSCRIBE refusal; the fence is there because a
+  new refusal stops a bundled document from booting. A client holding a 1.27+ table view that is a
+  tree and has view params **or** a table with params drops the **hierarchy**, never the params, and
+  logs a warning: the view becomes an ordinary scoped table (flat, with its user filter, search and
+  link filters back). That is a narrower read than the document asked for, whereas dropping the
+  params would serve every scope at once, the read the params exist to prevent.
 - **Composition (ADR-0033 §5).** The param scope is the view's **base scope**. The user filter ANDs
   onto it and the search box's `contains` match ORs across the searchable columns *within* it.
   Neither can widen past it: clearing the filter, or a rejected filter update rolling back, falls
@@ -1294,7 +1307,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.26** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.27** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -1307,7 +1320,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
   ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217; **1.19** a view column's
   `searchable` must name a TEXT column, #223; **1.20** a view column's `hidden` — ADR-0042, #230;
   **1.21** a `literal` table param's `value` — ADR-0035 §6, #187; **1.22** panel-pack view types, `bind` and
-  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323 — each extends ADR-0015): the server
+  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323; **1.27** a hierarchy table view may not be scoped by params, #324 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

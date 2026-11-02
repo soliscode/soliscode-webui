@@ -1,0 +1,804 @@
+{
+  "description": "#324 — a hierarchy table view may not be scoped by params. A tree's membership is its parent/child closure, so SUBSCRIBE refuses a filter clause on one and refuses any table that declares params; publish refuses both shapes from metadataVersion 1.27. The client, which has no publish step, drops the HIERARCHY (never the params) from a 1.27+ document carrying both. Each case is fed to BOTH ViewParamsVectorTest (server) and view-params-vectors.test.ts (client).",
+  "cases": [
+    {
+      "name": "a hierarchy table view with no params anywhere is valid, and the client keeps the tree",
+      "comment": "The accept direction first: without it every rejection below passes against a validator that refuses every hierarchy.",
+      "metadata": {
+        "metadataVersion": "1.27",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "parentOrderId"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "hierarchies": ["v"],
+        "params": {},
+        "warned": []
+      }
+    },
+    {
+      "name": "a hierarchy table view that declares params is rejected at 1.27, and the client drops the HIERARCHY, keeping the params",
+      "comment": "A view param on a non-source column travels as a filter clause, which SUBSCRIBE refuses on a tree. The client keeps the scope: a flat scoped listing is narrower than the document asked for, while dropping the params would serve every scope at once.",
+      "metadata": {
+        "metadataVersion": "1.27",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "parentOrderId"
+                }
+              },
+              "params": {
+                "desk": {
+                  "scopes": "desk"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["the view's params could not be applied"]
+      },
+      "client": {
+        "hierarchies": [],
+        "params": {
+          "desk": "desk"
+        },
+        "warned": ["v"]
+      }
+    },
+    {
+      "name": "a hierarchy view over a table that declares params is rejected at 1.27 even with no view params, and the client drops the hierarchy",
+      "comment": "SUBSCRIBE refuses a hierarchy over any table that declares params, whether or not the view supplies one (ResumableSession, `handle.params()`).",
+      "metadata": {
+        "metadataVersion": "1.27",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1",
+            "params": [
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "parentOrderId"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["declares params, which a tree cannot apply"]
+      },
+      "client": {
+        "hierarchies": [],
+        "tableParams": {
+          "orders": {
+            "desk": "desk"
+          }
+        },
+        "warned": ["v"]
+      }
+    },
+    {
+      "name": "below 1.27 the pair still publishes — the fence — and the client keeps both, so the panel shows the SUBSCRIBE refusal",
+      "metadata": {
+        "metadataVersion": "1.26",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "parentOrderId"
+                }
+              },
+              "params": {
+                "desk": {
+                  "scopes": "desk"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "hierarchies": ["v"],
+        "params": {
+          "desk": "desk"
+        },
+        "warned": []
+      }
+    },
+    {
+      "name": "…and below 1.27 the table-params half publishes too",
+      "metadata": {
+        "metadataVersion": "1.26",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1",
+            "params": [
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "parentOrderId"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "hierarchies": ["v"],
+        "warned": []
+      }
+    },
+    {
+      "name": "a blank parentKey is no hierarchy, so a scoped view beside it is valid at 1.27",
+      "comment": "The client sends a parent key only when it is non-empty, so a blank one names no tree and the rule must not fire on it.",
+      "metadata": {
+        "metadataVersion": "1.27",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": ""
+                }
+              },
+              "params": {
+                "desk": {
+                  "scopes": "desk"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "hierarchies": [],
+        "params": {
+          "desk": "desk"
+        },
+        "warned": []
+      }
+    },
+    {
+      "name": "a NON-STRING parentKey is no hierarchy on either side, so a scoped view beside it is valid at 1.27",
+      "comment": "Jackson's asText would coerce 5 to \"5\" and call this a tree; the client's str() reads it as none and sends no parent key. The rule keys on a non-empty STRING so the two agree (client.md, Shared fixtures).",
+      "metadata": {
+        "metadataVersion": "1.27",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": 5
+                }
+              },
+              "params": {
+                "desk": {
+                  "scopes": "desk"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "hierarchies": [],
+        "params": {
+          "desk": "desk"
+        },
+        "warned": []
+      }
+    },
+    {
+      "name": "a hierarchy over a table with a REQUIRED param reports both rules at 1.27 — deliberately",
+      "comment": "The required-param rule says to scope the param with a view param, which this rule then refuses. Both are reported because both are true; this rule's message names the way out (bind a table without params), which satisfies both.",
+      "metadata": {
+        "metadataVersion": "1.27",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1",
+            "params": [
+              {
+                "id": "desk",
+                "type": "string",
+                "required": true
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "parentOrderId"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "declares params, which a tree cannot apply",
+          "is required, so this view must declare a param"
+        ]
+      },
+      "client": {
+        "hierarchies": [],
+        "warned": ["v"]
+      }
+    },
+    {
+      "name": "a hierarchy view over a VIRTUAL table that declares params is rejected at 1.27, and the client drops the hierarchy",
+      "comment": "Both table kinds feed the same declared-params map on the server and TableModel.params on the client, and SUBSCRIBE refuses either (VirtualTableService builds the handle with the compiled params).",
+      "metadata": {
+        "metadataVersion": "1.27",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fs",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "files",
+            "type": "source",
+            "source": "fs",
+            "key": ["dir", "name"],
+            "columns": [
+              {
+                "id": "dir",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              },
+              {
+                "id": "parent",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "big",
+            "type": "virtual",
+            "key": ["dir", "name"],
+            "params": [
+              {
+                "id": "dir",
+                "type": "string"
+              }
+            ],
+            "pipeline": [
+              {
+                "op": "filter",
+                "input": "files",
+                "expr": "true"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "big",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "parent"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["declares params, which a tree cannot apply"]
+      },
+      "client": {
+        "hierarchies": [],
+        "tableParams": {
+          "big": {
+            "dir": "dir"
+          }
+        },
+        "warned": ["v"]
+      }
+    },
+    {
+      "name": "a WHITESPACE parentKey is a tree on both sides — not trimmed — so a scoped one is rejected at 1.27",
+      "comment": "The client's str() keeps \" \" and sends it as a parent key, which SUBSCRIBE then refuses; publish must see the same tree, so neither side trims.",
+      "metadata": {
+        "metadataVersion": "1.27",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": " "
+                }
+              },
+              "params": {
+                "desk": {
+                  "scopes": "desk"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["the view's params could not be applied"]
+      },
+      "client": {
+        "hierarchies": [],
+        "params": {
+          "desk": "desk"
+        },
+        "warned": ["v"]
+      }
+    },
+    {
+      "name": "a RECORD view carrying a stray config.hierarchy is untouched at 1.27 — the rule is for table views",
+      "comment": "A record view builds a table config too but never subscribes as a tree, so neither side may refuse or rewrite it: publish accepts it and the client keeps the (unused) hierarchy without a warning.",
+      "metadata": {
+        "metadataVersion": "1.27",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "rec",
+              "type": "record",
+              "table": "orders",
+              "params": {
+                "desk": {
+                  "scopes": "desk"
+                },
+                "order": {
+                  "scopes": "orderId"
+                }
+              },
+              "config": {
+                "hierarchy": {
+                  "parentKey": "parentOrderId"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "hierarchies": ["rec"],
+        "warned": [],
+        "params": {
+          "desk": "desk",
+          "order": "orderId"
+        }
+      }
+    }
+  ]
+}

@@ -14,7 +14,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { parseAppModel, type LayoutNode, type ViewModel } from './interpreter.js';
 
@@ -40,6 +40,10 @@ interface ViewParamCase {
      * honouring a scope publish refuses.
      */
     tableParams?: Record<string, Record<string, string>>;
+    /** The ids of the table views that kept a hierarchy (#324: dropped from a scoped one at 1.27+). */
+    hierarchies?: string[];
+    /** The ids of the views whose hierarchy the client dropped AND said so (#324: it warns). */
+    warned?: string[];
   };
 }
 
@@ -74,7 +78,10 @@ describe('view-params vectors — the client half of ADR-0033', () => {
         continue; // a server-only case; the Java half asserts it
       }
       it(`${file}: ${testCase.name}`, () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         const model = parseAppModel(JSON.stringify(testCase.metadata));
+        const warnings = warn.mock.calls.map((args) => String(args[0]));
+        warn.mockRestore();
         const views: ViewModel[] = [];
         for (const panel of model.panels.values()) {
           viewsOf(panel.layout, views);
@@ -104,6 +111,18 @@ describe('view-params vectors — the client half of ADR-0033', () => {
             }
           }
           expect(actual).toEqual(expected.tableParams);
+        }
+        if (expected.hierarchies) {
+          const actual = views
+            .filter((v) => v.tableConfig?.hierarchy !== undefined)
+            .map((v) => v.id);
+          expect(actual.sort()).toEqual([...expected.hierarchies].sort());
+        }
+        if (expected.warned) {
+          const actual = warnings
+            .filter((message) => message.includes('cannot be scoped by params'))
+            .map((message) => /view "([^"]*)"/.exec(message)?.[1] ?? message);
+          expect(actual.sort()).toEqual([...expected.warned].sort());
         }
         if (expected.consumeReactions) {
           const actual = views.flatMap((v) => (v.linking?.consumes ?? []).map((c) => c.reaction));
