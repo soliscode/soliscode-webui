@@ -7976,6 +7976,158 @@
           }
         }
       }
+    },
+    {
+      "name": "a pack option named 'command' is an option, not the view's command: it publishes with no commands[], and the client keeps it in options (#290)",
+      "packs": [
+        {
+          "id": "probe",
+          "version": "1.0.0",
+          "contract": 1,
+          "viewTypes": [
+            {
+              "name": "bars",
+              "title": "Bars",
+              "data": {
+                "mode": "series",
+                "x": "time",
+                "seriesKey": "series",
+                "upsert": "byX",
+                "downsample": "none"
+              },
+              "slots": {
+                "time": {
+                  "types": ["timestamp", "int64"],
+                  "required": true
+                },
+                "value": {
+                  "types": ["int64", "float64", "decimal"],
+                  "required": true
+                },
+                "series": {
+                  "types": ["string"]
+                }
+              },
+              "options": [
+                {
+                  "id": "depth",
+                  "type": "integer",
+                  "default": 500,
+                  "minimum": 1,
+                  "maximum": 10000
+                },
+                {
+                  "id": "pane",
+                  "type": "boolean",
+                  "default": true
+                },
+                {
+                  "id": "command",
+                  "type": "string",
+                  "default": "auto"
+                }
+              ],
+              "settings": [
+                {
+                  "id": "probe.upColor",
+                  "type": "color",
+                  "scopes": ["global", "app", "panel"]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "metadataVersion": "1.22",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bars",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "v",
+                "type": "float64"
+              },
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "label",
+                "type": "string"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "probe.bars",
+              "table": "bars",
+              "bind": {
+                "time": "t",
+                "value": "v",
+                "series": "sym"
+              },
+              "config": {
+                "depth": 1000,
+                "pane": false,
+                "command": "fast"
+              },
+              "settingDefaults": {
+                "probe.upColor": "#1a9850"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "type": "probe.bars",
+        "bind": {
+          "time": "t",
+          "value": "v",
+          "series": "sym"
+        },
+        "options": {
+          "depth": 1000,
+          "pane": false,
+          "command": "fast"
+        },
+        "settingDefaults": {
+          "probe.upColor": "#1a9850"
+        },
+        "panelDefaults": {
+          "probe.upColor": "#1a9850"
+        }
+      },
+      "comment": "Only a form view reads a command. Before #290 both sides read config.command on every view type, so the server refused 'fast' as an unknown command and the client set the view's command from it."
     }
   ]
 }

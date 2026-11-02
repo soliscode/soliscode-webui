@@ -6,7 +6,7 @@ import java.util.function.BiConsumer;
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
- * The command a view names (#287), read the way the client reads it: {@code config.command}, falling back
+ * The command a FORM view names (#287), read the way the client reads it: {@code config.command}, falling back
  * to the top-level {@code command} when that is absent or empty (`str(config['command']) ||
  * str(v['command'])` in the interpreter).
  *
@@ -16,6 +16,10 @@ import com.fasterxml.jackson.databind.JsonNode;
  * non-null, non-string value is therefore refused rather than read, which leaves every document publish
  * accepts resolving to the same command on both sides. {@code null} stays "absent", as on the client.
  * Un-gated: no known document carries one.
+ *
+ * <p>Read for {@code form} views only (#290): no other view type has a command, and every view type
+ * reads {@code config} as its own, so a pack view type may declare an option named {@code command}.
+ * Reading it here for every type refused such an option's value as an unknown command.
  */
 final class ViewCommand {
 

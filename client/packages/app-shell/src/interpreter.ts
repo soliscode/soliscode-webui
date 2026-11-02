@@ -3624,7 +3624,9 @@ function interpretView(
     ...(table !== undefined && (tables.get(table)?.params.length ?? 0) > 0
       ? { sourceParams: tables.get(table)?.params }
       : {}),
-    command: str(config['command']) || str(v['command']) || undefined,
+    // Only a FORM has a command (#290): any other type's `config.command` is its own config, and a
+    // pack view type may declare an option named `command`. The same rule as publish's ViewCommand.
+    command: type === 'form' ? str(config['command']) || str(v['command']) || undefined : undefined,
     columns,
     defaultSort,
     params,

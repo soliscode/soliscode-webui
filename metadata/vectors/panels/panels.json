@@ -1685,6 +1685,210 @@
         "viewIds": ["f"],
         "viewCommands": ["  "]
       }
+    },
+    {
+      "name": "a TABLE view's config.command is not a command: an unknown one publishes, and neither side reads it (#290)",
+      "comment": "Only a form view reads a command. Before #290 both sides read config.command on every view type, so a pack option named 'command' was refused as an unknown command.",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "t",
+                    "type": "table",
+                    "table": "fixture.t",
+                    "config": {
+                      "command": "nope"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["t"],
+        "viewCommands": [null]
+      }
+    },
+    {
+      "name": "a TABLE view's top-level command is not read either (#290)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "t",
+                    "type": "table",
+                    "table": "fixture.t",
+                    "command": "nope"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["t"],
+        "viewCommands": [null]
+      }
+    },
+    {
+      "name": "a non-string command on a TABLE view is not refused: nothing reads it (#290)",
+      "comment": "The string rule exists so both sides read one command for one document; a view that reads none has nothing to disagree about.",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fixture.src",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "fixture.src",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check before resubmitting.",
+            "params": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "t",
+                    "type": "table",
+                    "table": "fixture.t",
+                    "config": {
+                      "command": 5
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "tables": [
+          {
+            "id": "fixture.t",
+            "type": "source",
+            "source": "fixture.src",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["t"],
+        "viewCommands": [null]
+      }
     }
   ]
 }

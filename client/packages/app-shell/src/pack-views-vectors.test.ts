@@ -32,6 +32,8 @@ interface ViewCase {
     panelDefaults: Record<string, unknown>;
     /** 1.23 (#299): the mappings kept, each bind as its source. */
     commands?: Record<string, { command: string; bind: Record<string, string> }>;
+    /** The view's own command: absent on every pack view, since only a form reads one (#290). */
+    command?: string;
   };
 }
 
@@ -73,6 +75,7 @@ describe('pack-view vectors (shared with Java)', () => {
       expect(view?.options).toEqual(c.client.options);
       expect(view?.settingDefaults).toEqual(c.client.settingDefaults);
       expect(commandsOf(view)).toEqual(c.client.commands);
+      expect(view?.command).toBe(c.client.command);
       const defaults = panelSettingDefaults(model.panels).get(panelId);
       expect(Object.fromEntries(defaults ?? [])).toEqual(c.client.panelDefaults);
     });
