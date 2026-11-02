@@ -343,7 +343,7 @@ const document: Described = obj(
     $schema: leaf('This schema, for editors. Publish ignores it.'),
     metadataVersion: leaf(
       'The document format version, `1.<minor>` (doc 07 §Versioning). Publish refuses one it does not know.',
-      ['1.27']
+      ['1.28']
     ),
     app: obj('The application.', {
       id: leaf('The application id.'),

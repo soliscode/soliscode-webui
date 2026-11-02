@@ -1,0 +1,525 @@
+{
+  "description": "#325 \u2014 a hierarchy table view's config.hierarchy.parentKey must name a column of its bound SOURCE table. SUBSCRIBE refuses one that does not (INVALID_HIERARCHY, 'unknown hierarchy parent_key column'); publish refuses it from metadataVersion 1.28. A virtual table's columns are derived by pipeline reconcile, so publish leaves its parentKey alone. The client keeps the hierarchy in every case: it has no schema guard here. Each case is fed to BOTH ViewParamsVectorTest (server) and view-params-vectors.test.ts (client).",
+  "cases": [
+    {
+      "name": "a parentKey naming a column of the source table is valid at 1.28, and the client keeps the tree",
+      "comment": "The accept direction first: without it every rejection below passes against a validator that refuses every hierarchy.",
+      "metadata": {
+        "metadataVersion": "1.28",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "parentOrderId"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "hierarchies": ["v"],
+        "warned": []
+      }
+    },
+    {
+      "name": "a parentKey naming no column of the source table is rejected at 1.28; the client keeps the tree, so a pre-1.28 panel shows the SUBSCRIBE refusal",
+      "comment": "The client does not drop it: it has no schema guard here and the panel's INVALID_HIERARCHY refusal is the diagnostic below the fence. Publish now says so first.",
+      "metadata": {
+        "metadataVersion": "1.28",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "parentId"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["hierarchy parentKey 'parentId' is not a column of table 'orders'"]
+      },
+      "client": {
+        "hierarchies": ["v"],
+        "warned": []
+      }
+    },
+    {
+      "name": "below 1.28 an unknown parentKey still publishes (the fence)",
+      "comment": "A new refusal would stop a bundled document from booting, so it is fenced at the minor that introduces it.",
+      "metadata": {
+        "metadataVersion": "1.27",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "parentId"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "hierarchies": ["v"],
+        "warned": []
+      }
+    },
+    {
+      "name": "the match is exact: a parentKey differing only in case is rejected at 1.28",
+      "comment": "SUBSCRIBE compares with String.equals (ColumnSchemas.isColumn), so publish must not fold case.",
+      "metadata": {
+        "metadataVersion": "1.28",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "ParentOrderId"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is not a column of table 'orders'"]
+      },
+      "client": {
+        "hierarchies": ["v"],
+        "warned": []
+      }
+    },
+    {
+      "name": "the match is not trimmed: a parentKey with a trailing space is rejected at 1.28",
+      "comment": "The client sends the string as written, and SUBSCRIBE does not trim it.",
+      "metadata": {
+        "metadataVersion": "1.28",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "parentOrderId "
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is not a column of table 'orders'"]
+      },
+      "client": {
+        "hierarchies": ["v"],
+        "warned": []
+      }
+    },
+    {
+      "name": "'key' is not a column: a parentKey of 'key' is rejected at 1.28",
+      "comment": "row.key is the RecordKey string, not a declared column, and the served schema is the declared columns only, so SUBSCRIBE refuses it too.",
+      "metadata": {
+        "metadataVersion": "1.28",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "key"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["hierarchy parentKey 'key' is not a column of table 'orders'"]
+      },
+      "client": {
+        "hierarchies": ["v"],
+        "warned": []
+      }
+    },
+    {
+      "name": "a blank parentKey is no hierarchy, so it is not checked as a column at 1.28",
+      "comment": "The client sends a parent key only when it is a non-empty string (#324), so the rule must not fire on one it never sends.",
+      "metadata": {
+        "metadataVersion": "1.28",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "key": ["desk", "orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "parentOrderId",
+                "type": "string"
+              },
+              {
+                "id": "desk",
+                "type": "string"
+              }
+            ],
+            "source": "s1"
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "orders",
+              "config": {
+                "hierarchy": {
+                  "parentKey": ""
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "hierarchies": [],
+        "warned": []
+      }
+    },
+    {
+      "name": "a VIRTUAL table's parentKey is not checked at publish: its output schema is reconcile's to know",
+      "comment": "Failing closed here would refuse a tree that works; SUBSCRIBE still refuses an unknown one.",
+      "metadata": {
+        "metadataVersion": "1.28",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "fs",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "files",
+            "type": "source",
+            "source": "fs",
+            "key": ["dir", "name"],
+            "columns": [
+              {
+                "id": "dir",
+                "type": "string"
+              },
+              {
+                "id": "name",
+                "type": "string"
+              },
+              {
+                "id": "parent",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "big",
+            "type": "virtual",
+            "key": ["dir", "name"],
+            "pipeline": [
+              {
+                "op": "filter",
+                "input": "files",
+                "expr": "true"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "v",
+              "type": "table",
+              "table": "big",
+              "config": {
+                "hierarchy": {
+                  "parentKey": "nope"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "hierarchies": ["v"],
+        "warned": []
+      }
+    }
+  ]
+}
