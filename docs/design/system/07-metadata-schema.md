@@ -68,7 +68,9 @@ otherwise, and nothing has ever implemented it. A wrong key is discovered by the
 that a command targets **must** have one, since the command is routed to that group; publish refuses
 it otherwise (#313, command-router.md §Validation). The monolith's plugin host runs only group `monolith`
 (`MarketDataBackend.ADAPTER_GROUP`); a source in any other group, or none, publishes there and never
-starts (#326).
+starts (#326). When the source's plugin is registered on this host, the reconciler warns on each
+activation, naming the source, the plugin, its group (or none) and the host's group (#327); a source
+whose plugin is absent is another host's and is skipped silently.
 `${...}` placeholders resolve from server environment at instantiation — secrets never live in
 metadata. An **unset** variable resolves to empty and the reconciler logs a warning naming the source,
 the key and the variable: without it the plugin reports a missing option, which names the wrong cause.
