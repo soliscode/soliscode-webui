@@ -1,5 +1,7 @@
 package com.soliscode.webui.monolith;
 
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -12,7 +14,10 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
+import com.soliscode.webui.datasource.filesystem.FilesystemPlugin;
+import com.soliscode.webui.datasource.simulator.MarketSimulatorPlugin;
 import com.soliscode.webui.datasource.spi.TableSpec;
+import com.soliscode.webui.datasource.system.SystemInfoPlugin;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.metadata.MetadataValidator;
 import com.soliscode.webui.plugin.host.PluginHost;
@@ -27,6 +32,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -56,6 +62,14 @@ class MetadataSourceReconcilerTest {
              "tables":[{"id":"book","type":"source","source":"md","key":["sym"],
                         "sourceOptions":{"topic":"market.${VENUE_ID}.state.book","format":"json"},
                         "columns":[{"id":"sym","type":"string"}]}]}""";
+
+    private static final String MISGROUPED_JSON = """
+            {"app":{"id":"a","version":"1"},
+             "dataSources":[
+               {"id":"no-group","plugin":"soliscode.filesystem"},
+               {"id":"wrong-group","plugin":"soliscode.system","adapterGroup":"monolit"},
+               {"id":"elsewhere","plugin":"soliscode.kafka-consumer","adapterGroup":"md-adapters"},
+               {"id":"fine","plugin":"soliscode.system","adapterGroup":"monolith"}]}""";
 
     private static AppDefinition def(final String json) {
         return new AppDefinition("a", "1", "etag", json);
@@ -308,12 +322,97 @@ class MetadataSourceReconcilerTest {
         assertTrue(warned.contains("fs"), "...and say which source it was about: " + warned);
     }
 
+    /** The WARN lines one activation of {@code json} logs, joined. */
+    private static String warningsFor(final CapturingHost host, final String group, final String json) {
+        final Logger logger = (Logger) LoggerFactory.getLogger(MetadataSourceReconciler.class);
+        final ListAppender<ILoggingEvent> captured = new ListAppender<>();
+        captured.start();
+        logger.addAppender(captured);
+        try {
+            new MetadataSourceReconciler(host, group, name -> "set").onActivated(def(json));
+        } finally {
+            logger.detachAppender(captured);
+        }
+        return captured.list.stream()
+                .filter(event -> event.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage)
+                .collect(Collectors.joining(" | "));
+    }
+
+    /**
+     * #327: an out-of-group source whose plugin this host HAS is warned about, naming the source, the
+     * plugin, its group (or "none") and this host's group — and one whose plugin is absent is not.
+     */
+    @Test
+    void anOutOfGroupSourceWhosePluginIsHereIsWarnedAboutAndOnlyThat() {
+        final CapturingHost host = new CapturingHost();
+        host.plugins = Set.of("soliscode.filesystem", "soliscode.system");
+        final String warned = warningsFor(host, "monolith", MISGROUPED_JSON);
+
+        assertTrue(warned.contains("dataSource no-group uses plugin soliscode.filesystem")
+                && warned.contains("its adapterGroup is none and this host runs only group 'monolith'"),
+                "a missing group is named as none: " + warned);
+        assertTrue(warned.contains("dataSource wrong-group uses plugin soliscode.system")
+                && warned.contains("its adapterGroup is 'monolit'"),
+                "a misspelt group is named as written: " + warned);
+        assertFalse(warned.contains("elsewhere"),
+                "a source whose plugin is not on this host is another host's business: " + warned);
+        assertFalse(warned.contains("fine"), "an in-group source is not warned about: " + warned);
+        // Once per activation: exactly the two misgrouped sources whose plugin is here, one line each.
+        assertEquals(2, warned.split(" \\| ").length, "one warning per such source: " + warned);
+        assertEquals(List.of("fine"),
+                host.lastDesired.stream().map(SourceDefinition::sourceId).toList(),
+                "the warning changes nothing about what is reconciled");
+    }
+
+    /** The publisher-chosen group cannot forge a log line: CR/LF in it is escaped (#264 idiom). */
+    @Test
+    void aGroupWithALineBreakCannotForgeALogLine() {
+        final CapturingHost host = new CapturingHost();
+        host.plugins = Set.of("soliscode.system");
+        final String warned = warningsFor(host, "monolith", """
+                {"app":{"id":"a","version":"1"},
+                 "dataSources":[{"id":"s","plugin":"soliscode.system",
+                                 "adapterGroup":"x\\nWARN forged line"}]}""");
+        assertTrue(warned.contains("dataSource s uses plugin soliscode.system"), warned);
+        assertFalse(warned.contains("\n"), "no raw line break reaches the log: " + warned);
+    }
+
+    /**
+     * The bundled documents must activate without this warning: each one's out-of-group placeholder
+     * ({@code src.simulator}) names a plugin the monolith does not register. Checked against the ids the
+     * monolith actually bundles, so renaming a plugin onto a placeholder's id turns this red.
+     */
+    @Test
+    void theBundledDocumentsRaiseNoMisgroupedWarning() throws Exception {
+        final CapturingHost host = new CapturingHost();
+        host.plugins = Set.of(new MarketSimulatorPlugin().descriptor().pluginId(),
+                new SystemInfoPlugin().descriptor().pluginId(),
+                new FilesystemPlugin().descriptor().pluginId());
+        for (final String name : List.of("demo.json", "demo-system.json", "dev-harness.json")) {
+            try (InputStream in = getClass().getResourceAsStream("/metadata/" + name)) {
+                assertNotNull(in, name);
+                final String json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                final String warned = warningsFor(host, "monolith", json);
+                assertFalse(warned.contains("which this host has"), name + ": " + warned);
+                assertFalse(host.lastDesired.isEmpty(), name + " reconciles at least one source");
+            }
+        }
+    }
+
     /** A PluginHost that only records the desired set passed to reconcile. */
     private static final class CapturingHost implements PluginHost {
 
         private List<SourceDefinition> lastDesired;
         /** Set to make the next reconcile report a per-source failure, so that branch executes. */
         private Map<String, Throwable> nextFailures = Map.of();
+        /** The plugin ids this host claims to have registered (#327). */
+        private Set<String> plugins = Set.of();
+
+        @Override
+        public boolean hasPlugin(final String pluginId) {
+            return plugins.contains(pluginId);
+        }
 
         @Override
         public void loadPlugins(final Path pluginDir) {

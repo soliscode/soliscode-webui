@@ -108,11 +108,13 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
         final Map<String, List<TableSpec>> tablesBySource = tablesBySource(root, inGroup);
         final List<SourceDefinition> sources = new ArrayList<>();
         for (final JsonNode dataSource : root.path("dataSources")) {
-            if (!adapterGroup.equals(dataSource.path("adapterGroup").asText(""))) {
-                continue;   // a source for another adapter group (or none) — not this host's to run
-            }
             final String id = dataSource.path("id").asText("");
             final String plugin = dataSource.path("plugin").asText("");
+            final String group = dataSource.path("adapterGroup").asText("");
+            if (!adapterGroup.equals(group)) {
+                warnIfMeantForThisHost(id, plugin, group);
+                continue;   // a source for another adapter group (or none) — not this host's to run
+            }
             if (id.isEmpty() || plugin.isEmpty()) {
                 continue;
             }
@@ -120,6 +122,32 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
                     tablesBySource.getOrDefault(id, List.of()), throttle(dataSource.path("inboundThrottle"))));
         }
         return sources;
+    }
+
+    /**
+     * Warn about an out-of-group source whose plugin IS registered on this host (#327).
+     *
+     * <p>Such a source publishes, never starts and serves no tables, with nothing in the log — and
+     * because this host has its plugin, it is far more likely a missing or misspelt
+     * {@code adapterGroup} than a source for another host. The plugin check is what keeps this from
+     * naming the wrong cause: a source whose plugin is absent here (the monolith's {@code tree}
+     * placeholder, or a two-tier source whose jar only the adapter tier ships) is not this host's
+     * business, and stays silent, exactly as the {@code ${ENV}} warning does for the same reason.
+     * Runs once per activation, from {@link #onActivated} only.
+     *
+     * <p>Only the group is escaped: publish validation restricts {@code id} to the metadata id pattern,
+     * and {@code plugin} is printed only once it equals a registered plugin id, but nothing validates
+     * {@code adapterGroup}'s spelling, so it could carry CR/LF into the log.
+     */
+    private void warnIfMeantForThisHost(final String id, final String plugin, final String group) {
+        if (id.isEmpty() || plugin.isEmpty() || !host.hasPlugin(plugin)) {
+            return;
+        }
+        log.warn("dataSource {} uses plugin {}, which this host has, but its adapterGroup is {} and this "
+                + "host runs only group '{}': it will not start and serves no tables. Set "
+                + "\"adapterGroup\": \"{}\" if this host should run it",
+                id, plugin, group.isEmpty() ? "none" : "'" + UntrustedText.forLog(group, UntrustedText.LOG_LIMIT) + "'",
+                adapterGroup, adapterGroup);
     }
 
     /** Source tables ({@code type == source}) grouped by their bound {@code source} id → key-only specs. */

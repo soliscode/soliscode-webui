@@ -35,6 +35,7 @@ import com.soliscode.webui.transport.spi.SnapshotResponse;
 import com.soliscode.webui.transport.spi.TableStatus;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -79,6 +80,14 @@ class PluginHostTest {
     private static SourceDefinition ingestSource(final String sourceId, final String table) {
         return new SourceDefinition(sourceId, IngestTestPlugin.PLUGIN_ID, Map.of(),
                 List.of(TableSpec.of(table, List.of("k"))));
+    }
+
+    @Test
+    void hasPluginAnswersFromTheRegistryNotFromRunningSources() {
+        final DefaultPluginHost pluginHost = host(healthyPlugin());
+        // Registered, though no source runs it: the reconciler's #327 warning asks exactly this.
+        assertTrue(pluginHost.hasPlugin(HealthyTestPlugin.PLUGIN_ID));
+        assertFalse(pluginHost.hasPlugin(IngestTestPlugin.PLUGIN_ID), "not registered here");
     }
 
     @Test
