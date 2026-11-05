@@ -380,7 +380,7 @@ Put the shaded `-plugin` jar in a directory and point the server at it:
 java -jar webui-monolith-app.jar --webui.plugins.dir=/opt/webui/plugins
 ```
 
-or `WEBUI_PLUGINS_DIR=/opt/webui/plugins`. Four things worth knowing:
+or `WEBUI_PLUGINS_DIR=/opt/webui/plugins`. Five things worth knowing:
 
 - discovered plugins are **merged** with the ones compiled into the server, never replacing them. A
   `pluginId` claimed by both refuses at boot and names which side is which — you cannot override a
@@ -402,8 +402,8 @@ declares a `dataSource` naming your plugin id **and** the monolith's adapter gro
 ```
 
 `adapterGroup` is optional when you publish, but the monolith runs only the sources in group
-`monolith`. A source with another group, or none, publishes without error and never starts, and
-none of its tables are served. Until both are true, a discovered plugin is registered and inert,
+`monolith`. A source with another group, or none, publishes and never starts, and none of its
+tables are served. (Publish refuses a source with no group only when a command targets it.) Until both are true, a discovered plugin is registered and inert,
 which is also how you stage one safely. If a source you expected never shows up, check its
 `adapterGroup` first.
 
