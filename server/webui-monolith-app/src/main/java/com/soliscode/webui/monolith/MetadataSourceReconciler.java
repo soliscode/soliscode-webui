@@ -134,6 +134,10 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
      * placeholder, or a two-tier source whose jar only the adapter tier ships) is not this host's
      * business, and stays silent, exactly as the {@code ${ENV}} warning does for the same reason.
      * Runs once per activation, from {@link #onActivated} only.
+     *
+     * <p>Only the group is escaped: publish validation restricts {@code id} to the metadata id pattern,
+     * and {@code plugin} is printed only once it equals a registered plugin id, but nothing validates
+     * {@code adapterGroup}'s spelling, so it could carry CR/LF into the log.
      */
     private void warnIfMeantForThisHost(final String id, final String plugin, final String group) {
         if (id.isEmpty() || plugin.isEmpty() || !host.hasPlugin(plugin)) {
@@ -142,7 +146,8 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
         log.warn("dataSource {} uses plugin {}, which this host has, but its adapterGroup is {} and this "
                 + "host runs only group '{}': it will not start and serves no tables. Set "
                 + "\"adapterGroup\": \"{}\" if this host should run it",
-                id, plugin, group.isEmpty() ? "none" : "'" + group + "'", adapterGroup, adapterGroup);
+                id, plugin, group.isEmpty() ? "none" : "'" + UntrustedText.forLog(group, UntrustedText.LOG_LIMIT) + "'",
+                adapterGroup, adapterGroup);
     }
 
     /** Source tables ({@code type == source}) grouped by their bound {@code source} id → key-only specs. */

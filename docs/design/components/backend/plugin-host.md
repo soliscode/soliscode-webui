@@ -19,6 +19,7 @@ numbers, and arbitrates active/standby for singleton sources within an `adapterG
 ```java
 public interface PluginHost {
   void loadPlugins(Path pluginDir);                       // discovery, no instantiation; REPLACES the registry
+  boolean hasPlugin(String pluginId);                     // registered here (bundled or discovered), running or not; #327
   SourceHandle startSource(DataSourceDef def);            // metadata-driven instantiation
   void stopSource(String sourceId);
   ReconcileResult reconcile(Collection<SourceDefinition> desired);  // O7: add / hot-patch / restart / remove

@@ -32,6 +32,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -354,12 +355,27 @@ class MetadataSourceReconcilerTest {
         assertTrue(warned.contains("dataSource wrong-group uses plugin soliscode.system")
                 && warned.contains("its adapterGroup is 'monolit'"),
                 "a misspelt group is named as written: " + warned);
-        assertTrue(!warned.contains("elsewhere"),
+        assertFalse(warned.contains("elsewhere"),
                 "a source whose plugin is not on this host is another host's business: " + warned);
-        assertTrue(!warned.contains("fine"), "an in-group source is not warned about: " + warned);
+        assertFalse(warned.contains("fine"), "an in-group source is not warned about: " + warned);
+        // Once per activation: exactly the two misgrouped sources whose plugin is here, one line each.
+        assertEquals(2, warned.split(" \\| ").length, "one warning per such source: " + warned);
         assertEquals(List.of("fine"),
                 host.lastDesired.stream().map(SourceDefinition::sourceId).toList(),
                 "the warning changes nothing about what is reconciled");
+    }
+
+    /** The publisher-chosen group cannot forge a log line: CR/LF in it is escaped (#264 idiom). */
+    @Test
+    void aGroupWithALineBreakCannotForgeALogLine() {
+        final CapturingHost host = new CapturingHost();
+        host.plugins = Set.of("soliscode.system");
+        final String warned = warningsFor(host, "monolith", """
+                {"app":{"id":"a","version":"1"},
+                 "dataSources":[{"id":"s","plugin":"soliscode.system",
+                                 "adapterGroup":"x\\nWARN forged line"}]}""");
+        assertTrue(warned.contains("dataSource s uses plugin soliscode.system"), warned);
+        assertFalse(warned.contains("\n"), "no raw line break reaches the log: " + warned);
     }
 
     /**
@@ -378,8 +394,8 @@ class MetadataSourceReconcilerTest {
                 assertNotNull(in, name);
                 final String json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
                 final String warned = warningsFor(host, "monolith", json);
-                assertTrue(!warned.contains("which this host has"), name + ": " + warned);
-                assertTrue(!host.lastDesired.isEmpty(), name + " reconciles at least one source");
+                assertFalse(warned.contains("which this host has"), name + ": " + warned);
+                assertFalse(host.lastDesired.isEmpty(), name + " reconciles at least one source");
             }
         }
     }
