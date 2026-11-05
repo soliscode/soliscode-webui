@@ -261,6 +261,11 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     }
 
     @Override
+    public boolean hasPlugin(final String pluginId) {
+        return registry.contains(pluginId);
+    }
+
+    @Override
     public SourceHandle startSource(final SourceDefinition definition) {
         // Public entry: serialize against reconcile (and other direct start/stops) so a direct start can't
         // interleave a reconcile plan and leave the host out of step with desired state.

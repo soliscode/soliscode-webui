@@ -14,6 +14,13 @@ public interface PluginHost {
     /** Discover plugins under {@code pluginDir} (no instantiation). Replaces any prior set. */
     void loadPlugins(Path pluginDir);
 
+    /**
+     * Whether a plugin with this id is registered here (bundled or discovered), whether or not any source
+     * runs it. Lets the metadata reconciler tell a source meant for another host from one meant for this
+     * host but assigned the wrong {@code adapterGroup} (#327).
+     */
+    boolean hasPlugin(String pluginId);
+
     /** Instantiate and start a source, supervising its lifecycle and health. */
     SourceHandle startSource(SourceDefinition definition);
 
