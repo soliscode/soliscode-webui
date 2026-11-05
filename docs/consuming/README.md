@@ -402,10 +402,14 @@ declares a `dataSource` naming your plugin id **and** the monolith's adapter gro
 ```
 
 `adapterGroup` is optional when you publish, but the monolith runs only the sources in group
-`monolith`. A source with another group, or none, publishes and never starts, and none of its
-tables are served. (Publish refuses a source with no group only when a command targets it.) Until both are true, a discovered plugin is registered and inert,
-which is also how you stage one safely. If a source you expected never shows up, check its
-`adapterGroup` first.
+`monolith`. A source with another group, or none, publishes and never starts, and the plugin
+serves none of its tables. (Publish refuses a source with no group only when a command targets
+it.) Until both are true, a discovered plugin is registered and inert, which is also how you stage
+one safely. If a source you expected never shows up, check its `adapterGroup` first.
+
+The set of served tables is fixed at boot, so changing a source's `adapterGroup` in a republish
+needs a restart too: a source moved into `monolith` starts, but its tables answer `UNKNOWN_TABLE`
+until the restart.
 
 ## 6. Install panel packs
 
