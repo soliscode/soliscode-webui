@@ -380,7 +380,7 @@ Put the shaded `-plugin` jar in a directory and point the server at it:
 java -jar webui-monolith-app.jar --webui.plugins.dir=/opt/webui/plugins
 ```
 
-or `WEBUI_PLUGINS_DIR=/opt/webui/plugins`. Four things worth knowing:
+or `WEBUI_PLUGINS_DIR=/opt/webui/plugins`. Five things worth knowing:
 
 - discovered plugins are **merged** with the ones compiled into the server, never replacing them. A
   `pluginId` claimed by both refuses at boot and names which side is which — you cannot override a
@@ -390,11 +390,26 @@ or `WEBUI_PLUGINS_DIR=/opt/webui/plugins`. Four things worth knowing:
 - **a bad plugin set refuses at boot** — a missing directory, an unreadable jar, a collision. That is
   deliberate: a plugin you installed and that never loaded is a configuration error, not a degraded
   state. A *source* that later fails to start only warns, because that is one source among many;
-- blank or unset means no discovery, so the server runs perfectly well with no directory.
+- blank or unset means no discovery, so the server runs perfectly well with no directory;
+- discovery runs **once, at boot**: adding, replacing or removing a jar takes effect on the next
+  restart.
 
 Loading a plugin is not the same as running it: a source only starts when the **application definition**
-declares a `dataSource` naming your plugin id. Until it does, a discovered plugin is registered and
-inert — which is also how you stage one safely.
+declares a `dataSource` naming your plugin id **and** the monolith's adapter group:
+
+```json
+{ "id": "my-source", "plugin": "my-plugin", "adapterGroup": "monolith", "config": { } }
+```
+
+`adapterGroup` is optional when you publish, but the monolith runs only the sources in group
+`monolith`. A source with another group, or none, publishes and never starts, and the plugin
+serves none of its tables. (Publish refuses a source with no group only when a command targets
+it.) Until both are true, a discovered plugin is registered and inert, which is also how you stage
+one safely. If a source you expected never shows up, check its `adapterGroup` first.
+
+The set of served tables is fixed at boot, so changing a source's `adapterGroup` in a republish
+needs a restart too: a source moved into `monolith` starts, but its tables answer `UNKNOWN_TABLE`
+until the restart.
 
 ## 6. Install panel packs
 
