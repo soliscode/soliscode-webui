@@ -879,8 +879,8 @@ Publish refuses, and the compile refuses the same declarations (`CommandRules`, 
   host to re-read, so the entry would be a silent no-op;
 - a table whose source's `adapterGroup` differs from the command source's. The re-read runs on the
   host that executed the command, and that host holds only its own group's sources. Today every
-  command runs in the monolith's group, so the rule is the shape a two-tier split needs, not a new
-  limit. A table whose own `source` is blank or unknown gets no group error here: the validator
+  command runs in the monolith's group, so the rule is one a two-tier split also needs (necessary, not
+  sufficient: see below), not a new limit. A table whose own `source` is blank or unknown gets no group error here: the validator
   reports that table already.
 
 **Co-location is what makes the group rule sufficient, and it holds only while commands run in the
