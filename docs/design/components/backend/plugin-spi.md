@@ -152,7 +152,7 @@ record CommandRequest(String commandId, UUID routeId, FieldMap params,
                       Map<String,String> traceContext, Duration timeout) {}
 public interface CommandCallback {                  // exactly one terminal call
   void ack();                                       // optional, before terminal
-  void result(FieldMap payload);
+  void result(FieldMap payload);                    // the effect is visible to readers (#316)
   void reject(String code, String message, List<FieldError> fieldErrors);
 }
 

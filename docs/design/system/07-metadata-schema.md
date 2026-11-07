@@ -862,7 +862,7 @@ currently holds for each named table: the same debounced re-read a source's own
 the reply the host emits: a `Result` refreshes, anything else does not. So a reject, a plugin fault and
 a malformed result (which the host turns into an `INTERNAL` reject) refresh nothing, and a result that
 arrives after the router's deadline still refreshes, because the host still emitted it. A result
-means the command's effect is visible to readers (plugin-spi.md §`CommandCallback`): a plugin whose
+means the command's effect is visible to readers (plugin-spi.md §Internal design, "Making another plugin's table re-read"): a plugin whose
 effect lands later answers when it lands, or leaves the table to its own source's `invalidate` or
 cadence. The tables may belong to any plugin: this is how an
 action plugin makes a data-source plugin's table re-read without either knowing about the other
