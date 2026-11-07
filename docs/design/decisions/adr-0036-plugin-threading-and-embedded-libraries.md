@@ -82,7 +82,9 @@ The QUERY row is a **new** obligation, not a restatement: `QueryCursor`'s javado
 the host has not cancelled. An earlier draft of §6 cited it as though it already covered `stop()`.
 `QueryCursor`'s javadoc is amended to carry the `stop()` half. The COMMAND row is a decision rather
 than an inference — `CommandCallback` only says the host ignores late calls and the plugin must stop
-the underlying work promptly.
+the underlying work promptly. (#316 makes "ignores" precise: the ROUTER drops a terminal after its
+deadline, while the adapter-side bridge keeps no deadline and still acts on a late result, running its
+`refreshes`; `CommandCallback`'s javadoc now says so. The obligation to stop the work is unchanged.)
 
 The absolute sentence is replaced by these three in all seven places, and by the preference order
 below, which is advice rather than prohibition.

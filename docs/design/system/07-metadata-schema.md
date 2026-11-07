@@ -861,7 +861,8 @@ currently holds for each named table: the same debounced re-read a source's own
 `PluginContext.invalidate` asks for (ADR-0035 §4, trigger 5), at the same per-scope floor. The rule is
 the reply the host emits: a `Result` refreshes, anything else does not. So a reject, a plugin fault and
 a malformed result (which the host turns into an `INTERNAL` reject) refresh nothing, and a result that
-arrives after the router's deadline still refreshes, because the host still emitted it. A result
+arrives after the router's deadline still refreshes, because the adapter still emitted it (§Late
+results, below). A result
 means the command's effect is visible to readers (plugin-spi.md §Internal design, "Making another plugin's table re-read"): a plugin whose
 effect lands later answers when it lands, or leaves the table to its own source's `invalidate` or
 cadence. The tables may belong to any plugin: this is how an
@@ -879,9 +880,22 @@ Publish refuses, and the compile refuses the same declarations (`CommandRules`, 
 - a table whose source's `adapterGroup` differs from the command source's. The re-read runs on the
   host that executed the command, and that host holds only its own group's sources. Today every
   command runs in the monolith's group, so the rule is the shape a two-tier split needs, not a new
-  limit. (A group of several instances whose sources are singletons, #44, would hold each source on
-  one instance only; the rule makes a re-read possible, not certain, there.) A table whose own `source`
-  is blank or unknown gets no group error here: the validator reports that table already.
+  limit. A table whose own `source` is blank or unknown gets no group error here: the validator
+  reports that table already.
+
+**Co-location is what makes the group rule sufficient, and it holds only while commands run in the
+monolith.** The monolith runs every source of its group in one JVM, so the executing host holds every
+table the rule admits. Commands are not served over the bus today (only the in-process transport
+implements `commandServer`; the adapter app builds no `CommandBridge`). Once they are, a group may have
+several instances whose sources are singletons (#44), the command's source and the table's may hold
+their leases on different members, and a host-local re-read would find no scope every time. **A bus
+command transport must not ship until the refresh reaches the table source's active holder (#328).**
+
+**Late results.** The router's deadline and the adapter's are not the same thing. After the router's
+`timeoutMs` it has sent `COMMAND_TIMEOUT` and drops a late terminal rather than forwarding it
+(command-router.md §Routing and lifecycle). The adapter side keeps no deadline (the bridge has no
+timer), so it still emits a late `Result` onto the bus and runs its `refreshes`: the effect happened,
+and the table should show it even though the user was told the outcome is unknown.
 
 The scopes are the ones held when the result arrives; a scope opened a moment later is read fresh
 anyway. Params are not mapped: every held scope of the table is re-read, so a command on a table

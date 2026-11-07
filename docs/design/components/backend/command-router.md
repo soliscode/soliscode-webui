@@ -112,6 +112,13 @@ internal reject (a malformed reply, a plugin fault) and a second terminal call r
   just after an activation refreshes what the new document names. After an activation the host has
   reconciled to the new document, so the old one's pairs may name sources that are gone; a spare or a
   missing re-read is the only effect, and the next cadence or command settles it.
+- **Where the table is.** Only the executing host's scopes are re-read. Publish requires the table's
+  source to share the command source's group, which is sufficient only while commands run in the
+  monolith, where one JVM runs every source of the group. A bus `commandServer` must not ship until the
+  refresh reaches the table source's active holder in a multi-instance group (#328).
+- **Late results.** This router drops a terminal that lands after its deadline; the bridge keeps no
+  deadline, so a late `Result` is still emitted on the adapter side and still runs the hook. The
+  effect happened even though the user saw `COMMAND_TIMEOUT`.
 - **Counted** in its own host counter, `commandRefreshesAccepted()` (scopes whose re-read was
   accepted), not in `invalidationsAccepted()`, which stays "source-signalled".
 
