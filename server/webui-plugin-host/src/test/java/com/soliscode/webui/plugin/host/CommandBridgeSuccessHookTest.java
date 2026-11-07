@@ -129,12 +129,20 @@ final class CommandBridgeSuccessHookTest {
     }
 
     @Test
-    void aThrowingHookStillDeliversTheResult() {
-        dispatch((request, callback) -> callback.result(ok()), envelope -> {
+    void aThrowingHookStillDeliversTheResultAndNeverReachesThePlugin() {
+        final List<Throwable> seenByPlugin = new ArrayList<>();
+        dispatch((request, callback) -> {
+            try {
+                callback.result(ok());
+            } catch (final RuntimeException e) {
+                seenByPlugin.add(e);
+            }
+        }, envelope -> {
             throw new IllegalStateException("hook");
         }, replies::add);
         assertEquals(1, replies.size());
         assertInstanceOf(CommandReply.Result.class, replies.get(0));
+        assertEquals(List.of(), seenByPlugin, "the hook's throw is the host's problem, not the plugin's");
     }
 
     @Test

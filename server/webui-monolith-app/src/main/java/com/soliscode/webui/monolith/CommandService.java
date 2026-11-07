@@ -73,7 +73,12 @@ public final class CommandService implements AutoCloseable {
         for (final CommandEnvelope.TableRef table : envelope.refreshes()) {
             LOG.log(System.Logger.Level.DEBUG, () -> "command " + envelope.commandId() + " refreshes "
                     + table.sourceId() + "/" + table.tableId());
-            refresher.refresh(table.sourceId(), table.tableId());
+            try {
+                refresher.refresh(table.sourceId(), table.tableId());
+            } catch (final RuntimeException e) {             // one table's failure must not skip the next
+                LOG.log(System.Logger.Level.WARNING, () -> "command " + envelope.commandId() + " could not refresh "
+                        + table.sourceId() + "/" + table.tableId(), e);
+            }
         }
     }
 

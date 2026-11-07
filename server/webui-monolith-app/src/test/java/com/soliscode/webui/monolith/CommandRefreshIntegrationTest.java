@@ -95,6 +95,11 @@ final class CommandRefreshIntegrationTest {
     }
 
     private static AppDefinition app() {
+        return app("[\"runs\"]", "");
+    }
+
+    /** {@code startRunRefreshes}: cmd.start-run's refreshes; {@code moreTables}: extra table entries. */
+    private static AppDefinition app(final String startRunRefreshes, final String moreTables) {
         final String json = """
             { "metadataVersion": "1.29", "app": { "id": "it", "version": "1.0.0" },
               "dataSources": [
@@ -103,17 +108,17 @@ final class CommandRefreshIntegrationTest {
               "tables": [
                 { "id": "runs", "type": "source", "source": "src.sim", "key": ["id"],
                   "columns": [{ "id": "id", "type": "string" }, { "id": "count", "type": "int64" }],
-                  "mode": "snapshot" } ],
+                  "mode": "snapshot" }%2$s ],
               "commands": [
                 { "id": "cmd.start-run", "title": "Start", "source": "src.admin", "timeoutMs": 2000,
-                  "unknownOutcomeGuidance": "Check the runs table.", "params": [], "refreshes": ["runs"] },
+                  "unknownOutcomeGuidance": "Check the runs table.", "params": [], "refreshes": %3$s },
                 { "id": "cmd.note", "title": "Note", "source": "src.admin", "timeoutMs": 2000,
                   "unknownOutcomeGuidance": "Nothing to check.", "params": [] },
                 { "id": "cmd.refuse", "title": "Refuse", "source": "src.admin", "timeoutMs": 2000,
                   "unknownOutcomeGuidance": "Nothing to check.", "params": [], "refreshes": ["runs"] },
                 { "id": "cmd.held-start", "title": "Start later", "source": "src.admin", "timeoutMs": 5000,
                   "unknownOutcomeGuidance": "Check the runs table.", "params": [], "refreshes": ["runs"] } ] }"""
-                .formatted(GROUP);
+                .formatted(GROUP, moreTables, startRunRefreshes);
         return new AppDefinition("it", "1.0.0", "etag", json);
     }
 
@@ -224,6 +229,27 @@ final class CommandRefreshIntegrationTest {
         assertTrue(terminal.await(5, TimeUnit.SECONDS), "the in-flight command still completes");
         awaitTrue(() -> READS.get() > opened, "the submitted command's refresh survived the activation");
         awaitTrue(() -> LAST_SEEN.get() == 1, "and saw the run");
+    }
+
+    /** One table whose refresh throws does not cost the next table its refresh (CommandService.refreshFor). */
+    @Test
+    void aRefreshThatThrowsDoesNotSkipTheNextTable() throws Exception {
+        final List<String> refreshed = new CopyOnWriteArrayList<>();
+        service = new CommandService(transport, sourceId -> java.util.Optional.of(new AdminActions()),
+                CommandCatalog.compile(app("[\"runs\", \"agents\"]", ", { \"id\": \"agents\", \"type\": \"source\","
+                        + " \"source\": \"src.sim\", \"key\": [\"id\"], \"columns\": [{ \"id\": \"id\","
+                        + " \"type\": \"string\" }], \"mode\": \"snapshot\" }")), new LoggingCommandAudit(),
+                (sourceId, tableId) -> {
+                    refreshed.add(tableId);
+                    if ("runs".equals(tableId)) {
+                        throw new IllegalStateException("first table");
+                    }
+                });
+
+        assertInstanceOf(CommandEvent.Result.class, submit("cmd.start-run"));
+
+        awaitTrue(() -> refreshed.size() == 2, "both tables were asked");
+        assertEquals(List.of("runs", "agents"), refreshed);
     }
 
     /** The action half: starts a run, or refuses. Serves no table. */

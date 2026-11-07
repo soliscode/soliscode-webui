@@ -114,9 +114,17 @@ internal reject (a malformed reply, a plugin fault) and a second terminal call r
   catalog says when the result lands: an activation while the command is in flight can remove the
   command or change its `refreshes`, and a lookup at result time would then drop or replace the
   refresh. For a table with no `refreshMs` a dropped refresh is permanent, since nothing else reads it
-  again. The pairs are resolved against the host as it is when the result arrives: a source the new
-  document removed has no runtime and the pair re-reads nothing (DEBUG, counted as zero), which is
-  correct, because nobody holds that table any more.
+  again. The pairs are resolved against the host as it is when the result arrives (DEBUG, counted as
+  zero, when a pair reaches nothing). Three activations can still leave a pair with nothing to re-read:
+  - the new document removed the table's source: correct, nobody holds that table any more;
+  - it moved the table to another source: the old pair names a source that no longer serves it, and the
+    new source's scopes were read when they opened, which may be before the command's effect;
+  - it restarted the table's source: its scopes are fenced when the result arrives, and the restart's
+    own read may come before the effect.
+
+  The last two are accepted because a document activates only at boot outside dev (the hot-swap path is
+  `DevMetadataController`, doc 07 §Commands rollout note), so a command cannot be in flight across one.
+  Revisit them, as #320's fence is revisited, when cross-instance activation or the RBAC publish API lands.
 - **Where the table is.** Only the executing host's scopes are re-read. Publish requires the table's
   source to share the command source's group, which is sufficient only while commands run in the
   monolith, where one JVM runs every source of the group. A bus `commandServer` must not ship until the

@@ -183,16 +183,7 @@ final class CommandRefreshTest {
                 false, Clock.systemUTC(), scheduler);
         final CountDownLatch held = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
-        final Thread holder = Thread.ofPlatform().start(() -> {
-            synchronized (runtime) {
-                held.countDown();
-                try {
-                    release.await(30, TimeUnit.SECONDS);
-                } catch (final InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-        });
+        Thread holder = null;
         try {
             final WatchingPullPlugin plugin = new WatchingPullPlugin();
             plugin.init(new SimplePluginContext(SOURCE, Map.of(), scheduler));
@@ -200,6 +191,18 @@ final class CommandRefreshTest {
             runtime.onActivate(plugin);
             runtime.demandScopes(Set.of(scope(FILES, "a")));
             assertTrue(awaitReads("a", 1), "the scope opened");
+            // Only now: start, activate and demand take this monitor themselves, so a holder taken any
+            // earlier makes the setup wait for it and the refresh below never contends.
+            holder = Thread.ofPlatform().start(() -> {
+                synchronized (runtime) {
+                    held.countDown();
+                    try {
+                        release.await(30, TimeUnit.SECONDS);
+                    } catch (final InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            });
             assertTrue(held.await(5, TimeUnit.SECONDS), "the holder took the monitor");
 
             final CompletableFuture<Integer> refreshed =
@@ -208,7 +211,9 @@ final class CommandRefreshTest {
             assertEquals(1, refreshed.get(5, TimeUnit.SECONDS), "returned, and accepted, with the monitor held");
         } finally {
             release.countDown();
-            holder.join();
+            if (holder != null) {
+                holder.join();
+            }
             runtime.close();
             scheduler.close();
         }
