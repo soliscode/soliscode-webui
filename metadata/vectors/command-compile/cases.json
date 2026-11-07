@@ -4177,9 +4177,7 @@
             "id": "runs",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4192,9 +4190,7 @@
             "id": "agents",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4208,9 +4204,7 @@
             "id": "ticks",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4222,9 +4216,7 @@
             "id": "far",
             "type": "source",
             "source": "src.far",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4242,10 +4234,7 @@
             "timeoutMs": 5000,
             "unknownOutcomeGuidance": "Check the runs table before retrying.",
             "params": [],
-            "refreshes": [
-              "agents",
-              "runs"
-            ]
+            "refreshes": ["agents", "runs"]
           }
         ]
       },
@@ -4256,14 +4245,8 @@
         "ok": true,
         "refreshes": {
           "cmd.start-run": [
-            [
-              "src.sim",
-              "agents"
-            ],
-            [
-              "src.sim",
-              "runs"
-            ]
+            ["src.sim", "agents"],
+            ["src.sim", "runs"]
           ]
         }
       }
@@ -4298,9 +4281,7 @@
             "id": "runs",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4313,9 +4294,7 @@
             "id": "agents",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4329,9 +4308,7 @@
             "id": "ticks",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4343,9 +4320,7 @@
             "id": "far",
             "type": "source",
             "source": "src.far",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4407,9 +4382,7 @@
             "id": "runs",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4422,9 +4395,7 @@
             "id": "agents",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4438,9 +4409,7 @@
             "id": "ticks",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4452,9 +4421,7 @@
             "id": "far",
             "type": "source",
             "source": "src.far",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4472,14 +4439,7 @@
             "timeoutMs": 5000,
             "unknownOutcomeGuidance": "Check the runs table before retrying.",
             "params": [],
-            "refreshes": [
-              42,
-              "nope",
-              "ticks",
-              "far",
-              "runs",
-              "runs"
-            ]
+            "refreshes": [42, "nope", "ticks", "far", "runs", "runs"]
           }
         ]
       },
@@ -4523,9 +4483,7 @@
             "id": "runs",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4538,9 +4496,7 @@
             "id": "agents",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4554,9 +4510,7 @@
             "id": "ticks",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4568,9 +4522,7 @@
             "id": "far",
             "type": "source",
             "source": "src.far",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4594,9 +4546,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'refreshes' must be an array of table ids"
-        ]
+        "errorsContain": ["'refreshes' must be an array of table ids"]
       },
       "compile": {
         "ok": false,
@@ -4633,9 +4583,7 @@
             "id": "runs",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4648,9 +4596,7 @@
             "id": "agents",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4664,9 +4610,7 @@
             "id": "ticks",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4678,9 +4622,7 @@
             "id": "far",
             "type": "source",
             "source": "src.far",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4698,17 +4640,13 @@
             "timeoutMs": 5000,
             "unknownOutcomeGuidance": "Check the runs table before retrying.",
             "params": [],
-            "refreshes": [
-              42
-            ]
+            "refreshes": [42]
           }
         ]
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'refreshes' entry must be a table id"
-        ]
+        "errorsContain": ["'refreshes' entry must be a table id"]
       },
       "compile": {
         "ok": false,
@@ -4745,9 +4683,7 @@
             "id": "runs",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4760,9 +4696,7 @@
             "id": "agents",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4776,9 +4710,7 @@
             "id": "ticks",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4790,9 +4722,7 @@
             "id": "far",
             "type": "source",
             "source": "src.far",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4810,17 +4740,13 @@
             "timeoutMs": 5000,
             "unknownOutcomeGuidance": "Check the runs table before retrying.",
             "params": [],
-            "refreshes": [
-              " "
-            ]
+            "refreshes": [" "]
           }
         ]
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'refreshes' entry must be a table id"
-        ]
+        "errorsContain": ["'refreshes' entry must be a table id"]
       },
       "compile": {
         "ok": false,
@@ -4857,9 +4783,7 @@
             "id": "runs",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4872,9 +4796,7 @@
             "id": "agents",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4888,9 +4810,7 @@
             "id": "ticks",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4902,9 +4822,7 @@
             "id": "far",
             "type": "source",
             "source": "src.far",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4922,18 +4840,13 @@
             "timeoutMs": 5000,
             "unknownOutcomeGuidance": "Check the runs table before retrying.",
             "params": [],
-            "refreshes": [
-              "runs",
-              "runs"
-            ]
+            "refreshes": ["runs", "runs"]
           }
         ]
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "refreshes table 'runs' twice"
-        ]
+        "errorsContain": ["refreshes table 'runs' twice"]
       },
       "compile": {
         "ok": false,
@@ -4970,9 +4883,7 @@
             "id": "runs",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -4985,9 +4896,7 @@
             "id": "agents",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5001,9 +4910,7 @@
             "id": "ticks",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5015,9 +4922,7 @@
             "id": "far",
             "type": "source",
             "source": "src.far",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5035,17 +4940,13 @@
             "timeoutMs": 5000,
             "unknownOutcomeGuidance": "Check the runs table before retrying.",
             "params": [],
-            "refreshes": [
-              "nope"
-            ]
+            "refreshes": ["nope"]
           }
         ]
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "refreshes unknown table 'nope'"
-        ]
+        "errorsContain": ["refreshes unknown table 'nope'"]
       },
       "compile": {
         "ok": false,
@@ -5082,9 +4983,7 @@
             "id": "runs",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5097,9 +4996,7 @@
             "id": "agents",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5113,9 +5010,7 @@
             "id": "ticks",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5127,9 +5022,7 @@
             "id": "far",
             "type": "source",
             "source": "src.far",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5141,9 +5034,7 @@
           {
             "id": "runs-view",
             "type": "virtual",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "pipeline": [
               {
                 "op": "source",
@@ -5160,17 +5051,13 @@
             "timeoutMs": 5000,
             "unknownOutcomeGuidance": "Check the runs table before retrying.",
             "params": [],
-            "refreshes": [
-              "runs-view"
-            ]
+            "refreshes": ["runs-view"]
           }
         ]
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "refreshes virtual table 'runs-view'"
-        ]
+        "errorsContain": ["refreshes virtual table 'runs-view'"]
       },
       "compile": {
         "ok": false,
@@ -5207,9 +5094,7 @@
             "id": "runs",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5222,9 +5107,7 @@
             "id": "agents",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5238,9 +5121,7 @@
             "id": "ticks",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5252,9 +5133,7 @@
             "id": "far",
             "type": "source",
             "source": "src.far",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5272,17 +5151,13 @@
             "timeoutMs": 5000,
             "unknownOutcomeGuidance": "Check the runs table before retrying.",
             "params": [],
-            "refreshes": [
-              "ticks"
-            ]
+            "refreshes": ["ticks"]
           }
         ]
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "whose mode is not 'snapshot'"
-        ]
+        "errorsContain": ["whose mode is not 'snapshot'"]
       },
       "compile": {
         "ok": false,
@@ -5319,9 +5194,7 @@
             "id": "runs",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5334,9 +5207,7 @@
             "id": "agents",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5350,9 +5221,7 @@
             "id": "ticks",
             "type": "source",
             "source": "src.sim",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5364,9 +5233,7 @@
             "id": "far",
             "type": "source",
             "source": "src.far",
-            "key": [
-              "id"
-            ],
+            "key": ["id"],
             "columns": [
               {
                 "id": "id",
@@ -5384,17 +5251,13 @@
             "timeoutMs": 5000,
             "unknownOutcomeGuidance": "Check the runs table before retrying.",
             "params": [],
-            "refreshes": [
-              "far"
-            ]
+            "refreshes": ["far"]
           }
         ]
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "is in adapter group 'far-adapters', not the command's 'monolith'"
-        ]
+        "errorsContain": ["is in adapter group 'far-adapters', not the command's 'monolith'"]
       },
       "compile": {
         "ok": false,
