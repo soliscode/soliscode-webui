@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -64,9 +65,10 @@ public final class CommandCatalog {
         if (!list.isMissingNode() && !list.isNull() && !list.isArray()) {
             throw new IllegalArgumentException("'commands' must be an array");
         }
+        final Function<JsonNode, List<CommandRules.Refresh>> refreshes = CommandRules.refreshResolver(root);
         final Map<String, CompiledCommand> commands = new LinkedHashMap<>();
         for (final JsonNode command : list) {
-            final CompiledCommand compiled = compileCommand(command, adapterGroupBySource);
+            final CompiledCommand compiled = compileCommand(command, adapterGroupBySource, refreshes);
             if (commands.put(compiled.commandId(), compiled) != null) {
                 throw new IllegalArgumentException("duplicate command id: " + compiled.commandId());
             }
@@ -75,7 +77,8 @@ public final class CommandCatalog {
     }
 
     private static CompiledCommand compileCommand(final JsonNode command,
-            final Map<String, String> adapterGroupBySource) {
+            final Map<String, String> adapterGroupBySource,
+            final Function<JsonNode, List<CommandRules.Refresh>> refreshes) {
         final String id = command.path("id").asText("");
         final String sourceId = command.path("source").asText("");
         if (id.isBlank() || sourceId.isBlank()) {
@@ -98,7 +101,8 @@ public final class CommandCatalog {
                 sensitive.add(validator.id());
             }
         }
-        return new CompiledCommand(id, sourceId, adapterGroup, timeoutMs, roles, params, sensitive);
+        return new CompiledCommand(id, sourceId, adapterGroup, timeoutMs, roles, params, sensitive,
+                refreshes.apply(command));
     }
 
     private static ParamValidator compileParam(final String commandId, final JsonNode param) {

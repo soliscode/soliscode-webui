@@ -1,11 +1,15 @@
 package com.soliscode.webui.metadata;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -39,6 +43,11 @@ import com.soliscode.webui.common.field.DecimalValues;
  * further checks here. The pinning fixture is
  * {@code metadata/vectors/command-compile/cases.json}, run against both gates by
  * {@code CommandCompileVectorTest}.
+ *
+ * <p>From 1.29 a command's {@code refreshes} names the snapshot tables a successful result makes stale
+ * (#316, doc 07 §A command's {@code refreshes}): each entry a distinct non-blank string naming a SOURCE
+ * table whose feed is {@code snapshot} and whose source is in the command source's adapter group. Below
+ * 1.29 the key is ignored at both gates, and {@link #refreshResolver} resolves no pairs.
  */
 public final class CommandRules {
 
@@ -57,7 +66,52 @@ public final class CommandRules {
     private static final Pattern INT_TEXT = Pattern.compile("-?[0-9]+");
     private static final Pattern DECIMAL_TEXT = Pattern.compile("-?[0-9]+(\\.[0-9]+)?");
 
+    /** The first metadataVersion that reads a command's {@code refreshes} (#316). */
+    private static final int REFRESHES_MINOR = 29;
+
     private CommandRules() { }
+
+    /** A table a successful command re-reads, resolved to the source that serves it (#316). */
+    public record Refresh(String sourceId, String tableId) { }
+
+    /**
+     * Resolve each command's {@code refreshes} to {@link Refresh} pairs, for the compile. Assumes
+     * {@link #check} passed; an entry it would refuse is skipped rather than guessed at. Empty below 1.29,
+     * whatever the key holds, so an older document's {@code refreshes} has no effect at runtime.
+     */
+    public static Function<JsonNode, List<Refresh>> refreshResolver(final JsonNode root) {
+        if (!refreshesApply(root)) {
+            return command -> List.of();
+        }
+        final Map<String, JsonNode> tables = tablesById(root);
+        return command -> {
+            final List<Refresh> out = new ArrayList<>();
+            final Set<String> seen = new LinkedHashSet<>();
+            for (final JsonNode entry : command.path("refreshes")) {
+                final JsonNode table = entry.isTextual() ? tables.get(entry.asText()) : null;
+                if (table != null && seen.add(entry.asText())) {
+                    out.add(new Refresh(table.path("source").asText(""), entry.asText()));
+                }
+            }
+            return List.copyOf(out);
+        };
+    }
+
+    private static boolean refreshesApply(final JsonNode root) {
+        return !MetadataVersions.below(root.path("metadataVersion").asText(""), 1, REFRESHES_MINOR);
+    }
+
+    /** Tables by id, last wins (a duplicate id is the validator's own error). */
+    private static Map<String, JsonNode> tablesById(final JsonNode root) {
+        final Map<String, JsonNode> tables = new HashMap<>();
+        for (final JsonNode table : root.path("tables")) {
+            final String id = table.path("id").asText("");
+            if (!id.isEmpty()) {
+                tables.put(id, table);
+            }
+        }
+        return tables;
+    }
 
     /** Report every rule violation in {@code root}'s {@code commands[]} as {@code (JSON pointer, message)}. */
     public static void check(final JsonNode root, final BiConsumer<String, String> err) {
@@ -68,9 +122,74 @@ public final class CommandRules {
                 groupBySource.put(id, source.path("adapterGroup").asText("")); // last wins, as the compile reads it
             }
         }
+        final Map<String, JsonNode> tables = refreshesApply(root) ? tablesById(root) : null;
         final JsonNode commands = root.path("commands");
         for (int i = 0; commands.isArray() && i < commands.size(); i++) {
             command(commands.get(i), "/commands/" + i, groupBySource, err);
+            if (tables != null) {
+                refreshes(commands.get(i), "/commands/" + i, groupBySource, tables, err);
+            }
+        }
+    }
+
+    /** The {@code refreshes} rules (1.29, #316); see the class javadoc. */
+    private static void refreshes(final JsonNode command, final String base, final Map<String, String> groupBySource,
+            final Map<String, JsonNode> tables, final BiConsumer<String, String> err) {
+        final JsonNode refreshes = command.get("refreshes");
+        if (refreshes == null || refreshes.isNull()) {
+            return;
+        }
+        final String id = command.path("id").asText("");
+        final String rbase = base + "/refreshes";
+        if (!refreshes.isArray()) {
+            err.accept(rbase, "command '" + id + "' 'refreshes' must be an array of table ids");
+            return;
+        }
+        // The command's own group; blank or unknown is reported above or by the validator, and then
+        // there is no group to compare a table's against.
+        final String group = groupBySource.getOrDefault(command.path("source").asText(""), "");
+        final Set<String> seen = new HashSet<>();
+        for (int j = 0; j < refreshes.size(); j++) {
+            final JsonNode entry = refreshes.get(j);
+            final String ebase = rbase + "/" + j;
+            if (!entry.isTextual() || entry.asText().isBlank()) {
+                err.accept(ebase, "command '" + id + "' 'refreshes' entry must be a table id");
+                continue;
+            }
+            final String tableId = entry.asText();
+            if (!seen.add(tableId)) {
+                err.accept(ebase, "command '" + id + "' refreshes table '" + tableId + "' twice");
+                continue;
+            }
+            final JsonNode table = tables.get(tableId);
+            if (table == null) {
+                err.accept(ebase, "command '" + id + "' refreshes unknown table '" + tableId + "'");
+                continue;
+            }
+            final String type = table.path("type").asText("");
+            if ("virtual".equals(type)) {
+                err.accept(ebase, "command '" + id + "' refreshes virtual table '" + tableId
+                        + "', which has no materialisation of its own: name its source tables");
+                continue;
+            }
+            if (!"source".equals(type)) {
+                continue; // an unknown table type is the validator's own error
+            }
+            if (!DeclaredFeed.of(table).isPull()) {
+                err.accept(ebase, "command '" + id + "' refreshes table '" + tableId
+                        + "', whose mode is not 'snapshot': its source pushes it, so there is nothing to re-read");
+                continue;
+            }
+            final String tableSource = table.path("source").asText("");
+            if (group.isBlank() || !groupBySource.containsKey(tableSource)) {
+                continue; // a blank or unknown table source is the validator's own error
+            }
+            final String tableGroup = groupBySource.get(tableSource);
+            if (!group.equals(tableGroup)) {
+                err.accept(ebase, "command '" + id + "' refreshes table '" + tableId + "', whose source '"
+                        + tableSource + "' is in adapter group '" + tableGroup + "', not the command's '" + group
+                        + "': the re-read runs on the host that executes the command");
+            }
         }
     }
 

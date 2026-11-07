@@ -64,7 +64,15 @@ final class CommandCompileVectorTest {
                     () -> name + ": expected an error containing \"" + want.asText() + "\" but got " + errors);
         }
         if (vector.path("compile").path("ok").asBoolean()) {
-            assertDoesNotThrow(() -> CommandCatalog.compile(app), name);
+            final CommandCatalog catalog = assertDoesNotThrow(() -> CommandCatalog.compile(app), name);
+            // `refreshes` (#316): each named command's compiled (source, table) pairs, in order.
+            vector.path("compile").path("refreshes").properties().forEach(want -> {
+                final List<List<String>> got = catalog.find(want.getKey()).orElseThrow().refreshes().stream()
+                        .map(r -> List.of(r.sourceId(), r.tableId())).toList();
+                final List<List<String>> expected = new ArrayList<>();
+                want.getValue().forEach(pair -> expected.add(List.of(pair.get(0).asText(), pair.get(1).asText())));
+                assertEquals(expected, got, () -> name + ": refreshes of " + want.getKey());
+            });
         } else {
             final IllegalArgumentException thrown =
                     assertThrows(IllegalArgumentException.class, () -> CommandCatalog.compile(app), name);

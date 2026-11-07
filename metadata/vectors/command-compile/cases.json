@@ -4146,6 +4146,1260 @@
         "ok": false,
         "errorContains": "param id must not be blank"
       }
+    },
+    {
+      "name": "refreshes (1.29): snapshot tables of another plugin in the command's group compile to (source, table) pairs, in order",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.admin",
+            "plugin": "admin",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.sim",
+            "plugin": "sim",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.far",
+            "plugin": "far",
+            "adapterGroup": "far-adapters"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot",
+            "refreshMs": 1000
+          },
+          {
+            "id": "ticks",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "far",
+            "type": "source",
+            "source": "src.far",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.start-run",
+            "title": "Start run",
+            "source": "src.admin",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the runs table before retrying.",
+            "params": [],
+            "refreshes": [
+              "agents",
+              "runs"
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true,
+        "refreshes": {
+          "cmd.start-run": [
+            [
+              "src.sim",
+              "agents"
+            ],
+            [
+              "src.sim",
+              "runs"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "refreshes (1.29): absent or empty refreshes nothing",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.admin",
+            "plugin": "admin",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.sim",
+            "plugin": "sim",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.far",
+            "plugin": "far",
+            "adapterGroup": "far-adapters"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot",
+            "refreshMs": 1000
+          },
+          {
+            "id": "ticks",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "far",
+            "type": "source",
+            "source": "src.far",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.start-run",
+            "title": "Start run",
+            "source": "src.admin",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the runs table before retrying.",
+            "params": [],
+            "refreshes": []
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true,
+        "refreshes": {
+          "cmd.start-run": []
+        }
+      }
+    },
+    {
+      "name": "refreshes below 1.29 is ignored at both gates: a malformed one publishes, compiles and yields no pairs",
+      "metadata": {
+        "metadataVersion": "1.28",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.admin",
+            "plugin": "admin",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.sim",
+            "plugin": "sim",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.far",
+            "plugin": "far",
+            "adapterGroup": "far-adapters"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot",
+            "refreshMs": 1000
+          },
+          {
+            "id": "ticks",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "far",
+            "type": "source",
+            "source": "src.far",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.start-run",
+            "title": "Start run",
+            "source": "src.admin",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the runs table before retrying.",
+            "params": [],
+            "refreshes": [
+              42,
+              "nope",
+              "ticks",
+              "far",
+              "runs",
+              "runs"
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true,
+        "refreshes": {
+          "cmd.start-run": []
+        }
+      }
+    },
+    {
+      "name": "refreshes (1.29) must be an array",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.admin",
+            "plugin": "admin",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.sim",
+            "plugin": "sim",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.far",
+            "plugin": "far",
+            "adapterGroup": "far-adapters"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot",
+            "refreshMs": 1000
+          },
+          {
+            "id": "ticks",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "far",
+            "type": "source",
+            "source": "src.far",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.start-run",
+            "title": "Start run",
+            "source": "src.admin",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the runs table before retrying.",
+            "params": [],
+            "refreshes": "runs"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "'refreshes' must be an array of table ids"
+        ]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "'refreshes' must be an array of table ids"
+      }
+    },
+    {
+      "name": "refreshes (1.29): an entry must be a non-blank string",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.admin",
+            "plugin": "admin",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.sim",
+            "plugin": "sim",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.far",
+            "plugin": "far",
+            "adapterGroup": "far-adapters"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot",
+            "refreshMs": 1000
+          },
+          {
+            "id": "ticks",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "far",
+            "type": "source",
+            "source": "src.far",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.start-run",
+            "title": "Start run",
+            "source": "src.admin",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the runs table before retrying.",
+            "params": [],
+            "refreshes": [
+              42
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "'refreshes' entry must be a table id"
+        ]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "'refreshes' entry must be a table id"
+      }
+    },
+    {
+      "name": "refreshes (1.29): a blank entry is refused",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.admin",
+            "plugin": "admin",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.sim",
+            "plugin": "sim",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.far",
+            "plugin": "far",
+            "adapterGroup": "far-adapters"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot",
+            "refreshMs": 1000
+          },
+          {
+            "id": "ticks",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "far",
+            "type": "source",
+            "source": "src.far",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.start-run",
+            "title": "Start run",
+            "source": "src.admin",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the runs table before retrying.",
+            "params": [],
+            "refreshes": [
+              " "
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "'refreshes' entry must be a table id"
+        ]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "'refreshes' entry must be a table id"
+      }
+    },
+    {
+      "name": "refreshes (1.29): the same table twice",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.admin",
+            "plugin": "admin",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.sim",
+            "plugin": "sim",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.far",
+            "plugin": "far",
+            "adapterGroup": "far-adapters"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot",
+            "refreshMs": 1000
+          },
+          {
+            "id": "ticks",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "far",
+            "type": "source",
+            "source": "src.far",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.start-run",
+            "title": "Start run",
+            "source": "src.admin",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the runs table before retrying.",
+            "params": [],
+            "refreshes": [
+              "runs",
+              "runs"
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "refreshes table 'runs' twice"
+        ]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "refreshes table 'runs' twice"
+      }
+    },
+    {
+      "name": "refreshes (1.29): an unknown table",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.admin",
+            "plugin": "admin",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.sim",
+            "plugin": "sim",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.far",
+            "plugin": "far",
+            "adapterGroup": "far-adapters"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot",
+            "refreshMs": 1000
+          },
+          {
+            "id": "ticks",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "far",
+            "type": "source",
+            "source": "src.far",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.start-run",
+            "title": "Start run",
+            "source": "src.admin",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the runs table before retrying.",
+            "params": [],
+            "refreshes": [
+              "nope"
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "refreshes unknown table 'nope'"
+        ]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "refreshes unknown table 'nope'"
+      }
+    },
+    {
+      "name": "refreshes (1.29): a virtual table has nothing of its own to re-read",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.admin",
+            "plugin": "admin",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.sim",
+            "plugin": "sim",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.far",
+            "plugin": "far",
+            "adapterGroup": "far-adapters"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot",
+            "refreshMs": 1000
+          },
+          {
+            "id": "ticks",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "far",
+            "type": "source",
+            "source": "src.far",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          },
+          {
+            "id": "runs-view",
+            "type": "virtual",
+            "key": [
+              "id"
+            ],
+            "pipeline": [
+              {
+                "op": "source",
+                "table": "runs"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.start-run",
+            "title": "Start run",
+            "source": "src.admin",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the runs table before retrying.",
+            "params": [],
+            "refreshes": [
+              "runs-view"
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "refreshes virtual table 'runs-view'"
+        ]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "refreshes virtual table 'runs-view'"
+      }
+    },
+    {
+      "name": "refreshes (1.29): a subscribed (pushed) table has nothing to re-read",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.admin",
+            "plugin": "admin",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.sim",
+            "plugin": "sim",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.far",
+            "plugin": "far",
+            "adapterGroup": "far-adapters"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot",
+            "refreshMs": 1000
+          },
+          {
+            "id": "ticks",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "far",
+            "type": "source",
+            "source": "src.far",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.start-run",
+            "title": "Start run",
+            "source": "src.admin",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the runs table before retrying.",
+            "params": [],
+            "refreshes": [
+              "ticks"
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "whose mode is not 'snapshot'"
+        ]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "whose mode is not 'snapshot'"
+      }
+    },
+    {
+      "name": "refreshes (1.29): a table in another adapter group is not on the host that runs the command",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.admin",
+            "plugin": "admin",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.sim",
+            "plugin": "sim",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.far",
+            "plugin": "far",
+            "adapterGroup": "far-adapters"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot",
+            "refreshMs": 1000
+          },
+          {
+            "id": "ticks",
+            "type": "source",
+            "source": "src.sim",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "far",
+            "type": "source",
+            "source": "src.far",
+            "key": [
+              "id"
+            ],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.start-run",
+            "title": "Start run",
+            "source": "src.admin",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the runs table before retrying.",
+            "params": [],
+            "refreshes": [
+              "far"
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "is in adapter group 'far-adapters', not the command's 'monolith'"
+        ]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "is in adapter group 'far-adapters', not the command's 'monolith'"
+      }
     }
   ]
 }

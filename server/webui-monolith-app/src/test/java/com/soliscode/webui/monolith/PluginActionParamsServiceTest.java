@@ -45,7 +45,7 @@ class PluginActionParamsServiceTest {
                             BigDecimal.ONE, null),
                     ParamValidator.scalar("side", FieldType.ENUM, false, Set.of("BUY", "SELL"),
                             null, null)),
-            Set.of());
+            Set.of(), List.of());
 
     private static final CommandCatalog CATALOG = new CommandCatalog(Map.of("cmd.order", ORDER));
 
