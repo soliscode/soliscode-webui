@@ -382,7 +382,7 @@ version is wrong:
   any order, because the diff is by key; one that truncates must be stably ordered, or `maxRows`
   selects a different arbitrary subset each time and the diff churns.
 
-**Four triggers, in increasing order of who asked:**
+**Five triggers, in increasing order of who asked (the fifth added by #316):**
 
 1. **A param change.** Navigating from `/home` to `/home/user` is a new scope, so it materialises
    because it is a different thing, not because anything went stale.

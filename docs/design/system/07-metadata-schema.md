@@ -858,9 +858,13 @@ rather than at the table's next `refreshMs`:
 
 When the command's plugin answers with a **result**, the host that ran it re-reads every scope it
 currently holds for each named table: the same debounced re-read a source's own
-`PluginContext.invalidate` asks for (ADR-0035 §4, trigger 5), at the same per-scope floor. A reject,
-a timeout or a plugin fault refreshes nothing. A result that arrives after the router's deadline still
-refreshes, since the change it reports happened. The tables may belong to any plugin: this is how an
+`PluginContext.invalidate` asks for (ADR-0035 §4, trigger 5), at the same per-scope floor. The rule is
+the reply the host emits: a `Result` refreshes, anything else does not. So a reject, a plugin fault and
+a malformed result (which the host turns into an `INTERNAL` reject) refresh nothing, and a result that
+arrives after the router's deadline still refreshes, because the host still emitted it. A result
+means the command's effect is visible to readers (plugin-spi.md §`CommandCallback`): a plugin whose
+effect lands later answers when it lands, or leaves the table to its own source's `invalidate` or
+cadence. The tables may belong to any plugin: this is how an
 action plugin makes a data-source plugin's table re-read without either knowing about the other
 (`invalidate` itself is routed by the caller's own source id, and reaches only that source's tables).
 
@@ -869,17 +873,22 @@ Publish refuses, and the compile refuses the same declarations (`CommandRules`, 
 - `refreshes` that is not an array, an entry that is not a non-blank string, or the same table twice;
 - an entry that names no table, or a virtual table (it has no materialisation of its own to re-read;
   name its source tables);
-- a table whose `mode` is not `snapshot`: a subscribed table is pushed by its source and has nothing
-  for the host to re-read;
+- a table whose `mode` (a source table's feed, 1.16, ADR-0035 §4; read through `DeclaredFeed`, the one
+  reading of it) is not `snapshot`: a subscribed table is pushed by its source and has nothing for the
+  host to re-read, so the entry would be a silent no-op;
 - a table whose source's `adapterGroup` differs from the command source's. The re-read runs on the
   host that executed the command, and that host holds only its own group's sources. Today every
   command runs in the monolith's group, so the rule is the shape a two-tier split needs, not a new
-  limit.
+  limit. (A group of several instances whose sources are singletons, #44, would hold each source on
+  one instance only; the rule makes a re-read possible, not certain, there.) A table whose own `source`
+  is blank or unknown gets no group error here: the validator reports that table already.
 
 The scopes are the ones held when the result arrives; a scope opened a moment later is read fresh
 anyway. Params are not mapped: every held scope of the table is re-read, so a command on a table
 scoped by many params costs one read per open scope (each still debounced). Below 1.29 the key is
-ignored at both gates, as an unknown key always was.
+ignored at both gates, as an unknown key always was: publish checks nothing, and the compile yields
+no refreshes at all, so a malformed 1.28 `refreshes` neither fails boot nor does anything at runtime
+(pinned by a `metadata/vectors/command-compile` case).
 
 ### How a value is rendered (ADR-0034)
 

@@ -198,6 +198,12 @@ data-source plugin's table shows does not call it. The command declares the tabl
 command's result arrives. Neither plugin knows the other exists; the application author, who wired both
 into one document, is the one who knows they are related.
 
+That makes a contract of what `CommandCallback.result` already meant: **a result says the command's
+effect is visible to readers.** The host re-reads the named tables the moment it arrives, so a plugin
+that answers before it commits, or that only starts work it finishes later, gets a re-read of the old
+state and nothing corrects it until the table's cadence. Such a plugin answers when the effect lands,
+or, if it serves the table too, calls its own source's `invalidate` then.
+
 **Threading contract.** Plugins create **no raw threads, executors, or timers** — all work runs
 via `ctx.scheduler()` (virtual threads, host-owned, instrumented, and drainable at `stop`).
 Listener/callback rules: `SubscriptionListener` may be invoked from any scheduler task but calls

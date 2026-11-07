@@ -89,17 +89,31 @@ own timer (doc 08) so a dead UI server still yields a user-visible outcome. A la
 local timeout is logged + counted, not forwarded (the terminal state already shipped).
 
 **Refresh on success (#316, doc 07 §A command's `refreshes`).** `refreshes` compiles to a list of
-`(sourceId, tableId)` pairs, resolved from `tables[].source` at activation. The router does not act on
-it: the re-read has to happen where the table is materialised, and the UI server holds no plugin host.
-The adapter-side `CommandBridge` does it instead. When the plugin's `result(...)` wins the terminal and
-its reply is emitted, the bridge hands the envelope to a success hook; in the monolith, `CommandService`
-looks the command up in the catalog in force and calls `DefaultPluginHost.invalidateTable(sourceId,
-tableId)` for each pair, which re-reads every scope that source holds for the table through the same
-debounced path as `PluginContext.invalidate`. The hook runs after the emit and is contained: a throw is
-logged and never reaches the reply, the plugin or the bus. A reject, an internal reject (a malformed
-reply, a plugin fault) and a second terminal call refresh nothing. The catalog is read at result time,
-not at submit, so a command whose result lands just after an activation refreshes what the new document
-names; a spare or missing re-read is the only effect, and the next cadence or command settles it.
+`(sourceId, tableId)` pairs, resolved from `tables[].source` at activation (empty below 1.29). The
+router does not act on it: the re-read has to happen where the table is materialised, and the UI server
+holds no plugin host. The adapter-side `CommandBridge` does it instead. When the plugin's `result(...)`
+wins the terminal, the bridge emits the `Result` and then, in a `finally` (so a throwing reply consumer
+does not skip it), hands the envelope to a success hook. In the monolith, `CommandService` looks the
+command up in the catalog in force and calls `DefaultPluginHost.invalidateTable(sourceId, tableId)` for
+each pair. The rule is the reply the bridge emitted: only a `Result` runs the hook, so a reject, an
+internal reject (a malformed reply, a plugin fault) and a second terminal call refresh nothing.
+
+- **Threads and locks.** The hook runs on whichever thread called `result()`: the transport's command
+  executor when the plugin answers inside `execute`, the plugin's scheduler thread when it answers
+  later. Either can be a thread the host is draining while reconcile holds a source's monitor across a
+  plugin call. So `invalidateTable` takes **no host or runtime monitor**, exactly like `invalidate`: it
+  walks the runtime's `scopeStates` (a `ConcurrentHashMap`) for the table's scopes and calls each
+  materialisation's `invalidated`, whose only lock is its own per-scope `readLock`, and the read itself
+  is dispatched to the source's scheduler, never run inline. A test holds the runtime's monitor on
+  another thread and asserts `invalidateTable` still returns.
+- **Containment.** The hook is wrapped: a throw is logged at WARNING and never reaches the reply, the
+  plugin or the bus.
+- **Which catalog.** The catalog is read at result time, not at submit, so a command whose result lands
+  just after an activation refreshes what the new document names. After an activation the host has
+  reconciled to the new document, so the old one's pairs may name sources that are gone; a spare or a
+  missing re-read is the only effect, and the next cadence or command settles it.
+- **Counted** in its own host counter, `commandRefreshesAccepted()` (scopes whose re-read was
+  accepted), not in `invalidationsAccepted()`, which stays "source-signalled".
 
 **Audit hook.** Command submission is security-critical: the audit event (user, session, command
 id, params minus `sensitive`-marked fields, outcome-so-far) is written **synchronously on the
@@ -157,3 +171,15 @@ command's `refreshes`.
 - Integration (monolith + two-tier): end-to-end lifecycle against the simulator plugin; adapter
   kill mid-command ⇒ TIMEOUT; UI-server kill ⇒ client UNKNOWN flow.
 - Perf: L4/L5 assertion under C1 load with audit DB at nominal and degraded latency.
+- `refreshes` (#316):
+  - the `metadata/vectors/command-compile` cases, run against publish and the compile: each refusal
+    (not an array, a blank or non-string entry, a duplicate, an unknown table, a virtual table, a
+    `subscribe` table, another adapter group), an accepted declaration, and a malformed `refreshes` in a
+    1.28 document that publishes, compiles and yields no pairs;
+  - the bridge, with a stub hook: a `Result` runs the hook once; a reject, an internal reject, a
+    malformed result and a second terminal call never do; a throwing hook still delivers the `Result`;
+    a throwing reply consumer still runs the hook;
+  - the host: `invalidateTable` re-reads every held scope of the table and no other table's; it returns
+    while another thread holds the runtime's monitor; a burst is debounced to the floor;
+  - end to end in the monolith: an `ActionPlugin` command naming a pull table with no `refreshMs`, served
+    by a different data-source plugin; after `RESULT`, the source's `snapshot` runs again.
