@@ -306,7 +306,7 @@ public final class MarketDataBackend {
         // same in-proc bus. The catalog is compiled from the active metadata (the bundled dev-harness defines
         // no commands yet, so it is empty today); re-activation on metadata hot-swap + the SWP COMMAND-frame
         // receive binding are the tracked follow-up.
-        commandService = new CommandService(transport, host::activePlugin, commandCatalog(), commandAudit);
+        commandService = CommandService.forHost(transport, host, commandCatalog(), commandAudit);
 
         // Action parameters (ADR-0029 §7/§8): bind the servicer BEFORE any session sends WELCOME, since
         // the capability is advertised from whether one is bound. A servicer bound afterwards would

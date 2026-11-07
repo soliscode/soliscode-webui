@@ -171,6 +171,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     // Micrometer binding reads once observability lands, exactly as ThrottleMetrics' are — which is to
     // say no operator can see it yet, and saying so beats implying otherwise.
     private final AtomicLong invalidations = new AtomicLong();
+    // Scopes re-read because a command's `refreshes` named their table (#316). Kept apart from
+    // `invalidations`, which stays "source-signalled".
+    private final AtomicLong commandRefreshes = new AtomicLong();
     // Runs scope-refusal asks OFF the caller's thread so a deadline can fire on them. Shared rather
     // than per-call (unlike runActions', which serves a rare host-driven event): this one is
     // client-reachable, so an executor per SUBSCRIBE would be a per-request cost for what is usually
@@ -1113,6 +1116,39 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      */
     public long invalidationsAccepted() {
         return invalidations.get();
+    }
+
+    /**
+     * Re-read every scope {@code sourceId} holds for {@code tableId}, because a successful command named
+     * the table in its {@code refreshes} (#316, command-router.md §Refresh on success). The same debounced
+     * re-read as {@link #invalidate}, at the same floor, for every held scope rather than one.
+     *
+     * <p>Unlike {@link #invalidate} the source is the TABLE's, resolved from metadata by the compile, not
+     * the caller's: the application document is what relates a command to a table, and it is trusted.
+     *
+     * <p>Takes no host or runtime monitor (see {@link SourceRuntime#invalidateTable}): the caller is a
+     * plugin's reply thread. An unknown source, a push table and a table with no held scope are ordinary
+     * and return 0, logged at DEBUG.
+     *
+     * @return how many held scopes accepted the re-read
+     */
+    public int invalidateTable(final String sourceId, final String tableId) {
+        try (PluginCall.Scope hostLoader = PluginCall.hostScope()) {
+            final SourceController controller = sourceId == null ? null : sources.get(sourceId);
+            final int accepted = controller == null || tableId == null
+                    ? 0 : controller.runtime().invalidateTable(tableId, invalidationFloor);
+            commandRefreshes.addAndGet(accepted);
+            if (accepted == 0) {
+                LOG.log(System.Logger.Level.DEBUG, () -> "command refresh of " + sourceId + "/" + tableId
+                        + " reached no held scope (not running, not a pull table, or nothing open)");
+            }
+            return accepted;
+        }
+    }
+
+    /** Scopes re-read because a successful command's {@code refreshes} named their table (#316). */
+    public long commandRefreshesAccepted() {
+        return commandRefreshes.get();
     }
 
     /** Set the floor between two source-signalled reads of one scope (see {@link #INVALIDATION_FLOOR}). */

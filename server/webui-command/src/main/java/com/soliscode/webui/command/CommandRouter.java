@@ -172,7 +172,8 @@ public final class CommandRouter implements AutoCloseable {
         });
         final CommandEnvelope envelope = new CommandEnvelope(frame.commandId(), command.sourceId(), routeId,
                 frame.correlation(), ctx.sessionId(), frame.params(), ctx.traceContext(),
-                Duration.ofMillis(command.timeoutMs()));
+                Duration.ofMillis(command.timeoutMs()), command.refreshes().stream()
+                        .map(r -> new CommandEnvelope.TableRef(r.sourceId(), r.tableId())).toList());
         client.send(command.adapterGroup(), envelope).whenComplete((ignored, error) ->
                 run(fresh, error != null ? fresh.onHandoffFailed() : fresh.onHandoffDone()));
     }

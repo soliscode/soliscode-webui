@@ -255,6 +255,31 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         return driver != null && driver.invalidated(floor.toNanos());
     }
 
+    /**
+     * A successful command says every scope this source holds for {@code tableId} is stale (#316,
+     * command-router.md §Refresh on success). Each held scope goes through the same debounced
+     * {@link Materialisation#invalidated} as {@link #invalidate}.
+     *
+     * <p>Takes no monitor, like {@link #invalidate}: it runs on whatever thread answered the command,
+     * which can be one the host is draining while reconcile holds this monitor across a plugin call.
+     * It walks {@link #scopeStates}, which is concurrent for exactly this kind of reader, so a scope
+     * opened or released mid-walk is either seen or not — and one opened a moment later reads fresh.
+     *
+     * @return how many held scopes accepted the re-read (none for a push table or one not served)
+     */
+    int invalidateTable(final String tableId, final Duration floor) {
+        if (!isPull(tableId)) {
+            return 0;
+        }
+        int accepted = 0;
+        for (final Map.Entry<TableScope, Owned> held : scopeStates.entrySet()) {
+            if (held.getKey().tableId().equals(tableId) && held.getValue().owner().invalidated(floor.toNanos())) {
+                accepted++;
+            }
+        }
+        return accepted;
+    }
+
     /** False when {@code scope} was read manually inside {@code floor} — or is not ours at all. */
     boolean allowManualRefresh(final TableScope scope, final Duration floor) {
         final Materialisation driver = driverFor(scope);

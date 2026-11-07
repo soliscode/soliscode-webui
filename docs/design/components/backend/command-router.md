@@ -28,7 +28,8 @@ public interface CommandClient {
 
 record CommandEnvelope(String commandId, String sourceId, UUID routeId,
                        long correlation, String sessionId, FieldMap params,
-                       Map<String,String> traceContext) {}
+                       Map<String,String> traceContext, Duration timeout,
+                       List<TableRef> refreshes) {}   // #316: re-read on a successful result
 ```
 
 ## Internal design
@@ -91,11 +92,12 @@ local timeout is logged + counted, not forwarded (the terminal state already shi
 **Refresh on success (#316, doc 07 §A command's `refreshes`).** `refreshes` compiles to a list of
 `(sourceId, tableId)` pairs, resolved from `tables[].source` at activation (empty below 1.29). The
 router does not act on it: the re-read has to happen where the table is materialised, and the UI server
-holds no plugin host. The adapter-side `CommandBridge` does it instead. When the plugin's `result(...)`
-wins the terminal, the bridge emits the `Result` and then, in a `finally` (so a throwing reply consumer
-does not skip it), hands the envelope to a success hook. In the monolith, `CommandService` looks the
-command up in the catalog in force and calls `DefaultPluginHost.invalidateTable(sourceId, tableId)` for
-each pair. The rule is the reply the bridge emitted: only a `Result` runs the hook, so a reject, an
+holds no plugin host. It **copies the pairs onto the envelope** at submit (`CommandEnvelope.refreshes`),
+so the plan travels with the command it belongs to, and the adapter-side `CommandBridge` acts on it.
+When the plugin's `result(...)` wins the terminal, the bridge emits the `Result` and then, in a `finally`
+(so a throwing reply consumer does not skip it), hands the envelope to a success hook. In the monolith,
+`CommandService` calls `DefaultPluginHost.invalidateTable(sourceId, tableId)` for each of the envelope's
+pairs. The rule is the reply the bridge emitted: only a `Result` runs the hook, so a reject, an
 internal reject (a malformed reply, a plugin fault) and a second terminal call refresh nothing.
 
 - **Threads and locks.** The hook runs on whichever thread called `result()`: the transport's command
@@ -108,10 +110,13 @@ internal reject (a malformed reply, a plugin fault) and a second terminal call r
   another thread and asserts `invalidateTable` still returns.
 - **Containment.** The hook is wrapped: a throw is logged at WARNING and never reaches the reply, the
   plugin or the bus.
-- **Which catalog.** The catalog is read at result time, not at submit, so a command whose result lands
-  just after an activation refreshes what the new document names. After an activation the host has
-  reconciled to the new document, so the old one's pairs may name sources that are gone; a spare or a
-  missing re-read is the only effect, and the next cadence or command settles it.
+- **Bound at submit, resolved at result.** The plan is the submitted command's, not whatever the
+  catalog says when the result lands: an activation while the command is in flight can remove the
+  command or change its `refreshes`, and a lookup at result time would then drop or replace the
+  refresh. For a table with no `refreshMs` a dropped refresh is permanent, since nothing else reads it
+  again. The pairs are resolved against the host as it is when the result arrives: a source the new
+  document removed has no runtime and the pair re-reads nothing (DEBUG, counted as zero), which is
+  correct, because nobody holds that table any more.
 - **Where the table is.** Only the executing host's scopes are re-read. Publish requires the table's
   source to share the command source's group, which is sufficient only while commands run in the
   monolith, where one JVM runs every source of the group. A bus `commandServer` must not ship until the
@@ -186,6 +191,8 @@ command's `refreshes`.
   - the bridge, with a stub hook: a `Result` runs the hook once; a reject, an internal reject, a
     malformed result and a second terminal call never do; a throwing hook still delivers the `Result`;
     a throwing reply consumer still runs the hook;
+  - the plan is bound at submit: a result held by the plugin across an activation that removes the
+    command still refreshes what the submitted command named;
   - the host: `invalidateTable` re-reads every held scope of the table and no other table's; it returns
     while another thread holds the runtime's monitor; a burst is debounced to the floor;
   - end to end in the monolith: an `ActionPlugin` command naming a pull table with no `refreshMs`, served

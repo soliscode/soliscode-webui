@@ -29,7 +29,7 @@ class InProcCommandTransportTest {
 
     private static CommandEnvelope envelope(final UUID routeId) {
         return new CommandEnvelope("cancelOrder", "orders", routeId, 7L, "sess-1", FieldMap.empty(),
-                Map.of(), Duration.ofSeconds(5));
+                Map.of(), Duration.ofSeconds(5), List.of());
     }
 
     @Test

@@ -27,6 +27,12 @@ import com.soliscode.webui.transport.spi.Transport;
  * {@link Throwable}), and a malformed reply all produce a single typed reject — a faulty plugin can never
  * wedge the command bus or leave a command unanswered here. The router's deadline covers a plugin that
  * never replies, so the bridge keeps no timer of its own.
+ *
+ * <p>When the emitted terminal is a {@link CommandReply.Result}, the bridge then runs its
+ * {@link SuccessHook} (#316, command-router.md §Refresh on success): after the emit, in a {@code finally}
+ * so a throwing reply consumer does not skip it, and contained, so a throwing hook never reaches the
+ * reply, the plugin or the bus. Only the reply the bridge emitted decides: a reject, an internal reject
+ * (a malformed result, a plugin fault) and a terminal call that lost never run it.
  */
 public final class CommandBridge implements AutoCloseable {
 
@@ -38,14 +44,38 @@ public final class CommandBridge implements AutoCloseable {
         Optional<Plugin> activePlugin(String sourceId);
     }
 
+    /**
+     * Told when a command's emitted terminal is a {@link CommandReply.Result} (#316). It runs on the
+     * thread that answered the command, so it must take no lock a reconcile holds across plugin calls.
+     */
+    @FunctionalInterface
+    public interface SuccessHook {
+        void succeeded(CommandEnvelope envelope);
+    }
+
     private final AutoCloseable server;
 
     public CommandBridge(final Transport transport, final String adapterGroup, final SourceResolver resolver) {
-        this.server = transport.commandServer(adapterGroup, (envelope, reply) -> dispatch(envelope, resolver, reply));
+        this(transport, adapterGroup, resolver, envelope -> { });
+    }
+
+    public CommandBridge(final Transport transport, final String adapterGroup, final SourceResolver resolver,
+            final SuccessHook onResult) {
+        this.server = transport.commandServer(adapterGroup,
+                (envelope, reply) -> dispatch(envelope, resolver, reply, onResult));
     }
 
     private static void dispatch(final CommandEnvelope envelope, final SourceResolver resolver,
-            final Consumer<CommandReply> reply) {
+            final Consumer<CommandReply> sink, final SuccessHook onResult) {
+        final Consumer<CommandReply> reply = event -> {
+            try {
+                sink.accept(event);
+            } finally {
+                if (event instanceof CommandReply.Result) {
+                    succeeded(onResult, envelope);
+                }
+            }
+        };
         final AtomicBoolean replied = new AtomicBoolean();
         final Optional<Plugin> resolved;
         try {
@@ -119,6 +149,14 @@ public final class CommandBridge implements AutoCloseable {
         } catch (final Throwable t) {                       // descriptor()/execute() faults are contained
             LOG.log(Level.WARNING, () -> "command execution failed for route " + envelope.routeId(), t);
             emit(replied, reply, internal(envelope));
+        }
+    }
+
+    private static void succeeded(final SuccessHook onResult, final CommandEnvelope envelope) {
+        try {
+            onResult.succeeded(envelope);
+        } catch (final Throwable t) {                       // the reply is out; nothing may undo or block it
+            LOG.log(Level.WARNING, () -> "command success hook failed for route " + envelope.routeId(), t);
         }
     }
 

@@ -1,6 +1,7 @@
 package com.soliscode.webui.transport.spi;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -20,9 +21,20 @@ import com.soliscode.webui.common.field.FieldMap;
  * @param params       the bound, schema-validated parameters
  * @param traceContext W3C trace-propagation headers to carry downstream
  * @param timeout      the deadline the adapter passes to the plugin's {@code execute} (must be positive)
+ * @param refreshes    the tables a successful result re-reads (#316, command-router.md §Refresh on success),
+ *                     bound here at submit so an activation while the command is in flight cannot drop them
  */
 public record CommandEnvelope(String commandId, String sourceId, UUID routeId, long correlation,
-        String sessionId, FieldMap params, Map<String, String> traceContext, Duration timeout) {
+        String sessionId, FieldMap params, Map<String, String> traceContext, Duration timeout,
+        List<TableRef> refreshes) {
+
+    /** A table, by the source that serves it. */
+    public record TableRef(String sourceId, String tableId) {
+        public TableRef {
+            Objects.requireNonNull(sourceId, "sourceId");
+            Objects.requireNonNull(tableId, "tableId");
+        }
+    }
 
     public CommandEnvelope {
         Objects.requireNonNull(commandId, "commandId");
@@ -42,5 +54,6 @@ public record CommandEnvelope(String commandId, String sourceId, UUID routeId, l
             throw new IllegalArgumentException("timeout must be positive: " + timeout);
         }
         traceContext = Map.copyOf(traceContext);
+        refreshes = List.copyOf(Objects.requireNonNull(refreshes, "refreshes"));
     }
 }
