@@ -34,7 +34,7 @@ record CommandEnvelope(String commandId, String sourceId, UUID routeId,
 ## Internal design
 
 **Validation.** Command definitions (doc 07) are compiled at metadata activation into
-`CompiledCommand{paramValidators, requiredRoles, sourceId, adapterGroup, timeoutMs}` — a flat,
+`CompiledCommand{paramValidators, requiredRoles, sourceId, adapterGroup, timeoutMs, refreshes}` — a flat,
 allocation-free validator chain (type, required, enum values, min/max). On `submit`:
 rate-limit check (session limiter) → role intersection → param validation. Failures return
 `COMMAND_REJECT{code, field_errors[]}` immediately without touching the transport; `field_errors`
@@ -88,6 +88,19 @@ infrastructure) and emits `COMMAND_TIMEOUT` if no reply lands; the client indepe
 own timer (doc 08) so a dead UI server still yields a user-visible outcome. A late reply after
 local timeout is logged + counted, not forwarded (the terminal state already shipped).
 
+**Refresh on success (#316, doc 07 §A command's `refreshes`).** `refreshes` compiles to a list of
+`(sourceId, tableId)` pairs, resolved from `tables[].source` at activation. The router does not act on
+it: the re-read has to happen where the table is materialised, and the UI server holds no plugin host.
+The adapter-side `CommandBridge` does it instead. When the plugin's `result(...)` wins the terminal and
+its reply is emitted, the bridge hands the envelope to a success hook; in the monolith, `CommandService`
+looks the command up in the catalog in force and calls `DefaultPluginHost.invalidateTable(sourceId,
+tableId)` for each pair, which re-reads every scope that source holds for the table through the same
+debounced path as `PluginContext.invalidate`. The hook runs after the emit and is contained: a throw is
+logged and never reaches the reply, the plugin or the bus. A reject, an internal reject (a malformed
+reply, a plugin fault) and a second terminal call refresh nothing. The catalog is read at result time,
+not at submit, so a command whose result lands just after an activation refreshes what the new document
+names; a spare or missing re-read is the only effect, and the next cadence or command settles it.
+
 **Audit hook.** Command submission is security-critical: the audit event (user, session, command
 id, params minus `sensitive`-marked fields, outcome-so-far) is written **synchronously on the
 session's virtual thread** (doc 10) *concurrently with* transport hand-off — the two are forked
@@ -116,7 +129,8 @@ correlation and is treated as a new command.
 Gateway (COMMAND lane in/out, head-of-line per D1), Session Manager (limiter, identity,
 entitlements), Metadata Service (compiled command defs, swap on activation), Transport SPI
 (command send/reply), Audit (sync submit event, async outcome), Plugin Host → plugin
-`execute(cmd, callback)` on the adapter side.
+`execute(cmd, callback)` on the adapter side, and Plugin Host `invalidateTable` for a successful
+command's `refreshes`.
 
 ## Failure modes
 

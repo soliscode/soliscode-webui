@@ -424,6 +424,13 @@ currently in view, which is a handful of watches rather than a filesystem crawl,
 the re-read. A source that implements none of this is still correct; it is simply only as fresh as its
 triggers.
 
+5. **A command's declared `refreshes`** (#316, metadata 1.29). Trigger 4 is routed by the calling
+   source's own id, so an action plugin cannot use it for a table a data-source plugin serves, and the
+   framework splits those two kinds of plugin by design. A command names the tables a successful result
+   makes stale, and the host that ran it re-reads every scope it holds for them through trigger 4's own
+   debounced path. The relationship lives in the document that wired the two plugins together, not in
+   either plugin (doc 07 §A command's `refreshes`).
+
 **A refresh in flight is not `STALE`.** `TABLE_STATUS: LIVE | STALE | ERROR` already means something —
 degraded freshness from source health, lag or failure — and an ordinary reload is not a degradation.
 Overloading it would make a panel that is working perfectly indistinguishable from one whose source is

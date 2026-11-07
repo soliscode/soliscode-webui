@@ -847,6 +847,40 @@ client sees them; the server reads an integer exactly and a fraction as a double
   fails its boot either way, fence or not. Revisit, and fence it, when cross-instance activation or the
   RBAC publish API lands (see the note for whoever builds that API, above).
 
+### A command's `refreshes` (1.29, #316)
+
+A command that changes what a table shows can name that table, so the change is on screen at once
+rather than at the table's next `refreshMs`:
+
+```json
+{ "id": "cmd.start-run", "source": "src.sim-admin", "refreshes": ["runs", "agents"], "...": "..." }
+```
+
+When the command's plugin answers with a **result**, the host that ran it re-reads every scope it
+currently holds for each named table: the same debounced re-read a source's own
+`PluginContext.invalidate` asks for (ADR-0035 §4, trigger 5), at the same per-scope floor. A reject,
+a timeout or a plugin fault refreshes nothing. A result that arrives after the router's deadline still
+refreshes, since the change it reports happened. The tables may belong to any plugin: this is how an
+action plugin makes a data-source plugin's table re-read without either knowing about the other
+(`invalidate` itself is routed by the caller's own source id, and reaches only that source's tables).
+
+Publish refuses, and the compile refuses the same declarations (`CommandRules`, one copy):
+
+- `refreshes` that is not an array, an entry that is not a non-blank string, or the same table twice;
+- an entry that names no table, or a virtual table (it has no materialisation of its own to re-read;
+  name its source tables);
+- a table whose `mode` is not `snapshot`: a subscribed table is pushed by its source and has nothing
+  for the host to re-read;
+- a table whose source's `adapterGroup` differs from the command source's. The re-read runs on the
+  host that executed the command, and that host holds only its own group's sources. Today every
+  command runs in the monolith's group, so the rule is the shape a two-tier split needs, not a new
+  limit.
+
+The scopes are the ones held when the result arrives; a scope opened a moment later is read fresh
+anyway. Params are not mapped: every held scope of the table is re-read, so a command on a table
+scoped by many params costs one read per open scope (each still debounced). Below 1.29 the key is
+ignored at both gates, as an unknown key always was.
+
 ### How a value is rendered (ADR-0034)
 
 Every column renders by its **declared type** before any metadata says anything: a `timestamp` shows
@@ -1319,7 +1353,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.28** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.29** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -1332,7 +1366,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
   ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217; **1.19** a view column's
   `searchable` must name a TEXT column, #223; **1.20** a view column's `hidden` — ADR-0042, #230;
   **1.21** a `literal` table param's `value` — ADR-0035 §6, #187; **1.22** panel-pack view types, `bind` and
-  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323; **1.27** a hierarchy table view may not be scoped by params, #324; **1.28** a hierarchy's `parentKey` must name a column of its source table, #325 — each extends ADR-0015): the server
+  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323; **1.27** a hierarchy table view may not be scoped by params, #324; **1.28** a hierarchy's `parentKey` must name a column of its source table, #325; **1.29** a command's `refreshes`, #316 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

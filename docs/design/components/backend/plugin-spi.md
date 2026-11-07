@@ -112,6 +112,8 @@ public interface PluginContext {                    // one per source instance
   Scheduler scheduler();                            // the ONLY way to run work (below)
   void raiseNotification(NotificationEvent e);      // → Notification Service (entitlement-checked there)
   void tableStatus(String tableId, TableStatus s);  // LIVE | STALE | ERROR, propagated to clients
+  void invalidate(String tableId, FieldMap params); // ADR-0035 slice 9: "this scope is stale" -- for
+                                                    // THIS source's own tables only (routed by sourceId)
 }
 
 public interface Scheduler {                        // virtual-thread backed, host-owned
@@ -187,6 +189,14 @@ initialiser** that ran before your `init` — `DriverManager`'s driver scan is t
 helped by a loader installed later, which is why the bundled SQL plugin loads its driver with an explicit
 `Class.forName`. Host code you call back into — a `SubscriptionListener`, a `CommandCallback`,
 `ctx.invalidate` — runs under the host's loader, so your loader never leaks into the ingest path.
+
+**Making another plugin's table re-read.** `invalidate` is routed by the calling source's own id and
+reaches only that source's tables: table ids are not source-private, so a context that could name any
+table would let one plugin drive reads on another's. An action plugin whose command changes what a
+data-source plugin's table shows does not call it. The command declares the table in metadata instead
+(`"refreshes": ["runs"]`, doc 07 §A command's `refreshes`, #316), and the host re-reads it when the
+command's result arrives. Neither plugin knows the other exists; the application author, who wired both
+into one document, is the one who knows they are related.
 
 **Threading contract.** Plugins create **no raw threads, executors, or timers** — all work runs
 via `ctx.scheduler()` (virtual threads, host-owned, instrumented, and drainable at `stop`).
