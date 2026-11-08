@@ -304,8 +304,8 @@ rather than skipping, and **lands red unless the tracking lands with it**. See S
   are marked as not-yet-implemented in the slice that touches the file.
 - **Versioning.** §4 adds `Scheduler.threadFactory()`, which a **plugin calls on a host object** — the
   same direction as `PluginContext.invalidate`, so a plugin using it while declaring an older SPI
-  version loads and then throws `NoSuchMethodError`. `HostSpi.VERSION` goes 0.5.0 → 0.6.0 with that
-  slice, and `HostSpi`'s own note ("the first one that does is the one that owes a gate for it") is
+  version loads and then throws `NoSuchMethodError`. `HostSpi.VERSION` takes the next minor with that
+  slice (0.6.0 went to `PluginDescriptor.ANY_PARAM`, #318, so 0.7.0 unless another lands first), and `HostSpi`'s own note ("the first one that does is the one that owes a gate for it") is
   discharged there. §3 and §6 add no SPI surface and need no bump.
 
 ## Slicing

@@ -1,6 +1,6 @@
 # ADR-0035 — Parameterised subscriptions and pull-based data sources
 
-**Status**: Accepted (§2's `repoint` claim amended by [ADR-0039](adr-0039-repoint-is-not-host-driven.md))
+**Status**: Accepted (§2's `repoint` claim amended by [ADR-0039](adr-0039-repoint-is-not-host-driven.md); §2's and §6's per-param declarations given an exception for a config-driven plugin, `ANY_PARAM`, by #318, plugin-spi.md)
 **Fixes**: #184 (a source must produce its whole table before anything narrows it, and must push to
 stay fresh)
 **Extends**: [ADR-0009](adr-0009-unified-datasource-plugin-spi.md) (the plugin SPI it widens),
@@ -185,6 +185,13 @@ The guard cannot be made vacuous by an empty scope either: that needs an unscope
 parameterised table, which `SourceRuntime.applyDemanded` refuses. Pinned by
 `ScopedDemandTest.aRowFromAScopeTheStreamDidNotAskForIsRefused` and
 `…bareDemandForAParameterisedTableIsNotFabricatedIntoAnEmptyScope`.
+
+> **Amended (#318): a plugin may declare `ANY_PARAM`** (plugin-spi.md) when its params are named by its
+> config, which the descriptor is read before. The host then cannot check the declaration, and the
+> ingest guard below catches a disagreeing column only when the source supplied it: a plugin that fills
+> a param column in itself (the REST plugin stamps its URL-path params) supplies the very value the
+> guard compares. For such a column, the plugin's narrow stamping rule and its tests are what stand
+> between a mistake and a relabelled row.
 
 So the descriptor and the TCK are not what stands between a lying plugin and a leak; ingest is. What
 they buy is **where the author finds out**. A dropped row is contained but silent to its author: the
@@ -597,6 +604,10 @@ value is entitlement-bearing, but the source can *say so*, and saying so is chea
 **every** role entitled to the table. If it is not, the dimension belongs in `principal`, in a
 `literal`, or in the source's own configuration — and a source that knows this declares it.
 
+> **Amended (#318):** an `ANY_PARAM` plugin names no params, so the host's refusal never fires for it.
+> The REST plugin takes the declaration in its config instead (`table.<id>.principalParams`) and
+> refuses on every read; with no such list, the invariant above is the operator's to keep.
+
 **What this does NOT solve, so nobody assumes it does:** row-level entitlement. A `positions` table
 whose rows carry a `desk` each user may or may not see is not a scoping problem and this ADR does not
 address it; scopes are chosen by the asker, and a row-level policy is applied regardless of what was
@@ -612,7 +623,8 @@ the row-level mechanism above, which still does not exist.
 rules, each right on its own, together leave nowhere in the shipped configuration to put a
 principal-scoped table:
 
-1. a SOURCE table may only declare params its plugin names in `supportedParams` (§2);
+1. a SOURCE table may only declare params its plugin names in `supportedParams` (§2), or any for an
+   `ANY_PARAM` plugin (#318);
 2. no bundled source has an entitlement-bearing param to name — the simulator reads no scope at all,
    and the filesystem plugin's only param is explicitly declared not entitlement-bearing (*"`dir`
    selects which directory, not whose data; what a session may see is the root's job"*);

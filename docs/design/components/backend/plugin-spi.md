@@ -37,7 +37,7 @@ public interface DataSourcePlugin extends Plugin {
   // `maxRows` narrow data that already does and may be ignored. The default delegates above, so a
   // plugin that never heard of params keeps working. Three refusals at reconcile keep that default
   // from becoming a silent full-table read: the host will not start a source whose table uses a param
-  // the plugin does not declare in `supportedParams`; whose param the plugin calls entitlement-bearing
+  // the plugin does not declare in `supportedParams` (any, for ANY_PARAM: config-named, #318); whose param the plugin calls entitlement-bearing
   // but the document lets a client supply (it must be `provenance: principal`); or whose plugin
   // declares a param and never OVERRODE this method — a descriptor is a claim, and only the override
   // is the capability.
@@ -251,14 +251,20 @@ cannot know its param names then. It declares `supportedParams = {ANY_PARAM}` in
 *undeclared* refusal (above) passes every param id for it. What the declaration hands over:
 
 - **The plugin owes the check the host can no longer make**, on every read: a read whose scope it cannot
-  honour, wholly, throws, and is never answered with rows from a wider scope. The ingest guard
-  (`SourceIngestBridge.outOfScope`) still drops any row whose param column disagrees with the scope, so
-  a mistake there empties a panel rather than leaking, and the TCK's `…RowsBelongToTheScopeAskedFor`
-  cases are where the plugin's own build sees it.
-- **It cannot name an entitlement-bearing param**, because it names no params. `"*"` in
-  `entitlementParams` is refused by the descriptor's constructor, so the §6 refusal never fires for such
-  a plugin: a document that lets a client choose whose data a URL reads relies on the service behind
-  it to authorise the caller, and should declare that param `provenance: principal`.
+  honour, wholly, throws. The ingest guard (`SourceIngestBridge.outOfScope`) still compares every row's
+  param columns with the scope, but it can only catch a column the *source* supplied: a row that carries
+  one that disagrees is dropped. A column the *plugin* fills in itself (the REST plugin stamps the
+  params its URL path consumed, server-apps-and-plugins.md) is compared against the value the plugin
+  copied from the scope, so a stamping mistake relabels rows and nothing drops them. That is why the
+  rule for what is stamped is narrow, and why a test pins that an unconsumed (query-string) param is
+  never stamped. The TCK's `…RowsBelongToTheScopeAskedFor` cases are where a plugin's own build sees
+  the rest.
+- **The host's entitlement refusal (ADR-0035 §6) cannot fire**, because the plugin names no params, and
+  `"*"` in `entitlementParams` is refused by the descriptor's constructor. Such a plugin restores it
+  itself where it can: the REST plugin takes a per-table list of entitlement-bearing params in config
+  and refuses, on every read, one whose `TableSpec.Param.provenance()` is not `PRINCIPAL`. With no list,
+  ADR-0035 §6's invariant is the operator's: every value of a client param must be safe for every role
+  entitled to the table.
 - **It fails closed on an older host.** The constant is an element of the existing set, not a new record
   component, so the record's canonical constructor is unchanged; a host before 0.6 compares param ids
   against the literal `"*"`, matches none, and refuses the source. (A plugin declaring 0.6 does not load
