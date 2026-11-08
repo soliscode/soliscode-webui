@@ -345,7 +345,7 @@ const document: Described = obj(
     $schema: leaf('This schema, for editors. Publish ignores it.'),
     metadataVersion: leaf(
       'The document format version, `1.<minor>` (doc 07 §Versioning). Publish refuses one it does not know.',
-      ['1.28']
+      ['1.29']
     ),
     app: obj('The application.', {
       id: leaf('The application id.'),
@@ -462,6 +462,10 @@ const document: Described = obj(
         timeoutMs: leaf('How long to wait for an outcome.'),
         unknownOutcomeGuidance: leaf('What to tell the user when the outcome is unknown.'),
         defaultsFromServer: leaf('Whether the form asks the server for defaults.'),
+        refreshes: arr(
+          'Snapshot tables a successful result makes stale, re-read at once (1.29, #316). Each is a source table in the same adapter group as the command source.',
+          leaf('A table id.')
+        ),
         params: arr(
           'The params.',
           obj('A param.', {

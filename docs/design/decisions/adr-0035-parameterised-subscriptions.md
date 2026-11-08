@@ -382,7 +382,7 @@ version is wrong:
   any order, because the diff is by key; one that truncates must be stably ordered, or `maxRows`
   selects a different arbitrary subset each time and the diff churns.
 
-**Four triggers, in increasing order of who asked:**
+**Five triggers, in increasing order of who asked (the fifth added by #316):**
 
 1. **A param change.** Navigating from `/home` to `/home/user` is a new scope, so it materialises
    because it is a different thing, not because anything went stale.
@@ -423,6 +423,13 @@ The source sends **no data** — just the fact. A filesystem source watches only
 currently in view, which is a handful of watches rather than a filesystem crawl, and the framework does
 the re-read. A source that implements none of this is still correct; it is simply only as fresh as its
 triggers.
+
+5. **A command's declared `refreshes`** (#316, metadata 1.29). Trigger 4 is routed by the calling
+   source's own id, so an action plugin cannot use it for a table a data-source plugin serves, and the
+   framework splits those two kinds of plugin by design. A command names the tables a successful result
+   makes stale, and the host that ran it re-reads every scope it holds for them through trigger 4's own
+   debounced path. The relationship lives in the document that wired the two plugins together, not in
+   either plugin (doc 07 §A command's `refreshes`).
 
 **A refresh in flight is not `STALE`.** `TABLE_STATUS: LIVE | STALE | ERROR` already means something —
 degraded freshness from source health, lag or failure — and an ordinary reload is not a degradation.

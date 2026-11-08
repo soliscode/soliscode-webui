@@ -81,7 +81,7 @@ class CommandPipelineIntegrationTest {
                 DefaultPluginHost host = DefaultPluginHost.create(transport,
                         PluginRegistry.of(List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
                 CommandService service =
-                        new CommandService(transport, host::activePlugin, catalog, new LoggingCommandAudit())) {
+                        CommandService.forHost(transport, host, catalog, new LoggingCommandAudit())) {
             host.startSource(new SourceDefinition("orders", descriptor.pluginId(),
                     Map.of("instrumentCount", "5"), List.of(TableSpec.of("prices", List.of("symbol")))));
             awaitActive(host, "orders");
@@ -107,7 +107,8 @@ class CommandPipelineIntegrationTest {
         final DataSourcePlugin silent = new SilentPlugin();
         try (InProcTransport transport = new InProcTransport();
                 CommandService service = new CommandService(
-                        transport, sourceId -> Optional.of(silent), catalog, new LoggingCommandAudit())) {
+                        transport, sourceId -> Optional.of(silent), catalog, new LoggingCommandAudit(),
+                        (sourceId, tableId) -> { })) {
             final List<CommandEvent> events = new CopyOnWriteArrayList<>();
             final CountDownLatch terminal = new CountDownLatch(1);
             service.submit(context(recording(events, terminal)),
@@ -127,7 +128,7 @@ class CommandPipelineIntegrationTest {
                 + "\"params\": [{ \"id\": \"amount\", \"type\": \"int64\", \"required\": true, \"minimum\": 1 }] }]"));
         try (InProcTransport transport = new InProcTransport();
                 CommandService service = new CommandService(transport, sourceId -> Optional.of(new SilentPlugin()),
-                        catalog, new LoggingCommandAudit())) {
+                        catalog, new LoggingCommandAudit(), (sourceId, tableId) -> { })) {
             final List<CommandEvent> events = new CopyOnWriteArrayList<>();
             final CountDownLatch terminal = new CountDownLatch(1);
             service.submit(context(recording(events, terminal)),
@@ -147,7 +148,7 @@ class CommandPipelineIntegrationTest {
                 + "\"unknownOutcomeGuidance\": \"x\", \"params\": [] }]"));
         try (InProcTransport transport = new InProcTransport();
                 CommandService service = new CommandService(transport, sourceId -> Optional.of(new SilentPlugin()),
-                        CommandCatalog.EMPTY, new LoggingCommandAudit())) {
+                        CommandCatalog.EMPTY, new LoggingCommandAudit(), (sourceId, tableId) -> { })) {
             final List<CommandEvent> before = new CopyOnWriteArrayList<>();
             final CountDownLatch beforeTerminal = new CountDownLatch(1);
             service.submit(context(recording(before, beforeTerminal)),
@@ -178,7 +179,7 @@ class CommandPipelineIntegrationTest {
                 DefaultPluginHost host = DefaultPluginHost.create(transport,
                         PluginRegistry.of(List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
                 CommandService service =
-                        new CommandService(transport, host::activePlugin, catalog, new LoggingCommandAudit())) {
+                        CommandService.forHost(transport, host, catalog, new LoggingCommandAudit())) {
             host.startSource(new SourceDefinition("orders", descriptor.pluginId(),
                     Map.of("instrumentCount", "5"), List.of(TableSpec.of("prices", List.of("symbol")))));
             awaitActive(host, "orders");

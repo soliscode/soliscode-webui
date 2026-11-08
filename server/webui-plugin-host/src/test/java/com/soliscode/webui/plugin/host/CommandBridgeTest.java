@@ -49,7 +49,7 @@ class CommandBridgeTest {
             });
             final UUID routeId = UUID.randomUUID();
             client.send("grp", new CommandEnvelope("sim.ping", sourceId, routeId, 1L, "sess", FieldMap.empty(),
-                    Map.of(), Duration.ofSeconds(5)));
+                    Map.of(), Duration.ofSeconds(5), List.of()));
             assertTrue(replied.await(5, TimeUnit.SECONDS), "a reply should arrive");
             return replies.get(0);
         }

@@ -1,5 +1,7 @@
 package com.soliscode.webui.monolith;
 
+import java.util.Objects;
+
 import com.soliscode.webui.command.CommandAdmission;
 import com.soliscode.webui.command.CommandAudit;
 import com.soliscode.webui.command.CommandCatalog;
@@ -8,6 +10,8 @@ import com.soliscode.webui.command.CommandFrame;
 import com.soliscode.webui.command.CommandRouter;
 import com.soliscode.webui.command.SystemDeadlineScheduler;
 import com.soliscode.webui.plugin.host.CommandBridge;
+import com.soliscode.webui.plugin.host.DefaultPluginHost;
+import com.soliscode.webui.transport.spi.CommandEnvelope;
 import com.soliscode.webui.transport.spi.Transport;
 
 /**
@@ -22,15 +26,62 @@ public final class CommandService implements AutoCloseable {
     /** The monolith's single adapter group; the bridge serves command requests for it. */
     public static final String ADAPTER_GROUP = "monolith";
 
+    private static final System.Logger LOG = System.getLogger(CommandService.class.getName());
+
+    /**
+     * Re-reads a table's held scopes for a successful command's {@code refreshes} (#316; in the monolith
+     * {@code DefaultPluginHost::invalidateTable}). Called on the plugin's reply thread: no monitor.
+     */
+    @FunctionalInterface
+    public interface TableRefresher {
+        void refresh(String sourceId, String tableId);
+    }
+
     private final SystemDeadlineScheduler scheduler = new SystemDeadlineScheduler();
     private final CommandBridge bridge;
     private final CommandRouter router;
+    private final TableRefresher refresher;
 
+    /**
+     * {@code tableRefresher} is required, not defaulted: a no-op default is how the refresh would be
+     * dropped silently by a call site that never heard of it. A caller with no host passes one explicitly.
+     */
     public CommandService(final Transport transport, final CommandBridge.SourceResolver resolver,
-            final CommandCatalog catalog, final CommandAudit audit) {
-        this.bridge = new CommandBridge(transport, ADAPTER_GROUP, resolver);
+            final CommandCatalog catalog, final CommandAudit audit, final TableRefresher tableRefresher) {
+        this.refresher = Objects.requireNonNull(tableRefresher, "tableRefresher");
         this.router = new CommandRouter(catalog, transport.commandClient(), CommandAdmission.ALLOW_ALL,
                 audit, scheduler);
+        this.bridge = new CommandBridge(transport, ADAPTER_GROUP, resolver, this::refreshFor);
+    }
+
+    /**
+     * The monolith's wiring: commands run on {@code host}'s active plugins, and a successful command's
+     * {@code refreshes} re-read {@code host}'s tables (#316). The one place that pairs the two, so the test
+     * that drives a refresh end to end ({@code CommandRefreshIntegrationTest}) drives the wiring the
+     * backend boots with.
+     */
+    public static CommandService forHost(final Transport transport, final DefaultPluginHost host,
+            final CommandCatalog catalog, final CommandAudit audit) {
+        return new CommandService(transport, host::activePlugin, catalog, audit, host::invalidateTable);
+    }
+
+    /**
+     * A command's result was emitted: re-read the tables it named when it was SUBMITTED, which the router
+     * bound onto the envelope (command-router.md §Refresh on success, "Bound at submit"). Not a catalog
+     * lookup: an activation while the command was in flight may have removed or changed it, and a table
+     * with no cadence would then never show the effect.
+     */
+    private void refreshFor(final CommandEnvelope envelope) {
+        for (final CommandEnvelope.TableRef table : envelope.refreshes()) {
+            LOG.log(System.Logger.Level.DEBUG, () -> "command " + envelope.commandId() + " refreshes "
+                    + table.sourceId() + "/" + table.tableId());
+            try {
+                refresher.refresh(table.sourceId(), table.tableId());
+            } catch (final RuntimeException e) {             // one table's failure must not skip the next
+                LOG.log(System.Logger.Level.WARNING, () -> "command " + envelope.commandId() + " could not refresh "
+                        + table.sourceId() + "/" + table.tableId(), e);
+            }
+        }
     }
 
     /** Submit a command for the full ACK→RESULT/REJECT/TIMEOUT lifecycle. */
