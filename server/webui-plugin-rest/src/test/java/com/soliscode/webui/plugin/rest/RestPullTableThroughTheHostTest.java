@@ -27,6 +27,7 @@ import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.TableScope;
 import com.soliscode.webui.transport.spi.TableStatus;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
@@ -86,20 +87,30 @@ class RestPullTableThroughTheHostTest {
     }
 
     private void start(final Duration refresh) {
+        start(refresh, Map.of());
+    }
+
+    private void start(final Duration refresh, final Map<String, String> extra) {
         final TableSpec table = new TableSpec(TABLE, List.of("runId", "agentId"),
                 TableSpec.of(TABLE, List.of("runId", "agentId")).schema(), Map.of(),
                 List.of(TableSpec.Param.of("runId")), TableSpec.Feed.polled(refresh));
         host = DefaultPluginHost.create(transport, PluginRegistry.of(List.of(
                 new DiscoveredPlugin(new RestPlugin().descriptor(), RestPlugin.class))));
-        host.startSource(new SourceDefinition(SOURCE, "soliscode.rest", Map.of(
+        final Map<String, String> config = new java.util.HashMap<>(Map.of(
                 "baseUrl", wireMock.baseUrl(),
-                "table." + TABLE + ".url", "/api/runs/{runId}/agents"), List.of(table)));
+                "table." + TABLE + ".url", "/api/runs/{runId}/agents"));
+        config.putAll(extra);
+        host.startSource(new SourceDefinition(SOURCE, "soliscode.rest", config, List.of(table)));
         subscription = transport.subscribeRecords(TABLE, Map.of(), new RecordHandler() {
             @Override
             public void onDelta(final int partition, final long seq, final long srcTimestampMicros,
                     final RecordDelta delta) {
                 if (delta instanceof final RecordDelta.Upsert upsert) {
                     rows.put(upsert.key().value(), upsert.fields());
+                } else if (delta instanceof final RecordDelta.Delete delete) {
+                    rows.remove(delete.key().value());
+                } else if (delta instanceof RecordDelta.Clear) {
+                    rows.clear();
                 }
             }
 
@@ -158,5 +169,34 @@ class RestPullTableThroughTheHostTest {
         wireMock.stubFor(get(urlEqualTo(PATH)).willReturn(okJson("[{\"agentId\":\"a\"}]")));
         start(Duration.ofMillis(200));
         assertTrue(await(() -> reads() >= 3), "re-read on refreshMs: " + reads() + " reads");
+    }
+
+    @Test
+    void aDeletedResourcesRowsAreClearedOnlyWhenItsStatusIsListed() {
+        // #329: the run is deleted, so its agents answer 404. Listed in emptyOn, that is no rows, and
+        // the host removes what the table had; unlisted (the default), it is a failed refresh, and the
+        // host keeps them.
+        wireMock.stubFor(get(urlEqualTo(PATH)).willReturn(okJson("[{\"agentId\":\"a\"}]")));
+        start(Duration.ZERO, Map.of("table." + TABLE + ".emptyOn", "404"));
+        assertTrue(await(() -> rows.containsKey("2:R11:a")), "the scope's rows never reached the bus: " + rows);
+
+        wireMock.stubFor(get(urlEqualTo(PATH)).willReturn(aResponse().withStatus(404).withBody("gone")));
+        assertEquals(1, host.invalidateTable(SOURCE, TABLE));
+        assertTrue(await(rows::isEmpty), "a listed 404 should clear the table: " + rows);
+    }
+
+    @Test
+    void anUnlistedStatusKeepsTheRows() {
+        wireMock.stubFor(get(urlEqualTo(PATH)).willReturn(okJson("[{\"agentId\":\"a\"}]")));
+        start(Duration.ZERO);
+        assertTrue(await(() -> rows.containsKey("2:R11:a")), "the scope's rows never reached the bus: " + rows);
+
+        wireMock.stubFor(get(urlEqualTo(PATH)).willReturn(aResponse().withStatus(404)));
+        assertEquals(1, host.invalidateTable(SOURCE, TABLE));
+        assertTrue(await(() -> reads() >= 2), "the re-read was never sent");
+        // The failed read has been answered; give the host time it would need to (wrongly) clear.
+        final long settle = System.nanoTime() + Duration.ofMillis(300).toNanos();
+        await(() -> System.nanoTime() > settle);
+        assertTrue(rows.containsKey("2:R11:a"), "an unlisted 404 is a failed refresh, which keeps the rows");
     }
 }

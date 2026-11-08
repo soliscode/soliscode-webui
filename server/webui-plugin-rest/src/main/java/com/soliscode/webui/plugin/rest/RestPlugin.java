@@ -12,6 +12,7 @@ import java.net.http.HttpResponse.BodySubscribers;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -92,6 +93,8 @@ public final class RestPlugin implements DataSourcePlugin {
     private static final Set<String> TRACE_HEADERS = Set.of("traceparent", "tracestate", "baggage");
     /** A refusal's code is passed through only in this shape; anything else becomes {@code HTTP_<status>}. */
     private static final Pattern REFUSAL_CODE = Pattern.compile("[A-Za-z0-9_.-]{1,64}");
+    /** A status {@code table.<id>.emptyOn} may list: 300–599, the non-2xx answers a read can get. */
+    private static final Pattern EMPTY_ON_STATUS = Pattern.compile("[345][0-9]{2}");
 
     private final AtomicReference<HealthStatus> health = new AtomicReference<>(HealthStatus.down("not started"));
     private volatile PluginContext ctx;
@@ -190,10 +193,16 @@ public final class RestPlugin implements DataSourcePlugin {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("table '" + table.tableId() + "' read was interrupted", e);
         }
-        if (response.statusCode() / 100 != 2) {
+        final Map<RecordKey, FieldMap> rows;
+        if (read.emptyOn().contains(response.statusCode())) {
+            // The operator listed this status as "the resource is gone": no rows, so the host clears
+            // what the table had instead of keeping it. The body is not read.
+            rows = Map.of();
+        } else if (response.statusCode() / 100 != 2) {
             throw new IllegalStateException("table '" + table.tableId() + "' returned HTTP " + response.statusCode());
+        } else {
+            rows = keyedRows(table, read.stamps(), response.body());
         }
-        final Map<RecordKey, FieldMap> rows = keyedRows(table, read.stamps(), response.body());
         final List<Map.Entry<RecordKey, FieldMap>> all = new ArrayList<>(rows.entrySet());
         final boolean truncated = all.size() > request.maxRows();
         final Iterator<Map.Entry<RecordKey, FieldMap>> iterator =
@@ -216,8 +225,11 @@ public final class RestPlugin implements DataSourcePlugin {
         };
     }
 
-    /** A table read, ready to send: where, and which scope columns a row lacking them is given. */
-    private record Prepared(URI uri, FieldMap stamps) {
+    /**
+     * A table read, ready to send: where, which scope columns a row lacking them is given, and which
+     * statuses read as no rows ({@code table.<id>.emptyOn}).
+     */
+    private record Prepared(URI uri, FieldMap stamps, Set<Integer> emptyOn) {
     }
 
     /**
@@ -244,6 +256,7 @@ public final class RestPlugin implements DataSourcePlugin {
             throw new Refused(NO_ENDPOINT);
         }
         refuseUnentitled(table, params);
+        final Set<Integer> emptyOn = emptyOn(id);
         final String expanded;
         try {
             expanded = template.expand(params);
@@ -289,7 +302,30 @@ public final class RestPlugin implements DataSourcePlugin {
         for (final String param : template.pathParams()) {
             stamps.put(columnOf(table, param), params.get(param));
         }
-        return new Prepared(uri, stamps.build());
+        return new Prepared(uri, stamps.build(), emptyOn);
+    }
+
+    /**
+     * {@code table.<id>.emptyOn}: the statuses a read takes as no rows (#329), say {@code 404} for a
+     * scoped resource that has been deleted. Off by default, so a 404 from a misconfigured path still
+     * fails the refresh rather than emptying the panel. An entry that is not a status in 300–599 is
+     * refused, naming the key: ignoring it would quietly keep a deleted resource's rows, and a 2xx
+     * would drop a body the service meant.
+     */
+    private Set<Integer> emptyOn(final String id) {
+        final String key = "table." + id + ".emptyOn";
+        final Set<Integer> statuses = new HashSet<>();
+        for (final String raw : ctx.config().getString(key, "").split(",")) {
+            final String entry = raw.trim();
+            if (entry.isEmpty()) {
+                continue;
+            }
+            if (!EMPTY_ON_STATUS.matcher(entry).matches()) {
+                throw new Refused("config '" + key + "' names '" + entry + "', which is not a non-2xx HTTP status");
+            }
+            statuses.add(Integer.parseInt(entry));
+        }
+        return Set.copyOf(statuses);
     }
 
     /**

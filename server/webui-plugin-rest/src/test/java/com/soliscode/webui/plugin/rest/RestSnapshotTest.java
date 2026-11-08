@@ -243,8 +243,57 @@ class RestSnapshotTest {
             wireMock.stubFor(get(urlEqualTo("/api/runs")).willReturn(aResponse().withStatus(200).withBody(body)));
             assertThrows(IllegalStateException.class, () -> read(runs, FieldMap.empty()), body);
         }
-        wireMock.stubFor(get(urlEqualTo("/api/runs")).willReturn(aResponse().withStatus(503)));
-        assertThrows(IllegalStateException.class, () -> read(runs, FieldMap.empty()));
+        for (final int status : List.of(503, 404, 302)) {
+            wireMock.stubFor(get(urlEqualTo("/api/runs")).willReturn(aResponse().withStatus(status)));
+            assertThrows(IllegalStateException.class, () -> read(runs, FieldMap.empty()), "HTTP " + status);
+        }
+    }
+
+    // --- emptyOn: a deleted resource reads as no rows (#329) -------------------------------------------
+
+    @Test
+    void aListedStatusIsNoRowsAndItsBodyIsNotRead() {
+        start(Map.of("table.agents.emptyOn", " 404 , 410"));
+        for (final int status : List.of(404, 410)) {
+            wireMock.stubFor(get(urlEqualTo("/api/runs/R1/agents"))
+                    .willReturn(aResponse().withStatus(status).withBody("not json")));
+            assertEquals(Map.of(), read(agents(), run("R1")), "HTTP " + status);
+        }
+    }
+
+    @Test
+    void anUnlistedNon2xxStillFailsWhenEmptyOnIsSet() {
+        start(Map.of("table.agents.emptyOn", "404"));
+        for (final int status : List.of(400, 403, 500, 503)) {
+            wireMock.stubFor(get(urlEqualTo("/api/runs/R1/agents")).willReturn(aResponse().withStatus(status)));
+            assertThrows(IllegalStateException.class, () -> read(agents(), run("R1")), "HTTP " + status);
+        }
+    }
+
+    @Test
+    void emptyOnIsPerTable() {
+        start(Map.of("table.agents.emptyOn", "404"));
+        wireMock.stubFor(get(urlEqualTo("/api/runs")).willReturn(aResponse().withStatus(404)));
+        assertThrows(IllegalStateException.class, () -> read(unscoped("runs", List.of("runId")), FieldMap.empty()));
+    }
+
+    @Test
+    void anEmptyOnEntryThatIsNotANon2xxStatusRefusesBeforeAnythingIsSent() {
+        for (final String bad : List.of("200", "204", "abc", "40", "4040", "+404", "600", "199", "404;410", "4o4")) {
+            start(Map.of("table.agents.emptyOn", "404," + bad));
+            final String reason = plugin.refuseScope(agents(), run("R1")).orElseThrow(() -> new AssertionError(bad));
+            assertTrue(reason.contains("table.agents.emptyOn") && reason.contains(bad), reason);
+            assertThrows(RestPlugin.Refused.class, () -> read(agents(), run("R1")), bad);
+        }
+        assertEquals(0, wireMock.getAllServeEvents().size());
+    }
+
+    @Test
+    void aBlankEmptyOnIsOff() {
+        start(Map.of("table.agents.emptyOn", " , "));
+        assertEquals(Optional.empty(), plugin.refuseScope(agents(), run("R1")));
+        wireMock.stubFor(get(urlEqualTo("/api/runs/R1/agents")).willReturn(aResponse().withStatus(404)));
+        assertThrows(IllegalStateException.class, () -> read(agents(), run("R1")));
     }
 
     // --- templates and their hostile values ------------------------------------------------------------
