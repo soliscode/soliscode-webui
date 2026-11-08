@@ -191,7 +191,8 @@ of every client param safe for every role entitled to the table, which is ADR-00
 - `code`, if a string matching `[A-Za-z0-9_.-]{1,64}`, else `HTTP_<status>`;
 - `message`, if a string, else "command rejected by the endpoint";
 - `fieldErrors`, or `errors` when that is absent: an array of `{field, message}`, at most 50 entries. An
-  entry is skipped unless `field` is a non-blank string of at most 128 characters and `message` a string.
+  entry is skipped unless `field` is a non-blank string of at most 128 characters with no control
+  characters, and `message` a string. Skipped entries do not count toward the 50.
 
 Each message, top-level or per field, has control characters replaced by spaces and is cut to 1024
 characters. A body that is not a JSON object gives today's `HTTP_<status>` and generic message. The
