@@ -1,10 +1,12 @@
 package com.soliscode.webui.plugin.rest;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import org.junit.jupiter.api.AfterAll;
@@ -18,6 +20,7 @@ import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.plugin.host.DefaultPluginHost;
+import com.soliscode.webui.plugin.host.RefreshOutcome;
 import com.soliscode.webui.plugin.host.SourceDefinition;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
@@ -96,7 +99,7 @@ class RestPullTableThroughTheHostTest {
                 List.of(TableSpec.Param.of("runId")), TableSpec.Feed.polled(refresh));
         host = DefaultPluginHost.create(transport, PluginRegistry.of(List.of(
                 new DiscoveredPlugin(new RestPlugin().descriptor(), RestPlugin.class))));
-        final Map<String, String> config = new java.util.HashMap<>(Map.of(
+        final Map<String, String> config = new HashMap<>(Map.of(
                 "baseUrl", wireMock.baseUrl(),
                 "table." + TABLE + ".url", "/api/runs/{runId}/agents"));
         config.putAll(extra);
@@ -144,6 +147,11 @@ class RestPullTableThroughTheHostTest {
         return condition.getAsBoolean();
     }
 
+    private RefreshOutcome refreshR1() throws Exception {
+        return host.refresh(new TableScope(TABLE, FieldMap.builder().string("runId", "R1").build())).orElseThrow()
+                .toCompletableFuture().get(10, TimeUnit.SECONDS);
+    }
+
     private static int reads() {
         return wireMock.findAll(getRequestedFor(urlEqualTo(PATH))).size();
     }
@@ -172,7 +180,7 @@ class RestPullTableThroughTheHostTest {
     }
 
     @Test
-    void aDeletedResourcesRowsAreClearedOnlyWhenItsStatusIsListed() {
+    void aListedStatusClearsTheScopesRows() throws Exception {
         // #329: the run is deleted, so its agents answer 404. Listed in emptyOn, that is no rows, and
         // the host removes what the table had; unlisted (the default), it is a failed refresh, and the
         // host keeps them.
@@ -181,22 +189,19 @@ class RestPullTableThroughTheHostTest {
         assertTrue(await(() -> rows.containsKey("2:R11:a")), "the scope's rows never reached the bus: " + rows);
 
         wireMock.stubFor(get(urlEqualTo(PATH)).willReturn(aResponse().withStatus(404).withBody("gone")));
-        assertEquals(1, host.invalidateTable(SOURCE, TABLE));
+        assertEquals(RefreshOutcome.APPLIED, refreshR1(), "a listed 404 is a read of no rows");
         assertTrue(await(rows::isEmpty), "a listed 404 should clear the table: " + rows);
     }
 
     @Test
-    void anUnlistedStatusKeepsTheRows() {
+    void anUnlistedStatusKeepsTheRows() throws Exception {
         wireMock.stubFor(get(urlEqualTo(PATH)).willReturn(okJson("[{\"agentId\":\"a\"}]")));
         start(Duration.ZERO);
         assertTrue(await(() -> rows.containsKey("2:R11:a")), "the scope's rows never reached the bus: " + rows);
 
         wireMock.stubFor(get(urlEqualTo(PATH)).willReturn(aResponse().withStatus(404)));
-        assertEquals(1, host.invalidateTable(SOURCE, TABLE));
-        assertTrue(await(() -> reads() >= 2), "the re-read was never sent");
-        // The failed read has been answered; give the host time it would need to (wrongly) clear.
-        final long settle = System.nanoTime() + Duration.ofMillis(300).toNanos();
-        await(() -> System.nanoTime() > settle);
-        assertTrue(rows.containsKey("2:R11:a"), "an unlisted 404 is a failed refresh, which keeps the rows");
+        // The outcome completes after the host has applied (or, here, declined to apply) the read.
+        assertEquals(RefreshOutcome.SOURCE_FAILED, refreshR1(), "an unlisted 404 is a failed refresh");
+        assertTrue(rows.containsKey("2:R11:a"), "a failed refresh keeps the rows");
     }
 }

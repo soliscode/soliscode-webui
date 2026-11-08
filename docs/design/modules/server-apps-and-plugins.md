@@ -144,14 +144,16 @@ steps, in this order:
 3. **Check.** A row missing a key column, a duplicate key, a body that is not an array of objects, or a
    non-2xx answer throws, and the host contains the throw as a failed refresh: the table keeps what it
    had. The one exception is a status listed in `table.<tableId>.emptyOn` (#329), read as no rows without
-   reading the body, so the host removes what the table had: a scoped resource that has been deleted
-   (`/api/runs/{runId}/agents` for a deleted run answers 404) then leaves the screen instead of staying on
-   it. It is off by default, so a 404 from a misconfigured path still fails the refresh rather than
+   parsing the body (it is still received, within `maxResponseBytes`), so the host removes what the
+   table had: a scoped resource that has been deleted (`/api/runs/{runId}/agents` for a deleted run
+   answers 404) then leaves the screen instead of staying on it. It is off by default, so a 404 from a misconfigured path still fails the refresh rather than
    silently emptying the panel, and it is per table. Each entry must be a status in 300–599 (three
    digits, no sign); any other entry refuses every read and `refuseScope`, naming the config key and the
    entry, since ignoring a typo would quietly keep a deleted resource's rows, and a 2xx would discard a
-   body the service meant. Note what this means for a param that is not stamped (a query placeholder's, or an unconsumed
-   one) whose column the rows lack: the column is a key column, so the whole read fails, not row by row.
+   body the service meant.
+
+   Note what this means for a param that is not stamped (a query placeholder's, or an unconsumed one)
+   whose column the rows lack: the column is a key column, so the whole read fails, not row by row.
    A carried param column must map to its declared type: a string param from a JSON string, an int64
    param from a JSON integer. A decimal param's column cannot be carried at all (a JSON integer that fits
    a long maps to int64, a fraction to float64, and `ScopeValues.matches` compares a decimal only with a
@@ -182,7 +184,8 @@ param id, never the client's value.
   whose param the template needs and lacks, whose value is refused, or which names a
   `principalParams` entry whose declared provenance is not `principal` (below); `refuseScope` gives
   the same answer, one reason per kind, so the subscriber is told rather than left waiting. A table
-  with no configured URL is refused the same way.
+  with no configured URL is refused the same way, and so is one whose `emptyOn` lists an entry that is
+  not a status in 300–599.
 - **A command**: a missing or refused value is a reject, `INVALID_PARAMS` (the code the framework and
   the system plugin already use) with a field error on that param, before the request is sent. The JSON
   body is unchanged: every param, consumed or not.

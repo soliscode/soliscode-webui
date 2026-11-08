@@ -197,7 +197,8 @@ public final class RestPlugin implements DataSourcePlugin {
         final Map<RecordKey, FieldMap> rows;
         if (read.emptyOn().contains(response.statusCode())) {
             // The operator listed this status as "the resource is gone": no rows, so the host clears
-            // what the table had instead of keeping it. The body is not read.
+            // what the table had instead of keeping it. The body is received (within maxResponseBytes) but
+            // not parsed.
             rows = Map.of();
         } else if (response.statusCode() / 100 != 2) {
             throw new IllegalStateException("table '" + table.tableId() + "' returned HTTP " + response.statusCode());
