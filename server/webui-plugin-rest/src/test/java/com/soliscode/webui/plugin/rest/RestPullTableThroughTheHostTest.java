@@ -1,10 +1,12 @@
 package com.soliscode.webui.plugin.rest;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import org.junit.jupiter.api.AfterAll;
@@ -18,6 +20,7 @@ import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.plugin.host.DefaultPluginHost;
+import com.soliscode.webui.plugin.host.RefreshOutcome;
 import com.soliscode.webui.plugin.host.SourceDefinition;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
@@ -27,6 +30,7 @@ import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.TableScope;
 import com.soliscode.webui.transport.spi.TableStatus;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
@@ -86,20 +90,30 @@ class RestPullTableThroughTheHostTest {
     }
 
     private void start(final Duration refresh) {
+        start(refresh, Map.of());
+    }
+
+    private void start(final Duration refresh, final Map<String, String> extra) {
         final TableSpec table = new TableSpec(TABLE, List.of("runId", "agentId"),
                 TableSpec.of(TABLE, List.of("runId", "agentId")).schema(), Map.of(),
                 List.of(TableSpec.Param.of("runId")), TableSpec.Feed.polled(refresh));
         host = DefaultPluginHost.create(transport, PluginRegistry.of(List.of(
                 new DiscoveredPlugin(new RestPlugin().descriptor(), RestPlugin.class))));
-        host.startSource(new SourceDefinition(SOURCE, "soliscode.rest", Map.of(
+        final Map<String, String> config = new HashMap<>(Map.of(
                 "baseUrl", wireMock.baseUrl(),
-                "table." + TABLE + ".url", "/api/runs/{runId}/agents"), List.of(table)));
+                "table." + TABLE + ".url", "/api/runs/{runId}/agents"));
+        config.putAll(extra);
+        host.startSource(new SourceDefinition(SOURCE, "soliscode.rest", config, List.of(table)));
         subscription = transport.subscribeRecords(TABLE, Map.of(), new RecordHandler() {
             @Override
             public void onDelta(final int partition, final long seq, final long srcTimestampMicros,
                     final RecordDelta delta) {
                 if (delta instanceof final RecordDelta.Upsert upsert) {
                     rows.put(upsert.key().value(), upsert.fields());
+                } else if (delta instanceof final RecordDelta.Delete delete) {
+                    rows.remove(delete.key().value());
+                } else if (delta instanceof RecordDelta.Clear) {
+                    rows.clear();
                 }
             }
 
@@ -133,6 +147,11 @@ class RestPullTableThroughTheHostTest {
         return condition.getAsBoolean();
     }
 
+    private RefreshOutcome refreshR1() throws Exception {
+        return host.refresh(new TableScope(TABLE, FieldMap.builder().string("runId", "R1").build())).orElseThrow()
+                .toCompletableFuture().get(10, TimeUnit.SECONDS);
+    }
+
     private static int reads() {
         return wireMock.findAll(getRequestedFor(urlEqualTo(PATH))).size();
     }
@@ -158,5 +177,31 @@ class RestPullTableThroughTheHostTest {
         wireMock.stubFor(get(urlEqualTo(PATH)).willReturn(okJson("[{\"agentId\":\"a\"}]")));
         start(Duration.ofMillis(200));
         assertTrue(await(() -> reads() >= 3), "re-read on refreshMs: " + reads() + " reads");
+    }
+
+    @Test
+    void aListedStatusClearsTheScopesRows() throws Exception {
+        // #329: the run is deleted, so its agents answer 404. Listed in emptyOn, that is no rows, and
+        // the host removes what the table had; unlisted (the default), it is a failed refresh, and the
+        // host keeps them.
+        wireMock.stubFor(get(urlEqualTo(PATH)).willReturn(okJson("[{\"agentId\":\"a\"}]")));
+        start(Duration.ZERO, Map.of("table." + TABLE + ".emptyOn", "404"));
+        assertTrue(await(() -> rows.containsKey("2:R11:a")), "the scope's rows never reached the bus: " + rows);
+
+        wireMock.stubFor(get(urlEqualTo(PATH)).willReturn(aResponse().withStatus(404).withBody("gone")));
+        assertEquals(RefreshOutcome.APPLIED, refreshR1(), "a listed 404 is a read of no rows");
+        assertTrue(await(rows::isEmpty), "a listed 404 should clear the table: " + rows);
+    }
+
+    @Test
+    void anUnlistedStatusKeepsTheRows() throws Exception {
+        wireMock.stubFor(get(urlEqualTo(PATH)).willReturn(okJson("[{\"agentId\":\"a\"}]")));
+        start(Duration.ZERO);
+        assertTrue(await(() -> rows.containsKey("2:R11:a")), "the scope's rows never reached the bus: " + rows);
+
+        wireMock.stubFor(get(urlEqualTo(PATH)).willReturn(aResponse().withStatus(404)));
+        // The outcome completes after the host has applied (or, here, declined to apply) the read.
+        assertEquals(RefreshOutcome.SOURCE_FAILED, refreshR1(), "an unlisted 404 is a failed refresh");
+        assertTrue(rows.containsKey("2:R11:a"), "a failed refresh keeps the rows");
     }
 }
