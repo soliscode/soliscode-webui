@@ -182,7 +182,8 @@ final class CommandRefreshIntegrationTest {
 
         awaitTrue(() -> READS.get() > opened, "the command re-read the table, with no cadence to do it");
         awaitTrue(() -> LAST_SEEN.get() == 1, "and the re-read saw the run the command started");
-        assertEquals(1, host.commandRefreshesAccepted());
+        // Awaited, not asserted: the host counts AFTER dispatching the read, so the read can finish first.
+        awaitTrue(() -> host.commandRefreshesAccepted() == 1, "the refresh was counted");
     }
 
     @Test

@@ -1127,7 +1127,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * the caller's: the application document is what relates a command to a table, and it is trusted.
      *
      * <p>Takes no host or runtime monitor (see {@link SourceRuntime#invalidateTable}): the caller is a
-     * plugin's reply thread. An unknown source, a push table and a table with no held scope are ordinary
+     * plugin's reply thread. The runtime half is pinned by {@code CommandRefreshTest}; the host half (a
+     * {@code ConcurrentHashMap} read and nothing else) is by inspection only, and no test fails if a lock
+     * is added here. An unknown source, a push table and a table with no held scope are ordinary
      * and return 0, logged at DEBUG.
      *
      * @return how many held scopes accepted the re-read

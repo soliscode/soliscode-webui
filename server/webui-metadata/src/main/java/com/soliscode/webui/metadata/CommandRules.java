@@ -185,7 +185,11 @@ public final class CommandRules {
                 continue; // a blank or unknown table source is the validator's own error
             }
             final String tableGroup = groupBySource.get(tableSource);
-            if (!group.equals(tableGroup)) {
+            if (tableGroup.isBlank()) {
+                err.accept(ebase, "command '" + id + "' refreshes table '" + tableId + "', whose source '"
+                        + tableSource + "' has no adapter group, so it never starts on the host that executes "
+                        + "the command");
+            } else if (!group.equals(tableGroup)) {
                 err.accept(ebase, "command '" + id + "' refreshes table '" + tableId + "', whose source '"
                         + tableSource + "' is in adapter group '" + tableGroup + "', not the command's '" + group
                         + "': the re-read runs on the host that executes the command");

@@ -2,6 +2,7 @@ package com.soliscode.webui.plugin.host;
 
 import java.lang.System.Logger.Level;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -61,6 +62,7 @@ public final class CommandBridge implements AutoCloseable {
 
     public CommandBridge(final Transport transport, final String adapterGroup, final SourceResolver resolver,
             final SuccessHook onResult) {
+        Objects.requireNonNull(onResult, "onResult");
         this.server = transport.commandServer(adapterGroup,
                 (envelope, reply) -> dispatch(envelope, resolver, reply, onResult));
     }

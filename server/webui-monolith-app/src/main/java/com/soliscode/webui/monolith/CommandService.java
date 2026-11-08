@@ -1,5 +1,7 @@
 package com.soliscode.webui.monolith;
 
+import java.util.Objects;
+
 import com.soliscode.webui.command.CommandAdmission;
 import com.soliscode.webui.command.CommandAudit;
 import com.soliscode.webui.command.CommandCatalog;
@@ -46,7 +48,7 @@ public final class CommandService implements AutoCloseable {
      */
     public CommandService(final Transport transport, final CommandBridge.SourceResolver resolver,
             final CommandCatalog catalog, final CommandAudit audit, final TableRefresher tableRefresher) {
-        this.refresher = tableRefresher;
+        this.refresher = Objects.requireNonNull(tableRefresher, "tableRefresher");
         this.router = new CommandRouter(catalog, transport.commandClient(), CommandAdmission.ALLOW_ALL,
                 audit, scheduler);
         this.bridge = new CommandBridge(transport, ADAPTER_GROUP, resolver, this::refreshFor);

@@ -5263,6 +5263,105 @@
         "ok": false,
         "errorContains": "is in adapter group 'far-adapters', not the command's 'monolith'"
       }
+    },
+    {
+      "name": "refreshes (1.29): a table whose source has no adapter group never starts on the command's host",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.admin",
+            "plugin": "admin",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.sim",
+            "plugin": "sim",
+            "adapterGroup": "monolith"
+          },
+          {
+            "id": "src.far",
+            "plugin": "far"
+          }
+        ],
+        "tables": [
+          {
+            "id": "runs",
+            "type": "source",
+            "source": "src.sim",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          },
+          {
+            "id": "agents",
+            "type": "source",
+            "source": "src.sim",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot",
+            "refreshMs": 1000
+          },
+          {
+            "id": "ticks",
+            "type": "source",
+            "source": "src.sim",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "far",
+            "type": "source",
+            "source": "src.far",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              }
+            ],
+            "mode": "snapshot"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.start-run",
+            "title": "Start run",
+            "source": "src.admin",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the runs table before retrying.",
+            "params": [],
+            "refreshes": ["far"]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["whose source 'src.far' has no adapter group"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "whose source 'src.far' has no adapter group"
+      }
     }
   ]
 }
