@@ -147,7 +147,7 @@ steps, in this order:
    A carried param column must map to its declared type: a string param from a JSON string, an int64
    param from a JSON integer. A decimal param's column cannot be carried at all (a JSON integer that fits
    a long maps to int64, a fraction to float64, and `ScopeValues.matches` compares a decimal only with a
-   decimal), nor can a float64 param's whose values are whole numbers; such a param must be path-stamped,
+   decimal), nor can that of a float64 param whose values are whole numbers; such a param must be path-stamped,
    or declared int64 or string. A column that does not match drops every row at the guard.
 
 At most `maxRows` rows are returned and the rest reported as truncation.
