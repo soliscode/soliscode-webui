@@ -262,8 +262,8 @@ cannot know its param names then. It declares `supportedParams = {ANY_PARAM}` in
 - **It fails closed on an older host.** The constant is an element of the existing set, not a new record
   component, so the record's canonical constructor is unchanged; a host before 0.6 compares param ids
   against the literal `"*"`, matches none, and refuses the source. (A plugin declaring 0.6 does not load
-  there anyway; this is the case of a left-behind declaration.) A metadata param id is an identifier, so
-  no real param is named `*`.
+  there anyway; this is the case of a left-behind declaration.) A scope param id must match `MetadataIds`'
+  identifier shape (`TableParams`), so no real param is named `*`.
 
 **SPI versioning.** The SPI carries its own semantic version, declared in the plugin jar
 manifest (`SolisCode-SPI-Version`, doc 12) and in the descriptor. Host policy: a plugin built
