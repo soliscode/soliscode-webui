@@ -62,6 +62,13 @@
       <artifactId>slf4j-simple</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- The in-proc bus, to drive a pull table through the real host end to end (#318). -->
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-transport-inproc</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+    </dependency>
     <!-- The real host discovery, to prove the shaded jar is discoverable (packaging IT). -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>

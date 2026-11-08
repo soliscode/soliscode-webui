@@ -317,6 +317,19 @@ class RestSnapshotTest {
         wireMock.verify(getRequestedFor(urlEqualTo("/api/runs/evil.com%2Fx")));
     }
 
+    @Test
+    void withoutABaseUrlAPlaceholderInTheHostIsStillRefused() {
+        // No origin check runs without a baseUrl, so the authority rule is the only thing between a
+        // client's value and the host the request goes to.
+        start(Map.of("baseUrl", "", "table.abs.url", "http://{runId}/api"));
+        final TableSpec abs = scoped("abs", List.of("runId"), TableSpec.Param.of("runId"));
+        assertEquals(Optional.of(RestPlugin.NO_ENDPOINT), plugin.refuseScope(abs, run("localhost:" + wireMock.port())));
+        assertThrows(RestPlugin.Refused.class, () -> read(abs, run("localhost:" + wireMock.port())));
+        start(Map.of("baseUrl", "", "table.abs.url", "//{runId}/api"));
+        assertThrows(RestPlugin.Refused.class, () -> read(abs, run("localhost:" + wireMock.port())));
+        assertEquals(0, wireMock.getAllServeEvents().size());
+    }
+
     // --- principalParams: ADR-0035 §6, which the host cannot enforce for ANY_PARAM --------------------
 
     @Test
