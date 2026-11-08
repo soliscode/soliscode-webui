@@ -95,7 +95,13 @@ record PluginDescriptor(String pluginId,            // e.g. "soliscode.kafka-con
                         Version spiVersion,         // data-source SPI, or null if it serves no data
                         Set<Capability> capabilities,   // SUBSCRIBE, QUERY, COMMAND — data-source only
                         Set<String> patchableConfigKeys,  // O7: keys adoptable live via reconfigure()
-                        Version actionSpiVersion) {}  // action SPI, or null if it services no actions
+                        Version actionSpiVersion,   // action SPI, or null if it services no actions
+                        Set<String> supportedParams,      // ADR-0035 §2: the params it can be scoped by;
+                                                          // ANY_PARAM ("*") = named by its config (#318)
+                        Set<String> entitlementParams) {  // ADR-0035 §6: ⊆ supportedParams, never "*"
+  static final String ANY_PARAM = "*";
+  boolean supportsParam(String id);                 // contains(id) || contains(ANY_PARAM)
+}
 
 // Hot-patchable config (ADR-0021 / O7): the Plugin Host hot-patches a source whose config change touches
 // ONLY keys in patchableConfigKeys (it calls reconfigure(newConfig) on the live instance and remembers the
@@ -237,6 +243,27 @@ shade-excluded), so the plugin links the host's copy at runtime. A plugin using 
 declaring an older version satisfies the load policy, loads, and throws `NoSuchMethodError` at the first
 call — contained, logged, and invisible. The refusal at load protects an *honest* declaration and nothing
 else.
+
+**A plugin whose params come from its config (`ANY_PARAM`, SPI 0.6, #318).** `supportedParams` is read
+from the descriptor, and the descriptor is probed at discovery, before `init` and before any source's
+config exists. A plugin that serves whatever endpoints an operator configures, such as the REST plugin,
+cannot know its param names then. It declares `supportedParams = {ANY_PARAM}` instead, and the host's
+*undeclared* refusal (above) passes every param id for it. What the declaration hands over:
+
+- **The plugin owes the check the host can no longer make**, on every read: a read whose scope it cannot
+  honour, wholly, throws, and is never answered with rows from a wider scope. The ingest guard
+  (`SourceIngestBridge.outOfScope`) still drops any row whose param column disagrees with the scope, so
+  a mistake there empties a panel rather than leaking, and the TCK's `…RowsBelongToTheScopeAskedFor`
+  cases are where the plugin's own build sees it.
+- **It cannot name an entitlement-bearing param**, because it names no params. `"*"` in
+  `entitlementParams` is refused by the descriptor's constructor, so the §6 refusal never fires for such
+  a plugin: a document that lets a client choose whose data a URL reads relies on the service behind
+  it to authorise the caller, and should declare that param `provenance: principal`.
+- **It fails closed on an older host.** The constant is an element of the existing set, not a new record
+  component, so the record's canonical constructor is unchanged; a host before 0.6 compares param ids
+  against the literal `"*"`, matches none, and refuses the source. (A plugin declaring 0.6 does not load
+  there anyway; this is the case of a left-behind declaration.) A metadata param id is an identifier, so
+  no real param is named `*`.
 
 **SPI versioning.** The SPI carries its own semantic version, declared in the plugin jar
 manifest (`SolisCode-SPI-Version`, doc 12) and in the descriptor. Host policy: a plugin built

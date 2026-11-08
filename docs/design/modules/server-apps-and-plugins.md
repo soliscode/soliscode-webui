@@ -109,11 +109,44 @@ non-recursively; the `-plugin` classifier is a build convention, not a load rule
 
 ### webui-plugin-rest
 
-- **Capabilities**: `QUERY`, `COMMAND`.
-- **Config schema sketch**: `{ baseUrl, auth: {type: none|basic|bearer|oauth2, ...},
-  queries: { <ref>: { path, method, params→query/body mapping, rowsPointer, keyFields[] } },
-  commands: { <commandId>: { path, method, bodyTemplate } }, timeoutMs }`.
-- **Testing**: TCK + WireMock (pagination, error mapping to `COMMAND_REJECT`, timeouts).
+- **Capabilities**: `QUERY`, `SNAPSHOT` (a pull table, #318), `COMMAND`. `supportedParams` is
+  `ANY_PARAM` (plugin-spi.md), because a table's params are named by its URL in config.
+- **Config** (flat keys, each URL resolved against `baseUrl` and refused if it leaves its origin):
+  `baseUrl`, `httpTimeoutMs` (10000), `maxResponseBytes` (10 MiB), `query.<ref>.url`,
+  `table.<tableId>.url`, `command.<id>.url`, `command.<id>.method` (POST). A table's URL is config, not
+  its `sourceOptions`, so it stays the operator's, beside the origin it is checked against.
+- **A pull table** (`feed: snapshot`, refreshed by `refreshMs`, by invalidation, or by a command's
+  `refreshes`): a GET of `table.<tableId>.url` whose body is a JSON array of objects, one row each, with
+  the same value mapping as a query (string, bool, int64 or decimal for an integer too big for one,
+  float64; a nested object or array as its JSON text; null omitted). The row's key is its key columns'
+  values: one column's value as text, or, for several, each value as `<length>:<text>` concatenated, so
+  no two distinct tuples share a key. A row missing a key column, a duplicate key, a body that is not an
+  array of objects, or a non-2xx answer throws, which the host contains as a failed refresh. At most
+  `maxRows` rows are returned and the rest reported as truncation.
+- **`{param}` templates**, in table and command URLs. A placeholder is `{` + a param id + `}`, filled
+  from the scope (a table) or the params (a command) with the value's text (a decimal as plain text)
+  percent-encoded as one path segment: every byte but RFC 3986's unreserved characters is encoded, so a
+  value cannot add a segment, a query or a fragment. A value of `""`, `.` or `..`, a value with no text
+  form (bytes), or a placeholder whose param is absent is refused. A placeholder before the end of an
+  absolute URL's authority is refused, so a value can never choose the host.
+  - **A table**: a scope param the URL does not consume goes on the query string, as for a query. A
+    path-consumed param's column is added to a row that lacks it, carrying the scope's value, since a
+    resource addressed by it belongs to it; a row that carries the column keeps its own value, so one
+    that disagrees is dropped by the host's ingest guard rather than relabelled. A query-string param is
+    never added: the service may have ignored it. `refuseScope` names a missing placeholder param, so the
+    subscriber is told rather than left waiting.
+  - **A command**: a missing or refused value rejects before the ack, `MISSING_PARAM` or `INVALID_PARAM`
+    with a field error on that param. The JSON body is unchanged: every param, consumed or not.
+- **A command refusal** (non-2xx): when the body is a JSON object, its `code` (if it matches
+  `[A-Za-z0-9_.-]{1,64}`), its `message` (a string, control characters replaced by spaces, cut to 1024
+  characters) and its `fieldErrors` (or, if absent, `errors`: an array of `{field, message}` objects;
+  at most 50, an entry whose field is not a non-blank string of at most 128 characters skipped) reach the
+  client. Anything absent or malformed falls back to `HTTP_<status>` and "command rejected by the
+  endpoint", as before. The service is the operator's, so its words are passed on; the plugin bounds
+  their size and shape, and the host passes a reject through unchanged. The status alone is logged.
+- **Testing**: TCK (QUERY, COMMAND, and the snapshot suites over a scoped, templated table) + WireMock
+  (types, templates and their hostile values, refusal bodies) + an end-to-end case through the real
+  plugin host (a scoped pull table is accepted, read at the templated URL, and re-read on invalidation).
 
 ### webui-plugin-kafka
 
