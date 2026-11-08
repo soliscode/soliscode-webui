@@ -128,13 +128,13 @@ blank body (a 204) is no rows. Values map as for a query: string, bool, int64 (d
 too big for one), float64; a nested object or array as its JSON text; null omitted. A read takes three
 steps, in this order:
 
-1. **Stamp.** For each param the URL's *path or query template* consumed, a row lacking the param's
+1. **Stamp.** For each param a placeholder in the URL's *path* consumed, a row lacking the param's
    column gets the scope's value in it. A resource addressed by that value belongs to it, and the column
    is a key column (`TableParams` refuses a param whose column is not), so without this a row of
    `/accounts/{account}/orders` could not even be keyed. A row that carries the column keeps its own
    value: if it disagrees, the host's ingest guard drops it rather than the plugin relabelling it. A
-   param sent only on the query string as an *unconsumed* param (below) is never stamped, since the
-   service may have ignored it.
+   param that reaches the service only in the query, by a query placeholder or as an *unconsumed* param
+   (below), is never stamped, since the service may have ignored it.
 2. **Key.** The row's key is its key columns' values in text form (below): one column's text, or, for
    several, each as `<n>:<text>` concatenated, where `n` is the text's `String.length()`, so no two
    distinct tuples share a key.

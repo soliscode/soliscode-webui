@@ -256,8 +256,8 @@ cannot know its param names then. It declares `supportedParams = {ANY_PARAM}` in
   one that disagrees is dropped. A column the *plugin* fills in itself (the REST plugin stamps the
   params its URL path consumed, server-apps-and-plugins.md) is compared against the value the plugin
   copied from the scope, so a stamping mistake relabels rows and nothing drops them. That is why the
-  rule for what is stamped is narrow, and why a test pins that an unconsumed (query-string) param is
-  never stamped. The TCK's `…RowsBelongToTheScopeAskedFor` cases are where a plugin's own build sees
+  rule for what is stamped is narrow, and why a test pins that a param reaching the service only in
+  the query is never stamped. The TCK's `…RowsBelongToTheScopeAskedFor` cases are where a plugin's own build sees
   the rest.
 - **The host's entitlement refusal (ADR-0035 §6) cannot fire**, because the plugin names no params, and
   `"*"` in `entitlementParams` is refused by the descriptor's constructor. Such a plugin restores it
