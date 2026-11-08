@@ -167,6 +167,33 @@ class SubscriptionParamsTest {
         assertTrue(thrown.getMessage().contains("subset"), thrown.getMessage());
     }
 
+    /**
+     * {@code ANY_PARAM} supports every param id (#318), and a plugin naming params supports only those.
+     */
+    @Test
+    void anyParamSupportsEveryParamAndANamedSetOnlyItsOwn() {
+        final PluginDescriptor any = new PluginDescriptor("p", Version.of(1, 0, 0), Version.of(0, 6, 0),
+                Set.of(Capability.SNAPSHOT), Set.of(), null, Set.of(PluginDescriptor.ANY_PARAM), Set.of());
+        assertTrue(any.supportsParam("account"));
+        final PluginDescriptor named = new PluginDescriptor("p", Version.of(1, 0, 0), Version.of(0, 6, 0),
+                Set.of(Capability.SNAPSHOT), Set.of(), null, Set.of("dir"), Set.of());
+        assertTrue(named.supportsParam("dir"));
+        assertTrue(!named.supportsParam("account"), "a named set does not support another param");
+    }
+
+    /**
+     * ...but "every param is entitlement-bearing" names nothing the host could check, so it is refused
+     * even though {@code "*"} is in {@code supportedParams} and the subset rule alone would pass it.
+     */
+    @Test
+    void anyParamIsNotAnEntitlementParam() {
+        final IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
+                () -> new PluginDescriptor("p", Version.of(1, 0, 0), Version.of(0, 6, 0),
+                        Set.of(Capability.SNAPSHOT), Set.of(), null, Set.of(PluginDescriptor.ANY_PARAM),
+                        Set.of(PluginDescriptor.ANY_PARAM)));
+        assertTrue(thrown.getMessage().contains("not one"), thrown.getMessage());
+    }
+
     /** The pull path carries params too — the gap that made the motivating source unbuildable. */
     @Test
     void theSnapshotRequestCarriesParams() {
