@@ -12,55 +12,87 @@ import java.net.http.HttpResponse.BodySubscribers;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.field.TableSchema;
+import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.CommandCallback;
 import com.soliscode.webui.datasource.spi.CommandRequest;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
+import com.soliscode.webui.datasource.spi.FieldError;
 import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.QueryCursor;
 import com.soliscode.webui.datasource.spi.QuerySpec;
+import com.soliscode.webui.datasource.spi.SnapshotRequest;
+import com.soliscode.webui.datasource.spi.SnapshotResult;
+import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.Version;
 
 /**
- * An HTTP/JSON data-source plugin (plugin-spi.md). QUERY does an HTTP GET of a metadata-defined endpoint
- * and pages the returned JSON array of objects; COMMAND sends the request parameters as a JSON body
- * (POST by default) and replies with the parsed response or a sanitized rejection. Endpoints come from
- * config: {@code query.<ref>.url} and {@code command.<id>.url} (resolved against an optional
- * {@code baseUrl}); {@code command.<id>.method} overrides the HTTP method.
+ * An HTTP/JSON data-source plugin (plugin-spi.md; server-apps-and-plugins.md §webui-plugin-rest, the
+ * authoritative description of everything below).
  *
- * <p>Uses the JDK {@link HttpClient}; the host invokes {@code query}/{@code execute} on a scheduler
- * thread, so the blocking send is fine. JSON numbers map to int (integral) or double; objects/arrays are
- * carried as their JSON text.
+ * <ul>
+ *   <li><b>QUERY</b> GETs {@code query.<ref>.url}, the params as its query string, and pages the
+ *       returned JSON array of objects.</li>
+ *   <li><b>SNAPSHOT</b> (a pull table, #318) GETs {@code table.<tableId>.url} on the host's cadence;
+ *       the plugin holds nothing between reads. {@code {param}} placeholders are filled from the
+ *       scope; a scope param no placeholder consumes goes on the query string.</li>
+ *   <li><b>COMMAND</b> sends the params as a JSON body (POST by default; {@code command.<id>.method})
+ *       to {@code command.<id>.url}, whose placeholders are filled from the params, and replies with the
+ *       parsed response or a rejection carrying the body's code, message and field errors, bounded.</li>
+ * </ul>
+ *
+ * <p>Every URL is resolved against an optional {@code baseUrl} and refused if it leaves that origin.
+ * The descriptor declares {@link PluginDescriptor#ANY_PARAM}, since a table's params are named by its
+ * URL in config, which the descriptor is read before; what the host can then no longer check, each read
+ * checks (see {@link #prepare}).
+ *
+ * <p>Uses the JDK {@link HttpClient}; the host invokes {@code query}/{@code snapshot}/{@code execute}
+ * on a scheduler thread, so the blocking send is fine. JSON numbers map to int64, decimal (an integer
+ * too big for a long) or float64; a nested object or array is carried as its JSON text; null is omitted.
  */
 public final class RestPlugin implements DataSourcePlugin {
+
+    /** The code the framework uses for a param a command cannot take (SubscribeRejects, SystemInfoPlugin). */
+    static final String INVALID_PARAMS = "INVALID_PARAMS";
+    static final String GENERIC_REFUSAL = "command rejected by the endpoint";
+    static final int MAX_MESSAGE = 1024;
+    static final int MAX_FIELD = 128;
+    static final int MAX_FIELD_ERRORS = 50;
+    /** The one reason given for a table whose endpoint is missing or misconfigured. */
+    static final String NO_ENDPOINT = "this table has no usable endpoint configured";
 
     private static final System.Logger LOG = System.getLogger(RestPlugin.class.getName());
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /** W3C trace-propagation headers forwarded from a command's trace context (allowlist). */
     private static final Set<String> TRACE_HEADERS = Set.of("traceparent", "tracestate", "baggage");
+    /** A refusal's code is passed through only in this shape; anything else becomes {@code HTTP_<status>}. */
+    private static final Pattern REFUSAL_CODE = Pattern.compile("[A-Za-z0-9_.-]{1,64}");
 
     private final AtomicReference<HealthStatus> health = new AtomicReference<>(HealthStatus.down("not started"));
-    private PluginContext ctx;
+    private volatile PluginContext ctx;
     private HttpClient http;
     private String baseUrl;
     private Duration httpTimeout;
@@ -68,8 +100,11 @@ public final class RestPlugin implements DataSourcePlugin {
 
     @Override
     public PluginDescriptor descriptor() {
-        return new PluginDescriptor("soliscode.rest", Version.of(0, 1, 0), Version.of(0, 1, 0),
-                Set.of(Capability.QUERY, Capability.COMMAND));
+        // Must equal the pom's solis.spi.version: discovery cross-checks the manifest (#46). 0.6 is the
+        // first SPI with ANY_PARAM, and an older host would treat "*" as a literal id and refuse.
+        return new PluginDescriptor("soliscode.rest", Version.of(0, 2, 0), Version.of(0, 6, 0),
+                Set.of(Capability.QUERY, Capability.SNAPSHOT, Capability.COMMAND), Set.of(), null,
+                Set.of(PluginDescriptor.ANY_PARAM), Set.of());
     }
 
     @Override
@@ -120,6 +155,229 @@ public final class RestPlugin implements DataSourcePlugin {
         return new RestQueryCursor(parseRows(response.body()), spec.pageSize());
     }
 
+    // --- SNAPSHOT: a pull table ------------------------------------------------------------------------
+
+    /**
+     * Why this scope cannot be read, or empty. The same checks every read makes ({@link #prepare}), so
+     * a subscriber is told rather than left waiting on a table that never fills. One fixed reason per
+     * kind, naming at most a param id or this plugin's config key: nothing about the service.
+     */
+    @Override
+    public Optional<String> refuseScope(final TableSpec table, final FieldMap params) {
+        if (ctx == null) {
+            return Optional.empty();   // not initialised (or racing stop): nothing to say
+        }
+        try {
+            prepare(table, params);
+            return Optional.empty();
+        } catch (final Refused refused) {
+            return Optional.of(refused.getMessage());
+        }
+    }
+
+    @Override
+    public SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
+        final Prepared read = prepare(table, request.params());
+        final HttpRequest httpRequest = HttpRequest.newBuilder(read.uri()).timeout(httpTimeout).GET().build();
+        final HttpResponse<String> response;
+        try {
+            response = sendWithin(httpRequest, httpTimeout);
+        } catch (final IOException e) {
+            throw new IllegalStateException("table '" + table.tableId() + "' could not be read", e);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("table '" + table.tableId() + "' read was interrupted", e);
+        }
+        if (response.statusCode() / 100 != 2) {
+            throw new IllegalStateException("table '" + table.tableId() + "' returned HTTP " + response.statusCode());
+        }
+        final Map<RecordKey, FieldMap> rows = keyedRows(table, read.stamps(), response.body());
+        final List<Map.Entry<RecordKey, FieldMap>> all = new ArrayList<>(rows.entrySet());
+        final boolean truncated = all.size() > request.maxRows();
+        final Iterator<Map.Entry<RecordKey, FieldMap>> iterator =
+                (truncated ? all.subList(0, request.maxRows()) : all).iterator();
+        return new SnapshotResult() {
+            @Override
+            public Iterator<Map.Entry<RecordKey, FieldMap>> rows() {
+                return iterator;
+            }
+
+            @Override
+            public boolean truncated() {
+                return truncated;
+            }
+
+            @Override
+            public void close() {
+                // Nothing held: the body was read whole.
+            }
+        };
+    }
+
+    /** A table read, ready to send: where, and which scope columns a row lacking them is given. */
+    private record Prepared(URI uri, FieldMap stamps) {
+    }
+
+    /**
+     * Every check a read of {@code table} at {@code params} makes before it is sent — the checks the
+     * host stopped making when this plugin declared {@code ANY_PARAM}, and the ones that keep a client's
+     * value from choosing where the request goes.
+     *
+     * @throws Refused with the client-visible reason
+     */
+    private Prepared prepare(final TableSpec table, final FieldMap params) {
+        final String id = table.tableId();
+        final String configured = ctx.config().getString("table." + id + ".url").orElse(null);
+        if (configured == null || configured.isBlank()) {
+            throw new Refused(NO_ENDPOINT);
+        }
+        final UrlTemplate template;
+        try {
+            template = UrlTemplate.parse(configured);
+            if (configured.indexOf('#') >= 0) {
+                throw new IllegalStateException("endpoint for table '" + id + "' has a fragment");
+            }
+        } catch (final IllegalStateException e) {
+            LOG.log(System.Logger.Level.WARNING, () -> "rest table '" + id + "': " + e.getMessage());
+            throw new Refused(NO_ENDPOINT);
+        }
+        refuseUnentitled(table, params);
+        final String expanded;
+        try {
+            expanded = template.expand(params);
+        } catch (final UrlTemplate.Missing e) {
+            throw new Refused("'" + e.param() + "' is required to read this table");
+        } catch (final UrlTemplate.Invalid e) {
+            throw new Refused("'" + e.param() + "' is not a value this table can be read by");
+        }
+        final StringBuilder query = new StringBuilder();
+        for (final String param : template.unconsumed(params)) {
+            final Object value = params.get(param);
+            if (value == null) {
+                continue;
+            }
+            final String text;
+            try {
+                text = UrlTemplate.text(param, value);
+            } catch (final UrlTemplate.Invalid e) {
+                throw new Refused("'" + e.param() + "' is not a value this table can be read by");
+            }
+            query.append(query.isEmpty() ? (expanded.indexOf('?') >= 0 ? '&' : '?') : '&')
+                    .append(UrlTemplate.encode(param)).append('=').append(UrlTemplate.encode(text));
+        }
+        final URI uri;
+        try {
+            uri = resolve(expanded, query.toString());
+        } catch (final IllegalArgumentException | IllegalStateException e) {
+            LOG.log(System.Logger.Level.WARNING, () -> "rest table '" + id + "': endpoint refused: " + e.getMessage());
+            throw new Refused(NO_ENDPOINT);
+        }
+        // Only PATH placeholders address the resource, so only their params may be stamped (below).
+        final FieldMap.Builder stamps = FieldMap.builder();
+        for (final String param : template.pathParams()) {
+            stamps.put(columnOf(table, param), params.get(param));
+        }
+        return new Prepared(uri, stamps.build());
+    }
+
+    /**
+     * ADR-0035 §6, which the host cannot enforce for an {@code ANY_PARAM} plugin: a param the operator
+     * lists in {@code table.<id>.principalParams} decides whose data a URL reads, and the service is
+     * sent no caller identity, so its value must come from the session. A listed id the table does not
+     * declare is refused too: a typo must not switch the check off (it would fail OPEN).
+     */
+    private void refuseUnentitled(final TableSpec table, final FieldMap params) {
+        final String key = "table." + table.tableId() + ".principalParams";
+        final String listed = ctx.config().getString(key, "");
+        for (final String raw : listed.split(",")) {
+            final String param = raw.trim();
+            if (param.isEmpty()) {
+                continue;
+            }
+            final TableSpec.Param declared = table.params().stream()
+                    .filter(p -> p.id().equals(param)).findFirst().orElse(null);
+            if (declared == null) {
+                throw new Refused("config '" + key + "' names '" + param + "', which this table does not declare");
+            }
+            if (declared.provenance() != TableSpec.Provenance.PRINCIPAL) {
+                throw new Refused("'" + param + "' must come from the session (provenance principal)");
+            }
+        }
+    }
+
+    /** The column a param's value is carried in: its declared column, or its id. */
+    private static String columnOf(final TableSpec table, final String param) {
+        return table.params().stream().filter(p -> p.id().equals(param)).map(TableSpec.Param::column)
+                .findFirst().orElse(param);
+    }
+
+    /**
+     * Stamp, then key, then check (server-apps-and-plugins.md): the order matters, because a param's
+     * column is a key column, so a row of {@code /accounts/{account}/orders} could not be keyed at all
+     * until its {@code account} is stamped. A row that carries a stamped column keeps its OWN value, so
+     * one that disagrees reaches the host's ingest guard and is dropped there, never relabelled here.
+     */
+    private static Map<RecordKey, FieldMap> keyedRows(final TableSpec table, final FieldMap stamps,
+            final String body) {
+        if (body == null || body.isBlank()) {
+            return Map.of();   // a 204, or an empty body: no rows
+        }
+        final JsonNode root = parse(body);
+        if (!root.isArray()) {
+            throw new IllegalStateException("table '" + table.tableId() + "' expected a JSON array of objects");
+        }
+        final Map<RecordKey, FieldMap> rows = new LinkedHashMap<>();
+        for (final JsonNode element : root) {
+            if (!element.isObject()) {
+                throw new IllegalStateException("table '" + table.tableId() + "' expected a JSON array of objects");
+            }
+            FieldMap row = jsonToFieldMap(element);
+            final FieldMap.Builder missing = FieldMap.builder();
+            boolean stamped = false;
+            for (final String column : stamps.columns()) {
+                if (!row.has(column)) {
+                    missing.put(column, stamps.get(column));
+                    stamped = true;
+                }
+            }
+            if (stamped) {
+                row = row.merge(missing.build());
+            }
+            final RecordKey key = keyOf(table, row);
+            if (rows.putIfAbsent(key, row) != null) {
+                throw new IllegalStateException("table '" + table.tableId() + "' returned two rows with one key");
+            }
+        }
+        return rows;
+    }
+
+    /** One key column's text, or several as {@code <length>:<text>} each — injective across tuples. */
+    static RecordKey keyOf(final TableSpec table, final FieldMap row) {
+        final List<String> keyColumns = table.keyColumns();
+        if (keyColumns.size() == 1) {
+            return RecordKey.of(keyText(table, keyColumns.get(0), row));
+        }
+        final StringBuilder key = new StringBuilder();
+        for (final String column : keyColumns) {
+            final String text = keyText(table, column, row);
+            key.append(text.length()).append(':').append(text);
+        }
+        return RecordKey.of(key.toString());
+    }
+
+    private static String keyText(final TableSpec table, final String column, final FieldMap row) {
+        final Object value = row.get(column);
+        if (value == null) {
+            throw new IllegalStateException("table '" + table.tableId() + "' returned a row without key column '"
+                    + column + "'");
+        }
+        // A row's decimal is a JSON integer (scale 0) or a stamped scope decimal (already bounded), so
+        // toPlainString cannot amplify here.
+        return value instanceof final BigDecimal decimal ? decimal.toPlainString() : String.valueOf(value);
+    }
+
+    // --- COMMAND ---------------------------------------------------------------------------------------
+
     @Override
     public void execute(final CommandRequest command, final CommandCallback callback) {
         final String path = ctx.config().getString("command." + command.commandId() + ".url").orElse(null);
@@ -127,8 +385,20 @@ public final class RestPlugin implements DataSourcePlugin {
             callback.reject("NO_SUCH_COMMAND", "no configured command", List.of());
             return;
         }
+        final String expanded;
+        try {
+            expanded = UrlTemplate.parse(path).expand(command.params());
+        } catch (final UrlTemplate.Missing e) {
+            callback.reject(INVALID_PARAMS, "'" + e.param() + "' is required",
+                    List.of(new FieldError(e.param(), "required")));
+            return;
+        } catch (final UrlTemplate.Invalid e) {
+            callback.reject(INVALID_PARAMS, "'" + e.param() + "' is not a valid value for this command",
+                    List.of(new FieldError(e.param(), "not a valid value for this command")));
+            return;
+        }
         final String method = ctx.config().getString("command." + command.commandId() + ".method", "POST");
-        final HttpRequest.Builder builder = HttpRequest.newBuilder(resolve(path, ""))
+        final HttpRequest.Builder builder = HttpRequest.newBuilder(resolve(expanded, ""))
                 .timeout(command.timeout())
                 .header("Content-Type", "application/json")
                 .method(method, HttpRequest.BodyPublishers.ofString(toJson(command.params())));
@@ -153,11 +423,94 @@ public final class RestPlugin implements DataSourcePlugin {
         if (response.statusCode() / 100 == 2) {
             callback.result(jsonToFieldMap(parseObject(response.body())));
         } else {
+            // The status alone is logged: the body is the service's words for the user, not for the log.
             LOG.log(System.Logger.Level.WARNING,
                     () -> "rest command '" + command.commandId() + "' HTTP " + response.statusCode());
-            callback.reject("HTTP_" + response.statusCode(), "command rejected by the endpoint", List.of());
+            final Refusal refusal = refusal(response.statusCode(), response.body());
+            callback.reject(refusal.code(), refusal.message(), refusal.fieldErrors());
         }
     }
+
+    /** A command refusal as the client will see it. */
+    record Refusal(String code, String message, List<FieldError> fieldErrors) {
+    }
+
+    /**
+     * The service's refusal, field by field: each part passes through when it has the right shape and
+     * falls back on its own when it does not, so a bad code does not cost a good message. Bounded in
+     * size and shape here, because the host passes a reject through unchanged.
+     */
+    static Refusal refusal(final int status, final String body) {
+        String code = "HTTP_" + status;
+        String message = GENERIC_REFUSAL;
+        final List<FieldError> errors = new ArrayList<>();
+        final JsonNode node = parseQuietly(body);
+        if (node != null && node.isObject()) {
+            final JsonNode codeNode = node.get("code");
+            if (codeNode != null && codeNode.isTextual() && REFUSAL_CODE.matcher(codeNode.asText()).matches()) {
+                code = codeNode.asText();
+            }
+            final JsonNode messageNode = node.get("message");
+            if (messageNode != null && messageNode.isTextual()) {
+                message = clean(messageNode.asText());
+            }
+            final JsonNode list = node.has("fieldErrors") ? node.get("fieldErrors") : node.get("errors");
+            if (list != null && list.isArray()) {
+                for (final JsonNode entry : list) {
+                    if (errors.size() >= MAX_FIELD_ERRORS) {
+                        break;
+                    }
+                    final FieldError error = fieldError(entry);
+                    if (error != null) {
+                        errors.add(error);
+                    }
+                }
+            }
+        }
+        return new Refusal(code, message, List.copyOf(errors));
+    }
+
+    private static FieldError fieldError(final JsonNode entry) {
+        if (!entry.isObject()) {
+            return null;
+        }
+        final JsonNode field = entry.get("field");
+        final JsonNode message = entry.get("message");
+        if (field == null || !field.isTextual() || message == null || !message.isTextual()) {
+            return null;
+        }
+        final String name = field.asText();
+        if (name.isBlank() || name.length() > MAX_FIELD || name.chars().anyMatch(Character::isISOControl)) {
+            return null;
+        }
+        return new FieldError(name, clean(message.asText()));
+    }
+
+    /** Control characters to spaces, then cut to {@link #MAX_MESSAGE} without splitting a surrogate pair. */
+    static String clean(final String text) {
+        final StringBuilder out = new StringBuilder(Math.min(text.length(), MAX_MESSAGE));
+        for (int i = 0; i < text.length() && out.length() < MAX_MESSAGE; i++) {
+            final char c = text.charAt(i);
+            out.append(Character.isISOControl(c) ? ' ' : c);
+        }
+        if (out.length() == MAX_MESSAGE && Character.isHighSurrogate(out.charAt(MAX_MESSAGE - 1))) {
+            out.setLength(MAX_MESSAGE - 1);
+        }
+        return out.toString();
+    }
+
+    private static JsonNode parseQuietly(final String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            return JSON.readTree(body);
+        } catch (final IOException e) {
+            return null;
+        }
+    }
+
+    // --- HTTP ------------------------------------------------------------------------------------------
 
     /** Send, bounding the <em>whole</em> exchange (headers + body) by {@code timeout} and capping the body. */
     private HttpResponse<String> sendWithin(final HttpRequest request, final Duration timeout)
@@ -294,5 +647,14 @@ public final class RestPlugin implements DataSourcePlugin {
             columns.add(TableSchema.column(column, carrierType(first.get(column))));
         }
         return new TableSchema(columns);
+    }
+
+    /** A read refused before it is sent; the message is the client-visible reason. */
+    static final class Refused extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+
+        Refused(final String reason) {
+            super(reason);
+        }
     }
 }

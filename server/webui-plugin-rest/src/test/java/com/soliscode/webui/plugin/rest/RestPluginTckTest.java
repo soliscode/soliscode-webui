@@ -25,7 +25,11 @@ import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
 
-/** Runs the reusable plugin TCK (QUERY + COMMAND suites) against {@link RestPlugin} over WireMock. */
+/**
+ * Runs the reusable plugin TCK against {@link RestPlugin} over WireMock: QUERY, COMMAND, and the
+ * snapshot suites over a SCOPED, templated pull table (#318), so {@code snapshotRowsBelongToTheScopeAskedFor}
+ * runs against rows whose param column the plugin stamped.
+ */
 class RestPluginTckTest extends AbstractDataSourcePluginTck {
 
     private static WireMockServer wireMock;
@@ -48,6 +52,9 @@ class RestPluginTckTest extends AbstractDataSourcePluginTck {
                 "[{\"id\":\"A\",\"v\":1},{\"id\":\"B\",\"v\":2},{\"id\":\"C\",\"v\":3},"
                 + "{\"id\":\"D\",\"v\":4},{\"id\":\"E\",\"v\":5}]")));
         wireMock.stubFor(post(urlPathEqualTo("/act")).willReturn(okJson("{\"status\":\"ok\"}")));
+        // The scoped table's rows omit runId: the plugin stamps it from the path, and the TCK checks it.
+        wireMock.stubFor(get(urlPathEqualTo("/runs/R1/agents")).willReturn(okJson(
+                "[{\"agentId\":\"a\",\"fills\":1},{\"agentId\":\"b\",\"fills\":2}]")));
     }
 
     @Override
@@ -60,14 +67,26 @@ class RestPluginTckTest extends AbstractDataSourcePluginTck {
         return Map.of(
                 "baseUrl", wireMock.baseUrl(),
                 "query.items.url", "/items",
+                "table.agents.url", "/runs/{runId}/agents",
                 "command.act.url", "/act");
     }
 
     @Override
     protected TableSpec table() {
-        // unused: RestPlugin does not declare SUBSCRIBE, so the subscribe/snapshot suites are skipped
-        return new TableSpec("t", List.of("id"), TableSchema.of(
-                TableSchema.column("id", FieldType.STRING)), Map.of());
+        // A pull table scoped by runId, which is a key column as TableParams requires.
+        return new TableSpec("agents", List.of("runId", "agentId"), TableSchema.of(
+                TableSchema.column("runId", FieldType.STRING), TableSchema.column("agentId", FieldType.STRING)),
+                Map.of(), List.of(TableSpec.Param.of("runId")), TableSpec.Feed.polled(Duration.ZERO));
+    }
+
+    @Override
+    protected FieldMap scopeParams() {
+        return FieldMap.builder().string("runId", "R1").build();
+    }
+
+    @Override
+    protected boolean providesSnapshot() {
+        return true;
     }
 
     @Override
