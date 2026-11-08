@@ -111,7 +111,9 @@ non-recursively; the `-plugin` classifier is a build convention, not a load rule
 
 - **Capabilities**: `QUERY`, `SNAPSHOT` (a pull table, #318), `COMMAND`. `supportedParams` is
   `ANY_PARAM` (plugin-spi.md), because a table's params are named by its URL in config.
-- **Config** (flat keys; every URL is resolved against `baseUrl` and refused if it leaves its origin):
+- **Config** (flat keys; with a `baseUrl`, every URL is resolved against it and refused if it leaves
+  its origin; with none, a URL is used as written, and only the authority rule below keeps a value from
+  choosing the host):
   `baseUrl`, `httpTimeoutMs` (10000), `maxResponseBytes` (10 MiB), `query.<ref>.url`,
   `table.<tableId>.url`, `table.<tableId>.principalParams` (a comma-separated list of param ids),
   `command.<id>.url`, `command.<id>.method` (POST). A table's URL is config rather than its
@@ -140,10 +142,13 @@ steps, in this order:
    distinct tuples share a key.
 3. **Check.** A row missing a key column, a duplicate key, a body that is not an array of objects, or a
    non-2xx answer throws, and the host contains the throw as a failed refresh: the table keeps what it
-   had. Note what this means for an unconsumed param whose column the rows lack: the column is a key
-   column, so the whole read fails, not row by row. A carried param column must have the JSON shape of
-   its declared type (a string param from a JSON string; a decimal param from a JSON integer); one that
-   does not fails `ScopeValues.matches`, and the guard drops every row.
+   had. Note what this means for a param that is not stamped (a query placeholder's, or an unconsumed
+   one) whose column the rows lack: the column is a key column, so the whole read fails, not row by row.
+   A carried param column must map to its declared type: a string param from a JSON string, an int64
+   param from a JSON integer. A decimal param's column cannot be carried at all (a JSON integer that fits
+   a long maps to int64, a fraction to float64, and `ScopeValues.matches` compares a decimal only with a
+   decimal), nor can a float64 param's whose values are whole numbers; such a param must be path-stamped,
+   or declared int64 or string. A column that does not match drops every row at the guard.
 
 At most `maxRows` rows are returned and the rest reported as truncation.
 
@@ -177,7 +182,8 @@ user from another, and a param that selects *whose* data a URL reads has to come
 Since this plugin names no params, the host's entitlement refusal (ADR-0035 §6) never fires for it;
 `table.<tableId>.principalParams` restores it per table. Every read, and `refuseScope`, refuses a
 listed param whose `TableSpec.Param.provenance()` is not `PRINCIPAL`, so a document that declares one as
-`client` gets a table that never fills and says why. An operator who lists nothing has made every value
+`client` gets a table that never fills and says why. A listed id the table does not declare is refused
+the same way, naming the config key and the id: a typo must not switch the check off. An operator who lists nothing has made every value
 of every client param safe for every role entitled to the table, which is ADR-0035 §6's invariant.
 
 **A command refusal** (non-2xx), when the body is a JSON object, passes through field by field:
