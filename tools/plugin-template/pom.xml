@@ -37,7 +37,7 @@
            2. Separately, the plugin must be LOADABLE on the host: same major, host minor >= plugin
               minor. So you may build against an older SPI than the host runs, but never a newer one.
 
-         Host SPI is currently 0.5.0 (webui-plugin-host HostSpi.VERSION). -->
+         Host SPI is currently 0.6.0 (webui-plugin-host HostSpi.VERSION). -->
     <solis.spi.version>0.5.0</solis.spi.version>
 
     <!-- Pinned rather than defaulted: an unpinned plugin version resolves to whatever the running

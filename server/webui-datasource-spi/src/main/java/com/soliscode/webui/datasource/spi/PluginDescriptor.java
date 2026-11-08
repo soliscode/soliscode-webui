@@ -26,6 +26,26 @@ public record PluginDescriptor(String pluginId,
                                Set<String> entitlementParams) {
 
     /**
+     * In {@link #supportedParams()}: this plugin's params are named by its CONFIG, not by its code
+     * (#318, plugin-spi.md). The descriptor is read at discovery, before {@code init} and before any
+     * source's config exists, so a plugin that serves whatever endpoints an operator configures cannot
+     * list its params here. It declares this instead, and the host's undeclared-param refusal passes
+     * every param id for it.
+     *
+     * <p><strong>What that hands to the plugin:</strong> the check the host can no longer make. Every
+     * read must refuse a scope it cannot honour wholly, and nothing it fills in itself may relabel a row
+     * (the ingest guard compares a row's param columns, so a column the plugin copied from the scope
+     * always passes). And since such a plugin names no params, it names no entitlement-bearing ones
+     * either: {@code "*"} in {@link #entitlementParams()} is refused below.
+     *
+     * <p>An element of the existing set rather than a new component, so the canonical constructor is
+     * unchanged, and a host older than SPI 0.6 compares param ids against the literal {@code "*"},
+     * matches none, and refuses the source: it fails closed. A scope param id is an identifier
+     * ({@code MetadataIds}), so no real param is named {@code *}.
+     */
+    public static final String ANY_PARAM = "*";
+
+    /**
      * The pre-ADR-0035 shape, kept so every existing plugin compiles and behaves identically: a
      * plugin that declares no params supports none, and none of them are entitlement-bearing.
      *
@@ -47,6 +67,12 @@ public record PluginDescriptor(String pluginId,
         Objects.requireNonNull(entitlementParams, "entitlementParams");
         supportedParams = Set.copyOf(supportedParams);
         entitlementParams = Set.copyOf(entitlementParams);
+        if (entitlementParams.contains(ANY_PARAM)) {
+            // "Every param decides whose data this is" names nothing the host could check, and the
+            // §6 refusal it would stand for could never fire against a document.
+            throw new IllegalArgumentException(
+                    "entitlementParams names params; '" + ANY_PARAM + "' is not one");
+        }
         if (!supportedParams.containsAll(entitlementParams)) {
             // An entitlement-bearing param the plugin does not otherwise support is a declaration
             // that can never fire — and the rule it exists to enforce would silently not apply.
@@ -101,6 +127,11 @@ public record PluginDescriptor(String pluginId,
     public static PluginDescriptor forActions(final String id, final Version pluginVer,
             final Version actionSpiVer) {
         return new PluginDescriptor(id, pluginVer, null, Set.of(), Set.of(), actionSpiVer);
+    }
+
+    /** Whether a table of this plugin may declare param {@code id}: named, or {@link #ANY_PARAM}. */
+    public boolean supportsParam(final String id) {
+        return supportedParams.contains(id) || supportedParams.contains(ANY_PARAM);
     }
 
     public boolean supports(final Capability capability) {

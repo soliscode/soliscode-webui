@@ -29,7 +29,8 @@ this directory is not a module of the framework's reactor — nothing in the rep
 The cost of that is real: **two couplings here will rot with nobody watching.**
 
 - `<solis.spi.version>` in `pom.xml` and the `Version.of(...)` constants in both plugin classes are
-  pinned to the host SPI (0.5.0 today). ADR-0036 moves `HostSpi.VERSION` to 0.6.0 with its §4 slice.
+  pinned to an SPI version: 0.5.0, while the host is at 0.6.0 since #318 (`ANY_PARAM`), which the
+  template does not use. ADR-0036's §4 slice takes the next minor.
   The load policy keeps an older *plugin* working — same major, host minor ≥ plugin minor — so this
   goes stale rather than breaking, and the comment goes wrong before the build does.
 - Both plugins call the canonical 8-argument `PluginDescriptor` constructor. That record grows

@@ -109,11 +109,103 @@ non-recursively; the `-plugin` classifier is a build convention, not a load rule
 
 ### webui-plugin-rest
 
-- **Capabilities**: `QUERY`, `COMMAND`.
-- **Config schema sketch**: `{ baseUrl, auth: {type: none|basic|bearer|oauth2, ...},
-  queries: { <ref>: { path, method, params→query/body mapping, rowsPointer, keyFields[] } },
-  commands: { <commandId>: { path, method, bodyTemplate } }, timeoutMs }`.
-- **Testing**: TCK + WireMock (pagination, error mapping to `COMMAND_REJECT`, timeouts).
+- **Capabilities**: `QUERY`, `SNAPSHOT` (a pull table, #318), `COMMAND`. `supportedParams` is
+  `ANY_PARAM` (plugin-spi.md), because a table's params are named by its URL in config.
+- **Config** (flat keys; with a `baseUrl`, every URL is resolved against it and refused if it leaves
+  its origin; with none, a URL is used as written, and only the authority rule below keeps a value from
+  choosing the host):
+  `baseUrl`, `httpTimeoutMs` (10000), `maxResponseBytes` (10 MiB), `query.<ref>.url`,
+  `table.<tableId>.url`, `table.<tableId>.principalParams` (a comma-separated list of param ids),
+  `command.<id>.url`, `command.<id>.method` (POST). A table's URL is config rather than its
+  `sourceOptions` (doc 07's convention for per-table settings) so that every endpoint the plugin can
+  reach is in one namespace beside the `baseUrl` it is checked against. Both come from the same
+  document, so this is about where an operator reads them, not about who controls them.
+- **Two-tier mode**: the monolith only. The adapter's `AdapterProperties.Table` builds a `TableSpec`
+  with no params and a pushed feed, so it cannot declare a pull table at all; the refresh fence for a
+  command's `refreshes` across tiers is #328.
+
+**A pull table** (`feed: snapshot`, re-read on `refreshMs`, on invalidation, or on a command's
+`refreshes`) is a GET of `table.<tableId>.url`. The body is a JSON array of objects, one row each; a
+blank body (a 204) is no rows. Values map as for a query: string, bool, int64 (decimal for an integer
+too big for one), float64; a nested object or array as its JSON text; null omitted. A read takes three
+steps, in this order:
+
+1. **Stamp.** For each param a placeholder in the URL's *path* consumed, a row lacking the param's
+   column gets the scope's value in it. A resource addressed by that value belongs to it, and the column
+   is a key column (`TableParams` refuses a param whose column is not), so without this a row of
+   `/accounts/{account}/orders` could not even be keyed. A row that carries the column keeps its own
+   value: if it disagrees, the host's ingest guard drops it rather than the plugin relabelling it. A
+   param that reaches the service only in the query, by a query placeholder or as an *unconsumed* param
+   (below), is never stamped, since the service may have ignored it.
+2. **Key.** The row's key is its key columns' values in text form (below): one column's text, or, for
+   several, each as `<n>:<text>` concatenated, where `n` is the text's `String.length()`, so no two
+   distinct tuples share a key.
+3. **Check.** A row missing a key column, a duplicate key, a body that is not an array of objects, or a
+   non-2xx answer throws, and the host contains the throw as a failed refresh: the table keeps what it
+   had. Note what this means for a param that is not stamped (a query placeholder's, or an unconsumed
+   one) whose column the rows lack: the column is a key column, so the whole read fails, not row by row.
+   A carried param column must map to its declared type: a string param from a JSON string, an int64
+   param from a JSON integer. A decimal param's column cannot be carried at all (a JSON integer that fits
+   a long maps to int64, a fraction to float64, and `ScopeValues.matches` compares a decimal only with a
+   decimal), nor can that of a float64 param whose values are whole numbers; such a param must be path-stamped,
+   or declared int64 or string. A column that does not match drops every row at the guard.
+
+At most `maxRows` rows are returned and the rest reported as truncation.
+
+**`{param}` templates**, in table and command URLs, in the path or the query. A placeholder is `{`, a
+param id, `}`; any other brace is a config error. It is filled from the scope (a table) or the params (a
+command) with the value's **text form**: a string as itself, an int64 or timestamp (epoch micros) as its
+decimal digits, a bool as `true` or `false`, a float64 as `Double.toString`, a decimal as plain text
+after `stripTrailingZeros`, refused if its precision or the absolute value of its scale exceeds 128
+(`ParamValues.MAX_DECIMAL_DIGITS`; a scope decimal already arrives within that bound, a command decimal
+is bounded only by its text length, and `1E-999999999` renders to a gigabyte). Bytes have no text form
+and are refused. The text is percent-encoded as one segment: every byte but RFC 3986's unreserved
+characters, so a value cannot add a segment, a query parameter or a fragment. `""`, `.` and `..` are
+refused, and so is a placeholder whose param is absent. A placeholder before the end of an absolute or
+network-path (`//host/…`) URL's authority is a config error, and so is a `:` in a relative URL's first
+segment (RFC 3986 §4.2; `{s}://{h}/x` is relative as written and absolute once filled), so a value can
+never choose the host; the origin check against `baseUrl` runs after expansion as well. A table URL that
+is not http(s) once resolved (a relative URL with no `baseUrl`) is refused as having no usable endpoint;
+a command's malformed or origin-escaping URL rejects `ENDPOINT_MISCONFIGURED`, before anything is sent. Errors and logs name the table, command and
+param id, never the client's value.
+
+- **A table**: a scope param the template does not consume goes on the query string, keyed by its
+  param id, joined with `&` if the URL already has a `?`. Before every read the plugin refuses a scope
+  whose param the template needs and lacks, whose value is refused, or which names a
+  `principalParams` entry whose declared provenance is not `principal` (below); `refuseScope` gives
+  the same answer, one reason per kind, so the subscriber is told rather than left waiting. A table
+  with no configured URL is refused the same way.
+- **A command**: a missing or refused value is a reject, `INVALID_PARAMS` (the code the framework and
+  the system plugin already use) with a field error on that param, before the request is sent. The JSON
+  body is unchanged: every param, consumed or not.
+
+**Whose data.** The plugin sends the service no caller identity: a snapshot request carries params, a
+filter and a row bound, and a command forwards only the trace headers. So the service cannot tell one
+user from another, and a param that selects *whose* data a URL reads has to come from the session.
+Since this plugin names no params, the host's entitlement refusal (ADR-0035 §6) never fires for it;
+`table.<tableId>.principalParams` restores it per table. Every read, and `refuseScope`, refuses a
+listed param whose `TableSpec.Param.provenance()` is not `PRINCIPAL`, so a document that declares one as
+`client` gets a table that never fills and says why. A listed id the table does not declare is refused
+the same way, naming the config key and the id: a typo must not switch the check off. An operator who lists nothing has made every value
+of every client param safe for every role entitled to the table, which is ADR-0035 §6's invariant.
+
+**A command refusal** (non-2xx), when the body is a JSON object, passes through field by field:
+
+- `code`, if a string matching `[A-Za-z0-9_.-]{1,64}`, else `HTTP_<status>`;
+- `message`, if a string, else "command rejected by the endpoint";
+- `fieldErrors`, or `errors` when that is absent: an array of `{field, message}`, at most 50 entries. An
+  entry is skipped unless `field` is a non-blank string of at most 128 characters with no control
+  characters, and `message` a string. Skipped entries do not count toward the 50.
+
+Each message, top-level or per field, has control characters replaced by spaces and is cut to 1024
+characters. A body that is not a JSON object gives today's `HTTP_<status>` and generic message. The
+service is the operator's, so its words are passed on; the plugin bounds their size and shape, and the
+host passes a reject through unchanged. Only the status is logged.
+
+- **Testing**: TCK (QUERY, COMMAND, and the snapshot suites over a scoped, templated table) + WireMock
+  (types, keys, templates and their hostile values, refusal bodies) + an end-to-end case through the
+  real plugin host: a scoped pull table is accepted, read at the templated URL, and re-read on
+  invalidation.
 
 ### webui-plugin-kafka
 

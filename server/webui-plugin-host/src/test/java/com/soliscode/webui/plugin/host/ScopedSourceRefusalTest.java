@@ -97,6 +97,25 @@ final class ScopedSourceRefusalTest {
     }
 
     /**
+     * A plugin whose params are named by its config (#318) declares {@code ANY_PARAM}, and a table may
+     * then declare any param. The refusal is otherwise unchanged: a plugin naming a DIFFERENT param is
+     * still refused above, so this is the sentinel, not a loosened check.
+     */
+    @Test
+    void acceptsAnyParamForAPluginThatDeclaresAnyParam() {
+        final DefaultPluginHost h = hostFor(descriptor(Set.of(PluginDescriptor.ANY_PARAM)),
+                ScopedTestPlugin.class);
+        assertDoesNotThrow(() -> h.startSource(source(List.of("dir", "account"))));
+    }
+
+    /** ...and a plugin naming one other param is not mistaken for one that accepts any. */
+    @Test
+    void refusesAParamThatIsNeitherNamedNorCoveredByAnyParam() {
+        final DefaultPluginHost h = hostFor(descriptor(Set.of("dir")), ScopedTestPlugin.class);
+        assertThrows(IllegalArgumentException.class, () -> h.startSource(source(List.of("dir", "account"))));
+    }
+
+    /**
      * The refusal covers RECONCILE, which is the path metadata actually takes — `startSource` is the
      * explicit call almost nothing makes.
      *

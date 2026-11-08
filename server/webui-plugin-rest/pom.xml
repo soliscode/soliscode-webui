@@ -21,7 +21,7 @@
   <properties>
     <!-- Must equal RestPlugin's PluginDescriptor.spiVersion() — the host cross-checks the manifest header
          against the descriptor (#46). -->
-    <solis.spi.version>0.1.0</solis.spi.version>
+    <solis.spi.version>0.6.0</solis.spi.version>
   </properties>
 
   <dependencies>
@@ -60,6 +60,13 @@
     <dependency>
       <groupId>org.slf4j</groupId>
       <artifactId>slf4j-simple</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- The in-proc bus, to drive a pull table through the real host end to end (#318). -->
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-transport-inproc</artifactId>
+      <version>${project.version}</version>
       <scope>test</scope>
     </dependency>
     <!-- The real host discovery, to prove the shaded jar is discoverable (packaging IT). -->

@@ -39,7 +39,12 @@ public final class HostSpi {
     //
     // No plugin in this repo calls `invalidate`, so the hazard is prospective; the first one that does
     // is the one that owes a gate for it.
-    public static final Version VERSION = Version.of(0, 5, 0);
+    //
+    // 0.6.0 (#318): `PluginDescriptor.ANY_PARAM` and `supportsParam`, for a plugin whose params are
+    // named by its config. Host->plugin in effect (the host reads the descriptor), and it fails closed
+    // on an older host: one that predates it treats "*" as a literal param id, matches none, and
+    // refuses the source. (ADR-0036's planned `Scheduler.threadFactory` takes the next minor.)
+    public static final Version VERSION = Version.of(0, 6, 0);
 
     /**
      * The ACTION SPI version this host supports (ADR-0029 §8, #148).

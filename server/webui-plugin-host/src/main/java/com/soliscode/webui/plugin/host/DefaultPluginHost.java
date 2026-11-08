@@ -583,7 +583,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         final PluginDescriptor descriptor = discovered.descriptor();
         for (final TableSpec table : definition.tables()) {
             for (final TableSpec.Param param : table.params()) {
-                if (!descriptor.supportedParams().contains(param.id())) {
+                if (!descriptor.supportsParam(param.id())) {   // named, or ANY_PARAM (#318)
                     throw new IllegalArgumentException("table '" + table.tableId() + "' of source "
                             + definition.sourceId() + " declares param '" + param.id()
                             + "', which plugin '" + descriptor.pluginId() + "' does not support"
