@@ -333,6 +333,8 @@ class RestSnapshotTest {
         // ...and a relative URL with no baseUrl can never be read, so it is refused up front.
         start(Map.of("baseUrl", "", "table.abs.url", "/api/runs/{runId}"));
         assertEquals(Optional.of(RestPlugin.NO_ENDPOINT), plugin.refuseScope(abs, run("R1")));
+        start(Map.of("baseUrl", "", "table.abs.url", "http:///api/runs/{runId}"));
+        assertEquals(Optional.of(RestPlugin.NO_ENDPOINT), plugin.refuseScope(abs, run("R1")));
         assertEquals(0, wireMock.getAllServeEvents().size());
     }
 

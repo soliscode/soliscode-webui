@@ -277,8 +277,9 @@ public final class RestPlugin implements DataSourcePlugin {
                     + "' refused (" + e.getClass().getSimpleName() + ")");
             throw new Refused(NO_ENDPOINT);
         }
-        if (!"http".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(uri.getScheme())) {
-            // A relative URL with no baseUrl, or another scheme: no read could ever succeed.
+        if (!isHttp(uri)) {
+            // A relative URL with no baseUrl, another scheme, or no host: no read could ever succeed, and
+            // the JDK's refusal of the last would quote the expanded URL, values and all.
             LOG.log(System.Logger.Level.WARNING, () -> "rest table '" + id + "': endpoint '" + configured
                     + "' is not an http(s) URL");
             throw new Refused(NO_ENDPOINT);
@@ -423,6 +424,12 @@ public final class RestPlugin implements DataSourcePlugin {
             callback.reject(ENDPOINT_MISCONFIGURED, "the command's endpoint is misconfigured", List.of());
             return;
         }
+        if (!isHttp(uri)) {
+            LOG.log(System.Logger.Level.WARNING, () -> "rest command '" + command.commandId() + "': endpoint '"
+                    + path + "' is not an http(s) URL with a host");
+            callback.reject(ENDPOINT_MISCONFIGURED, "the command's endpoint is misconfigured", List.of());
+            return;
+        }
         final String method = ctx.config().getString("command." + command.commandId() + ".method", "POST");
         final HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(command.timeout())
@@ -558,6 +565,12 @@ public final class RestPlugin implements DataSourcePlugin {
 
     private BodyHandler<String> cappedString() {
         return info -> BodySubscribers.limiting(BodySubscribers.ofString(StandardCharsets.UTF_8), maxResponseBytes);
+    }
+
+    /** Whether {@code uri} is one {@link HttpClient} can send: http(s), with a host. */
+    private static boolean isHttp(final URI uri) {
+        return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+                && uri.getHost() != null;
     }
 
     /** Resolve {@code path + query} against {@code baseUrl}, rejecting anything that escapes its origin. */

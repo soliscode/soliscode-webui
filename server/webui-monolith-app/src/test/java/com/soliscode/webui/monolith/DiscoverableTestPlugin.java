@@ -40,7 +40,7 @@ public final class DiscoverableTestPlugin implements DataSourcePlugin {
      * <p>It must EQUAL the jar manifest's {@code SolisCode-SPI-Version}: discovery compares them with
      * {@code equals}, not for compatibility.
      */
-    private static final Version SPI_VERSION = Version.of(0, 5, 0);
+    private static final Version SPI_VERSION = Version.of(0, 6, 0);   // = HostSpi.VERSION (PluginJarFixture)
 
     public DiscoverableTestPlugin() {
     }

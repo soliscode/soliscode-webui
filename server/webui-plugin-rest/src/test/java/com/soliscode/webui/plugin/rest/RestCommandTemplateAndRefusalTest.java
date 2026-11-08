@@ -129,6 +129,18 @@ class RestCommandTemplateAndRefusalTest {
         assertEquals(0, wireMock.getAllServeEvents().size());
     }
 
+    @Test
+    void aCommandUrlWithNoHostRejectsWithAFixedReasonRatherThanTheJdksMessage() {
+        // `http:///api/{runId}` passes the template rules (the authority is empty); the JDK would then
+        // refuse it with a message quoting the expanded URL (code review r2).
+        plugin.stop();
+        plugin = new RestPlugin();
+        plugin.init(new SimplePluginContext("rest", Map.of("command.nohost.url", "http:///api/{runId}"), scheduler));
+        plugin.start();
+        final Capture c = execute("nohost", FieldMap.builder().string("runId", "secret-value").build());
+        assertEquals(RestPlugin.ENDPOINT_MISCONFIGURED, c.code);
+    }
+
     // --- refusals --------------------------------------------------------------------------------------
 
     @Test
