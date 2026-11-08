@@ -37,7 +37,7 @@ public interface DataSourcePlugin extends Plugin {
   // `maxRows` narrow data that already does and may be ignored. The default delegates above, so a
   // plugin that never heard of params keeps working. Three refusals at reconcile keep that default
   // from becoming a silent full-table read: the host will not start a source whose table uses a param
-  // the plugin does not declare in `supportedParams` (any, for ANY_PARAM: config-named, #318); whose param the plugin calls entitlement-bearing
+  // the plugin does not declare in `supportedParams` (ANY_PARAM, #318: any); whose param the plugin calls entitlement-bearing
   // but the document lets a client supply (it must be `provenance: principal`); or whose plugin
   // declares a param and never OVERRODE this method — a descriptor is a claim, and only the override
   // is the capability.

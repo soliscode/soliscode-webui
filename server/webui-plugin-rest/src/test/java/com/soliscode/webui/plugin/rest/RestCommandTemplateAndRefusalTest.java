@@ -112,6 +112,23 @@ class RestCommandTemplateAndRefusalTest {
         assertEquals(0, wireMock.getAllServeEvents().size());
     }
 
+    @Test
+    void aMisconfiguredCommandEndpointRejectsWithAFixedReason() {
+        plugin.stop();
+        plugin = new RestPlugin();
+        plugin.init(new SimplePluginContext("rest", Map.of(
+                "baseUrl", wireMock.baseUrl(),
+                "command.away.url", "http://localhost:1/api/{runId}",
+                "command.bad.url", "/api/{runId"), scheduler));
+        plugin.start();
+        final Capture away = execute("away", FieldMap.builder().string("runId", "secret-value").build());
+        assertEquals(RestPlugin.ENDPOINT_MISCONFIGURED, away.code);
+        assertFalse(away.message.contains("secret-value"), "the client's value is not in the reason");
+        assertEquals(RestPlugin.ENDPOINT_MISCONFIGURED,
+                execute("bad", FieldMap.builder().string("runId", "x").build()).code);
+        assertEquals(0, wireMock.getAllServeEvents().size());
+    }
+
     // --- refusals --------------------------------------------------------------------------------------
 
     @Test

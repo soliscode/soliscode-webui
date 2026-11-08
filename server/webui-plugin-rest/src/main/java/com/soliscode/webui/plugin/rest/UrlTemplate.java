@@ -64,6 +64,13 @@ final class UrlTemplate {
         if (first >= 0 && first < authorityEnd(template)) {
             throw new IllegalStateException("endpoint '" + template + "' has a {param} in its scheme or host");
         }
+        // A RELATIVE reference may not have a ':' in its first segment (RFC 3986 §4.2): with a value in
+        // front of it, `{s}://{h}/x` reads as relative here and as absolute once filled, and with no
+        // baseUrl nothing would then check the host the value chose.
+        if (!SCHEME.matcher(template).find() && !template.startsWith("//")
+                && template.substring(0, firstSegmentEnd(template)).indexOf(':') >= 0) {
+            throw new IllegalStateException("endpoint '" + template + "' has a ':' in its first segment");
+        }
         // A param used in both the path and the query IS a path param: whatever the service did with the
         // query use, it addressed the resource by the path one.
         return new UrlTemplate(template, List.copyOf(names), List.copyOf(inPath));
@@ -167,6 +174,17 @@ final class UrlTemplate {
             }
         }
         return out.toString();
+    }
+
+    private static int firstSegmentEnd(final String template) {
+        int end = template.length();
+        for (final char c : new char[] {'/', '?', '#'}) {
+            final int at = template.indexOf(c);
+            if (at >= 0 && at < end) {
+                end = at;
+            }
+        }
+        return end;
     }
 
     /** The index just past an absolute (or network-path) URL's authority, or 0 for a relative path. */

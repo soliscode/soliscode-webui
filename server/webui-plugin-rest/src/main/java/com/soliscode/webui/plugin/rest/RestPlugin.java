@@ -76,6 +76,8 @@ public final class RestPlugin implements DataSourcePlugin {
 
     /** The code the framework uses for a param a command cannot take (SubscribeRejects, SystemInfoPlugin). */
     static final String INVALID_PARAMS = "INVALID_PARAMS";
+    /** A command whose configured endpoint cannot be resolved, or leaves the configured origin. */
+    static final String ENDPOINT_MISCONFIGURED = "ENDPOINT_MISCONFIGURED";
     static final String GENERIC_REFUSAL = "command rejected by the endpoint";
     static final int MAX_MESSAGE = 1024;
     static final int MAX_FIELD = 128;
@@ -109,10 +111,10 @@ public final class RestPlugin implements DataSourcePlugin {
 
     @Override
     public void init(final PluginContext context) {
-        this.ctx = context;
         this.baseUrl = context.config().getString("baseUrl", "");
         this.httpTimeout = Duration.ofMillis(context.config().getLong("httpTimeoutMs", 10_000));
         this.maxResponseBytes = context.config().getLong("maxResponseBytes", 10L * 1024 * 1024);
+        this.ctx = context;   // LAST: the volatile write publishes the fields above to refuseScope
     }
 
     @Override
@@ -269,7 +271,16 @@ public final class RestPlugin implements DataSourcePlugin {
         try {
             uri = resolve(expanded, query.toString());
         } catch (final IllegalArgumentException | IllegalStateException e) {
-            LOG.log(System.Logger.Level.WARNING, () -> "rest table '" + id + "': endpoint refused: " + e.getMessage());
+            // The exception's message quotes the EXPANDED reference, which carries the client's values:
+            // log the configured template and the kind of failure, never the message.
+            LOG.log(System.Logger.Level.WARNING, () -> "rest table '" + id + "': endpoint '" + configured
+                    + "' refused (" + e.getClass().getSimpleName() + ")");
+            throw new Refused(NO_ENDPOINT);
+        }
+        if (!"http".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(uri.getScheme())) {
+            // A relative URL with no baseUrl, or another scheme: no read could ever succeed.
+            LOG.log(System.Logger.Level.WARNING, () -> "rest table '" + id + "': endpoint '" + configured
+                    + "' is not an http(s) URL");
             throw new Refused(NO_ENDPOINT);
         }
         // Only PATH placeholders address the resource, so only their params may be stamped (below).
@@ -396,9 +407,24 @@ public final class RestPlugin implements DataSourcePlugin {
             callback.reject(INVALID_PARAMS, "'" + e.param() + "' is not a valid value for this command",
                     List.of(new FieldError(e.param(), "not a valid value for this command")));
             return;
+        } catch (final IllegalStateException e) {
+            // A malformed template: config, not values, so its message may be logged.
+            LOG.log(System.Logger.Level.WARNING, () -> "rest command '" + command.commandId() + "': " + e.getMessage());
+            callback.reject(ENDPOINT_MISCONFIGURED, "the command's endpoint is misconfigured", List.of());
+            return;
+        }
+        final URI uri;
+        try {
+            uri = resolve(expanded, "");
+        } catch (final IllegalArgumentException | IllegalStateException e) {
+            // As for a table: the message quotes the expanded URL, so it carries the params' values.
+            LOG.log(System.Logger.Level.WARNING, () -> "rest command '" + command.commandId() + "': endpoint '"
+                    + path + "' refused (" + e.getClass().getSimpleName() + ")");
+            callback.reject(ENDPOINT_MISCONFIGURED, "the command's endpoint is misconfigured", List.of());
+            return;
         }
         final String method = ctx.config().getString("command." + command.commandId() + ".method", "POST");
-        final HttpRequest.Builder builder = HttpRequest.newBuilder(resolve(expanded, ""))
+        final HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(command.timeout())
                 .header("Content-Type", "application/json")
                 .method(method, HttpRequest.BodyPublishers.ofString(toJson(command.params())));
@@ -545,7 +571,7 @@ public final class RestPlugin implements DataSourcePlugin {
         if (!Objects.equals(base.getScheme(), uri.getScheme())
                 || !Objects.equals(base.getHost(), uri.getHost())
                 || base.getPort() != uri.getPort()) {
-            throw new IllegalStateException("endpoint '" + path + "' escapes the configured origin");
+            throw new IllegalStateException("endpoint escapes the configured origin");   // no path: it has values
         }
         return uri;
     }

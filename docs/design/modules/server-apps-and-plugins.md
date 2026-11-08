@@ -162,8 +162,11 @@ is bounded only by its text length, and `1E-999999999` renders to a gigabyte). B
 and are refused. The text is percent-encoded as one segment: every byte but RFC 3986's unreserved
 characters, so a value cannot add a segment, a query parameter or a fragment. `""`, `.` and `..` are
 refused, and so is a placeholder whose param is absent. A placeholder before the end of an absolute or
-network-path (`//host/…`) URL's authority is a config error, so a value can never choose the host; the
-origin check against `baseUrl` runs after expansion as well. Errors and logs name the table, command and
+network-path (`//host/…`) URL's authority is a config error, and so is a `:` in a relative URL's first
+segment (RFC 3986 §4.2; `{s}://{h}/x` is relative as written and absolute once filled), so a value can
+never choose the host; the origin check against `baseUrl` runs after expansion as well. A table URL that
+is not http(s) once resolved (a relative URL with no `baseUrl`) is refused as having no usable endpoint;
+a command's malformed or origin-escaping URL rejects `ENDPOINT_MISCONFIGURED`, before anything is sent. Errors and logs name the table, command and
 param id, never the client's value.
 
 - **A table**: a scope param the template does not consume goes on the query string, keyed by its
