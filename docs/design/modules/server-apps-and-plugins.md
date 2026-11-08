@@ -116,6 +116,7 @@ non-recursively; the `-plugin` classifier is a build convention, not a load rule
   choosing the host):
   `baseUrl`, `httpTimeoutMs` (10000), `maxResponseBytes` (10 MiB), `query.<ref>.url`,
   `table.<tableId>.url`, `table.<tableId>.principalParams` (a comma-separated list of param ids),
+  `table.<tableId>.emptyOn` (a comma-separated list of statuses read as no rows, #329; none by default),
   `command.<id>.url`, `command.<id>.method` (POST). A table's URL is config rather than its
   `sourceOptions` (doc 07's convention for per-table settings) so that every endpoint the plugin can
   reach is in one namespace beside the `baseUrl` it is checked against. Both come from the same
@@ -142,7 +143,14 @@ steps, in this order:
    distinct tuples share a key.
 3. **Check.** A row missing a key column, a duplicate key, a body that is not an array of objects, or a
    non-2xx answer throws, and the host contains the throw as a failed refresh: the table keeps what it
-   had. Note what this means for a param that is not stamped (a query placeholder's, or an unconsumed
+   had. The one exception is a status listed in `table.<tableId>.emptyOn` (#329), read as no rows without
+   reading the body, so the host removes what the table had: a scoped resource that has been deleted
+   (`/api/runs/{runId}/agents` for a deleted run answers 404) then leaves the screen instead of staying on
+   it. It is off by default, so a 404 from a misconfigured path still fails the refresh rather than
+   silently emptying the panel, and it is per table. Each entry must be a status in 300–599 (three
+   digits, no sign); any other entry refuses every read and `refuseScope`, naming the config key and the
+   entry, since ignoring a typo would quietly keep a deleted resource's rows, and a 2xx would discard a
+   body the service meant. Note what this means for a param that is not stamped (a query placeholder's, or an unconsumed
    one) whose column the rows lack: the column is a key column, so the whole read fails, not row by row.
    A carried param column must map to its declared type: a string param from a JSON string, an int64
    param from a JSON integer. A decimal param's column cannot be carried at all (a JSON integer that fits

@@ -58,7 +58,8 @@ import com.soliscode.webui.datasource.spi.Version;
  *       returned JSON array of objects.</li>
  *   <li><b>SNAPSHOT</b> (a pull table, #318) GETs {@code table.<tableId>.url} on the host's cadence;
  *       the plugin holds nothing between reads. {@code {param}} placeholders are filled from the
- *       scope; a scope param no placeholder consumes goes on the query string.</li>
+ *       scope; a scope param no placeholder consumes goes on the query string. A status listed in
+ *       {@code table.<tableId>.emptyOn} (none by default) reads as no rows.</li>
  *   <li><b>COMMAND</b> sends the params as a JSON body (POST by default; {@code command.<id>.method})
  *       to {@code command.<id>.url}, whose placeholders are filled from the params, and replies with the
  *       parsed response or a rejection carrying the body's code, message and field errors, bounded.</li>
