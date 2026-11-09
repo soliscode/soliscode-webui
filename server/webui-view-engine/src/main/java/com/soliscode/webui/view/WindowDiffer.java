@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 
@@ -103,14 +105,16 @@ final class WindowDiffer {
     private static FieldMap changedFields(final FieldMap previous, final FieldMap current) {
         final FieldMap.Builder builder = FieldMap.builder();
         for (final String column : current.columns()) {
-            if (differs(previous.get(column), current.get(column))) {
-                builder.put(column, current.get(column));
+            final Object value = Objects.requireNonNull(current.get(column),
+                    "a FieldMap holds no null values, and column comes from its own columns()");
+            if (differs(previous.get(column), value)) {
+                builder.put(column, value);
             }
         }
         return builder.build();
     }
 
-    private static boolean differs(final Object a, final Object b) {
+    private static boolean differs(final @Nullable Object a, final Object b) {
         if (a instanceof final byte[] ba && b instanceof final byte[] bb) {
             return !Arrays.equals(ba, bb);
         }

@@ -2,6 +2,8 @@ package com.soliscode.webui.view.vtable;
 
 import java.util.Objects;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldType;
 
 /**
@@ -19,8 +21,8 @@ import com.soliscode.webui.common.field.FieldType;
  * @param valueType the input column's own type, carried by an INDEXED function because that is the
  *             type its output column publishes; {@code null} for an additive one
  */
-public record AggregateSpec(String id, AggregateFn fn, String of, AggregateType type, String by,
-        FieldType valueType) {
+public record AggregateSpec(String id, AggregateFn fn, String of, @Nullable AggregateType type,
+        @Nullable String by, @Nullable FieldType valueType) {
 
     public AggregateSpec {
         Objects.requireNonNull(id, "id");
@@ -48,7 +50,7 @@ public record AggregateSpec(String id, AggregateFn fn, String of, AggregateType 
      * The ordering column for an INDEXED aggregate: {@code by} for LAST (null ⇒ order by arrival),
      * its own {@code of} for MIN/MAX. Null for an additive function, where ordering has no meaning.
      */
-    public String orderColumn() {
+    public @Nullable String orderColumn() {
         if (!fn.isIndexed()) {
             return null;
         }
@@ -75,7 +77,7 @@ public record AggregateSpec(String id, AggregateFn fn, String of, AggregateType 
      * arrival) and must be null for MIN/MAX, which order by {@code of}.
      */
     public static AggregateSpec indexed(final String id, final AggregateFn fn, final String of,
-            final String by, final FieldType valueType) {
+            final @Nullable String by, final FieldType valueType) {
         return new AggregateSpec(id, fn, of, null, by, valueType);
     }
 }

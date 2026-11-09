@@ -11,6 +11,8 @@ import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.ScopeMembership;
 import com.soliscode.webui.common.record.RecordDelta;
@@ -34,7 +36,7 @@ public final class MaterializedTable {
     // Non-null while a reseed is buffering (between beginReseed and commit/abort): applies mutate this shadow
     // instead of the live rows and deliver nothing, so the whole rebuild lands atomically at commit. Guarded
     // by this monitor.
-    private Map<RecordKey, FieldMap> reseeding;
+    private @Nullable Map<RecordKey, FieldMap> reseeding;
     private final List<SubscriptionView> views = new ArrayList<>();
     // Raw delta taps (#45): unlike views (which run under the table monitor), a tap is delivered OUTSIDE
     // the monitor, so a downstream consumer that touches another table (e.g. a virtual table's pipeline)
@@ -378,7 +380,7 @@ public final class MaterializedTable {
     }
 
     /** A single old→new row change captured during a reseed commit: {@code current == null} means removed. */
-    private record Change(RecordKey key, FieldMap previous, FieldMap current) {
+    private record Change(RecordKey key, @Nullable FieldMap previous, @Nullable FieldMap current) {
     }
 
     /** Applies a delta's row mutation to {@code target} with no delivery (used to buffer a reseed). */
@@ -531,7 +533,8 @@ public final class MaterializedTable {
         }
     }
 
-    private void notifyChange(final RecordKey key, final FieldMap previous, final FieldMap current) {
+    private void notifyChange(final RecordKey key, final @Nullable FieldMap previous,
+            final @Nullable FieldMap current) {
         for (final SubscriptionView view : views) {
             view.onRowChange(key, previous, current);
         }

@@ -10,6 +10,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Shares one {@link VirtualTable} evaluation per id across all subscribers and reference-counts it (doc
  * 06 §Virtual table model: "one evaluation per UI server regardless of subscriber count;
@@ -41,7 +43,7 @@ public final class VirtualTableRegistry {
         private final String id;
         private final VirtualTable table;
         private int refs;
-        private LingerScheduler.Handle lingering; // non-null while idle in the linger window
+        private LingerScheduler.@Nullable Handle lingering; // non-null while idle in the linger window
         private long lingerGeneration; // bumped per scheduled teardown, so a stale one can't expire a newer
 
         private Holder(final String tableId, final VirtualTable virtualTable) {

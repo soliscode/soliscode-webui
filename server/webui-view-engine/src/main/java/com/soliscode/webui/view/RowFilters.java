@@ -10,6 +10,8 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.IntPredicate;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.view.FilterSpec.Clause;
@@ -211,23 +213,23 @@ public final class RowFilters {
     // source row) or an absent column yields null → the clause fails closed, and nothing throws on the
     // row path. A NaN double is treated as absent so it can't satisfy an ordering comparison.
 
-    private static String asString(final FieldMap row, final String column) {
+    private static @Nullable String asString(final FieldMap row, final String column) {
         return row.get(column) instanceof final String value ? value : null;
     }
 
-    private static Long asLong(final FieldMap row, final String column) {
+    private static @Nullable Long asLong(final FieldMap row, final String column) {
         return row.get(column) instanceof final Long value ? value : null;
     }
 
-    private static Double asDouble(final FieldMap row, final String column) {
+    private static @Nullable Double asDouble(final FieldMap row, final String column) {
         return row.get(column) instanceof final Double value && !value.isNaN() ? value : null;
     }
 
-    private static BigDecimal asDecimal(final FieldMap row, final String column) {
+    private static @Nullable BigDecimal asDecimal(final FieldMap row, final String column) {
         return row.get(column) instanceof final BigDecimal value ? value : null;
     }
 
-    private static Boolean asBool(final FieldMap row, final String column) {
+    private static @Nullable Boolean asBool(final FieldMap row, final String column) {
         return row.get(column) instanceof final Boolean value ? value : null;
     }
 

@@ -38,7 +38,8 @@ public final class DeriveOperator extends SingleInputOperator {
         // rather than leaking the stale input value.
         for (final String column : row.columns()) {
             if (!derivedIds.contains(column)) {
-                enriched.put(column, row.get(column));
+                enriched.put(column, Objects.requireNonNull(row.get(column),
+                        "a FieldMap holds no null values, and column comes from its own columns()"));
             }
         }
         for (final DerivedColumn column : derived) {

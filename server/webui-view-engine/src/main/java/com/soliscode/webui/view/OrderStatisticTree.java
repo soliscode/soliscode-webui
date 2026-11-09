@@ -3,6 +3,9 @@ package com.soliscode.webui.view;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
 
 /**
  * A size-augmented, self-balancing (AVL) binary search tree giving O(log n) insert/delete plus
@@ -15,7 +18,7 @@ import java.util.List;
 final class OrderStatisticTree<T> {
 
     private final Comparator<? super T> comparator;
-    private Node<T> root;
+    private @Nullable Node<T> root;
 
     OrderStatisticTree(final Comparator<? super T> ordering) {
         this.comparator = ordering;
@@ -50,17 +53,19 @@ final class OrderStatisticTree<T> {
         if (index < 0 || index >= size(root)) {
             throw new IndexOutOfBoundsException("index " + index + " of size " + size(root));
         }
-        Node<T> node = root;
+        // The bounds check above and the size augmentation keep every step inside the tree: a rank
+        // below the left subtree's size has a left child, one above it has a right child.
+        Node<T> node = Objects.requireNonNull(root, "a non-empty tree has a root");
         int remaining = index;
         while (true) {
             final int leftSize = size(node.left);
             if (remaining < leftSize) {
-                node = node.left;
+                node = Objects.requireNonNull(node.left, "a rank below the left size is in the left subtree");
             } else if (remaining == leftSize) {
                 return node.value;
             } else {
                 remaining -= leftSize + 1;
-                node = node.right;
+                node = Objects.requireNonNull(node.right, "a rank above the left size is in the right subtree");
             }
         }
     }
@@ -96,7 +101,7 @@ final class OrderStatisticTree<T> {
         return out;
     }
 
-    private void inorder(final Node<T> node, final List<T> out) {
+    private void inorder(final @Nullable Node<T> node, final List<T> out) {
         if (node == null) {
             return;
         }
@@ -105,7 +110,7 @@ final class OrderStatisticTree<T> {
         inorder(node.right, out);
     }
 
-    private Node<T> insert(final Node<T> node, final T value) {
+    private Node<T> insert(final @Nullable Node<T> node, final T value) {
         if (node == null) {
             return new Node<>(value);
         }
@@ -121,7 +126,7 @@ final class OrderStatisticTree<T> {
         return balance(node);
     }
 
-    private Node<T> delete(final Node<T> node, final T value) {
+    private @Nullable Node<T> delete(final @Nullable Node<T> node, final T value) {
         if (node == null) {
             return null;
         }
@@ -151,14 +156,16 @@ final class OrderStatisticTree<T> {
     private Node<T> balance(final Node<T> node) {
         final int factor = height(node.left) - height(node.right);
         if (factor > 1) {
-            if (height(node.left.left) < height(node.left.right)) {
-                node.left = rotateLeft(node.left);
+            final Node<T> left = Objects.requireNonNull(node.left, "a left-heavy node has a left child");
+            if (height(left.left) < height(left.right)) {
+                node.left = rotateLeft(left);
             }
             return rotateRight(node);
         }
         if (factor < -1) {
-            if (height(node.right.right) < height(node.right.left)) {
-                node.right = rotateRight(node.right);
+            final Node<T> right = Objects.requireNonNull(node.right, "a right-heavy node has a right child");
+            if (height(right.right) < height(right.left)) {
+                node.right = rotateRight(right);
             }
             return rotateLeft(node);
         }
@@ -166,7 +173,8 @@ final class OrderStatisticTree<T> {
     }
 
     private Node<T> rotateLeft(final Node<T> node) {
-        final Node<T> pivot = node.right;
+        // Called only on a right-heavy node, so it has a right child.
+        final Node<T> pivot = Objects.requireNonNull(node.right, "rotateLeft needs a right child");
         node.right = pivot.left;
         pivot.left = node;
         update(node);
@@ -175,7 +183,8 @@ final class OrderStatisticTree<T> {
     }
 
     private Node<T> rotateRight(final Node<T> node) {
-        final Node<T> pivot = node.left;
+        // Called only on a left-heavy node, so it has a left child.
+        final Node<T> pivot = Objects.requireNonNull(node.left, "rotateRight needs a left child");
         node.left = pivot.right;
         pivot.right = node;
         update(node);
@@ -188,11 +197,11 @@ final class OrderStatisticTree<T> {
         node.size = 1 + size(node.left) + size(node.right);
     }
 
-    private static int size(final Node<?> node) {
+    private static int size(final @Nullable Node<?> node) {
         return node == null ? 0 : node.size;
     }
 
-    private static int height(final Node<?> node) {
+    private static int height(final @Nullable Node<?> node) {
         return node == null ? 0 : node.height;
     }
 
@@ -200,8 +209,8 @@ final class OrderStatisticTree<T> {
     private static final class Node<T> {
 
         private T value;
-        private Node<T> left;
-        private Node<T> right;
+        private @Nullable Node<T> left;
+        private @Nullable Node<T> right;
         private int height = 1;
         private int size = 1;
 

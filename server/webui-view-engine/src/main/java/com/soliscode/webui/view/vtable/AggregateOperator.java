@@ -11,6 +11,8 @@ import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.TreeMap;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.record.RecordDelta;
@@ -163,16 +165,19 @@ public final class AggregateOperator extends SingleInputOperator {
             switch (spec.fn()) {
                 case COUNT -> row.put(spec.id(), state.memberCount);
                 case SUM -> row.put(spec.id(),
-                        coerce(state.sums.getOrDefault(spec.id(), BigDecimal.ZERO), spec.type()));
+                        coerce(state.sums.getOrDefault(spec.id(), BigDecimal.ZERO), additiveType(spec)));
                 case AVG -> {
                     final long nonNull = state.nonNullCounts.getOrDefault(spec.id(), 0L);
                     if (nonNull > 0) {   // an all-null average is undefined; omit the column
-                        row.put(spec.id(), average(state.sums.get(spec.id()), nonNull, spec.type()));
+                        // A non-null count is only ever merged beside a sum (addContribution).
+                        final BigDecimal sum = Objects.requireNonNull(state.sums.get(spec.id()),
+                                "an aggregate with a non-null count has a sum");
+                        row.put(spec.id(), average(sum, nonNull, additiveType(spec)));
                     }
                 }
                 case LAST, MIN, MAX -> {
                     final IndexedState index = state.indexes.get(spec.id());
-                    final Map.Entry<OrderKey, Object> winner =
+                    final Map.Entry<OrderKey, @Nullable Object> winner =
                             index == null ? null : index.winner(spec.fn());
                     // No eligible member ⇒ no value for this group (the all-null AVG rule); an
                     // eligible winner whose own `of` is null likewise omits the column — the most
@@ -205,7 +210,7 @@ public final class AggregateOperator extends SingleInputOperator {
                 continue;
             }
             final Object orderValue = row.get(orderColumn);
-            if (!FieldValues.isNonValue(orderValue)) {
+            if (orderValue != null && !FieldValues.isNonValue(orderValue)) {
                 values.put(spec.id(), orderValue);
             }
         }
@@ -219,8 +224,9 @@ public final class AggregateOperator extends SingleInputOperator {
      * mutation), so a bad row fails where it arrives rather than later, when it happens to win, and
      * without leaving itself filed in the index (#135).
      */
-    private static void checkCarrier(final AggregateSpec spec, final Object value) {
-        if (value != null && !carrierMatches(spec.valueType(), value)) {
+    private static void checkCarrier(final AggregateSpec spec, final @Nullable Object value) {
+        if (value != null && !carrierMatches(Objects.requireNonNull(spec.valueType(),
+                "AggregateSpec requires a valueType of an indexed aggregate"), value)) {
             throw new IllegalArgumentException("aggregate '" + spec.id() + "' (" + spec.fn()
                     + ") read a " + value.getClass().getSimpleName() + " from column '" + spec.of()
                     + "', which is declared " + spec.valueType());
@@ -252,6 +258,11 @@ public final class AggregateOperator extends SingleInputOperator {
             }
         }
         return contribution;
+    }
+
+    /** The output type of a SUM/AVG, which {@link AggregateSpec} requires of an additive function. */
+    private static AggregateType additiveType(final AggregateSpec spec) {
+        return Objects.requireNonNull(spec.type(), "AggregateSpec requires a type of an additive aggregate");
     }
 
     private static Object coerce(final BigDecimal value, final AggregateType type) {
@@ -332,9 +343,10 @@ public final class AggregateOperator extends SingleInputOperator {
      */
     private static final class IndexedState {
 
-        private final NavigableMap<OrderKey, Object> byOrder = new TreeMap<>();
+        // A winner's own `of` may be absent, so an emitted value may be null (see the LAST/MIN/MAX case).
+        private final NavigableMap<OrderKey, @Nullable Object> byOrder = new TreeMap<>();
 
-        private void put(final Object orderValue, final long seq, final Object emitted) {
+        private void put(final Object orderValue, final long seq, final @Nullable Object emitted) {
             byOrder.put(new OrderKey(orderValue, seq), emitted);
         }
 
@@ -343,7 +355,7 @@ public final class AggregateOperator extends SingleInputOperator {
         }
 
         /** LAST/MAX take the greatest ordering value; MIN the least. */
-        private Map.Entry<OrderKey, Object> winner(final AggregateFn fn) {
+        private Map.@Nullable Entry<OrderKey, @Nullable Object> winner(final AggregateFn fn) {
             return fn == AggregateFn.MIN ? byOrder.firstEntry() : byOrder.lastEntry();
         }
     }

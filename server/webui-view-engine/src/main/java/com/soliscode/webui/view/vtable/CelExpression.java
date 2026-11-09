@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
+import org.jspecify.annotations.Nullable;
 import org.projectnessie.cel.Env;
 import org.projectnessie.cel.EnvOption;
 import org.projectnessie.cel.checker.Decls;
@@ -199,7 +200,7 @@ public final class CelExpression {
     }
 
     /** The binding for a column, or {@code null} for a type with no CEL carrier (the caller skips it). */
-    private static Binding bindingFor(final String column, final FieldType type) {
+    private static @Nullable Binding bindingFor(final String column, final FieldType type) {
         // Marshallers cast to the declared carrier so a mistyped value fails loudly (caught in eval with the
         // column name) rather than flowing into CEL as the wrong type. TIMESTAMP/BYTES/ENUM have no scalar CEL
         // carrier, so they return null: compile() leaves them undeclared (they stay in the row/schema but

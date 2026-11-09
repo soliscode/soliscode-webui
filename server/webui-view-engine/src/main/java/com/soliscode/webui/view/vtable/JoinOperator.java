@@ -10,6 +10,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
@@ -34,6 +36,7 @@ public final class JoinOperator {
 
     // Left side: materialized rows, each left key's current join value, and the reverse index by join value.
     private final Map<RecordKey, FieldMap> leftRows = new HashMap<>();
+    // Keyed exactly as leftRows is: the two are written, removed and cleared together.
     private final Map<RecordKey, String> leftJoinValue = new HashMap<>();
     private final Map<String, Set<RecordKey>> leftByJoin = new HashMap<>();
 
@@ -41,6 +44,7 @@ public final class JoinOperator {
     // (insertion-ordered) so a duplicate join value resolves to the most recent and survives a peer's
     // deletion — the lookup is the last candidate, not a single overwritten slot.
     private final Map<RecordKey, FieldMap> rightRows = new HashMap<>();
+    // Keyed exactly as rightRows is: the two are written, removed and cleared together.
     private final Map<RecordKey, String> rightKeyToJoin = new HashMap<>();
     private final Map<String, LinkedHashMap<RecordKey, FieldMap>> rightCandidates = new HashMap<>();
 
@@ -99,7 +103,8 @@ public final class JoinOperator {
 
     private void onLeftDelete(final RecordKey leftKey, final OperatorSink out) {
         if (leftRows.remove(leftKey) != null) {
-            unindexLeft(leftKey, leftJoinValue.remove(leftKey));
+            unindexLeft(leftKey, Objects.requireNonNull(leftJoinValue.remove(leftKey),
+                    "a left row has a join value"));
             out.emit(new RecordDelta.Delete(leftKey));
         }
     }
@@ -119,7 +124,8 @@ public final class JoinOperator {
 
     private void onRightDelete(final RecordKey rightKey, final OperatorSink out) {
         if (rightRows.remove(rightKey) != null) {
-            final String joinValue = rightKeyToJoin.remove(rightKey);
+            final String joinValue = Objects.requireNonNull(rightKeyToJoin.remove(rightKey),
+                    "a right row has a join value");
             removeCandidate(joinValue, rightKey);   // a surviving candidate (if any) is promoted
             reemitMatching(joinValue, out);
         }
@@ -144,7 +150,7 @@ public final class JoinOperator {
     }
 
     /** The current right row for a join value (the most-recent candidate), or null if none. */
-    private FieldMap rightMatch(final String joinValue) {
+    private @Nullable FieldMap rightMatch(final String joinValue) {
         final LinkedHashMap<RecordKey, FieldMap> candidates = rightCandidates.get(joinValue);
         if (candidates == null || candidates.isEmpty()) {
             return null;
@@ -174,15 +180,18 @@ public final class JoinOperator {
     }
 
     private void reemitLeft(final RecordKey leftKey, final OperatorSink out) {
-        out.emit(new RecordDelta.Upsert(leftKey,
-                enrich(leftRows.get(leftKey), rightMatch(leftJoinValue.get(leftKey)))));
+        // Every caller passes a key of leftRows (directly, or through leftByJoin, which indexes them).
+        final FieldMap leftRow = Objects.requireNonNull(leftRows.get(leftKey), "re-emitted key is a left row");
+        final String joinValue = Objects.requireNonNull(leftJoinValue.get(leftKey), "a left row has a join value");
+        out.emit(new RecordDelta.Upsert(leftKey, enrich(leftRow, rightMatch(joinValue))));
     }
 
     /** Left row plus the selected right columns when a right match exists (left-outer). */
-    private FieldMap enrich(final FieldMap leftRow, final FieldMap rightRow) {
+    private FieldMap enrich(final FieldMap leftRow, final @Nullable FieldMap rightRow) {
         final FieldMap.Builder enriched = FieldMap.builder();
         for (final String column : leftRow.columns()) {
-            enriched.put(column, leftRow.get(column));
+            enriched.put(column, Objects.requireNonNull(leftRow.get(column),
+                    "a FieldMap holds no null values, and column comes from its own columns()"));
         }
         if (rightRow != null) {
             select.forEach((outColumn, rightColumn) -> {
