@@ -16,7 +16,7 @@
   <name>SolisCode WebUI — Common</name>
   <description>Foundation types shared by every module: record model, field model, ids,
     errors, hot-path util (modules/server-core-modules.md §webui-common).
-    Dependencies: JDK + jakarta.annotation only — this is the SPI-rule root.</description>
+    Dependencies: JDK + jakarta.annotation + jspecify only — this is the SPI-rule root.</description>
 
   <dependencies>
     <dependency>
@@ -24,6 +24,11 @@
       <artifactId>jakarta.annotation-api</artifactId>
       <version>3.0.0</version>
       <scope>provided</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>org.jspecify</groupId>
+      <artifactId>jspecify</artifactId>
     </dependency>
 
     <dependency>

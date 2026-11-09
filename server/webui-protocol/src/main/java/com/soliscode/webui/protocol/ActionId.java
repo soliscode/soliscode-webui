@@ -4,6 +4,8 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * The scope-qualified action id — the wire identity of one action (ADR-0029 §7 as gated, #148 slice 6).
  *
@@ -78,7 +80,7 @@ public final class ActionId {
      * action that cannot be named on the wire simply cannot use a feature that has to name it — a
      * bounded loss, where a mis-parsed id is an action invoked by mistake.
      */
-    public static String format(final Kind kind, final String panelId, final String viewId,
+    public static @Nullable String format(final Kind kind, final String panelId, final String viewId,
             final String name) {
         if (!IDENT_ONLY.matcher(name).matches()) {
             return null;
@@ -100,7 +102,7 @@ public final class ActionId {
      * partially-valid id and nothing to guess at. A parser that guessed would let a malformed id
      * resolve to a real action, which is the only outcome worse than not resolving at all.
      */
-    public static Parsed parse(final String id) {
+    public static @Nullable Parsed parse(final String id) {
         final Matcher leaf = LEAF_ID.matcher(id);
         if (leaf.matches()) {
             return new Parsed("view".equals(leaf.group(1)) ? Kind.VIEW : Kind.ROW,

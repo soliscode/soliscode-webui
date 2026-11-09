@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Objects;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Whether a row's value falls inside a scope's (ADR-0035 §7, #186).
  *
@@ -46,7 +48,7 @@ public final class ScopeValues {
      * is not zero, so {@code filter} keeps the two apart; unifying them here would make {@code params}
      * and {@code filter} disagree about float64 exactly as they disagreed about decimal.
      */
-    public static boolean matches(final Object rowValue, final Object scopeValue) {
+    public static boolean matches(final @Nullable Object rowValue, final Object scopeValue) {
         if (rowValue == null) {
             return false;
         }

@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * The typed column shape of a table: an ordered list of {@link Column}s, each a unique id with a
  * {@link FieldType} (plugin-spi.md). Carries no display, physical-source, or formatting metadata — only
@@ -36,7 +38,7 @@ public record TableSchema(List<Column> columns) {
     }
 
     /** The type of {@code columnId}, or {@code null} if the schema has no such column. */
-    public FieldType type(final String columnId) {
+    public @Nullable FieldType type(final String columnId) {
         for (final Column column : columns) {
             if (column.id().equals(columnId)) {
                 return column.type();

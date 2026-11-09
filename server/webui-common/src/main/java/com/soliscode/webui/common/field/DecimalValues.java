@@ -2,6 +2,8 @@ package com.soliscode.webui.common.field;
 
 import java.math.BigDecimal;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Reading a decimal from text that someone else wrote, without letting the reading cost more than the
  * value is worth.
@@ -32,7 +34,7 @@ public final class DecimalValues {
      * that will go on to render the value, see the three-argument form — this one leaves the scale
      * unbounded, which is safe only if nothing downstream calls {@code toPlainString()}.
      */
-    public static BigDecimal parseBounded(final String text, final int maxText) {
+    public static @Nullable BigDecimal parseBounded(final @Nullable String text, final int maxText) {
         if (text == null || text.length() > maxText) {
             return null;
         }
@@ -49,7 +51,8 @@ public final class DecimalValues {
      * <p>{@code maxScale} bounds the magnitude in BOTH directions, because either sign renders: a
      * scale of +2e9 and one of -2e9 are each two billion characters of plain string.
      */
-    public static BigDecimal parseBounded(final String text, final int maxText, final int maxScale) {
+    public static @Nullable BigDecimal parseBounded(
+            final @Nullable String text, final int maxText, final int maxScale) {
         final BigDecimal parsed = parseBounded(text, maxText);
         return parsed == null || Math.abs((long) parsed.scale()) > maxScale ? null : parsed;
     }

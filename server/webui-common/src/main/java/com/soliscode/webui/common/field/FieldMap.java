@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Immutable column-id → typed value map — the cross-SPI currency for record fields
  * (doc 06 §Record model; server-core-modules.md §webui-common). Values are stored as their
@@ -15,6 +17,9 @@ import java.util.Set;
  *
  * <p>Build with {@link #builder()}; instances are immutable and value-equal. A {@code Patch}
  * carries only changed columns, so a FieldMap may be a partial row.
+ *
+ * <p>Every accessor returns null for an absent column; a typed accessor throws
+ * {@link IllegalArgumentException} when the column holds another carrier type.
  */
 public final class FieldMap {
 
@@ -47,33 +52,33 @@ public final class FieldMap {
     }
 
     /** Raw carrier value, or null if absent. Byte arrays are defensively copied. */
-    public Object get(final String column) {
+    public @Nullable Object get(final String column) {
         final Object value = values.get(column);
         return value instanceof final byte[] bytes ? bytes.clone() : value;
     }
 
-    public String getString(final String column) {
+    public @Nullable String getString(final String column) {
         return cast(column, String.class);
     }
 
-    public Long getLong(final String column) {
+    public @Nullable Long getLong(final String column) {
         return cast(column, Long.class);
     }
 
-    public Double getDouble(final String column) {
+    public @Nullable Double getDouble(final String column) {
         return cast(column, Double.class);
     }
 
-    public BigDecimal getDecimal(final String column) {
+    public @Nullable BigDecimal getDecimal(final String column) {
         return cast(column, BigDecimal.class);
     }
 
-    public Boolean getBool(final String column) {
+    public @Nullable Boolean getBool(final String column) {
         return cast(column, Boolean.class);
     }
 
-    public byte[] getBytes(final String column) {
-        final byte[] value = cast(column, byte[].class);
+    public byte @Nullable [] getBytes(final String column) {
+        final byte @Nullable [] value = cast(column, byte[].class);
         return value == null ? null : value.clone();
     }
 
@@ -87,7 +92,7 @@ public final class FieldMap {
         return new FieldMap(Collections.unmodifiableMap(merged));
     }
 
-    private <T> T cast(final String column, final Class<T> type) {
+    private <T> @Nullable T cast(final String column, final Class<T> type) {
         final Object value = values.get(column);
         if (value == null) {
             return null;
