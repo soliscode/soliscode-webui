@@ -99,7 +99,14 @@ public final class AsyncNotificationHistory implements NotificationHistory, Auto
         this.drainer = Thread.ofVirtual().name("notification-history-writer").start(this::drain);
         this.sweeper = Executors.newSingleThreadScheduledExecutor(
                 task -> Thread.ofVirtual().name("notification-history-sweep").unstarted(task));
-        this.sweeper.scheduleAtFixedRate(this::sweepNow, 0, 1, TimeUnit.DAYS);
+        scheduleSweep();
+    }
+
+    // The ScheduledFuture is deliberately dropped: sweepNow() catches and logs every RuntimeException, so
+    // nothing but an Error can complete it exceptionally, and close() ends it with shutdownNow().
+    @SuppressWarnings("FutureReturnValueIgnored")
+    private void scheduleSweep() {
+        sweeper.scheduleAtFixedRate(this::sweepNow, 0, 1, TimeUnit.DAYS);
     }
 
     @Override

@@ -292,11 +292,6 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
         return fixed;
     }
 
-    /**
-     * Group what was reached by physical table, resolving each param through {@code valueOf}.
-     *
-     * @param valueOf the value a `ref` edge supplies, or null when this caller has none
-     */
     /** Only a PHYSICAL target is something demand can be expressed in. */
     private static Set<Reached> physicalOf(final Set<Reached> reached) {
         final Set<Reached> physical = new LinkedHashSet<>();
@@ -304,6 +299,11 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
         return physical;
     }
 
+    /**
+     * Group what was reached by physical table, resolving each param through {@code valueOf}.
+     *
+     * @param valueOf the value a `ref` edge supplies, or null when this caller has none
+     */
     private static Set<TableScope> scopesOf(final Set<Reached> reached,
             final Function<String, Object> valueOf) {
         return resolve(reached, valueOf).scopes();

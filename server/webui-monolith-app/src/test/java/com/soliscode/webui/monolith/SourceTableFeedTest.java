@@ -5,8 +5,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
@@ -28,6 +31,11 @@ import com.soliscode.webui.view.RowFilter;
 import com.soliscode.webui.view.SortKey;
 import com.soliscode.webui.view.Viewport;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -44,6 +52,7 @@ class SourceTableFeedTest {
         private SnapshotResponse snapshot;
         private RuntimeException snapshotError;
         private CompletableFuture<SnapshotResponse> pending; // if set, requestSnapshot returns this (async)
+        private RuntimeException resubscribeError; // if set, every subscribe after the first throws it
 
         @Override
         public RecordSubscription subscribeRecords(final String tableId, final Map<Integer, Long> fromWatermark,
@@ -54,6 +63,9 @@ class SourceTableFeedTest {
         @Override
         public RecordSubscription subscribeRecords(final String tableId, final Map<Integer, Long> fromWatermark,
                 final long fromEpoch, final RecordHandler recordHandler) {
+            if (resubscribeError != null && subscribes > 0) {
+                throw resubscribeError;
+            }
             this.handler = recordHandler;
             this.lastWatermark = fromWatermark;
             this.lastFromEpoch = fromEpoch;
@@ -297,5 +309,61 @@ class SourceTableFeedTest {
 
         assertEquals(List.of(), seen, "a superseded generation's health must not reach anyone");
         feed.close();
+    }
+
+    /**
+     * A recovery that fails OUTSIDE the stage's own catch is reported, not lost in the ignored future.
+     *
+     * <p>Two ways: the transport refusing the fresh subscription, and the recovery executor refusing
+     * the stage. Either leaves the old generation fenced and nothing installed, so the table stops
+     * updating; before the {@code exceptionally} the only trace was an uninspected future.
+     */
+    @Test
+    void aResubscribeThatThrowsIsLoggedNotLost() {
+        final FakeTransport transport = new FakeTransport();
+        transport.snapshot = new SnapshotResponse(List.of(), Map.of(0, 7L), false);
+        transport.resubscribeError = new IllegalStateException("transport refused the subscription");
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", new MaterializedTable("t"),
+                Runnable::run);
+        feed.start();
+
+        final String logged = errorsLoggedWhile(() -> transport.handler.onGap(0, 2, 5));
+
+        assertTrue(logged.contains("was not resumed") && logged.contains("transport refused the subscription"),
+                "the failed recovery is reported with its cause: " + logged);
+        feed.close();
+    }
+
+    @Test
+    void aRecoveryTheExecutorRejectsIsLoggedNotLost() {
+        final FakeTransport transport = new FakeTransport();
+        transport.snapshot = new SnapshotResponse(List.of(), Map.of(0, 7L), false);
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", new MaterializedTable("t"),
+                task -> {
+                    throw new RejectedExecutionException("recovery executor is shut down");
+                });
+        feed.start();
+
+        final String logged = errorsLoggedWhile(() -> transport.handler.onGap(0, 2, 5));
+
+        assertTrue(logged.contains("was not resumed") && logged.contains("recovery executor is shut down"),
+                "the rejected recovery is reported with its cause: " + logged);
+        feed.close();
+    }
+
+    private static String errorsLoggedWhile(final Runnable action) {
+        final Logger logger = (Logger) LoggerFactory.getLogger(SourceTableFeed.class);
+        final ListAppender<ILoggingEvent> captured = new ListAppender<>();
+        captured.start();
+        logger.addAppender(captured);
+        try {
+            action.run();
+        } finally {
+            logger.detachAppender(captured);
+        }
+        return captured.list.stream()
+                .filter(event -> event.getLevel() == Level.ERROR)
+                .map(ILoggingEvent::getFormattedMessage)
+                .collect(Collectors.joining(" | "));
     }
 }

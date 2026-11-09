@@ -175,7 +175,19 @@ final class SourceTableFeed implements AutoCloseable {
                     // being single-flight-dropped), and ALWAYS: the catch above guarantees we reach here.
                     recovering.set(false);
                     subscribe(watermark);
-                }, recoveryExecutor);
+                }, recoveryExecutor)
+                // What the stage above cannot catch would otherwise vanish into this future: a throw from
+                // subscribe() (the transport refusing the fresh subscription), or the recovery executor
+                // rejecting the stage so it never ran. Either way the epoch has already fenced the old
+                // subscription and no new one is installed, so the table stops updating — which must at
+                // least be SAID. `recovering` is cleared too, so the flag does not claim a recovery that
+                // is no longer running.
+                .exceptionally(failure -> {
+                    recovering.set(false);
+                    LOG.error("recovering {} after a gap failed; its stream was not resumed: {}",
+                            tableId, failure.toString());
+                    return null;
+                });
     }
 
     /** Subscribe a fresh generation from {@code watermark} and close the prior subscription (off-delivery). */

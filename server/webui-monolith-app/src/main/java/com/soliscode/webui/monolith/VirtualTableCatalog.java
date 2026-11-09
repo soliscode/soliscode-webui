@@ -73,6 +73,15 @@ public record VirtualTableCatalog(
      * @param immediateInputs       the tables the pipeline reads directly (source or virtual)
      * @param physicalSourceClosure every physical source table this virtual table depends on, transitively
      *                              (through virtual-table inputs) — the set the runtime places demand on
+     * @param params                this table's own declared params (ADR-0035 §5) — empty for an unscoped
+     *                              virtual table
+     * @param scopes                the map that carries this table's params into its inputs; the
+     *                              translation demand uses
+     * @param scopedInputs          every table in this pipeline's closure that declares params — whether or
+     *                              not THIS table does. A pipeline can touch a scope without declaring one
+     *                              (a literal-pinned input, or an input param nothing maps), and such a
+     *                              table is no more servable than a scoped one until a scope can travel:
+     *                              see {@code VirtualTableService}
      */
     public record Compiled(
             VirtualTableSpec spec,
@@ -80,16 +89,8 @@ public record VirtualTableCatalog(
             List<String> key,
             Set<String> immediateInputs,
             Set<String> physicalSourceClosure,
-            /** This table's own declared params (ADR-0035 §5) — empty for an unscoped virtual table. */
             List<ScopeParam> params,
-            /** The map that carries this table's params into its inputs; the translation demand uses. */
             VirtualScopes.ScopedVirtualTable scopes,
-            /**
-             * Every table in this pipeline's closure that declares params — whether or not THIS
-             * table does. A pipeline can touch a scope without declaring one (a literal-pinned
-             * input, or an input param nothing maps), and such a table is no more servable than a
-             * scoped one until a scope can travel: see {@code VirtualTableService}.
-             */
             Set<String> scopedInputs) {
 
         public Compiled {

@@ -37,7 +37,7 @@ final class ActionParamsRules {
     /** Encode a servicer's answer, or throw — the caller contains it. */
     static ActionParams build(final ActionParamsService.Answer answer) {
         if (answer == null || answer.error() != null) {
-            final ActionParamsService.Error error = answer == null ? null : answer.error();
+            final ActionParamsService.Failure error = answer == null ? null : answer.error();
             return ActionParams.newBuilder()
                     .setError(ActionParamsError.newBuilder()
                             .setCode(error == null ? "ACTION_PARAMS_FAILED" : error.code())

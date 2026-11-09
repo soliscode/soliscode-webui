@@ -19,7 +19,7 @@ import com.soliscode.webui.protocol.ActionId;
 public interface ActionParamsService {
 
     /** What the servicer answers with. A null {@link #error()} means the other two fields are the answer. */
-    record Answer(Map<String, Object> defaults, Map<String, List<String>> options, Error error) {
+    record Answer(Map<String, Object> defaults, Map<String, List<String>> options, Failure error) {
 
         public static Answer of(final Map<String, Object> defaults,
                 final Map<String, List<String>> options) {
@@ -27,12 +27,12 @@ public interface ActionParamsService {
         }
 
         public static Answer failed(final String code, final String message) {
-            return new Answer(Map.of(), Map.of(), new Error(code, message));
+            return new Answer(Map.of(), Map.of(), new Failure(code, message));
         }
     }
 
     /** A stable code plus a human message — the same shape a command rejection already uses. */
-    record Error(String code, String message) { }
+    record Failure(String code, String message) { }
 
     /**
      * One resolved request. Every field has already been checked by the frame handler, which is why

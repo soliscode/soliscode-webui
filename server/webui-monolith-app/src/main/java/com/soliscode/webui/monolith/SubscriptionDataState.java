@@ -33,20 +33,6 @@ final class SubscriptionDataState {
     }
 
     /**
-     * The value to send, or empty to send NOTHING.
-     *
-     * @param reads  what the subscription reads, or null when it reads nothing NAMEABLE — a virtual
-     *               id this activation no longer serves, whose fence has not landed yet. That is not
-     *               an EMPTY read set: an empty one is vacuously whole, and telling a subscription
-     *               on a table this server has forgotten that its rows are complete is the fail-open
-     *               direction this distinction exists to refuse
-     * @param feedOf what a physical table declares, or empty when it is not a source table in this
-     *               activation's document — which is UNKNOWN, not "push". A boolean classifier
-     *               answered false for push, for not-served, for a virtual id and for a source not
-     *               yet reconciled, and only the first of those is ignorable
-     * @param stateOf the scope's materialised state, or empty when nothing holds it
-     */
-    /**
      * The frame an attached client of this vintage should be sent, or null to send NOTHING.
      *
      * <p>THE LEGACY PROJECTION lives here, with the meaning, and not at the socket: below 1.21 the
@@ -90,10 +76,15 @@ final class SubscriptionDataState {
      * truncated prefix beside an input that has not spoken is BOTH, and now says so.
      *
      * @param reads  what the subscription reads, or null when it reads nothing NAMEABLE — a virtual
-     *               id this activation no longer serves. That is not an EMPTY read set: an empty one
-     *               is vacuously whole, while this one cannot say anything at all, so it is PENDING
+     *               id this activation no longer serves, whose fence has not landed yet. That is not
+     *               an EMPTY read set: an empty one is vacuously whole, while this one cannot say
+     *               anything at all, so it is PENDING. Telling a subscription on a table this server
+     *               has forgotten that its rows are complete is the fail-open direction this
+     *               distinction exists to refuse
      * @param feedOf what a physical table declares, or empty when it is not a source table in this
-     *               activation's document — which is UNKNOWN, not "push"
+     *               activation's document — which is UNKNOWN, not "push". A boolean classifier
+     *               answered false for push, for not-served, for a virtual id and for a source not
+     *               yet reconciled, and only the first of those is ignorable
      * @param stateOf the scope's materialised state, or empty when nothing holds it
      */
     static DataState of(final VirtualScopeContract.Reads reads,

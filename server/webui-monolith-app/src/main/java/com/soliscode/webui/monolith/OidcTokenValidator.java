@@ -114,7 +114,7 @@ public final class OidcTokenValidator {
      */
     static TokenValidationException.Reason reasonOf(final Exception e) {
         if (e instanceof ParseException
-                || e instanceof BadJWTException && e.getCause() instanceof ParseException) {
+                || (e instanceof BadJWTException && e.getCause() instanceof ParseException)) {
             // The second: a payload that is not JSON, which Nimbus wraps BEFORE the signature check —
             // without this it would read as CLAIMS_REJECTED, which must mean "signed by the IdP".
             return TokenValidationException.Reason.MALFORMED;

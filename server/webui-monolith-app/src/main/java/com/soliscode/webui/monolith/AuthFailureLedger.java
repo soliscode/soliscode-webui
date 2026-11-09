@@ -1,5 +1,6 @@
 package com.soliscode.webui.monolith;
 
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -48,7 +49,6 @@ public final class AuthFailureLedger {
     static final long DEFAULT_WINDOW_MS = 60_000L;
 
     private static final Logger LOG = LoggerFactory.getLogger(AuthFailureLedger.class);
-    private static final TokenValidationException.Reason[] REASONS = TokenValidationException.Reason.values();
     private static final AtomicReference<AuthFailureLedger> INSTANCE = new AtomicReference<>();
 
     private final AuditGateway gateway;
@@ -57,8 +57,8 @@ public final class AuthFailureLedger {
     private final long windowMs;
     private final ScheduledExecutorService scheduler;
     private final LongSupplier clockMicros;
-    private final LongAdder[] hello = cells();
-    private final LongAdder[] refresh = cells();
+    private final Map<TokenValidationException.Reason, LongAdder> hello = cells();
+    private final Map<TokenValidationException.Reason, LongAdder> refresh = cells();
     private long windowStartMicros;
     private ScheduledFuture<?> ticking;
 
@@ -94,10 +94,12 @@ public final class AuthFailureLedger {
         return env.getProperty(WINDOW_PROPERTY, Long.class, DEFAULT_WINDOW_MS);
     }
 
-    private static LongAdder[] cells() {
-        final LongAdder[] cells = new LongAdder[REASONS.length];
-        for (int i = 0; i < cells.length; i++) {
-            cells[i] = new LongAdder();
+    /** One cell per reason, all created here and never added or removed after (so reads need no lock). */
+    private static Map<TokenValidationException.Reason, LongAdder> cells() {
+        final Map<TokenValidationException.Reason, LongAdder> cells =
+                new EnumMap<>(TokenValidationException.Reason.class);
+        for (final TokenValidationException.Reason reason : TokenValidationException.Reason.values()) {
+            cells.put(reason, new LongAdder());
         }
         return cells;
     }
@@ -132,7 +134,7 @@ public final class AuthFailureLedger {
     void authFailed(final String phase, final TokenValidationException.Reason reason) {
         registry.counter(Metrics.AUTH_FAILURES, Metrics.TAG_PHASE, phase, Metrics.TAG_REASON, reason.tag())
                 .increment();
-        (Metrics.PHASE_REFRESH.equals(phase) ? refresh : hello)[reason.ordinal()].increment();
+        (Metrics.PHASE_REFRESH.equals(phase) ? refresh : hello).get(reason).increment();
     }
 
     /** How long until the next scheduled tick, for the test that pins the initial delay. */
@@ -168,13 +170,13 @@ public final class AuthFailureLedger {
         }
     }
 
-    private static void drain(final String phase, final LongAdder[] cells,
+    private static void drain(final String phase, final Map<TokenValidationException.Reason, LongAdder> cells,
             final Map<String, Map<String, Long>> into) {
         final Map<String, Long> counts = new LinkedHashMap<>();
-        for (int i = 0; i < cells.length; i++) {
-            final long n = cells[i].sumThenReset();
+        for (final Map.Entry<TokenValidationException.Reason, LongAdder> cell : cells.entrySet()) {
+            final long n = cell.getValue().sumThenReset();
             if (n > 0) {
-                counts.put(REASONS[i].tag(), n);
+                counts.put(cell.getKey().tag(), n);
             }
         }
         if (!counts.isEmpty()) {

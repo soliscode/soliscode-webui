@@ -219,6 +219,11 @@ final class ResumableSession {
      */
     private final Map<Integer, Long> subTenure = new ConcurrentHashMap<>();
     /**
+     * Which claims each subscription was scoped by, and what a claim change invalidates (#197). Its
+     * own class: it holds the three rules that make the record trustworthy and needs no socket.
+     */
+    private final InjectedClaims injectedClaims = new InjectedClaims();
+    /**
      * What each live subscription's table MEANT when it was validated (ADR-0035 §5).
      *
      * <p>A SUBSCRIBE_UPDATE re-resolves the live handle and rebuilds the scoped predicate, so a
@@ -236,12 +241,6 @@ final class ResumableSession {
      * changed. Comparing the {@link VirtualScopeContract.Table} itself asks the real question, with
      * the same equality the fence uses, so the two cannot drift.
      */
-    /**
-     * Which claims each subscription was scoped by, and what a claim change invalidates (#197). Its
-     * own class: it holds the three rules that make the record trustworthy and needs no socket.
-     */
-    private final InjectedClaims injectedClaims = new InjectedClaims();
-
     private final Map<Integer, VirtualScopeContract.Table> subScopeContracts =
             new ConcurrentHashMap<>();
     private final AtomicLong tenureSeq = new AtomicLong();
@@ -956,6 +955,9 @@ final class ResumableSession {
      * shape is gated on the negotiated minor. Choosing a frame for the socket bound now and writing
      * to whatever is bound a moment later is not a gate at all.
      */
+    // IDENTITY is the question: "is the socket bound now the very binding the frame was chosen for".
+    // Two distinct bindings are never interchangeable, whatever a Session's equals might say.
+    @SuppressWarnings("ReferenceEquality")
     private boolean writeBytesTo(final Session expected, final byte[] bytes) {
         if (this.socket != expected || !expected.isOpen()) {
             return false;
@@ -1825,7 +1827,6 @@ final class ResumableSession {
         return view != null;
     }
 
-    /** Typed reject for an unparseable/invalid user filter (tables.md T8; doc 08 §SUBSCRIBE_REJECT). */
     /**
      * The SCOPE a subscription is for, resolved from its wire params (ADR-0035 §6, §7).
      *
@@ -1892,15 +1893,6 @@ final class ResumableSession {
     }
 
     /**
-     * AND a scope's equality predicate onto the user's filter.
-     *
-     * <p>Keyed by param ID on the way in and by COLUMN on the way out: a value travels under the name
-     * the source knows, and a row carries it in the column the table declares. Conflating the two
-     * silently produces a predicate over a column that does not exist, which matches nothing — an
-     * empty panel that looks exactly like an empty directory.
-     */
-
-    /**
      * Compile a wire filter AND the subscription's scope — the ONLY way a subscription's filter is
      * built, so the scope cannot be left off one path.
      *
@@ -1913,6 +1905,11 @@ final class ResumableSession {
      * <p>So the two steps are one method rather than two calls a site can make in isolation. The
      * lesson is the one this issue keeps teaching: a rule enforced at each caller is a rule that will
      * be missed at the caller nobody was thinking about.
+     *
+     * <p>The scope's equality predicate is keyed by param ID on the way in and by COLUMN on the way out:
+     * a value travels under the name the source knows, and a row carries it in the column the table
+     * declares. Conflating the two silently produces a predicate over a column that does not exist,
+     * which matches nothing — an empty panel that looks exactly like an empty directory.
      */
     private static RowFilter scopedFilter(final String wireFilter,
             final Map<String, FieldType> fieldTypes, final FieldMap scope,
@@ -1941,6 +1938,7 @@ final class ResumableSession {
                 bySession ? SubscribeRejects.bySession(message) : SubscribeRejects.params(message));
     }
 
+    /** Typed reject for an unparseable/invalid user filter (tables.md T8; doc 08 §SUBSCRIBE_REJECT). */
     private void rejectFilter(final int subId, final String message) {
         send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeRejects.filter(message));
     }

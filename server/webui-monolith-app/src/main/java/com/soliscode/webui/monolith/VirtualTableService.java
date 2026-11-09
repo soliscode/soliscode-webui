@@ -340,7 +340,7 @@ final class VirtualTableService implements MetadataChangeListener {
         // CLOSED IN A FINALLY. A parity invariant with a path that can skip its closing edge is
         // worse than no invariant: the counter stays odd, `settledAt` is false forever, and every
         // subscription from then on — to any table, scoped or not — is refused.
-        generation++;
+        bumpGeneration();
         try {
             if (unchanged(desired)) {
                 republishContract(feeds, desired, activation.contract());
@@ -383,8 +383,18 @@ final class VirtualTableService implements MetadataChangeListener {
             });
         republishContract(feeds, desired, previous);
         } finally {
-            generation++;   // EVEN again: settled, and two higher than any reader that spanned this
+            bumpGeneration();   // EVEN again: settled, and two higher than any reader that spanned this
         }
+    }
+
+    /**
+     * One edge of the seqlock window. ONE WRITER by construction: its only caller is {@link #reconcile},
+     * whose only caller is the {@code synchronized} {@link #onActivated}, so two increments never race.
+     * Volatile is for the READERS ({@link #generation()} on session threads), which only load it.
+     */
+    @SuppressWarnings("NonAtomicVolatileUpdate") // single writer under this object's monitor, see above
+    private void bumpGeneration() {
+        generation++;
     }
 
     /**
@@ -703,7 +713,7 @@ final class VirtualTableService implements MetadataChangeListener {
         // this the one door left open. Absent from BOTH maps is an ordinary physical member: it compiles
         // to nothing, and a source that changed shape is a schema change the reuse rule already refuses.
         if (was == null || now == null) {
-            return was != now;   // one of them null, the other not: moved
+            return (was == null) != (now == null);   // one of them null, the other not: moved
         }
         return !was.equals(now);
     }
