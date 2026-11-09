@@ -22,7 +22,7 @@ public final class PluginRegistry {
 
     /**
      * Build a registry from a known set of plugins — for embedding a plugin directly, or tests that
-     * bypass jar discovery. Duplicate {@code pluginId}s fail loudly, as in discovery.
+     * bypass jar discovery. Duplicate plugin ids fail loudly, as in discovery.
      */
     public static PluginRegistry of(final Collection<DiscoveredPlugin> plugins) {
         final Map<String, DiscoveredPlugin> byId = new LinkedHashMap<>();

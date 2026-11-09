@@ -79,6 +79,23 @@ class PluginNotificationsTest {
     }
 
     @Test
+    void thePeriodicFlushContainsASinkThatThrows() {
+        final int[] calls = {0};
+        final PluginNotifications notifications = new PluginNotifications(n -> {
+            calls[0]++;
+            if (calls[0] > 1) {
+                throw new IllegalStateException("sink down");
+            }
+        }, 1, 1, () -> now[0], 0);
+        notifications.raise("src.a", spec("a"));       // admitted: call 1
+        notifications.raise("src.a", spec("b"));       // suppressed
+
+        notifications.periodicFlush();                 // the summary's publish throws: contained, not rethrown
+
+        assertEquals(2, calls[0]);
+    }
+
+    @Test
     void rateCapsArePerSource() {
         final PluginNotifications notifications = limiter(1, 1);
         notifications.raise("src.a", spec("a"));

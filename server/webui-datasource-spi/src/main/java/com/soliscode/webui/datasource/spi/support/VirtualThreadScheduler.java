@@ -97,6 +97,8 @@ public final class VirtualThreadScheduler implements Scheduler, AutoCloseable {
             // (the bootstrap one), so skipping it would run the task under the POOL thread's loader
             // rather than the submitter's — the contract this method exists to keep. Found by the Codex
             // MR review, alongside the same conflation in PluginCall.
+            // Identity is the comparison meant: the swap is skipped only when the very loader is installed.
+            @SuppressWarnings("ReferenceEquality")
             final boolean swap = submitter != running;
             if (swap) {
                 current.setContextClassLoader(submitter);

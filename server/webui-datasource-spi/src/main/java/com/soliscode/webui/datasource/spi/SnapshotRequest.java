@@ -39,8 +39,8 @@ public record SnapshotRequest(FieldMap params, Optional<FilterExpr> filter, int 
     /**
      * The pre-ADR-0035 shape, kept so every existing caller compiles and behaves identically.
      *
-     * @param filter  the predicate to apply, or empty for the whole table
-     * @param maxRows the maximum number of rows to return
+     * @param predicate the predicate to apply, or empty for the whole table
+     * @param rowLimit  the maximum number of rows to return
      */
     public SnapshotRequest(final Optional<FilterExpr> predicate, final int rowLimit) {
         this(FieldMap.empty(), predicate, rowLimit);

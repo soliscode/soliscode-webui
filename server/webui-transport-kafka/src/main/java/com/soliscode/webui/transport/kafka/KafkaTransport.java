@@ -214,8 +214,8 @@ public final class KafkaTransport implements Transport {
     }
 
     /**
-     * @param leaseTtl the adapter-group lease TTL (a test uses a short value to drive failover quickly); the
-     *                 host heartbeat must be ≤ {@code leaseTtl}/3.
+     * @param ttl the adapter-group lease TTL (a test uses a short value to drive failover quickly); the
+     *            host heartbeat must be ≤ {@code ttl}/3.
      */
     public KafkaTransport(final String servers, final String topicNamespace, final Duration ttl) {
         this(servers, topicNamespace, ttl, "ui-" + UUID.randomUUID().toString().replace("-", "")
@@ -436,10 +436,6 @@ public final class KafkaTransport implements Transport {
                 LOG.log(System.Logger.Level.ERROR, () -> "bus send failed for " + topic, ex);
             }
         });
-    }
-
-    private static Headers deltaHeaders(final long seq, final long srcTimestampMicros) {
-        return deltaHeaders(seq, srcTimestampMicros, 0L);
     }
 
     private static Headers deltaHeaders(final long seq, final long srcTimestampMicros,
@@ -669,7 +665,10 @@ public final class KafkaTransport implements Transport {
      * serves, not just newly-arriving requests (issue #44 slice 3).
      */
     private boolean stillServing(final String tableId, final SnapshotProvider provider, final long epoch) {
-        return providersByTable.get(tableId) == provider && epochByTable.getOrDefault(tableId, -1L) == epoch;
+        // Identity, not equals: the question is whether THIS registration is still the one served.
+        @SuppressWarnings("ReferenceEquality")
+        final boolean sameRegistration = providersByTable.get(tableId) == provider;
+        return sameRegistration && epochByTable.getOrDefault(tableId, -1L) == epoch;
     }
 
     private void sendChunk(final String respTopic, final String corr, final String serveId, final long chunkSeq,

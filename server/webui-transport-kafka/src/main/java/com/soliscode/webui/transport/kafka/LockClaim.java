@@ -21,12 +21,31 @@ import java.nio.charset.StandardCharsets;
  */
 record LockClaim(String memberId, Kind kind, long acqOffset) {
 
+    /** A claim's kind, with the byte it is written as. The codes are wire format: never renumber one. */
     enum Kind {
-        ACQUIRE,
-        RENEW,
-        RELEASE;
+        ACQUIRE(0),
+        RENEW(1),
+        RELEASE(2);
 
-        private static final Kind[] VALUES = values();
+        private final byte code;
+
+        Kind(final int wireCode) {
+            this.code = (byte) wireCode;
+        }
+
+        byte code() {
+            return code;
+        }
+
+        /** The kind written as {@code code}, or {@code null} for an unknown one. */
+        static Kind ofCode(final int code) {
+            return switch (code) {
+                case 0 -> ACQUIRE;
+                case 1 -> RENEW;
+                case 2 -> RELEASE;
+                default -> null;
+            };
+        }
     }
 
     private static final int HEADER_LEN = 1 + Long.BYTES;
@@ -34,7 +53,7 @@ record LockClaim(String memberId, Kind kind, long acqOffset) {
     byte[] encode() {
         final byte[] member = memberId.getBytes(StandardCharsets.UTF_8);
         final byte[] out = new byte[HEADER_LEN + member.length];
-        out[0] = (byte) kind.ordinal();
+        out[0] = kind.code();
         long v = acqOffset;
         for (int i = Long.BYTES; i >= 1; i--) {
             out[i] = (byte) (v & 0xFF);
@@ -49,8 +68,8 @@ record LockClaim(String memberId, Kind kind, long acqOffset) {
         if (value == null || value.length < HEADER_LEN) {
             return null;
         }
-        final int ordinal = value[0];
-        if (ordinal < 0 || ordinal >= Kind.VALUES.length) {
+        final Kind kind = Kind.ofCode(value[0]);
+        if (kind == null) {
             return null;
         }
         long acqOffset = 0;
@@ -58,6 +77,6 @@ record LockClaim(String memberId, Kind kind, long acqOffset) {
             acqOffset = (acqOffset << Byte.SIZE) | (value[i] & 0xFF);
         }
         final String member = new String(value, HEADER_LEN, value.length - HEADER_LEN, StandardCharsets.UTF_8);
-        return new LockClaim(member, Kind.VALUES[ordinal], acqOffset);
+        return new LockClaim(member, kind, acqOffset);
     }
 }

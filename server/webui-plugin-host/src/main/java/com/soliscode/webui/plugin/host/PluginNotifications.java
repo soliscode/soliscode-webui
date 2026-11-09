@@ -1,10 +1,12 @@
 package com.soliscode.webui.plugin.host;
 
+import java.lang.System.Logger.Level;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
@@ -37,6 +39,8 @@ public final class PluginNotifications implements AutoCloseable {
     public static final String COALESCED_EVENT_CLASS = "notification.coalesced";
     /** Default per-source budget: 10 notifications/second, burst 10; trailing summaries flushed every 1s. */
     public static final long DEFAULT_FLUSH_INTERVAL_MS = 1000;
+
+    private static final System.Logger LOG = System.getLogger(PluginNotifications.class.getName());
     private static final long SECOND_NANOS = 1_000_000_000L;
 
     private final Sink sink;
@@ -44,6 +48,7 @@ public final class PluginNotifications implements AutoCloseable {
     private final double tokensPerNano;
     private final LongSupplier clock;
     private final ScheduledExecutorService flusher;
+    private final ScheduledFuture<?> flushTask;
     private final Map<String, Limiter> limiters = new ConcurrentHashMap<>();
 
     public PluginNotifications(final Sink notificationSink) {
@@ -63,10 +68,11 @@ public final class PluginNotifications implements AutoCloseable {
                 t.setDaemon(true);
                 return t;
             });
-            this.flusher.scheduleWithFixedDelay(this::flush, flushIntervalMs, flushIntervalMs,
-                    TimeUnit.MILLISECONDS);
+            this.flushTask = this.flusher.scheduleWithFixedDelay(this::periodicFlush, flushIntervalMs,
+                    flushIntervalMs, TimeUnit.MILLISECONDS);
         } else {
             this.flusher = null;
+            this.flushTask = null;
         }
     }
 
@@ -82,8 +88,24 @@ public final class PluginNotifications implements AutoCloseable {
         }
     }
 
+    /**
+     * The timer's flush, which contains a throw. A periodic task that throws is cancelled and its
+     * exception kept in a future nobody reads, so one failing {@link Sink#publish} would otherwise end
+     * every later trailing summary, silently. Logged, and the next tick tries again.
+     */
+    void periodicFlush() {
+        try {
+            flush();
+        } catch (final RuntimeException e) {
+            LOG.log(Level.WARNING, "plugin notification flush threw; the periodic flush continues", e);
+        }
+    }
+
     @Override
     public void close() {
+        if (flushTask != null) {
+            flushTask.cancel(false);
+        }
         if (flusher != null) {
             flusher.shutdownNow();
         }

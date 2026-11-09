@@ -18,6 +18,18 @@ class LockClaimTest {
     }
 
     @Test
+    void kindCodesArePinned() {
+        // The kind byte is on records already in swp.lock: these are the former ordinals, and must not move.
+        assertEquals(3, LockClaim.Kind.values().length, "a new kind needs a new code pinned here");
+        assertEquals(0, new LockClaim("m", LockClaim.Kind.ACQUIRE, 0L).encode()[0]);
+        assertEquals(1, new LockClaim("m", LockClaim.Kind.RENEW, 0L).encode()[0]);
+        assertEquals(2, new LockClaim("m", LockClaim.Kind.RELEASE, 0L).encode()[0]);
+        final byte[] renew = new LockClaim("m", LockClaim.Kind.ACQUIRE, 0L).encode();
+        renew[0] = 1;
+        assertEquals(LockClaim.Kind.RENEW, LockClaim.decode(renew).kind());
+    }
+
+    @Test
     void preservesMemberIdsWithMultiByteCharacters() {
         final LockClaim claim = new LockClaim("hôst-ünïcodé", LockClaim.Kind.RENEW, 0L);
         assertEquals(claim, LockClaim.decode(claim.encode()));
@@ -29,7 +41,11 @@ class LockClaimTest {
         assertNull(LockClaim.decode(new byte[0]));
         assertNull(LockClaim.decode(new byte[]{0, 0, 0}), "shorter than the header");
         final byte[] badKind = new LockClaim("m", LockClaim.Kind.ACQUIRE, 0L).encode();
-        badKind[0] = 99; // unknown kind ordinal
+        badKind[0] = 99; // unknown kind code
+        assertNull(LockClaim.decode(badKind));
+        badKind[0] = -1;
+        assertNull(LockClaim.decode(badKind));
+        badKind[0] = 3; // one past the last code
         assertNull(LockClaim.decode(badKind));
     }
 }

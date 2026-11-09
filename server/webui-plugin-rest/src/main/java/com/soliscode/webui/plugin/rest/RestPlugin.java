@@ -257,7 +257,7 @@ public final class RestPlugin implements DataSourcePlugin {
             LOG.log(System.Logger.Level.WARNING, () -> "rest table '" + id + "': " + e.getMessage());
             throw new Refused(NO_ENDPOINT);
         }
-        refuseUnentitled(table, params);
+        refuseUnentitled(table);
         final Set<Integer> emptyOn = emptyOn(id);
         final String expanded;
         try {
@@ -317,7 +317,7 @@ public final class RestPlugin implements DataSourcePlugin {
     private Set<Integer> emptyOn(final String id) {
         final String key = "table." + id + ".emptyOn";
         final Set<Integer> statuses = new HashSet<>();
-        for (final String raw : ctx.config().getString(key, "").split(",")) {
+        for (final String raw : ctx.config().getString(key, "").split(",", -1)) {
             final String entry = raw.trim();
             if (entry.isEmpty()) {
                 continue;
@@ -336,10 +336,10 @@ public final class RestPlugin implements DataSourcePlugin {
      * sent no caller identity, so its value must come from the session. A listed id the table does not
      * declare is refused too: a typo must not switch the check off (it would fail OPEN).
      */
-    private void refuseUnentitled(final TableSpec table, final FieldMap params) {
+    private void refuseUnentitled(final TableSpec table) {
         final String key = "table." + table.tableId() + ".principalParams";
         final String listed = ctx.config().getString(key, "");
-        for (final String raw : listed.split(",")) {
+        for (final String raw : listed.split(",", -1)) {
             final String param = raw.trim();
             if (param.isEmpty()) {
                 continue;

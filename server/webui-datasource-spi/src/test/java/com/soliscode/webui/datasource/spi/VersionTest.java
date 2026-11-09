@@ -19,6 +19,9 @@ class VersionTest {
     @Test
     void rejectsMalformedAndNegative() {
         assertThrows(IllegalArgumentException.class, () -> Version.parse("1.2"));
+        // Trailing empty parts count: a plain split dropped them and read "1.2.3." as 1.2.3.
+        assertThrows(IllegalArgumentException.class, () -> Version.parse("1.2.3."));
+        assertThrows(IllegalArgumentException.class, () -> Version.parse("1.2."));
         assertThrows(IllegalArgumentException.class, () -> new Version(-1, 0, 0));
     }
 
