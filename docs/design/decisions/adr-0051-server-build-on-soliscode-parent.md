@@ -4,8 +4,14 @@
 (2026-11-09: "Prep MRs, then switch"; "Yes, change + release 0.1.7").
 **Issue**: #330 ("Server build: inherit soliscode-parent instead of webui's own parent POM")
 
-**Amends** [ADR-0043](adr-0043-pinned-releases.md) D2/D7: a released webui POM names a parent, so
-the release repository must also hold that parent's POM (D6 below).
+**Amends**
+- [ADR-0043](adr-0043-pinned-releases.md) D2/D7: a released webui POM names a parent, so the release
+  repository must also hold that parent's POM (D6 below).
+- [protocol.md](../modules/protocol.md), "Versioning workflow", steps 1–2, **waived for one change**:
+  the generated Java package move (D4). It touches `protocol/swp/**` and `buf breaking` reports it, but
+  the report is about a file option, not the wire. So it bumps no `ProtocolVersion` constant (neither
+  `frame.proto`'s nor `SwpProtocol.VERSION_MINOR` / `PROTOCOL_VERSION_MINOR`), and needs no `v2`
+  package. The workflow stands for every other change.
 
 ## Context
 
@@ -108,9 +114,10 @@ soliscode-quant or soliscode-common imports either package.
 This is a breaking change under buf's `FILE` rules (`buf.yaml`, `breaking: FILE`): `buf breaking`
 reports `File option "java_package" changed`. It is a breaking change for Java consumers of the
 published `webui-protocol` jar (BOM-managed), not for the SWP protocol. So it is a deliberate
-**Java-package-only change with no SWP version bump**. ADR-0015's workflow (docs/design/modules/
-protocol.md, "Versioning workflow") decides the negotiated `major.minor` from wire compatibility, and
-the wire doesn't change. No permanent `buf breaking` exception is added. The next `buf breaking`
+**Java-package-only change with no SWP version bump**. protocol.md's "Versioning workflow" would ask
+for a `ProtocolVersion` bump (step 1) and, on a breaking report, a major bump with a `v2` package (step
+2). This ADR waives both for this change alone (see **Amends**), because the negotiated `major.minor`
+describes the wire, and the wire doesn't change. No permanent `buf breaking` exception is added. The next `buf breaking`
 baseline is the release that carries this change, and the change goes in that release's notes as
 caller-visible (`--caller-visible`). protocol.md's file options, and server-core-modules.md's key
 packages for webui-protocol, change with it. The module-level Checkstyle `sourceDirectories` and JaCoCo
@@ -149,7 +156,8 @@ parent missing. The switch therefore changes the release, in release order (`.cl
    already applies to webui's own artifacts), and merges `maven-metadata.xml`.
 3. **Prove it**: the consumer check resolves with an isolated, empty `-Dmaven.repo.local`, so the
    parent can come only from the repository (and Central). It also compares
-   `$WEBUI_MAVEN_REPO/com/soliscode/soliscode-parent/<pv>/*.pom` byte for byte with the installed file.
+   `com/soliscode/soliscode-parent/<pv>/*.pom` in the repository the check resolves from (staging
+   before publish, `WEBUI_MAVEN_REPO` after) byte for byte with the installed file.
    `release_lib.py selftest` gets a case for the copy and the identical/different rule, and a mutation
    (parent left out of publish) must turn the consumer check red.
 
@@ -170,7 +178,9 @@ at default severities.
 1. **Checkstyle and ErrorProne at the parent's level.** Checkstyle 13.4.2, plus a second execution
    running the parent's `soliscode/checkstyle.xml` from `soliscode-build-tools:0.1.6` beside webui's.
    ErrorProne 2.52.0 with the parent's arguments (less NullAway), and `failOnWarning` on main code.
-   Fixes the 54 Checkstyle and ≥45 ErrorProne findings. Checkstyle 13.4.2 also changes what webui's
+   Fixes the 54 Checkstyle and ≥45 ErrorProne findings. The ≥45 is main code only; test code moving
+   from ErrorProne 2.50.0 to 2.52.0 may add error-level findings there, and this MR measures and fixes
+   them. Checkstyle 13.4.2 also changes what webui's
    own rules find: 3 new `FinalParameters` hits on default methods in transport-spi. The switch
    confirms that `soliscode/checkstyle.xml` is the same in 0.1.6 and 0.1.7 (the 0.1.7 change touches
    only the licence lists).
