@@ -105,7 +105,7 @@ class MarketSimulatorParamsTest {
     }
 
     @Test
-    void aSelectionFromATableKeyedBySOMETHING_ELSE_namesNoInstrument() {
+    void aSelectionFromATableKeyedBySomethingElseNamesNoInstrument() {
         // The blotter is keyed by order id. Prefilling `symbol` from it puts an order id in the
         // instrument field of an order form — and `symbol` is a bare string, so NOTHING downstream
         // would reject it. This is the case that has to fail closed rather than loudly.

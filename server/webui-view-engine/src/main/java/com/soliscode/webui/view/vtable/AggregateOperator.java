@@ -45,7 +45,7 @@ public final class AggregateOperator extends SingleInputOperator {
      * naturally, whereas a bare {@code new Object()} would fall through to the {@code toString()}
      * arm and order by identity hash, i.e. non-deterministically.
      */
-    private static final Object ARRIVAL_ORDER = Boolean.TRUE;
+    private static final Object ARRIVAL_ORDER = true;
 
     private final List<String> groupBy;
     private final List<AggregateSpec> aggregates;

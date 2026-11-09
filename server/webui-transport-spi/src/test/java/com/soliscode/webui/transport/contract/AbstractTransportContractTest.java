@@ -379,7 +379,7 @@ public abstract class AbstractTransportContractTest {
     private static void awaitQuietly(final CountDownLatch latch) {
         try {
             latch.await();
-        } catch (InterruptedException e) {
+        } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
         }
     }

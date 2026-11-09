@@ -52,7 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag("spike")
 class M1SpikeFreshnessTest {
 
-    private static final Logger log = LoggerFactory.getLogger(M1SpikeFreshnessTest.class);
+    private static final Logger LOG = LoggerFactory.getLogger(M1SpikeFreshnessTest.class);
 
     private static final int INSTRUMENTS = 10_000;
     private static final int TICKS_PER_SEC = 100;
@@ -126,7 +126,7 @@ class M1SpikeFreshnessTest {
         // latency stays flat but a single subscription's sustained throughput is bounded by the
         // view engine's v1 O(window) emitWindow — the boundary-only O(log n) emission was deferred
         // from M1.5. Reaching the 50k/sec target needs that optimization.
-        log.info("M1 spike finding: sustained single-stream rate {}/s (target 50k); "
+        LOG.info("M1 spike finding: sustained single-stream rate {}/s (target 50k); "
                 + "client freshness p95 {} ms at {} ms cadence", (long) rate, clientP95, CADENCE_MS);
     }
 
@@ -146,7 +146,7 @@ class M1SpikeFreshnessTest {
 
             @Override
             public void onGap(final int partition, final long expectedSeq, final long gotSeq) {
-                log.warn("gap {} {}->{}", partition, expectedSeq, gotSeq);
+                LOG.warn("gap {} {}->{}", partition, expectedSeq, gotSeq);
             }
 
             @Override
@@ -221,7 +221,7 @@ class M1SpikeFreshnessTest {
         final double p50 = percentileMs(snapshot, 0.50);
         final double p95 = percentileMs(snapshot, 0.95);
         final double p99 = percentileMs(snapshot, 0.99);
-        log.info("M1 spike [{}] rate={}/s samples={} freshness p50={}ms p95={}ms p99={}ms",
+        LOG.info("M1 spike [{}] rate={}/s samples={} freshness p50={}ms p95={}ms p99={}ms",
                 label, (long) rate, snapshot.size(), fmt(p50), fmt(p95), fmt(p99));
         return p95;
     }

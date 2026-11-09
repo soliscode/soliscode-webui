@@ -30,6 +30,8 @@ public record AdapterProperties(
         @DefaultValue Adapter adapter) {
 
     /**
+     * The Kafka transport's connection settings.
+     *
      * @param bootstrap {@code host:port} Kafka bootstrap string
      * @param namespace topic-name prefix isolating this deployment's topics on a shared broker
      *                  (empty for a dedicated broker)
@@ -40,6 +42,8 @@ public record AdapterProperties(
     }
 
     /**
+     * Where the adapter loads plugins from.
+     *
      * @param dir directory of shaded plugin jars (blank ⇒ none; the compiled-in simulator is used)
      */
     public record Plugins(@DefaultValue("") String dir) {
@@ -50,6 +54,8 @@ public record AdapterProperties(
     }
 
     /**
+     * This adapter's group membership, startup behaviour and sources.
+     *
      * @param group        adapter-group id for static source assignment (doc 04); leadership lands later
      * @param autostart    start the configured sources on application-ready (false leaves the host idle,
      *                     e.g. for a context smoke test without a broker)
@@ -108,6 +114,8 @@ public record AdapterProperties(
     }
 
     /**
+     * A table a configured source serves.
+     *
      * @param id         table id
      * @param keyColumns the table's key columns (at least one)
      * @param sourceOptions per-table options the plugin reads — {@code topic} for the Kafka consumer,

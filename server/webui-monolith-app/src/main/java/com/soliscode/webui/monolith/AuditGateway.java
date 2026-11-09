@@ -55,7 +55,7 @@ public final class AuditGateway implements CommandAudit {
         SUMMARY
     }
 
-    private static final Logger log = LoggerFactory.getLogger(AuditGateway.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AuditGateway.class);
     private static volatile AuditGateway instance;
 
     /** audit_event column bounds (V1__audit_event.sql) — over-length client input is truncated, not dropped. */
@@ -226,7 +226,7 @@ public final class AuditGateway implements CommandAudit {
         } catch (final RuntimeException sync) {
             // Never fail a login/logout because auditing failed; degrade to the async path, and if that
             // also fails, count it so the loss stays observable (Q4) rather than silent.
-            log.warn("{} audit sync write failed; degrading to async", action, sync);
+            LOG.warn("{} audit sync write failed; degrading to async", action, sync);
             try {
                 auditSink.write(List.of(event));
                 // Make the degrade VISIBLE, not just logged: these events are specified as durable before
@@ -235,7 +235,7 @@ public final class AuditGateway implements CommandAudit {
                 registry.counter(Metrics.AUDIT_SESSION_FALLBACK, Metrics.TAG_DISPOSITION,
                         Metrics.DISPOSITION_DEGRADED).increment();
             } catch (final RuntimeException async) {
-                log.error("{} audit dropped: both sync and async writes failed", action, async);
+                LOG.error("{} audit dropped: both sync and async writes failed", action, async);
                 registry.counter(Metrics.AUDIT_DROPPED, Metrics.TAG_REASON, Metrics.REASON_SINK_ERROR)
                         .increment();
             }
@@ -287,7 +287,7 @@ public final class AuditGateway implements CommandAudit {
             auditSink.writeSync(event);
             return Disposition.DURABLE;
         } catch (final RuntimeException sync) {
-            log.warn("command audit sync write failed; degrading to async", sync);
+            LOG.warn("command audit sync write failed; degrading to async", sync);
             try {
                 auditSink.write(List.of(event));
                 registry.counter(
@@ -297,7 +297,7 @@ public final class AuditGateway implements CommandAudit {
                         .increment();
                 return Disposition.DEGRADED;
             } catch (final RuntimeException async) {
-                log.error("command audit dropped: both sync and async writes failed", async);
+                LOG.error("command audit dropped: both sync and async writes failed", async);
                 registry.counter(
                                 Metrics.AUDIT_COMMAND_FALLBACK,
                                 Metrics.TAG_DISPOSITION,
@@ -375,7 +375,7 @@ public final class AuditGateway implements CommandAudit {
                 // under `action.unknown` — the claimed id is kept in the detail below — so it can't pollute
                 // queries/alerts built on real action names (#85).
                 // The client's text: escaped and quoted, so it is one value on one line (#267).
-                log.debug("bucketed a non-catalog client ACTION_LOG id \"{}\" as {}",
+                LOG.debug("bucketed a non-catalog client ACTION_LOG id \"{}\" as {}",
                         UntrustedText.forLog(e.getAction(), UntrustedText.LOG_LIMIT), ACTION_UNKNOWN);
             }
             // The action id is truncated to the column bound; the detail self-bounds (see actionDetail), so

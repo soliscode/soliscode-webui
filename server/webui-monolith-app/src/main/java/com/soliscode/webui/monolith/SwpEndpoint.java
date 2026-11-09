@@ -99,7 +99,7 @@ public final class SwpEndpoint {
      */
     static final int MALFORMED_FRAME_LIMIT = 3;
 
-    private static final Logger log = LoggerFactory.getLogger(SwpEndpoint.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SwpEndpoint.class);
     // WebSocket close codes (gateway.md): 1000 normal, 4400 protocol violation, 4401 unauthorized.
     private static final int CLOSE_NORMAL = 1000;
     private static final int CLOSE_PROTOCOL = 4400;
@@ -187,7 +187,7 @@ public final class SwpEndpoint {
         // the container's smaller default would reject large-but-valid frames first). The explicit
         // onMessage check is then a same-cap defense-in-depth.
         newSocket.setMaxBinaryMessageBufferSize(limits.maxFrameBytes());
-        log.debug("SWP socket open");
+        LOG.debug("SWP socket open");
     }
 
     @OnMessage
@@ -299,8 +299,8 @@ public final class SwpEndpoint {
             case MSG_TYPE_WS_PUT -> session.runIfCurrent(src, () -> onWsPut(frame));
             case MSG_TYPE_WS_LIST -> session.runIfCurrent(src, () -> onWsList(frame));
             case MSG_TYPE_WS_DELETE -> session.runIfCurrent(src, () -> onWsDelete(frame));
-            case MSG_TYPE_HELLO -> log.debug("SWP duplicate HELLO ignored");
-            default -> log.debug("SWP ignoring {}", frame.type());
+            case MSG_TYPE_HELLO -> LOG.debug("SWP duplicate HELLO ignored");
+            default -> LOG.debug("SWP ignoring {}", frame.type());
         }
     }
 
@@ -470,7 +470,7 @@ public final class SwpEndpoint {
         }
         // The client label is diagnostic only (which client build connected) — server-side state is scoped
         // by trustedAppId(), never by this. Logged so the distinction is visible when they disagree.
-        log.debug("SWP handshake complete: clientLabel={} trustedApp={}",
+        LOG.debug("SWP handshake complete: clientLabel={} trustedApp={}",
                 UntrustedText.forLog(clientApp, UntrustedText.LOG_LIMIT), trustedAppId());
         // BEFORE the WELCOME, because the capability is advertised from it (ADR-0029 §7). Bound
         // later, an already-connected client would keep believing the deployment has no such feature
@@ -775,7 +775,7 @@ public final class SwpEndpoint {
         if (served) {
             // ONE line for all three, so no resource can be the one left logging the id raw (#267). The
             // resource is one of the three constants here; the id is the client's.
-            stored.ifPresentOrElse(reply::addEntries, () -> log.debug(
+            stored.ifPresentOrElse(reply::addEntries, () -> LOG.debug(
                     "WS_PUT {} rejected (resource limit or content) for id \"{}\"", put.getResource(),
                     UntrustedText.forLog(put.getId(), UntrustedText.LOG_LIMIT)));
         }
@@ -801,7 +801,7 @@ public final class SwpEndpoint {
                 // resource protocol's failure channel (WS_RESULT has no success/failure discriminator), and
                 // the worker now routes it to the pending request as an immediate rejection (#96) — not a
                 // successful-looking empty list, which loadUserThemes() would latch as "no themes".
-                log.warn("WS_LIST theme refused: no active app id yet");
+                LOG.warn("WS_LIST theme refused: no active app id yet");
                 session.send(0, MsgType.MSG_TYPE_ERROR, frame.correlation(),
                         error(ErrorCode.ERROR_CODE_INTERNAL, "theme storage unavailable"));
                 return;
@@ -897,7 +897,7 @@ public final class SwpEndpoint {
         if (session != null) {
             sessions.detach(session, src); // keep for the retention window; resume can rebind
         }
-        log.debug("SWP socket closed");
+        LOG.debug("SWP socket closed");
     }
 
     @OnError
@@ -915,9 +915,9 @@ public final class SwpEndpoint {
         // After it, the same split (#267): an authenticated client dropping its TCP connection — or a
         // laptop going to sleep — is Tomcat's EOF here, once per disconnect, and is not a server fault.
         if (isContainerIo(t)) {
-            log.info("SWP error: {}", t.getClass().getSimpleName());
+            LOG.info("SWP error: {}", t.getClass().getSimpleName());
         } else {
-            log.warn("SWP error", t);
+            LOG.warn("SWP error", t);
         }
     }
 
@@ -990,7 +990,7 @@ public final class SwpEndpoint {
         final String logged = detail == null ? reason
                 : reason + ": \"" + UntrustedText.forLog(detail, UntrustedText.LOG_LIMIT) + "\"";
         if (handshaken) {
-            log.info("SWP closing ({}): {}", code, logged);
+            LOG.info("SWP closing ({}): {}", code, logged);
         } else {
             preAuthLine("SWP closing before handshake (" + code + "): " + logged, null);
         }
@@ -998,7 +998,7 @@ public final class SwpEndpoint {
             src.close(new CloseReason(() -> code, reason));
         } catch (final IOException e) {
             if (handshaken) {
-                log.warn("SWP close failed", e);
+                LOG.warn("SWP close failed", e);
             } else {
                 preAuthLine("SWP close failed before handshake: " + e.getClass().getSimpleName(), null);
             }
@@ -1018,9 +1018,9 @@ public final class SwpEndpoint {
         }
         final String text = dropped == 0 ? line : line + " (" + dropped + " similar lines suppressed)";
         if (fault == null) {
-            log.info("{}", text);
+            LOG.info("{}", text);
         } else {
-            log.info("{}", text, fault);
+            LOG.info("{}", text, fault);
         }
     }
 }

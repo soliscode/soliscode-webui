@@ -10,6 +10,11 @@ public interface CommandAdmission {
 
     CommandAdmission ALLOW_ALL = sessionId -> true;
 
-    /** @return true to admit the command, false to reject it as rate-limited. */
+    /**
+     * Decides whether a session's command submission is admitted.
+     *
+     * @param sessionId the submitting session
+     * @return true to admit the command, false to reject it as rate-limited.
+     */
     boolean tryAdmit(String sessionId);
 }

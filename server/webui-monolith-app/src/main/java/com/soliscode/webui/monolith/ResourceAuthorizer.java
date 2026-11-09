@@ -85,7 +85,7 @@ import com.soliscode.webui.metadata.AppDefinition;
 @Component
 public final class ResourceAuthorizer {
 
-    private static final Logger log = LoggerFactory.getLogger(ResourceAuthorizer.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ResourceAuthorizer.class);
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -141,7 +141,7 @@ public final class ResourceAuthorizer {
                 // See the class javadoc: one deployment, one app, and a second one is refused rather
                 // than merged. The REMEMBERED id is the app this deployment serves, not the intruder,
                 // so a repeat of the intruder stays denied and an activation of the right app recovers.
-                log.error("RBAC policy NOT indexed: app={} is not the app this deployment serves"
+                LOG.error("RBAC policy NOT indexed: app={} is not the app this deployment serves"
                         + " ({}), and two policies cannot be merged without loosening one — every"
                         + " subscribe is refused until that app is activated again",
                         definition.appId(), previous.appId());
@@ -162,14 +162,14 @@ public final class ResourceAuthorizer {
                 }
             }
             policy = new Policy(definition.appId(), appRoles, Map.copyOf(tables), true);
-            log.info("RBAC policy indexed: app={} appRoles={} gatedTables={}", definition.appId(),
+            LOG.info("RBAC policy indexed: app={} appRoles={} gatedTables={}", definition.appId(),
                     appRoles, tables.entrySet().stream().filter(e -> !e.getValue().isEmpty())
                             .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
             indexed = true;
         } catch (final RuntimeException | com.fasterxml.jackson.core.JacksonException e) {
             // ERROR, not warn: a security policy that has stopped tracking the document is not a
             // routine condition, and the previous policy staying in force is the quiet part.
-            log.error("RBAC policy NOT re-indexed for app={} — the previous policy stays in force",
+            LOG.error("RBAC policy NOT re-indexed for app={} — the previous policy stays in force",
                     definition.appId(), e);
         }
         if (!indexed) {

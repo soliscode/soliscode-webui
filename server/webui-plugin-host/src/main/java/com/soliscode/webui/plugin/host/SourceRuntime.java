@@ -718,7 +718,11 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         }
         try {
             scheduler.execute(() -> {
-                if (currentPlugin().orElse(null) != opened) {
+                // Identity, not equals: the question is whether THIS instance is still the active one, and
+                // a plugin's own equals (which it may define) has no say in that.
+                @SuppressWarnings("ReferenceEquality")
+                final boolean replaced = currentPlugin().orElse(null) != opened;
+                if (replaced) {
                     return;   // the instance was replaced; its successor never opened this scope
                 }
                 try {
@@ -801,13 +805,6 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         }
 
         /**
-         * A user asked. Answers when a read that STARTED after this call has been applied.
-         *
-         * <p>Never joins a RUNNING read: that read may have reached the source before the click, and
-         * answering from it is a button that lies about what it did. It joins a QUEUED one, which has
-         * not touched the source yet and will therefore start after this call too.
-         */
-        /**
          * The source says this scope is stale — read it, debounced (ADR-0035 slice 9).
          *
          * <p>Leading edge plus one trailing read: an invalidation outside the floor reads now, and one
@@ -876,6 +873,13 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             }
         }
 
+        /**
+         * A user asked. Answers when a read that STARTED after this call has been applied.
+         *
+         * <p>Never joins a RUNNING read: that read may have reached the source before the click, and
+         * answering from it is a button that lies about what it did. It joins a QUEUED one, which has
+         * not touched the source yet and will therefore start after this call too.
+         */
         private CompletionStage<RefreshOutcome> requestRead() {
             final CompletableFuture<RefreshOutcome> waiter;
             synchronized (readLock) {

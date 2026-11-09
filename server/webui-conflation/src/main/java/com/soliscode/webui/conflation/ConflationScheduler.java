@@ -262,7 +262,9 @@ public final class ConflationScheduler implements AutoCloseable {
             return thread;
         });
         this.timer = exec;
-        exec.scheduleAtFixedRate(this::flushAll, cadenceMillis, cadenceMillis, TimeUnit.MILLISECONDS);
+        // The future is not kept: close() stops the task with shutdownNow, and nothing can complete it
+        // exceptionally, since flushAll catches every subscription's Throwable and reportFailure never throws.
+        final var _ = exec.scheduleAtFixedRate(this::flushAll, cadenceMillis, cadenceMillis, TimeUnit.MILLISECONDS);
     }
 
     @Override

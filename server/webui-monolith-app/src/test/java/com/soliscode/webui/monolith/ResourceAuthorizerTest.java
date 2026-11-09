@@ -95,7 +95,7 @@ class ResourceAuthorizerTest {
      * Both must be satisfied, so neither source can cancel the other.
      */
     @Test
-    void bothSourcesMustBeSatisfied_aUnionWouldLoosenThis() {
+    void bothSourcesMustBeSatisfiedAUnionWouldLoosenThis() {
         final ResourceAuthorizer authz = authorizer("viewer", null, "\"admin\"");
         assertFalse(authz.canSubscribe(Set.of("viewer"), "prices"),
                 "config must not cancel the document's requirement");

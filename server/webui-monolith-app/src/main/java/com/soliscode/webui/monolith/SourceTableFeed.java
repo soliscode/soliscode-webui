@@ -44,7 +44,7 @@ import com.soliscode.webui.view.MaterializedTable;
  */
 final class SourceTableFeed implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(SourceTableFeed.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SourceTableFeed.class);
     private static final long SNAPSHOT_TIMEOUT_SECONDS = 10;
     /** Recovery runs off the delivery thread (a daemon) — some transports complete requestSnapshot inline,
      *  and closing the old subscription there would self-join the very thread that reported the gap. */
@@ -144,12 +144,12 @@ final class SourceTableFeed implements AutoCloseable {
                         if (error != null) {
                             // No snapshot (source down / request timed out): resume the raw stream so the
                             // table keeps healing from live deltas rather than freezing.
-                            log.warn("snapshot for {} failed; resuming the stream from start: {}",
+                            LOG.warn("snapshot for {} failed; resuming the stream from start: {}",
                                     tableId, error.toString());
                         } else if (response.leaseEpoch() < expectedEpoch) {
                             // A superseded holder answered (its epoch < what we've already seen). Don't apply
                             // its rows; resume from the stream — the new owner's deltas heal the table.
-                            log.warn("snapshot for {} came from a superseded holder (epoch {} < expected {});"
+                            LOG.warn("snapshot for {} came from a superseded holder (epoch {} < expected {});"
                                     + " resuming from stream", tableId, response.leaseEpoch(), expectedEpoch);
                         } else {
                             // Adopt the serving tenure's epoch BEFORE resubscribe seeds its fence, so the new
@@ -160,13 +160,13 @@ final class SourceTableFeed implements AutoCloseable {
                                 target.apply(new RecordDelta.Upsert(row.key(), row.fields()));
                             }
                             watermark = response.highWaterSeqByPartition();
-                            log.info("re-snapshotted {} after a gap: {} rows, watermark {}, epoch {}",
+                            LOG.info("re-snapshotted {} after a gap: {} rows, watermark {}, epoch {}",
                                     tableId, response.rows().size(), watermark, response.leaseEpoch());
                         }
                     } catch (final RuntimeException e) {
                         // A snapshot-apply failure (e.g. a view sink threw) must not wedge the feed with
                         // recovering stuck true and no live subscription — resume from the stream start.
-                        log.warn("applying the snapshot for {} failed; resuming from start: {}",
+                        LOG.warn("applying the snapshot for {} failed; resuming from start: {}",
                                 tableId, e.toString());
                         watermark = Map.of();
                     }
@@ -175,7 +175,19 @@ final class SourceTableFeed implements AutoCloseable {
                     // being single-flight-dropped), and ALWAYS: the catch above guarantees we reach here.
                     recovering.set(false);
                     subscribe(watermark);
-                }, recoveryExecutor);
+                }, recoveryExecutor)
+                // What the stage above cannot catch would otherwise vanish into this future: a throw from
+                // subscribe() (the transport refusing the fresh subscription), or the recovery executor
+                // rejecting the stage so it never ran. Either way the epoch has already fenced the old
+                // subscription and no new one is installed, so the table stops updating — which must at
+                // least be SAID. `recovering` is cleared too, so the flag does not claim a recovery that
+                // is no longer running.
+                .exceptionally(failure -> {
+                    recovering.set(false);
+                    LOG.error("recovering {} after a gap failed; its stream was not resumed: {}",
+                            tableId, failure.toString());
+                    return null;
+                });
     }
 
     /** Subscribe a fresh generation from {@code watermark} and close the prior subscription (off-delivery). */
@@ -217,7 +229,7 @@ final class SourceTableFeed implements AutoCloseable {
                 if (generation != epoch.get()) {
                     return; // a stale generation's gap — the current generation is already (re)established
                 }
-                log.warn("bus gap on {} partition {}: expected {} got {} — re-snapshotting",
+                LOG.warn("bus gap on {} partition {}: expected {} got {} — re-snapshotting",
                         tableId, partition, expectedSeq, gotSeq);
                 recover();
             }
@@ -233,7 +245,7 @@ final class SourceTableFeed implements AutoCloseable {
                 if (newEpoch <= prev) {
                     return;
                 }
-                log.warn("singleton takeover on {}: lease epoch {} → {} — re-snapshotting from the new holder",
+                LOG.warn("singleton takeover on {}: lease epoch {} → {} — re-snapshotting from the new holder",
                         tableId, prev, newEpoch);
                 recover();
             }
@@ -245,7 +257,7 @@ final class SourceTableFeed implements AutoCloseable {
                     // one from a replaced subscription is the health a client would end up believing.
                     return;
                 }
-                log.info("source status for {}: {}", tableId, status.state());
+                LOG.info("source status for {}: {}", tableId, status.state());
                 // ...and FORWARD it. Until now this method logged and stopped: the adapter published
                 // source health, the client decoded `TABLE_STATUS` and drove staleness UX from it, doc
                 // 08 documented the frame — and no server code ever sent one. A signal with a

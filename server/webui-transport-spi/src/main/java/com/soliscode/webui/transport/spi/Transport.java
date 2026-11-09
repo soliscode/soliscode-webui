@@ -118,7 +118,7 @@ public interface Transport extends AutoCloseable {
      * Adapter side: register the handler that executes commands for {@code adapterGroup}. The default
      * throws (see {@link #commandClient()}).
      */
-    default CommandServer commandServer(String adapterGroup, CommandHandler handler) {
+    default CommandServer commandServer(final String adapterGroup, final CommandHandler handler) {
         throw new UnsupportedOperationException("command transport not supported by this transport");
     }
 

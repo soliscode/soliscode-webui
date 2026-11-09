@@ -118,35 +118,35 @@ public final class RowFilters {
     }
 
     private static RowFilter textClause(final String column, final Op op, final List<String> values) {
-        switch (op) {
+        return switch (op) {
             case CONTAINS -> {
                 final String needle = values.get(0);
-                return (key, row) -> {
+                yield (key, row) -> {
                     final String value = asString(row, column);
                     return value != null && value.contains(needle);
                 };
             }
             case EQ -> {
                 final String target = values.get(0);
-                return (key, row) -> target.equals(asString(row, column));
+                yield (key, row) -> target.equals(asString(row, column));
             }
             case NEQ -> {
                 final String target = values.get(0);
-                return (key, row) -> {
+                yield (key, row) -> {
                     final String value = asString(row, column);
                     return value != null && !value.equals(target);
                 };
             }
             case IN -> {
                 final Set<String> allowed = Set.copyOf(values);
-                return (key, row) -> {
+                yield (key, row) -> {
                     final String value = asString(row, column);
                     return value != null && allowed.contains(value);
                 };
             }
             default -> throw new FilterCompileException(
                     "operator " + op + " is not valid for a text column: " + column);
-        }
+        };
     }
 
     private static RowFilter boolClause(final String column, final Op op, final List<String> values) {

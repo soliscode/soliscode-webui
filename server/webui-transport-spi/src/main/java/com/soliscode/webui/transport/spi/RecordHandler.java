@@ -30,7 +30,7 @@ public interface RecordHandler {
      * not failover-correct — a consumer that serves a singleton-source table over Kafka MUST implement it or
      * its stream freezes after the seq reset. Never fired by a seq-continuous transport (in-proc/monolith).
      */
-    default void onTakeover(long newEpoch) {
+    default void onTakeover(final long newEpoch) {
         // default: unhandled — see the javadoc contract.
     }
 

@@ -104,7 +104,7 @@ class AsyncAuditSinkTest {
     }
 
     @Test
-    void overflowIsBoundedAndCounted_neverSilent_Q4() {
+    void overflowIsBoundedAndCountedNeverSilentQ4() {
         final RecordingSink delegate = new RecordingSink();
         final SimpleMeterRegistry registry = new SimpleMeterRegistry();
         final CountDownLatch gate = new CountDownLatch(1);
@@ -159,7 +159,7 @@ class AsyncAuditSinkTest {
      * condition, so an in-flight write is still collected.
      */
     @Test
-    void doesNotStrandEventsOfferedWhileCloseIsRunning_Q4() throws Exception {
+    void doesNotStrandEventsOfferedWhileCloseIsRunningQ4() throws Exception {
         for (int attempt = 0; attempt < 25; attempt++) {   // repeat: this is a timing race
             final RecordingSink delegate = new RecordingSink();
             final SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -236,7 +236,7 @@ class AsyncAuditSinkTest {
      * worth a >5s test; the re-check is defence in depth, correct by inspection, not pinned here.
      */
     @Test
-    void aLargeBatchStopsOfferingOnceClosed_Q4() throws Exception {
+    void aLargeBatchStopsOfferingOnceClosedQ4() throws Exception {
         final RecordingSink delegate = new RecordingSink();
         final SimpleMeterRegistry registry = new SimpleMeterRegistry();
         final int total = 200_000;                       // big enough to still be looping when close lands

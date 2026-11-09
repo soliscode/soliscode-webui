@@ -110,11 +110,9 @@ public final class CommandBridge implements AutoCloseable {
                         .map(e -> new CommandReply.CommandFieldError(e.field(), e.message())).toList()));
             }
 
-            /**
-             * The INBOUND edge for commands (#221): a plugin calls this from a thread carrying the
-             * plugin's loader, and everything from here is host code — reply building and the bus
-             * emit. One place covers both terminals; {@code ack()} runs no host code at all.
-             */
+            // The INBOUND edge for commands (#221): a plugin calls this from a thread carrying the
+            // plugin's loader, and everything from here is host code — reply building and the bus
+            // emit. One place covers both terminals; `ack()` runs no host code at all.
             private void build(final Supplier<CommandReply> builder) {
                 try (PluginCall.Scope host = PluginCall.hostScope()) {
                     buildUnderHostLoader(builder);

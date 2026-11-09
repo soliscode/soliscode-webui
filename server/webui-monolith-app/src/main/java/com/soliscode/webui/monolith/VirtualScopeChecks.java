@@ -85,7 +85,6 @@ final class VirtualScopeChecks {
         // 2. Every input's REQUIRED param is supplied by something, and nothing maps a param an
         //    input does not declare (a typo that would otherwise vanish silently).
         for (int i = 0; i < stages.size(); i++) {
-            final VirtualScopes.StageMap stage = stages.get(i);
             final JsonNode stageNode = pipeline.path(i);
             for (final String input : stageInputs(stageNode, i)) {
                 // Wherever the map was declared: an author may put every input's mapping on the head

@@ -32,7 +32,7 @@ import com.soliscode.webui.metadata.ParamValues;
 @Component
 public final class AuthService {
 
-    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AuthService.class);
 
     /** The subject DEV mode's synthetic principal carries, and the value its subject claim supplies. */
     private static final String DEV_SUBJECT = "dev";
@@ -83,7 +83,7 @@ public final class AuthService {
             this.validator = new OidcTokenValidator(issuer,
                     env.getProperty("webui.oidc.audience", ""), jwksUri(env), sessionClaims);
             this.mode = Mode.VALIDATE;
-            log.info("OIDC auth enabled: issuer={}", issuer);
+            LOG.info("OIDC auth enabled: issuer={}", issuer);
         } else if (devMode && prod) {
             throw new IllegalStateException("webui.oidc.dev-mode must not be enabled under the "
                     + "'prod' profile — configure webui.oidc.issuer to enable real authentication");
@@ -93,11 +93,11 @@ public final class AuthService {
         } else if (devMode) {
             this.validator = null;
             this.mode = Mode.DEV;
-            log.warn("OIDC DEV MODE — accepting ALL tokens. Never enable in production.");
+            LOG.warn("OIDC DEV MODE — accepting ALL tokens. Never enable in production.");
         } else {
             this.validator = null;
             this.mode = Mode.DENY;
-            log.warn("OIDC not configured (webui.oidc.issuer unset, dev-mode off) — "
+            LOG.warn("OIDC not configured (webui.oidc.issuer unset, dev-mode off) — "
                     + "denying all sessions (fail-closed).");
         }
     }

@@ -105,7 +105,10 @@ public final class PluginCall {
         // A bundled plugin's loader IS the host's, which is the common case and every unit test: skip the
         // swap entirely rather than write the same loader back and forth. A null pluginLoader would mean
         // a bootstrap class, which no plugin can be.
-        if (pluginLoader == null || pluginLoader == caller) {
+        // Identity, not equals: the swap is skipped only when the very loader is already installed.
+        @SuppressWarnings("ReferenceEquality")
+        final boolean alreadyInstalled = pluginLoader == caller;
+        if (pluginLoader == null || alreadyInstalled) {
             return new Scope(false, null);
         }
         current.setContextClassLoader(pluginLoader);

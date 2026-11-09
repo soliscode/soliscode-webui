@@ -38,7 +38,7 @@ import com.nimbusds.jwt.proc.ExpiredJWTException;
  */
 public final class OidcTokenValidator {
 
-    private static final Logger log = LoggerFactory.getLogger(OidcTokenValidator.class);
+    private static final Logger LOG = LoggerFactory.getLogger(OidcTokenValidator.class);
 
     private final ConfigurableJWTProcessor<SecurityContext> processor;
 
@@ -102,7 +102,7 @@ public final class OidcTokenValidator {
         final String subjectName = sessionClaims.subjectClaim();
         return SessionClaimValues.from(sessionClaims.declared(),
                 name -> subjectName.equals(name) ? claims.getSubject() : claims.getClaim(name),
-                (claim, raw) -> log.warn("claim '{}' is declared as {} but this token carries a {} "
+                (claim, raw) -> LOG.warn("claim '{}' is declared as {} but this token carries a {} "
                         + "— ignoring it, so any principal param naming it will be refused",
                         claim, sessionClaims.typeFor(claim).orElse("?"),
                         raw.getClass().getSimpleName()));
@@ -114,7 +114,7 @@ public final class OidcTokenValidator {
      */
     static TokenValidationException.Reason reasonOf(final Exception e) {
         if (e instanceof ParseException
-                || e instanceof BadJWTException && e.getCause() instanceof ParseException) {
+                || (e instanceof BadJWTException && e.getCause() instanceof ParseException)) {
             // The second: a payload that is not JSON, which Nimbus wraps BEFORE the signature check —
             // without this it would read as CLAIMS_REJECTED, which must mean "signed by the IdP".
             return TokenValidationException.Reason.MALFORMED;

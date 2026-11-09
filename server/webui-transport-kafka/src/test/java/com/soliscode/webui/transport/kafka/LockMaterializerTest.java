@@ -51,7 +51,7 @@ class LockMaterializerTest {
     }
 
     @Test
-    void aLosingAcquireAgainstALiveHolderIsIgnored_andReplayReproducesIt() {
+    void aLosingAcquireAgainstALiveHolderIsIgnoredAndReplayReproducesIt() {
         // A holds; B bids while A is live → ignored. A bootstrap replay of the SAME log (fresh materializer)
         // must reach the identical decision using the records' own timestamps — NOT wall-clock now (which is
         // the bug the LogAppendTime logical clock fixes: at bootstrap everything looks long-expired).

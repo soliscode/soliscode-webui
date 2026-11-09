@@ -38,6 +38,8 @@ public final class VirtualTablePipelineFactory {
     }
 
     /**
+     * Builds a virtual table's operator pipeline, without its output schema (see {@link #compile}).
+     *
      * @param spec         the virtual table definition
      * @param tableSchemas column→type schema per input table (the source and every join's right table)
      * @param output       where the virtual table's deltas are emitted

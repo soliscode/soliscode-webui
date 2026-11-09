@@ -362,6 +362,6 @@ final class OrderBookMarket {
     }
 
     private long orders() {
-        return 1 + rnd.nextInt(MAX_ORDERS);
+        return 1L + rnd.nextInt(MAX_ORDERS);
     }
 }

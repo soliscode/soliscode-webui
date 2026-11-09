@@ -1,5 +1,6 @@
 package com.soliscode.webui.monolith;
 
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -47,8 +48,7 @@ public final class AuthFailureLedger {
     static final String WINDOW_PROPERTY = "webui.audit.auth-failure-window-ms";
     static final long DEFAULT_WINDOW_MS = 60_000L;
 
-    private static final Logger log = LoggerFactory.getLogger(AuthFailureLedger.class);
-    private static final TokenValidationException.Reason[] REASONS = TokenValidationException.Reason.values();
+    private static final Logger LOG = LoggerFactory.getLogger(AuthFailureLedger.class);
     private static final AtomicReference<AuthFailureLedger> INSTANCE = new AtomicReference<>();
 
     private final AuditGateway gateway;
@@ -57,8 +57,8 @@ public final class AuthFailureLedger {
     private final long windowMs;
     private final ScheduledExecutorService scheduler;
     private final LongSupplier clockMicros;
-    private final LongAdder[] hello = cells();
-    private final LongAdder[] refresh = cells();
+    private final Map<TokenValidationException.Reason, LongAdder> hello = cells();
+    private final Map<TokenValidationException.Reason, LongAdder> refresh = cells();
     private long windowStartMicros;
     private ScheduledFuture<?> ticking;
 
@@ -94,10 +94,12 @@ public final class AuthFailureLedger {
         return env.getProperty(WINDOW_PROPERTY, Long.class, DEFAULT_WINDOW_MS);
     }
 
-    private static LongAdder[] cells() {
-        final LongAdder[] cells = new LongAdder[REASONS.length];
-        for (int i = 0; i < cells.length; i++) {
-            cells[i] = new LongAdder();
+    /** One cell per reason, all created here and never added or removed after (so reads need no lock). */
+    private static Map<TokenValidationException.Reason, LongAdder> cells() {
+        final Map<TokenValidationException.Reason, LongAdder> cells =
+                new EnumMap<>(TokenValidationException.Reason.class);
+        for (final TokenValidationException.Reason reason : TokenValidationException.Reason.values()) {
+            cells.put(reason, new LongAdder());
         }
         return cells;
     }
@@ -132,7 +134,7 @@ public final class AuthFailureLedger {
     void authFailed(final String phase, final TokenValidationException.Reason reason) {
         registry.counter(Metrics.AUTH_FAILURES, Metrics.TAG_PHASE, phase, Metrics.TAG_REASON, reason.tag())
                 .increment();
-        (Metrics.PHASE_REFRESH.equals(phase) ? refresh : hello)[reason.ordinal()].increment();
+        (Metrics.PHASE_REFRESH.equals(phase) ? refresh : hello).get(reason).increment();
     }
 
     /** How long until the next scheduled tick, for the test that pins the initial delay. */
@@ -163,18 +165,18 @@ public final class AuthFailureLedger {
         if (takeDebt) {
             final long suppressed = logBudget.takeSuppressed();
             if (suppressed > 0) {
-                log.info("{} pre-handshake log lines suppressed", suppressed);
+                LOG.info("{} pre-handshake log lines suppressed", suppressed);
             }
         }
     }
 
-    private static void drain(final String phase, final LongAdder[] cells,
+    private static void drain(final String phase, final Map<TokenValidationException.Reason, LongAdder> cells,
             final Map<String, Map<String, Long>> into) {
         final Map<String, Long> counts = new LinkedHashMap<>();
-        for (int i = 0; i < cells.length; i++) {
-            final long n = cells[i].sumThenReset();
+        for (final Map.Entry<TokenValidationException.Reason, LongAdder> cell : cells.entrySet()) {
+            final long n = cell.getValue().sumThenReset();
             if (n > 0) {
-                counts.put(REASONS[i].tag(), n);
+                counts.put(cell.getKey().tag(), n);
             }
         }
         if (!counts.isEmpty()) {
@@ -191,7 +193,7 @@ public final class AuthFailureLedger {
         try {
             tick(takeDebt);
         } catch (final RuntimeException e) {
-            log.warn("auth failure window not recorded", e);
+            LOG.warn("auth failure window not recorded", e);
         }
     }
 
@@ -208,7 +210,7 @@ public final class AuthFailureLedger {
         scheduler.shutdown();
         try {
             if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
-                log.warn("auth failure ledger: a tick outlived the shutdown wait; the final tick runs anyway");
+                LOG.warn("auth failure ledger: a tick outlived the shutdown wait; the final tick runs anyway");
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();

@@ -222,7 +222,7 @@ public final class ParamValues {
      * same pattern, so the two must render identically or the declaration means different things on
      * either side of a publish. The first version of #187's check used {@code String.valueOf} here
      * and the runtime used {@code toPlainString}, which is exactly the split that already happened
-     * once for {@code values} — and the comment on the runtime's own renderer predicted it: "leaving
+     * once for {@code "values"} — and the comment on the runtime's own renderer predicted it: "leaving
      * each caller to pick would reintroduce the drift this typed signature exists to remove."
      *
      * <p>So the rule lives in the module BOTH callers can reach, and neither has a copy. A pattern on
@@ -346,10 +346,10 @@ public final class ParamValues {
         }
         final String trimmed = text.trim();
         if ("true".equalsIgnoreCase(trimmed)) {
-            return Boolean.TRUE;
+            return true;
         }
         if ("false".equalsIgnoreCase(trimmed)) {
-            return Boolean.FALSE;
+            return false;
         }
         return null;
     }

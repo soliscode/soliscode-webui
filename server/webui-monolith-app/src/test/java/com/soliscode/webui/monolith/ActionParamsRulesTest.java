@@ -53,7 +53,7 @@ class ActionParamsRulesTest {
     }
 
     @Test
-    void notParameterizedIsDecidedBEFORE_serviceability() {
+    void notParameterizedIsDecidedBEFOREServiceability() {
         // A property of the ACTION, not of the deployment. Reporting UNAVAILABLE for it would send a
         // client hunting for a missing plugin over an action that never had parameters.
         final ActionParamsGet get = request().setAction("view:p/v#just-opens").build();
@@ -161,7 +161,7 @@ class ActionParamsRulesTest {
     }
 
     @Test
-    void theDeadlineIsCheckedLAST_soAClientLearnsWhatWasActuallyWrong() {
+    void theDeadlineIsCheckedLASTSoAClientLearnsWhatWasActuallyWrong() {
         // Every check above it is a map lookup or a string compare; what the deadline guards is the
         // SERVICER. A stale-metadata request past its deadline is still stale metadata, and that is the
         // one of the two the client can do something about.
@@ -186,7 +186,7 @@ class ActionParamsRulesTest {
     }
 
     @Test
-    void aStaleVERSIONIsReportedAsStale_notAsAMissingAction() {
+    void aStaleVERSIONIsReportedAsStaleNotAsAMissingAction() {
         // A client that resolved against an older document may legitimately name an action this one no
         // longer has. Reporting that as "no such action" tells the user their action vanished, when
         // metadata simply moved under them — so staleness is checked FIRST.
@@ -196,7 +196,7 @@ class ActionParamsRulesTest {
     }
 
     @Test
-    void aStaleETAG_sameVersion_isAlsoStale() {
+    void aStaleETAGSameVersionIsAlsoStale() {
         // Same version, a DIFFERENT entitlement-filtered view of it: the client resolved its id against
         // a different set of actions, so the id may not mean the same thing here.
         assertEquals("ACTION_PARAMS_STALE_METADATA",
@@ -210,7 +210,7 @@ class ActionParamsRulesTest {
     }
 
     @Test
-    void anUnknownActionIsUnknown_evenWhenNothingCouldHaveServicedIt() {
+    void anUnknownActionIsUnknownEvenWhenNothingCouldHaveServicedIt() {
         // Existence before availability: an id that names nothing is the client's error whether or not
         // this deployment has a servicer, and answering UNAVAILABLE would send a client hunting for a
         // missing plugin over its own typo.
@@ -219,7 +219,7 @@ class ActionParamsRulesTest {
     }
 
     @Test
-    void aMalformedIdIsUnknown_notAParseError() {
+    void aMalformedIdIsUnknownNotAParseError() {
         assertEquals("ACTION_PARAMS_UNKNOWN_ACTION",
                 classify(request().setAction("act").build(), true).code());
         assertEquals("ACTION_PARAMS_UNKNOWN_ACTION",
@@ -227,7 +227,7 @@ class ActionParamsRulesTest {
     }
 
     @Test
-    void anActionHiddenByEntitlementIsUNKNOWN_neverForbidden() {
+    void anActionHiddenByEntitlementIsUNKNOWNNeverForbidden() {
         // The index is built from the FILTERED definition, so an action this principal cannot see is
         // simply absent. A distinct "forbidden" code is exactly what would prove it exists.
         final ActionIndex hidden = ActionIndex.of("""
@@ -239,7 +239,7 @@ class ActionParamsRulesTest {
     }
 
     @Test
-    void aTableTheSessionCannotSubscribeToIsUNKNOWN_neverForbidden() {
+    void aTableTheSessionCannotSubscribeToIsUNKNOWNNeverForbidden() {
         // `table_ref` is client-supplied and reaches the servicer, which reads rows under it. The
         // action check says nothing about the table, and a plugin author would reasonably assume
         // otherwise. Same code as a missing action, because a distinct one proves the table is real.

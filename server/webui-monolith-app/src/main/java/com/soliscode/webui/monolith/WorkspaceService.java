@@ -22,7 +22,7 @@ import com.soliscode.webui.workspace.WorkspaceRepository;
 @Component
 public final class WorkspaceService {
 
-    private static final Logger log = LoggerFactory.getLogger(WorkspaceService.class);
+    private static final Logger LOG = LoggerFactory.getLogger(WorkspaceService.class);
     private static volatile WorkspaceService instance;
 
     private final WorkspaceRepository repository = new WorkspaceRepository();
@@ -30,7 +30,7 @@ public final class WorkspaceService {
     @PostConstruct
     void register() {
         instance = this;
-        log.info("workspace service ready (in-memory, owner-scoped)");
+        LOG.info("workspace service ready (in-memory, owner-scoped)");
     }
 
     /** The running service, or null before startup (container-instantiated endpoints use this). */

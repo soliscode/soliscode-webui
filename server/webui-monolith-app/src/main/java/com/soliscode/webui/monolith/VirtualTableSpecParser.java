@@ -71,7 +71,6 @@ public final class VirtualTableSpecParser {
         return feeds;
     }
 
-    /** Compile every {@code type: virtual} table under {@code root.tables[]} into a resolved catalog. */
     /**
      * Is {@code id} ON a cycle, as opposed to merely downstream of one?
      *
@@ -118,6 +117,7 @@ public final class VirtualTableSpecParser {
         return message.startsWith(id + ":") ? message : id + ": " + message;
     }
 
+    /** Compile every {@code type: virtual} table under {@code root.tables[]} into a resolved catalog. */
     public static VirtualTableCatalog parse(final JsonNode root) {
         final Map<String, Map<String, FieldType>> sourceSchemas = new LinkedHashMap<>();
         final Map<String, List<String>> sourceKeys = new LinkedHashMap<>();

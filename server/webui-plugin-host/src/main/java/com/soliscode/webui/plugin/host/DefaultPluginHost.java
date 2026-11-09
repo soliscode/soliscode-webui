@@ -421,7 +421,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                     actions.add(new Action(id, Kind.STARTED, new AtomicBoolean(),
                             () -> startSourceLocked(target)));
                 } else if (sameSource(current, target)) {
-                    continue; // no semantic change (table order is not semantic)
+                    // no semantic change (table order is not semantic): no action
                 } else if (isPatchOnly(current, target)) {
                     actions.add(new Action(id, Kind.PATCHED, new AtomicBoolean(),
                             () -> reconfigureSource(id, target.config())));
@@ -1512,7 +1512,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         }
     }
 
-    private final class Handle implements SourceHandle {
+    private static final class Handle implements SourceHandle {
 
         private final SourceController controller;
 

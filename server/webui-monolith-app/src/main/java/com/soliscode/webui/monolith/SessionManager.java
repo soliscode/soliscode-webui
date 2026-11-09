@@ -39,7 +39,7 @@ import com.soliscode.webui.transport.spi.TableScope;
 @Component
 public final class SessionManager {
 
-    private static final Logger log = LoggerFactory.getLogger(SessionManager.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SessionManager.class);
     private static volatile SessionManager instance;
 
     private final ConcurrentHashMap<String, ResumableSession> byToken = new ConcurrentHashMap<>();
@@ -124,7 +124,7 @@ public final class SessionManager {
         }
         byToken.put(token, session);
         session.bind(socket, negotiatedMinor);
-        log.info("SWP session created: session={}", sessionId);
+        LOG.info("SWP session created: session={}", sessionId);
         return session;
     }
 
@@ -151,7 +151,7 @@ public final class SessionManager {
                 negotiatedMinor)) {
             return null;
         }
-        log.info("SWP session resumed: session={}", session.sessionId());
+        LOG.info("SWP session resumed: session={}", session.sessionId());
         return session;
     }
 
@@ -173,7 +173,7 @@ public final class SessionManager {
             } catch (final RejectedExecutionException shuttingDown) {
                 // Only at shutdown: `shutdown()` stops this executor and then ends every session,
                 // which interrupts a write in flight. The session is being ended anyway.
-                log.debug("SWP detach not deferred, shutting down: session={}", session.sessionId());
+                LOG.debug("SWP detach not deferred, shutting down: session={}", session.sessionId());
             }
             return;
         }
@@ -189,7 +189,7 @@ public final class SessionManager {
             // reconnect rebound it before closing, so a resume that races the timer always wins.
             if (session.teardownIfStale(scheduledGen)) {
                 removeFromRegistry(session);
-                log.info("SWP session retired (no resume): session={}", session.sessionId());
+                LOG.info("SWP session retired (no resume): session={}", session.sessionId());
             }
         }, retentionMs, TimeUnit.MILLISECONDS);
     }
@@ -227,7 +227,7 @@ public final class SessionManager {
                 try {
                     session.sendCurrentSubState(scope);
                 } catch (final RuntimeException e) {
-                    log.warn("sub state to session {} failed", session.sessionId(), e);
+                    LOG.warn("sub state to session {} failed", session.sessionId(), e);
                 }
             });
         });
@@ -253,7 +253,7 @@ public final class SessionManager {
                 try {
                     session.resendSubStates();
                 } catch (final RuntimeException e) {
-                    log.warn("sub state re-assert to session {} failed", session.sessionId(), e);
+                    LOG.warn("sub state re-assert to session {} failed", session.sessionId(), e);
                 }
             });
         });
@@ -319,7 +319,7 @@ public final class SessionManager {
                     // is true when it happens.
                     session.sendCurrentTableStatus(tableId);
                 } catch (final RuntimeException e) {
-                    log.warn("table status to session {} failed", session.sessionId(), e);
+                    LOG.warn("table status to session {} failed", session.sessionId(), e);
                 }
             });
         });
@@ -342,7 +342,7 @@ public final class SessionManager {
                 try {
                     session.send(0, type, payload);
                 } catch (final RuntimeException e) {
-                    log.warn("broadcast to session {} failed", session.sessionId(), e);
+                    LOG.warn("broadcast to session {} failed", session.sessionId(), e);
                 }
             });
         });
@@ -364,7 +364,7 @@ public final class SessionManager {
                 try {
                     session.reauthorizeNow();
                 } catch (final RuntimeException e) {
-                    log.warn("re-authorization of session {} failed", session.sessionId(), e);
+                    LOG.warn("re-authorization of session {} failed", session.sessionId(), e);
                 }
             });
         }
@@ -388,7 +388,7 @@ public final class SessionManager {
                 try {
                     session.invalidateSchemaChangedSubscriptions(tableRef, newSchema);
                 } catch (final RuntimeException e) {
-                    log.warn("schema-change invalidation for session {} failed", session.sessionId(), e);
+                    LOG.warn("schema-change invalidation for session {} failed", session.sessionId(), e);
                 }
             });
         }

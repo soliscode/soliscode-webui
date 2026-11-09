@@ -107,7 +107,7 @@ public final class MarketDataBackend {
      */
     private static final List<DiscoveredPlugin> TEST_PLUGINS = new CopyOnWriteArrayList<>();
 
-    private static final Logger log = LoggerFactory.getLogger(MarketDataBackend.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MarketDataBackend.class);
 
     /** Container-instantiated endpoints (not Spring beans) reach the shared backend through this. */
     private static volatile MarketDataBackend instance;
@@ -186,7 +186,7 @@ public final class MarketDataBackend {
                 .orElseThrow(() -> new IllegalStateException("no active Application Definition at startup"));
         final ServedSourceTables served = ServedSourceTables.derive(active, ADAPTER_GROUP);
         if (served.tables().isEmpty()) {
-            log.info("active app {} declares no in-group source tables; serving none", active.appId());
+            LOG.info("active app {} declares no in-group source tables; serving none", active.appId());
         }
         // UI-server side: drain each served table's bus into its materialized table, re-snapshotting on a
         // detected gap (so a virtual table tapping the table self-heals rather than diverging, #45). The
@@ -316,7 +316,7 @@ public final class MarketDataBackend {
                 new PluginActionParamsService(commandService::catalog, host::activePlugin));
 
         instance = this;
-        log.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
+        LOG.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
     }
 
     /**
@@ -470,7 +470,20 @@ public final class MarketDataBackend {
     }
 
     /**
-     * Tell each served table's store which of its scopes are demanded, so it can fence and evict (#242).
+     * The handover that makes #242's fix live: what this server demands, told to the stores that hold
+     * the rows.
+     *
+     * <p>A named static rather than a lambda at the construction site, so a test can build exactly what
+     * {@code start()} builds. Round 8 of this MR's review found that reverting the wiring to the
+     * handover-less constructor left the ENTIRE suite green — every test either injects its own
+     * consumer or takes the no-op default — so the one line this MR exists for was pinned by nothing.
+     * {@code ReleasedScopeStaleRowTest} now drives this.
+     *
+     * <p>What is still not pinned by a test is {@code start()}'s single call to it; only a boot-level
+     * assertion would cover that, and this MR does not add one.
+     *
+     * <p>What it does: tell each served table's store which of its scopes are demanded, so it can fence
+     * and evict (#242).
      *
      * <p>Called by {@link DemandCoordinator}: widened before it tells the host, then exact afterwards —
      * though not always twice. The exact call is skipped when the publish FAILED, which leaves the
@@ -489,19 +502,6 @@ public final class MarketDataBackend {
      *
      * <p>A table with no demanded scope is still told, with an empty set: that is exactly the release
      * case, and a table nobody mentions is a table whose rows should all be gone.
-     */
-    /**
-     * The handover that makes #242's fix live: what this server demands, told to the stores that hold
-     * the rows.
-     *
-     * <p>A named static rather than a lambda at the construction site, so a test can build exactly what
-     * {@code start()} builds. Round 8 of this MR's review found that reverting the wiring to the
-     * handover-less constructor left the ENTIRE suite green — every test either injects its own
-     * consumer or takes the no-op default — so the one line this MR exists for was pinned by nothing.
-     * {@code ReleasedScopeStaleRowTest} now drives this.
-     *
-     * <p>What is still not pinned by a test is {@code start()}'s single call to it; only a boot-level
-     * assertion would cover that, and this MR does not add one.
      */
     static Consumer<Set<TableScope>> storeHandover(final Map<String, TableHandle> served) {
         return demanded -> tellStores(served, demanded);
@@ -554,7 +554,7 @@ public final class MarketDataBackend {
             try {
                 armStoreFence(handle.table(), tableRef, handle.params(), demanded);
             } catch (final RuntimeException e) {
-                log.warn("could not tell table {} what is demanded; its fence is unchanged: {}",
+                LOG.warn("could not tell table {} what is demanded; its fence is unchanged: {}",
                         tableRef, e.toString());
             }
         });
@@ -672,7 +672,6 @@ public final class MarketDataBackend {
         }
     }
 
-    /** The subscribable table + schema for {@code tableRef}, or empty if no such table exists. */
     /**
      * Test seam: report source health the way an ADAPTER does — onto the bus.
      *
@@ -711,7 +710,7 @@ public final class MarketDataBackend {
         }
         final Path pluginDir = Path.of(configured);
         final PluginRegistry registry = PluginDiscovery.discover(pluginDir);
-        log.info("loaded {} plugin(s) from webui.plugins.dir={}", registry.size(), pluginDir);
+        LOG.info("loaded {} plugin(s) from webui.plugins.dir={}", registry.size(), pluginDir);
         return registry;
     }
 
@@ -754,24 +753,11 @@ public final class MarketDataBackend {
         }
     }
 
-    /**
-     * The current source health for {@code tableRef}, or empty when nothing has been reported.
-     *
-     * <p>Read at SEND time rather than captured when a transition happened, so an out-of-order
-     * delivery cannot leave a client holding a status the source has moved past.
-     */
+    /** How many status transitions have been fanned out to the sessions ({@code statusFanOuts}). */
     long statusFanOutsForTest() {
         return statusFanOuts.get();
     }
 
-    /**
-     * What {@code scope} is currently showing (ADR-0035 §4), or empty when nothing materialises it.
-     *
-     * <p>Empty is the answer for every PUSH table, which is why a `SUB_STATE` frame is never sent for
-     * one: a stream that is always live has no refresh to be in the middle of and no truncation to
-     * report, and sending it {@code {false,false}} would invite a reader to render "not refreshing"
-     * as a fact about a table that will never refresh.
-     */
     /** Re-read {@code scope} from its source now (ADR-0035 slice 4d); empty when nothing holds it. */
     public Optional<CompletionStage<RefreshOutcome>> refresh(final TableScope scope) {
         return host == null ? Optional.empty() : host.refresh(scope);
@@ -798,10 +784,24 @@ public final class MarketDataBackend {
         return host == null ? Optional.empty() : host.refuseScopes(scopes);
     }
 
+    /**
+     * What {@code scope} is currently showing (ADR-0035 §4), or empty when nothing materialises it.
+     *
+     * <p>Empty is the answer for every PUSH table, which is why a `SUB_STATE` frame is never sent for
+     * one: a stream that is always live has no refresh to be in the middle of and no truncation to
+     * report, and sending it {@code {false,false}} would invite a reader to render "not refreshing"
+     * as a fact about a table that will never refresh.
+     */
     public Optional<ScopeState> scopeState(final TableScope scope) {
         return host == null ? Optional.empty() : host.scopeState(scope);
     }
 
+    /**
+     * The current source health for {@code tableRef}, or empty when nothing has been reported.
+     *
+     * <p>Read at SEND time rather than captured when a transition happened, so an out-of-order
+     * delivery cannot leave a client holding a status the source has moved past.
+     */
     public Optional<TableStatus> tableStatus(final String tableRef) {
         return Optional.ofNullable(latestStatus.get(tableRef));
     }
@@ -811,12 +811,14 @@ public final class MarketDataBackend {
         return demandCoordinator;
     }
 
+    /** The subscribable table + schema for {@code tableRef}, or empty if no such table exists. */
     public Optional<TableHandle> tableHandle(final String tableRef) {
         return Optional.ofNullable(tables.get(tableRef));
     }
 
-    /** A subscribable table and the column schema announced in its SUBSCRIBED frame. */
     /**
+     * A subscribable table and the column schema announced in its SUBSCRIBED frame.
+     *
      * @param params  the table's declared SCOPE params (ADR-0035), empty for an unparameterised table.
      *                Carried on the handle because the session validates an incoming value against the
      *                declaration, and the session has a handle rather than the metadata.

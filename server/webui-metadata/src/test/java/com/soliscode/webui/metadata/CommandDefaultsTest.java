@@ -45,7 +45,7 @@ class CommandDefaultsTest {
     }
 
     @Test
-    void falseIsAccepted_withOrWithoutParams() {
+    void falseIsAcceptedWithOrWithoutParams() {
         // Opting OUT explicitly is not a mis-declaration, so it must not be judged against params it
         // has no intention of defaulting.
         assertEquals(List.of(), errorsFor("{\"id\":\"c\",\"defaultsFromServer\":false}"));

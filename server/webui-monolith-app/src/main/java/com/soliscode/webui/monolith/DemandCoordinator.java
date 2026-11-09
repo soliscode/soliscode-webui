@@ -55,7 +55,7 @@ import com.soliscode.webui.transport.spi.TableScope;
  */
 final class DemandCoordinator implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(DemandCoordinator.class);
+    private static final Logger LOG = LoggerFactory.getLogger(DemandCoordinator.class);
 
     /**
      * How long a change waits for company before being published.
@@ -72,18 +72,19 @@ final class DemandCoordinator implements AutoCloseable {
     /** The last set successfully handed over, so a widening phase can union against it. */
     private Set<TableScope> handedOver = Set.of();
     private final ScheduledExecutorService scheduler;
-    /** Per-session scope contributions, by session id — removed when a session ends. */
     /**
-     * Each session's scopes. Written ONLY by {@link #drainPendingSessions} and read only under this
-     * object's monitor, so a plain map states that single-writer rule structurally — a concurrent one
-     * would suggest it is safe to touch from elsewhere, which is exactly what the queue exists to stop.
+     * Each session's scope contributions, by session id — removed when a session ends.
+     *
+     * <p>Written ONLY by {@link #drainPendingSessions} and read only under this object's monitor, so a
+     * plain map states that single-writer rule structurally — a concurrent one would suggest it is safe
+     * to touch from elsewhere, which is exactly what the queue exists to stop.
      * Note {@code sessionScopes} itself is NOT on this monitor and does not touch this map: it enqueues,
      * and the publishing thread applies.
      */
     private final Map<String, Set<TableScope>> bySession = new LinkedHashMap<>();
-    /** Table ids the ACTIVE METADATA says to demand; replaced wholesale on each activation. */
     /**
-     * The metadata contribution, as ONE value.
+     * The metadata contribution, as ONE value: the table ids the ACTIVE METADATA says to demand and what
+     * goes with them, replaced wholesale on each activation.
      *
      * <p>Four separate volatile fields were not a snapshot: `publish()` serialises writers, but a
      * scheduled SUBSCRIPTION publish reads them on its own thread and could see a new `fixedScopes`
@@ -109,7 +110,6 @@ final class DemandCoordinator implements AutoCloseable {
 
     private volatile Contribution contribution =
             new Contribution(Set.of(), Set.of(), Set.of(), scope -> Set.of(scope));
-    /** Which of those tables declare params, and so must NOT be demanded unscoped. */
 
     /**
      * Session scope changes HANDED OVER to the publishing thread, which is the single writer of
@@ -398,14 +398,14 @@ final class DemandCoordinator implements AutoCloseable {
             handedOver = Set.copyOf(demand);
             republishNeeded = false;
             onDemandChanged.accept(demand);
-            log.debug("declared demand for {} scope(s)", demand.size());
+            LOG.debug("declared demand for {} scope(s)", demand.size());
         } catch (final RuntimeException e) {
             // Contained: a failed publish must not kill the only thread that can ever publish again.
             // The next publish re-publishes the whole set, so a transient failure self-heals — and
             // `republishNeeded` is what makes "the next publish" happen even when the next change
             // turns out to move nothing.
             republishNeeded = true;
-            log.warn("failed to publish demand ({} scopes): {}", demand.size(), e.getMessage());
+            LOG.warn("failed to publish demand ({} scopes): {}", demand.size(), e.getMessage());
         }
     }
 

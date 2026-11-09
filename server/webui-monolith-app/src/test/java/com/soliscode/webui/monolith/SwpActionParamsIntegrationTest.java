@@ -351,7 +351,7 @@ class SwpActionParamsIntegrationTest {
     }
 
     @Test
-    void anIdThatNamesNothingIsUnknown_throughTheEndpoint() throws Exception {
+    void anIdThatNamesNothingIsUnknownThroughTheEndpoint() throws Exception {
         ActionParamsRegistry.bind(new StubServicer());
         final Client client = new Client();
         final Session session = connect(client);
@@ -369,7 +369,7 @@ class SwpActionParamsIntegrationTest {
     }
 
     @Test
-    void answersUNAVAILABLE_ratherThanNothing_whenNoServicerIsBound() throws Exception {
+    void answersUNAVAILABLERatherThanNothingWhenNoServicerIsBound() throws Exception {
         // A well-behaved client never asks — the capability was not advertised. Answering anyway is
         // deliberate: an unanswered request is indistinguishable from a lost one, and the client
         // would sit on it until its own deadline.

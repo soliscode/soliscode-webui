@@ -50,8 +50,10 @@ final class SettingValues {
     }
 
     /**
-     * @param declaration the raw declaration object ({@code type}, {@code values}, {@code minimum},
-     *                    {@code maximum})
+     * Whether a value is assignable to a setting declaration.
+     *
+     * @param declaration the raw declaration object ({@code "type"}, {@code "values"}, {@code "minimum"},
+     *                    {@code "maximum"})
      * @param value       the candidate value; a Java {@code null} is treated as JSON null
      * @return whether the value is assignable; false for a type this rule does not cover
      */

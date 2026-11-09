@@ -83,7 +83,7 @@ final class ChartColumns {
      */
     private static void check(final JsonNode ref, final String path, final String role, final Set<String> accepted,
             final Map<String, String> columns, final BiConsumer<String, String> err) {
-        if (ref.isMissingNode() || ref.isNull() || ref.isTextual() && ref.asText().isEmpty()) {
+        if (ref.isMissingNode() || ref.isNull() || (ref.isTextual() && ref.asText().isEmpty())) {
             return;
         }
         if (!ref.isTextual()) {

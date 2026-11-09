@@ -64,7 +64,7 @@ final class ChildFirstClassLoader extends URLClassLoader {
         registerAsParallelCapable();
     }
 
-    /** Whether {@link #SLF4J} resolves from the host; fixed at construction (class doc). */
+    /** Whether {@link #SLF4J_API} resolves from the host; fixed at construction (class doc). */
     private final boolean hostHasSlf4j;
 
     ChildFirstClassLoader(final URL[] jarUrls, final ClassLoader hostParent) {

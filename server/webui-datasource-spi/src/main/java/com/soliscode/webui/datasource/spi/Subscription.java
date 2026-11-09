@@ -12,8 +12,8 @@ public interface Subscription extends AutoCloseable {
      * three places and was wrong in all of them from the day the method landed.
      *
      * <p>It is not an oversight that can be wired, which is why the method is discouraged rather than
-     * removed. The host reconciles a <em>set</em> of scopes — {@code SourceRuntime.applyDemanded(Set&lt;
-     * TableScope&gt;)} opens the scopes that appeared and closes the ones that went away — so a scope
+     * removed. The host reconciles a <em>set</em> of scopes — {@code SourceRuntime.applyDemanded(Set<
+     * TableScope>)} opens the scopes that appeared and closes the ones that went away — so a scope
      * change at this boundary already IS close-then-reopen. ADR-0035's own slice list rejected the
      * alternative on its merits: "two viewers on two directories need both scopes live at once, which
      * one stream cannot represent", and "a router that tried to infer a re-point from a set difference

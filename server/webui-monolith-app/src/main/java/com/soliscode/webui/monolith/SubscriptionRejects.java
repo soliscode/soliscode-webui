@@ -34,7 +34,7 @@ import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
  */
 record SubscriptionRejects(Emit send, String sessionId, String subject) {
 
-    private static final Logger log = LoggerFactory.getLogger(SubscriptionRejects.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SubscriptionRejects.class);
 
     /** What a reject needs of the socket, so this type needs nothing else of the session. */
     @FunctionalInterface
@@ -64,7 +64,7 @@ record SubscriptionRejects(Emit send, String sessionId, String subject) {
             if (audit != null) {
                 audit.recordSubscriptionRevoked(sessionId, subject, appId, d.subId(), d.tableRef(), held);
             }
-            log.info("SWP forced subscription drop: session={} subject={} subId={} table={} roles={}",
+            LOG.info("SWP forced subscription drop: session={} subject={} subId={} table={} roles={}",
                     sessionId, subject, d.subId(), d.tableRef(), held);
         }
         for (final DroppedSub d : dropped) {
@@ -85,7 +85,7 @@ record SubscriptionRejects(Emit send, String sessionId, String subject) {
      */
     void stale(final List<DroppedSub> stale) {
         for (final DroppedSub d : stale) {
-            log.info("SWP stale subscription drop: session={} subId={} table={}",
+            LOG.info("SWP stale subscription drop: session={} subId={} table={}",
                     sessionId, d.subId(), d.tableRef());
             send.frame(d.subId(), MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE)

@@ -98,7 +98,7 @@ public final class InProcTransport implements Transport {
             case Upsert u -> u.key();
             case Patch p -> p.key();
             case Delete d -> d.key();
-            case Clear unused -> null;
+            case Clear _ -> null;
         };
     }
 

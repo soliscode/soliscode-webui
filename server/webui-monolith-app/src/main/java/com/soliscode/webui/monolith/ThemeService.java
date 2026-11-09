@@ -30,7 +30,7 @@ import com.soliscode.webui.repository.ThemeRepository;
 @Component
 public final class ThemeService {
 
-    private static final Logger log = LoggerFactory.getLogger(ThemeService.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ThemeService.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static volatile ThemeService instance;
 
@@ -43,7 +43,7 @@ public final class ThemeService {
     @PostConstruct
     void register() {
         instance = this;
-        log.info("theme service ready (SQL-backed, owner+app-scoped)");
+        LOG.info("theme service ready (SQL-backed, owner+app-scoped)");
     }
 
     /** The running service, or null before startup (container-instantiated endpoints use this). */
@@ -68,7 +68,7 @@ public final class ThemeService {
     public Optional<ThemeDoc> put(final String subject, final String appId, final ThemeDoc theme) {
         final String error = documentError(theme.documentJson());
         if (error != null) {
-            log.debug("user theme refused: {}", error); // names a token position, never the value
+            LOG.debug("user theme refused: {}", error); // names a token position, never the value
             return Optional.empty();
         }
         return repository.put(subject, appId, theme);

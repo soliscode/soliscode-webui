@@ -35,14 +35,6 @@ final class TableSourceOptions {
     private TableSourceOptions() {
     }
 
-    /**
-     * Validate {@code sourceOptions} on a table, or its absence.
-     *
-     * <p>The fence is checked FIRST, so a pre-1.18 document gets one error about the version rather than
-     * a second about where the field may appear — the version is the thing the author has to fix.
-     *
-     * @param allowed false for a virtual table, which has no plugin to read options
-     */
     /** On a source table, where a plugin will read the options. */
     static void checkOnSource(final JsonNode table, final String base, final String version,
             final BiConsumer<String, String> err) {
@@ -55,6 +47,14 @@ final class TableSourceOptions {
         check(table, base, version, false, err);
     }
 
+    /**
+     * Validate {@code sourceOptions} on a table, or its absence.
+     *
+     * <p>The fence is checked FIRST, so a pre-1.18 document gets one error about the version rather than
+     * a second about where the field may appear — the version is the thing the author has to fix.
+     *
+     * @param allowed false for a virtual table, which has no plugin to read options
+     */
     private static void check(final JsonNode table, final String base, final String version,
             final boolean allowed, final BiConsumer<String, String> err) {
         final JsonNode options = table.path(FIELD);

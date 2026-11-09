@@ -38,7 +38,7 @@ public final class AdapterHost {
 
     private static final String KAFKA = "kafka";
 
-    private static final Logger log = LoggerFactory.getLogger(AdapterHost.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AdapterHost.class);
 
     private final AdapterProperties props;
 
@@ -56,7 +56,7 @@ public final class AdapterHost {
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
         if (!props.adapter().autostart()) {
-            log.info("adapter autostart disabled — host idle (group={})", props.adapter().group());
+            LOG.info("adapter autostart disabled — host idle (group={})", props.adapter().group());
             return;
         }
         transport = buildTransport();
@@ -67,10 +67,10 @@ public final class AdapterHost {
         final List<Source> sources = props.adapter().sources();
         for (final Source source : sources) {
             host.startSource(source.toDefinition());
-            log.info("started source {} (plugin {})", source.id(), source.pluginId());
+            LOG.info("started source {} (plugin {})", source.id(), source.pluginId());
         }
         started = true;
-        log.info("adapter started: group={} transport={} sources={}",
+        LOG.info("adapter started: group={} transport={} sources={}",
                 props.adapter().group(), props.transport(), sources.size());
     }
 
@@ -93,7 +93,7 @@ public final class AdapterHost {
         // default — a production adapter must load real plugins (or fail closed below).
         if (props.adapter().devSimulator()) {
             final PluginDescriptor descriptor = new MarketSimulatorPlugin().descriptor();
-            log.warn("webui.adapter.dev-simulator=true — running the compiled-in simulator {} (dev/test only)",
+            LOG.warn("webui.adapter.dev-simulator=true — running the compiled-in simulator {} (dev/test only)",
                     descriptor.pluginId());
             return DefaultPluginHost.create(bus, PluginRegistry.of(
                     List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
@@ -102,11 +102,11 @@ public final class AdapterHost {
         if (props.plugins().configured()) {
             final Path dir = Path.of(props.plugins().dir());
             h.loadPlugins(dir);
-            log.info("loaded plugins from {}", dir);
+            LOG.info("loaded plugins from {}", dir);
         } else {
             // Fail closed: no plugins loaded, so any configured source will fail to start (rather than
             // silently fall back to demo data). An adapter with no sources just runs idle.
-            log.warn("no webui.plugins.dir and dev-simulator off — no plugins loaded; "
+            LOG.warn("no webui.plugins.dir and dev-simulator off — no plugins loaded; "
                     + "configured sources will fail to start");
         }
         return h;

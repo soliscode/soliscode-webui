@@ -26,7 +26,7 @@ public final class DefaultNotificationService implements NotificationService {
     /** Default per-session mailbox depth before overflow (counted) — notifications are low-rate. */
     public static final int DEFAULT_MAILBOX_CAPACITY = 256;
 
-    private static final Logger log = LoggerFactory.getLogger(DefaultNotificationService.class);
+    private static final Logger LOG = LoggerFactory.getLogger(DefaultNotificationService.class);
 
     private final SessionRegistry registry;
     private final Executor executor;
@@ -116,7 +116,7 @@ public final class DefaultNotificationService implements NotificationService {
                     try {
                         session.notifyGap(droppedCount);
                     } catch (final RuntimeException e) {
-                        log.warn("NOTIFICATION_GAP send failed: session={}", sessionId, e);
+                        LOG.warn("NOTIFICATION_GAP send failed: session={}", sessionId, e);
                     }
                     return;
                 }

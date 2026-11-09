@@ -22,7 +22,7 @@ public record Version(int major, int minor, int patch) {
     /** Parses {@code "major.minor.patch"}. */
     public static Version parse(final String text) {
         Objects.requireNonNull(text, "text");
-        final String[] parts = text.split("\\.");
+        final String[] parts = text.split("\\.", -1);
         if (parts.length != 3) {
             throw new IllegalArgumentException("expected major.minor.patch, got: " + text);
         }
