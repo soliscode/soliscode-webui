@@ -6,6 +6,8 @@ import java.util.EnumMap;
 import java.util.Map;
 import java.util.Objects;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * A per-connection bounded, strict-priority multi-lane queue (ADR-0014). Each {@link Lane} has its
  * own bounded FIFO; {@link #poll()} always drains the highest-priority non-empty lane, so a
@@ -48,8 +50,8 @@ public final class LaneWriter<T> {
         Objects.requireNonNull(lane, "lane");
         Objects.requireNonNull(frame, "frame");
         synchronized (lock) {
-            final Deque<T> queue = queues.get(lane);
-            if (queue.size() >= capacities.get(lane)) {
+            final Deque<T> queue = queue(lane);
+            if (queue.size() >= capacity(lane)) {
                 return false;
             }
             queue.addLast(frame);
@@ -58,10 +60,10 @@ public final class LaneWriter<T> {
     }
 
     /** Removes and returns the head of the highest-priority non-empty lane, or null if all empty. */
-    public T poll() {
+    public @Nullable T poll() {
         synchronized (lock) {
             for (final Lane lane : Lane.values()) {
-                final Deque<T> queue = queues.get(lane);
+                final Deque<T> queue = queue(lane);
                 if (!queue.isEmpty()) {
                     return queue.pollFirst();
                 }
@@ -72,24 +74,34 @@ public final class LaneWriter<T> {
 
     public int size(final Lane lane) {
         synchronized (lock) {
-            return queues.get(lane).size();
+            return queue(lane).size();
         }
     }
 
     public boolean isFull(final Lane lane) {
         synchronized (lock) {
-            return queues.get(lane).size() >= capacities.get(lane);
+            return queue(lane).size() >= capacity(lane);
         }
     }
 
     public boolean isEmpty() {
         synchronized (lock) {
             for (final Lane lane : Lane.values()) {
-                if (!queues.get(lane).isEmpty()) {
+                if (!queue(lane).isEmpty()) {
                     return false;
                 }
             }
             return true;
         }
+    }
+
+    // The constructor fills both maps for every Lane, so a lookup finds an entry for any non-null lane.
+
+    private Deque<T> queue(final Lane lane) {
+        return Objects.requireNonNull(queues.get(lane), "every lane has a queue");
+    }
+
+    private int capacity(final Lane lane) {
+        return Objects.requireNonNull(capacities.get(lane), "every lane has a capacity");
     }
 }
