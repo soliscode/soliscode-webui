@@ -120,9 +120,12 @@ class PluginNotificationsTest {
 
     @Test
     void oneSourceWhosePublishThrowsDoesNotStopTheOthersInTheSameTick() {
+        final boolean[] threw = {false};
         final PluginNotifications notifications = new PluginNotifications(n -> {
-            if ("src.a".equals(n.sourceId()) && PluginNotifications.COALESCED_EVENT_CLASS.equals(n.eventClass())) {
-                throw new IllegalStateException("sink refuses src.a");
+            // The first summary of the tick throws, whichever source the map gives first.
+            if (!threw[0] && PluginNotifications.COALESCED_EVENT_CLASS.equals(n.eventClass())) {
+                threw[0] = true;
+                throw new IllegalStateException("sink refuses " + n.sourceId());
             }
             published.add(n);
         }, 1, 1, () -> now[0], 0);
@@ -131,11 +134,11 @@ class PluginNotificationsTest {
             notifications.raise(source, spec("second")); // suppressed
         }
 
-        notifications.periodicFlush();                 // src.a's summary throws, whichever order the map gives
+        notifications.periodicFlush();                 // one source's summary throws; the other's still goes
 
+        assertTrue(threw[0]);
         assertEquals(1, published.stream()
-                .filter(n -> "src.b".equals(n.sourceId())
-                        && PluginNotifications.COALESCED_EVENT_CLASS.equals(n.eventClass()))
+                .filter(n -> PluginNotifications.COALESCED_EVENT_CLASS.equals(n.eventClass()))
                 .count());
     }
 
