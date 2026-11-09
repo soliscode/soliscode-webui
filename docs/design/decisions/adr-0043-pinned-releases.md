@@ -1,7 +1,9 @@
 # ADR-0043: pinned releases (0.1.N) to a local registry, with a tested path to GitLab
 
 **Status**: Accepted (design gate: 2 rounds + confirmation, stand-in reviewer; amended by
-[ADR-0047](adr-0047-releases-published-locally-for-now.md): published locally only, for now)
+[ADR-0047](adr-0047-releases-published-locally-for-now.md): published locally only, for now; amended by
+[ADR-0051](adr-0051-server-build-on-soliscode-parent.md): a release also carries the parent POM its root
+names)
 **Issue**: [#248](https://gitlab.com/soliscode/soliscode-webui/-/issues/248)
 **Ported from**: `~/aidev/market` T-0263 (`scripts/release/{system-suite,release}.sh`, `RELEASES.md`)
 **Keeps**: [ADR-0015](adr-0015-versioning-and-compatibility.md): one lockstep version for every Maven

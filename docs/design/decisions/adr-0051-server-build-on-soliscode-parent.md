@@ -18,7 +18,7 @@ at `validate` when a child changes a gate's plugin version, its dependencies, th
 anything that narrows it. soliscode-common, soliscode-quant, soliscode-test and market already build on
 it; webui has its own 774-line root POM with its own copy of most of these.
 
-A trial on `main` at 154fc195 put the root POM on 0.1.6 and built each module alone against the
+A trial on `main` at b227fa03 put the root POM on 0.1.6 and built each module alone against the
 installed snapshots. Results and commands are in #330's reconnaissance note:
 
 | Gate | Findings today |
@@ -33,8 +33,13 @@ installed snapshots. Results and commands are in #330's reconnaissance note:
 
 The guard accepts executions with ids of webui's own beside the gates. `mvn -o -pl
 server/webui-common validate` passed with `webui-checkstyle` (webui's rules),
-`webui-branch-coverage`, `webui-license-allowlist`, `ban-native-deps` and
-`ban-test-frameworks-outside-test-scope`. market's move (its T-0371) has the same shape.
+`webui-branch-coverage` (also with the parent's generated-package `excludes` in it),
+`webui-license-allowlist`, `ban-native-deps` and `ban-test-frameworks-outside-test-scope`. With a
+`default-testCompile` configuration of webui's own that runs ErrorProne, `mvn -o -pl
+server/webui-workspace clean test-compile` with `.errorprone` present passed. The test compile ran
+with `-Xplugin:ErrorProne`, and main code got the parent's arguments. market's move (its T-0371) has
+the same shape. Passing `validate` shows only that the guard accepts an execution, not that the
+execution checks anything. D2 says what each one needs in order to run.
 
 ## Decision
 
@@ -49,13 +54,27 @@ What webui checks beyond them, it keeps in executions whose ids don't start with
 guard leaves them alone and they can't weaken a gate:
 
 - `webui-checkstyle`: `config/checkstyle/checkstyle.xml` (import order, `HiddenField`,
-  `DeclarationOrder`, no `Thread.sleep` in tests, …), run by the parent's Checkstyle;
+  `DeclarationOrder`, no `Thread.sleep` in tests, …), run by the parent's Checkstyle (13.4.2). It names
+  its `sourceDirectories` (`src/main/java`) explicitly, with `includeTestSourceDirectory`. Today it
+  leaves generated sources out only because it runs at `validate`, before build-helper adds them, and
+  that would no longer be the only thing keeping them out.
 - `webui-branch-coverage`: BUNDLE branch ratio ≥ `jacoco.branch.min` (0.90 in protocol, conflation,
-  expr and view-engine, 0.00 elsewhere), on the parent's execution data. The line rule is the parent's;
+  expr and view-engine, 0.00 elsewhere), on the parent's execution data. It carries the parent's three
+  generated-package `excludes` (`**/generated/**`, `**/artiogen/**`, `**/jmh_generated/**`); the guard
+  accepts them in an execution of webui's own. Without them, protocol's 55 hand-written branches sit
+  beside 7,948 generated ones, and 0.90 can't be reached. The line rule is the parent's.
 - `webui-license-allowlist` in the `license-check` profile: `tools/license-check/allowlist.txt` over the
   shipped scopes. The parent allows every OSI licence, including GPL and AGPL. webui's policy excludes
   strong copyleft from what it ships (tools/license-check/README.md), so this list is stricter, not an
-  exception;
+  exception. It sets `<force>true</force>` and a `thirdPartyFilename` of its own. Without those it finds
+  the `THIRD-PARTY.txt` the parent's `soliscode-license` wrote at `validate` up to date, logs "All files
+  are up to date, skip goal execution" and checks nothing (shown in the trial; the parent's POM warns
+  about the same at its `force`). A mutation proves it: a dependency outside the allowlist fails
+  `mvn -P license-check verify`.
+- **ErrorProne on test code**, in webui's own `default-testCompile` configuration, as today: the same
+  checks at their default severities, with no `failOnWarning` and no NullAway. The parent configures
+  `default-compile` only, so without this the switch would drop ErrorProne from tests, which webui
+  runs today (its configuration is at plugin level, so it reaches both executions).
 - the enforcer's `requireSameVersions` on Testcontainers (#144), `banDuplicatePomDependencyVersions`,
   `ban-native-deps` (ADR-0024) and `ban-test-frameworks-outside-test-scope` (ADR-0037).
 
@@ -66,33 +85,76 @@ Surefire keeps `failIfNoTests` as a property (#215). Failsafe and shade stay web
 WireMock, OSHI, ICU4J, jqwik and ArchUnit. The parent manages seven libraries; webui uses about thirty
 it doesn't. Adding each to the parent would make them every SolisCode library's versions, which isn't
 this task's decision. market does the same. The parent's enforcer (`dependencyConvergence`,
-`banDuplicateClasses`) passes on today's graph.
+`banDuplicateClasses`) passes on today's graph. Comparing `dependency:list -DincludeScope=test`
+between main and the trial (monolith-app, datasource-tck, plugin-rest), three versions change:
+- JUnit stays at Boot's 6.0.3, not the parent's 6.1.3. webui's `spring-boot-dependencies` import is
+  declared before the parent's `junit-bom`, and the first import wins.
+- JSpecify moves from 1.0.0 to 1.0.1: the parent's explicit entry beats Boot's import.
+- `error_prone_annotations` moves from 2.50.0 to 2.52.0.
+
+No test is dropped by the parent's Surefire include (`**/*Test.java`): there are no `Test*`,
+`*Tests` or `*TestCase` classes. The trial ran no tests, so the switch is accepted only on a full
+`mvn verify` that runs the whole suite under Surefire 3.6.1.
 
 **D4. Generated protobuf Java goes under a `generated` package.** The parent leaves out of coverage
 only packages with a part named `generated`, `artiogen` or `jmh_generated`, and refuses a child's
 JaCoCo `excludes`. buf's `java_package` options move from `com.soliscode.webui.protocol.v1` to
 `com.soliscode.webui.protocol.generated.v1`, and from `com.soliscode.webui.bus.v1` to
-`com.soliscode.webui.bus.generated.v1`. The wire format is unchanged: the proto packages stay, and
-only the Java package of the generated classes moves. No Java file in market, simulator or
-soliscode-quant imports either package. The module-level Checkstyle `sourceDirectories` and JaCoCo
+`com.soliscode.webui.bus.generated.v1`. The wire format is unchanged: the proto packages and every
+message, field and number stay, and only the Java package of the generated classes moves. The
+TypeScript side is unaffected: Protobuf-ES ignores `java_package`. No Java file in market, simulator,
+soliscode-quant or soliscode-common imports either package.
+
+This is a breaking change under buf's `FILE` rules (`buf.yaml`, `breaking: FILE`): `buf breaking`
+reports `File option "java_package" changed`. It is a breaking change for Java consumers of the
+published `webui-protocol` jar (BOM-managed), not for the SWP protocol. So it is a deliberate
+**Java-package-only change with no SWP version bump**. ADR-0015's workflow (docs/design/modules/
+protocol.md, "Versioning workflow") decides the negotiated `major.minor` from wire compatibility, and
+the wire doesn't change. No permanent `buf breaking` exception is added. The next `buf breaking`
+baseline is the release that carries this change, and the change goes in that release's notes as
+caller-visible (`--caller-visible`). protocol.md's file options, and server-core-modules.md's key
+packages for webui-protocol, change with it. The module-level Checkstyle `sourceDirectories` and JaCoCo
 `excludes` in webui-protocol go. The parent's Checkstyle reads only `src/`, and its ErrorProne excludes
 `target/generated-sources`.
 
 **D5. Coverage exclusions go; floors are measured.** The `*Application` JaCoCo excludes in monolith-app
-(0.93 with it in) and adapter-app (0.936) go. webui-transport-spi's `skip` goes. Its contract suite is
-abstract and runs in inproc and kafka, so the module records no execution data, and the parent's check
-then passes without measuring (it logs "Skipping JaCoCo execution due to missing execution data
-file"). The switch MR states what transport-spi's minimum measures, and doesn't claim a gate there that
-doesn't run.
+(0.93 with it in) and adapter-app (0.936) go. webui-transport-spi's `skip` goes. The module has a test
+of its own (`SingleMemberLeaseManagerTest`, 2 tests) beside the abstract contract suite, which runs in
+inproc and kafka. That test gives it execution data, and it measures **0.07** line coverage. The
+recon's "no data" came from the `skip` itself. The switch MR adds tests for transport-spi's main code
+(its default methods and `SingleMemberLeaseManager`) until it reaches the 0.80 floor. Only if a part
+can't be tested in this module does it set `jacoco.minimum.coverage` at the measured value with the
+number recorded, as webui-datasource-tck's POM does. The same test is why the module passes
+`failIfNoTests`.
 
 **D6. Releases carry the parent POM.** The parent's flatten mode is `resolveCiFriendliesOnly`, like
-webui's, so every installed and released webui POM names `soliscode-parent:0.1.7`. `release.sh` deploys
-that POM into the release repository beside the modules (`deploy:deploy-file` from `~/.m2`). The
-consumer check and `tools/plugin-template/verify.sh --released` must resolve it from there: today they
-would also pass through `~/.m2`, where the parent is installed, so the check has to prove the
-repository holds the parent. Only the parent POM is needed: `soliscode-build-tools` is a plugin
-dependency, which a consumer never resolves. Maven Central (#284) will need the parent published there
-first, or the published POMs would have to stop naming it. That is #284's decision.
+webui's. So the released root POM (`webui-parent`) names `soliscode-parent:0.1.7`, and every module
+reaches it through the root. A consumer resolving any webui module needs that POM. Only the POM is
+needed: `soliscode-build-tools` is a plugin dependency, which a consumer never resolves
+(`dependency:list` resolves no plugins). The parent's `junit-bom` import still comes from Central.
+
+Today's tooling wouldn't carry it, and wouldn't notice:
+- `maven_publish` copies only `com/soliscode/webui/*/<V>` from staging to `WEBUI_MAVEN_REPO`
+  (`tools/release/release_lib.py`, `GROUP = "com.soliscode.webui"`);
+- the installed parent is a local install (`_remote.repositories`: `soliscode-parent-0.1.6.pom>=`),
+  which Maven serves for any repository id;
+- `purge_m2` and `resolved-from` look only at `com.soliscode.webui`.
+
+So the consumer check and `tools/plugin-template/verify.sh --released` would stay green with the
+parent missing. The switch therefore changes the release, in release order (`.claude/rules/release.md`):
+1. **Stage**: `release.sh` deploys the parent POM the root names, from `~/.m2`, into staging
+   (`deploy:deploy-file`, `packaging=pom`).
+2. **Publish**: `maven_publish` also copies `com/soliscode/soliscode-parent/<pv>/`. A later release on
+   the same parent version accepts byte-identical files and refuses different ones (the rule it
+   already applies to webui's own artifacts), and merges `maven-metadata.xml`.
+3. **Prove it**: the consumer check resolves with an isolated, empty `-Dmaven.repo.local`, so the
+   parent can come only from the repository (and Central). It also compares
+   `$WEBUI_MAVEN_REPO/com/soliscode/soliscode-parent/<pv>/*.pom` byte for byte with the installed file.
+   `release_lib.py selftest` gets a case for the copy and the identical/different rule, and a mutation
+   (parent left out of publish) must turn the consumer check red.
+
+Maven Central (#284) will need the parent published there first, or the published POMs would have to
+stop naming it. That is #284's decision.
 
 **D7. The parent fix.** soliscode-parent maps `SPDX-License-Identifier: MIT` to `MIT` in
 `license-merges.txt`, through its own task process, and is released as 0.1.7. It is a spelling of a
@@ -101,18 +163,29 @@ licence the parent already allows, not an exception.
 **D8. Slices: prep MRs, then the switch.** Each prep MR lands on today's build and turns on, for the
 code it fixes, a check equal to the parent's gate, so the code it fixes stays fixed:
 
+Each check matches the parent's gate in scope as well as in settings: `failOnWarning` and NullAway
+apply to `default-compile` (main code) only, as in the parent. Test code keeps today's ErrorProne,
+at default severities.
+
 1. **Checkstyle and ErrorProne at the parent's level.** Checkstyle 13.4.2, plus a second execution
    running the parent's `soliscode/checkstyle.xml` from `soliscode-build-tools:0.1.6` beside webui's.
-   ErrorProne 2.52.0 with every warning failing. Fixes the 54 Checkstyle and ≥45 ErrorProne findings.
+   ErrorProne 2.52.0 with the parent's arguments (less NullAway), and `failOnWarning` on main code.
+   Fixes the 54 Checkstyle and ≥45 ErrorProne findings. Checkstyle 13.4.2 also changes what webui's
+   own rules find: 3 new `FinalParameters` hits on default methods in transport-spi. The switch
+   confirms that `soliscode/checkstyle.xml` is the same in 0.1.6 and 0.1.7 (the 0.1.7 change touches
+   only the licence lists).
 2. **NullAway, by module group.** NullAway 0.14.3 at ERROR over `com.soliscode`, with the parent's
-   compiler arguments, turned on in a module by an empty `.errorprone` file (the parent's trigger).
+   compiler arguments, on main code, turned on in a module by an empty `.errorprone` file (the parent's
+   trigger).
    JSpecify `@Nullable` (parent-managed 1.0.1) on each nullable return, parameter and field. Each
    annotation is a claim about the code, so a finding is fixed by annotating only when null really
    flows there; otherwise the code changes.
 3. **Javadoc, by module group.** The parent's Javadoc settings (doclint `all`, warnings fail, `show
    protected`) in an execution turned on per module, until every module has it.
 4. **The switch**: D1–D6, the protobuf package move (D4), the docs (`.claude/rules/server.md`,
-   `CLAUDE.md`, doc 12 §Maven structure), the enforcer self-test and the plugin-template gate.
+   `CLAUDE.md`, doc 12 §Maven structure, protocol.md's file options, server-core-modules.md's key
+   packages), the enforcer self-test and the plugin-template gate. It's accepted on a full `mvn verify`
+   that runs every test, plus `mvn -P license-check verify`.
 
 The switch MR removes the prep executions the parent supersedes.
 
@@ -138,4 +211,8 @@ The switch MR removes the prep executions the parent supersedes.
 - A gate's version or rule changes in one place, the parent, and reaches webui when it moves to the
   next release (the parent guide's "Moving to a new release").
 - Building webui needs the parent release in `~/.m2`, as for the other SolisCode libraries.
+- GitLab CI's `build:server` (`.gitlab-ci.yml`) runs `mvn verify` with a CI-local `maven.repo.local`,
+  and no repository it can reach holds `soliscode-parent`, so that job can't resolve the parent. Those
+  pipelines already fail for other reasons. Making CI build webui again needs the parent in a
+  repository CI can read. That's a follow-up, filed by the switch MR.
 - Java code that imports the generated protobuf classes changes its imports (D4).
