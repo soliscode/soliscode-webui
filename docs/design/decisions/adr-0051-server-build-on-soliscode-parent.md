@@ -1,6 +1,6 @@
 # ADR-0051 — the server build inherits soliscode-parent
 
-**Status**: Proposed (#330), 2026-11-09. The owner chose the slicing and the parent change
+**Status**: Accepted (#330), 2026-11-09 (design gate: 2 rounds, stand-in reviewer; Codex design review owed, #308). The owner chose the slicing and the parent change
 (2026-11-09: "Prep MRs, then switch"; "Yes, change + release 0.1.7").
 **Issue**: #330 ("Server build: inherit soliscode-parent instead of webui's own parent POM")
 
@@ -221,8 +221,10 @@ The switch MR removes the prep executions the parent supersedes.
 - A gate's version or rule changes in one place, the parent, and reaches webui when it moves to the
   next release (the parent guide's "Moving to a new release").
 - Building webui needs the parent release in `~/.m2`, as for the other SolisCode libraries.
-- GitLab CI's `build:server` (`.gitlab-ci.yml`) runs `mvn verify` with a CI-local `maven.repo.local`,
-  and no repository it can reach holds `soliscode-parent`, so that job can't resolve the parent. Those
-  pipelines already fail for other reasons. Making CI build webui again needs the parent in a
-  repository CI can read. That's a follow-up, filed by the switch MR.
+- GitLab CI's Maven jobs (`build:server`, `quality:license`, `quality:dependency-audit` and
+  `integration:monolith`, which builds the server for its e2e, in `.gitlab-ci.yml`) run with a CI-local
+  `maven.repo.local`, and no repository they can reach holds SolisCode's artifacts. From prep 1 on they
+  can't resolve `soliscode-build-tools` (a Checkstyle plugin dependency), and from the switch on
+  `soliscode-parent` too. Those pipelines already fail for other reasons. Making CI build webui again
+  needs both in a repository CI can read: #332, filed with prep 1.
 - Java code that imports the generated protobuf classes changes its imports (D4).

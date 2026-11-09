@@ -59,7 +59,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0048](adr-0048-pack-panel-commands.md) | A pack panel sends commands the application maps for its view; panel contract 2 (amends ADR-0045) | Accepted |
 | [ADR-0049](adr-0049-first-run-and-event-log-from-metadata.md) | The first-run layout and the event log come from metadata (amends ADR-0031, ADR-0032) | Accepted |
 | [ADR-0050](adr-0050-kept-link-context.md) | A followed panel can keep its context when its links are cut: `onUnlink: keep \| clear` on `resubscribe`, persisted (amends ADR-0016, ADR-0031) | Accepted |
-| [ADR-0051](adr-0051-server-build-on-soliscode-parent.md) | The server build inherits soliscode-parent; webui keeps its stricter rules as its own executions, and releases carry the parent POM (amends ADR-0043) | Proposed |
+| [ADR-0051](adr-0051-server-build-on-soliscode-parent.md) | The server build inherits soliscode-parent; webui keeps its stricter rules as its own executions, and releases carry the parent POM (amends ADR-0043) | Accepted |
 
 ## Format
 

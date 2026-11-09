@@ -524,6 +524,8 @@
             </goals>
             <configuration>
               <configLocation>${maven.multiModuleProjectDirectory}/config/checkstyle/checkstyle.xml</configLocation>
+              <cacheFile>${project.build.directory}/checkstyle-cachefile</cacheFile>
+              <outputFile>${project.build.directory}/checkstyle-result.xml</outputFile>
             </configuration>
           </execution>
           <!-- ADR-0051 D8.1: soliscode-parent's rules beside them, as the parent's soliscode-checkstyle gate
@@ -538,6 +540,9 @@
               <configLocation>soliscode/checkstyle.xml</configLocation>
               <failsOnError>true</failsOnError>
               <maxAllowedViolations>0</maxAllowedViolations>
+              <!-- Its own cache and report, so the two executions don't reset each other's cache. -->
+              <cacheFile>${project.build.directory}/checkstyle-soliscode-cachefile</cacheFile>
+              <outputFile>${project.build.directory}/checkstyle-soliscode-result.xml</outputFile>
             </configuration>
           </execution>
         </executions>

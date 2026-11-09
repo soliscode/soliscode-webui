@@ -89,15 +89,18 @@ public final class PluginNotifications implements AutoCloseable {
     }
 
     /**
-     * The timer's flush, which contains a throw. A periodic task that throws is cancelled and its
-     * exception kept in a future nobody reads, so one failing {@link Sink#publish} would otherwise end
-     * every later trailing summary, silently. Logged, and the next tick tries again.
+     * The timer's flush, which contains a throw per source. A periodic task that throws is cancelled and
+     * its exception kept in a future nobody reads, so one failing {@link Sink#publish} would otherwise end
+     * every later trailing summary, silently. Logged; the other sources still flush in this tick, and the
+     * failed summary stays pending, so the next tick tries again.
      */
     void periodicFlush() {
-        try {
-            flush();
-        } catch (final RuntimeException e) {
-            LOG.log(Level.WARNING, "plugin notification flush threw; the periodic flush continues", e);
+        for (final Limiter limiter : limiters.values()) {
+            try {
+                limiter.flush();
+            } catch (final RuntimeException e) {
+                LOG.log(Level.WARNING, "plugin notification flush threw; the periodic flush continues", e);
+            }
         }
     }
 
