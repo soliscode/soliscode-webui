@@ -85,8 +85,10 @@ public final class ActionControls {
      * so an action beneath one cannot be spelled as a wire id and therefore cannot be pinned. The
      * interpreter already withholds {@code scopedId} in exactly that case, and this is the publish-side
      * half of the same rule.
-     */
-    /**
+     *
+     * @param scope     where the action was declared
+     * @param panelId   the enclosing panel's id, if any
+     * @param viewId    the enclosing view's explicit id, or null (see above)
      * @param schema19  the document is metadataVersion 1.9+ (the pin model, required menu path)
      * @param schema110 the document is 1.10+ (a row-inline action must declare an icon, #158)
      */
@@ -95,7 +97,12 @@ public final class ActionControls {
 
         /** GLOBAL 0, PANEL 1, VIEW 2, ROW 3 — compared against a container's depth in {@link #check}. */
         private int depth() {
-            return scope.ordinal();
+            return switch (scope) {
+                case GLOBAL -> 0;
+                case PANEL -> 1;
+                case VIEW -> 2;
+                case ROW -> 3;
+            };
         }
     }
 
@@ -239,7 +246,7 @@ public final class ActionControls {
             return true; // an error above; the target check still applies
         }
         if (byTable) {
-            checkBoundState(state, action, base, scope, err, tables);
+            checkBoundState(state, base, scope, err, tables);
             checkDataBackedTarget(action, base, err, commands);
             return true;
         }
@@ -345,7 +352,7 @@ public final class ActionControls {
     /**
      * The target rules shared by BOTH data-backed toggle forms (ADR-0029 §2).
      *
-     * <p>Each SETS a value, and only a {@code command} target carries one. An intent, an
+     * <p>Each SETS a value, and only a {@code target.command} carries one. An intent, an
      * {@code openPanel} or a builtin would publish cleanly and then refuse every click, the client
      * having no command to send — a control that publishes cleanly and is then not the control that
      * was declared.
@@ -384,8 +391,8 @@ public final class ActionControls {
      *   <li>{@code row.*} resolves only at <strong>row</strong> scope; nothing else carries a row.</li>
      * </ul>
      */
-    private static void checkBoundState(final JsonNode state, final JsonNode action, final String base,
-            final Scope scope, final BiConsumer<String, String> err, final JsonNode tables) {
+    private static void checkBoundState(final JsonNode state, final String base, final Scope scope,
+            final BiConsumer<String, String> err, final JsonNode tables) {
         final String key = state.path("key").asText("");
         final String column = state.path("column").asText("");
         if (key.isEmpty() || column.isEmpty()) {
@@ -637,19 +644,6 @@ public final class ActionControls {
     }
 
     /**
-     * Parse-check an action guard (`enabledWhen`/`visibleWhen`) with the shared action-expression
-     * grammar (ADR-0019 B5b-2), so server-valid metadata can't silently drop an action client-side.
- *
- * <p>Here rather than in {@code MetadataValidator} for the same reason as {@link #check}: it is a
- * per-action publish rule, and that file is at its 2,000-line cap.
-     *
-     * <p>Mirrors the client's guard semantics EXACTLY (see the interpreter's {@code guard}): an absent
-     * or null guard is fine; a present non-string guard is a hard drop client-side, so it is rejected
-     * here; and a string is TRIMMED, with blank meaning "no guard" rather than a parse error. That last
-     * rule is why a guard and a `bind` value are not checked by the same helper — a blank bind source
-     * IS a parse error client-side (it gets no trim/blank path).
-     */
-    /**
      * `mode` and `confirm` on a command target (ADR-0029 §9b).
      *
      * <p>Four rules, and each exists because the alternative is a declaration that publishes and then
@@ -898,6 +892,19 @@ public final class ActionControls {
         }
     }
 
+    /**
+     * Parse-check an action guard (`enabledWhen`/`visibleWhen`) with the shared action-expression
+     * grammar (ADR-0019 B5b-2), so server-valid metadata can't silently drop an action client-side.
+     *
+     * <p>Here rather than in {@code MetadataValidator} for the same reason as {@link #check}: it is a
+     * per-action publish rule, and that file is at its 2,000-line cap.
+     *
+     * <p>Mirrors the client's guard semantics EXACTLY (see the interpreter's {@code guard}): an absent
+     * or null guard is fine; a present non-string guard is a hard drop client-side, so it is rejected
+     * here; and a string is TRIMMED, with blank meaning "no guard" rather than a parse error. That last
+     * rule is why a guard and a `bind` value are not checked by the same helper — a blank bind source
+     * IS a parse error client-side (it gets no trim/blank path).
+     */
     public static void checkGuard(final JsonNode action, final String field, final String base,
         final BiConsumer<String, String> err) {
         final JsonNode guard = action.path(field);

@@ -329,7 +329,7 @@ public final class CommandRouter implements AutoCloseable {
      * state + returns an {@link Action}; {@link CommandRouter#run} performs the side effects after the lock
      * is released.
      */
-    private final class CommandState {
+    private static final class CommandState {
 
         private final CommandContext ctx;
         private final long correlation;

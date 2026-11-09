@@ -271,7 +271,6 @@ final class ColumnFormats {
         return null;
     }
 
-    /** @return the pattern, or {@code null} when the object form is malformed (already reported). */
     /**
      * The {@code intl} shape (ADR-0034 §2) — the escape hatch for what a fixed pattern cannot say.
      *
@@ -444,6 +443,7 @@ final class ColumnFormats {
         return java.time.ZoneId.getAvailableZoneIds().contains(zone);
     }
 
+    /** @return the pattern, or {@code null} when the object form is malformed (already reported). */
     private static String readObjectForm(final JsonNode format, final String base,
             final BiConsumer<String, String> err) {
         final var names = format.fieldNames();

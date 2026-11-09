@@ -165,7 +165,7 @@ public final class TreeViewInstance extends SubscriptionView {
         for (final Map.Entry<RecordKey, FieldMap> entry : members.entrySet()) {
             final String parent = parentValue(entry.getValue());
             if (parent != null && keyValues.contains(parent)) {
-                childrenByParent.computeIfAbsent(parent, unused -> new ArrayList<>()).add(entry.getKey());
+                childrenByParent.computeIfAbsent(parent, _ -> new ArrayList<>()).add(entry.getKey());
             } else {
                 roots.add(entry.getKey()); // no parent, or a dangling parent ref → a root
             }

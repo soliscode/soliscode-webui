@@ -344,7 +344,6 @@ final class TableParams {
         }
     }
 
-    /** `values` and `pattern` — what an app can constrain up front so the source never sees the rest. */
     /**
      * Whether one `values` entry can be a value of the param's declared type (ADR-0035 §7, #186).
      *
@@ -376,6 +375,7 @@ final class TableParams {
         return true;
     }
 
+    /** `values` and `pattern` — what an app can constrain up front so the source never sees the rest. */
     private static void checkConstraints(final JsonNode param, final String base,
             final BiConsumer<String, String> err) {
         final JsonNode values = param.path("values");

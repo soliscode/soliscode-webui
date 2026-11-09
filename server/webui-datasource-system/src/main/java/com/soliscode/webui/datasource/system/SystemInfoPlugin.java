@@ -346,11 +346,20 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         HealthStatus worst = base;
         for (final SweepSubscription subscription : active) {
             final HealthStatus local = subscription.local();
-            if (local.state().ordinal() > worst.state().ordinal()) {
+            if (severity(local.state()) > severity(worst.state())) {
                 worst = local;
             }
         }
         return worst;
+    }
+
+    /** UP 0, DEGRADED 1, DOWN 2: the order {@link #health} takes the worst by. */
+    private static int severity(final HealthStatus.State state) {
+        return switch (state) {
+            case UP -> 0;
+            case DEGRADED -> 1;
+            case DOWN -> 2;
+        };
     }
 
     /**
