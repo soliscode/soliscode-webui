@@ -6,6 +6,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldType;
 
 /**
@@ -15,9 +17,10 @@ import com.soliscode.webui.common.field.FieldType;
  *
  * <p>A {@code list} param (#67) sets {@code item} to the element validator (and {@code type} is null): the
  * value must be a {@code List} whose every element passes {@code item}, mirroring the client field contract.
+ * A scalar's {@code item} is null; {@code minimum} and {@code maximum} are null when unbounded.
  */
-public record ParamValidator(String id, FieldType type, boolean required, Set<String> enumValues,
-        BigDecimal minimum, BigDecimal maximum, ParamValidator item) {
+public record ParamValidator(String id, @Nullable FieldType type, boolean required, Set<String> enumValues,
+        @Nullable BigDecimal minimum, @Nullable BigDecimal maximum, @Nullable ParamValidator item) {
 
     public ParamValidator {
         Objects.requireNonNull(id, "id");
@@ -36,7 +39,8 @@ public record ParamValidator(String id, FieldType type, boolean required, Set<St
 
     /** A scalar param (no list element validator). */
     public static ParamValidator scalar(final String scalarId, final FieldType scalarType,
-            final boolean isRequired, final Set<String> enums, final BigDecimal min, final BigDecimal max) {
+            final boolean isRequired, final Set<String> enums, final @Nullable BigDecimal min,
+            final @Nullable BigDecimal max) {
         return new ParamValidator(scalarId, scalarType, isRequired, enums, min, max, null);
     }
 
@@ -48,14 +52,15 @@ public record ParamValidator(String id, FieldType type, boolean required, Set<St
     }
 
     /** Validate {@code value} (a FieldMap carrier, possibly null); empty result means it passed. */
-    public Optional<String> validate(final Object value) {
-        if (item != null) {
-            return validateList(value);
+    public Optional<String> validate(final @Nullable Object value) {
+        final ParamValidator element = item;
+        if (element != null) {
+            return validateList(value, element);
         }
         if (value == null) {
             return required ? Optional.of("is required") : Optional.empty();
         }
-        if (!matchesType(value)) {
+        if (!matchesType(value, Objects.requireNonNull(type, "a scalar param has a type (the constructor)"))) {
             return Optional.of("must be of type " + type);
         }
         if (value instanceof final Double d && !Double.isFinite(d)) {
@@ -77,7 +82,7 @@ public record ParamValidator(String id, FieldType type, boolean required, Set<St
     }
 
     /** A `list` param (#67): a List whose every element passes {@code item}; a required list needs ≥1. */
-    private Optional<String> validateList(final Object value) {
+    private Optional<String> validateList(final @Nullable Object value, final ParamValidator element) {
         if (value == null) {
             return required ? Optional.of("is required") : Optional.empty();
         }
@@ -88,7 +93,7 @@ public record ParamValidator(String id, FieldType type, boolean required, Set<St
             return Optional.of("is required");
         }
         for (int i = 0; i < list.size(); i++) {
-            final Optional<String> elementError = item.validate(list.get(i));
+            final Optional<String> elementError = element.validate(list.get(i));
             if (elementError.isPresent()) {
                 return Optional.of("item " + (i + 1) + " " + elementError.get());
             }
@@ -96,7 +101,7 @@ public record ParamValidator(String id, FieldType type, boolean required, Set<St
         return Optional.empty();
     }
 
-    private boolean matchesType(final Object value) {
+    private static boolean matchesType(final Object value, final FieldType type) {
         return switch (type) {
             case INT64, TIMESTAMP -> value instanceof Long;
             case FLOAT64 -> value instanceof Double;

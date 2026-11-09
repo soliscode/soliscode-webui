@@ -11,6 +11,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -133,7 +135,7 @@ public final class CommandCatalog {
         return ParamValidator.scalar(id, type, required, enumValues, minimum, maximum);
     }
 
-    private static BigDecimal bound(final JsonNode value) {
+    private static @Nullable BigDecimal bound(final @Nullable JsonNode value) {
         return value == null || value.isNull() ? null : CommandRules.boundValue(value);
     }
 
