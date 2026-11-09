@@ -26,7 +26,7 @@ import com.soliscode.webui.repository.SettingsRepository;
 @Component
 public final class SettingsService {
 
-    private static final Logger log = LoggerFactory.getLogger(SettingsService.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SettingsService.class);
     private static volatile SettingsService instance;
 
     private final SettingsRepository repository;
@@ -38,7 +38,7 @@ public final class SettingsService {
     @PostConstruct
     void register() {
         instance = this;
-        log.info("settings service ready (SQL-backed, owner-scoped)");
+        LOG.info("settings service ready (SQL-backed, owner-scoped)");
     }
 
     /** The running service, or null before startup (container-instantiated endpoints use this). */

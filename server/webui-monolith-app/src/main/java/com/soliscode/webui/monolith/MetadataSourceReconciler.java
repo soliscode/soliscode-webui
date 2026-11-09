@@ -38,7 +38,7 @@ import com.soliscode.webui.plugin.host.ThrottleConfig;
  */
 final class MetadataSourceReconciler implements MetadataChangeListener {
 
-    private static final Logger log = LoggerFactory.getLogger(MetadataSourceReconciler.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MetadataSourceReconciler.class);
     private static final Pattern ENV_PLACEHOLDER = Pattern.compile("\\$\\{([^}]+)}");
 
     private final PluginHost host;
@@ -71,12 +71,12 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
         } catch (final RuntimeException e) {
             // The definition already passed publish validation, so this is unexpected; leave sources as-is
             // rather than reconciling to a partial/empty set that would stop a running source.
-            log.warn("could not parse data sources for {} {}: {}",
+            LOG.warn("could not parse data sources for {} {}: {}",
                     definition.appId(), definition.version(), e.getMessage());
             return;
         }
         final ReconcileResult result = host.reconcile(desired);
-        log.info("reconciled sources for {} {} (group={}): started={} stopped={} patched={} restarted={}",
+        LOG.info("reconciled sources for {} {} (group={}): started={} stopped={} patched={} restarted={}",
                 definition.appId(), definition.version(), adapterGroup, result.started(), result.stopped(),
                 result.patched(), result.restarted());
         if (!result.allSucceeded()) {
@@ -85,7 +85,7 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
             // param, which table, what to change — arrived as a source id and nothing else. A
             // diagnostic thrown into a value with no reader is the same as no diagnostic, and it is
             // the whole reason a start-time refusal is worth more than a log line further in.
-            result.failed().forEach((sourceId, failure) -> log.warn(
+            result.failed().forEach((sourceId, failure) -> LOG.warn(
                     "source {} failed to reconcile for {} {}: {}",
                     sourceId, definition.appId(), definition.version(), failure.toString()));
         }
@@ -143,7 +143,7 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
         if (id.isEmpty() || plugin.isEmpty() || !host.hasPlugin(plugin)) {
             return;
         }
-        log.warn("dataSource {} uses plugin {}, which this host has, but its adapterGroup is {} and this "
+        LOG.warn("dataSource {} uses plugin {}, which this host has, but its adapterGroup is {} and this "
                 + "host runs only group '{}': it will not start and serves no tables. Set "
                 + "\"adapterGroup\": \"{}\" if this host should run it",
                 id, plugin, group.isEmpty() ? "none" : "'" + UntrustedText.forLog(group, UntrustedText.LOG_LIMIT) + "'",
@@ -277,7 +277,7 @@ final class MetadataSourceReconciler implements MetadataChangeListener {
             final String name = matcher.group(1);
             final String found = env.apply(name);
             if (found == null) {
-                log.warn("{}: ${{}} is not set in the server environment; it resolves to empty, which "
+                LOG.warn("{}: ${{}} is not set in the server environment; it resolves to empty, which "
                         + "the plugin will report as a missing option rather than an unset variable",
                         where, name);
             }

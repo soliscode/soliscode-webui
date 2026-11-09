@@ -145,7 +145,7 @@ class PluginActionParamsServiceTest {
     }
 
     @Test
-    void theSourceComesFromTheREQUEST_notFromWhateverTheCatalogSaysNow() {
+    void theSourceComesFromTheREQUESTNotFromWhateverTheCatalogSaysNow() {
         // Routing must not re-resolve the command: the request was admitted against one metadata
         // snapshot, and a republish landing before this runs would point the same action at a
         // different plugin than the one the client is about to invoke. Here the live catalog says

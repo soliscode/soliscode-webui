@@ -48,7 +48,7 @@ import com.soliscode.webui.protocol.v1.MsgType;
 @Component
 public final class MetadataService {
 
-    private static final Logger log = LoggerFactory.getLogger(MetadataService.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MetadataService.class);
     /** The prefix that makes {@code webui.metadata.bundled} a filesystem path rather than a resource. */
     private static final String FILE_PREFIX = "file:";
     /** The default bundled definition; overridden by `webui.metadata.bundled` (e.g. the `demo` profile). */
@@ -101,7 +101,7 @@ public final class MetadataService {
         this.activeAppId = published.appId();
         instance = this;
         activateCommands(published);
-        log.info("metadata published: app={} version={} etag={}",
+        LOG.info("metadata published: app={} version={} etag={}",
                 published.appId(), published.version(), published.etag());
     }
 
@@ -130,7 +130,7 @@ public final class MetadataService {
         try {
             listener.onActivated(definition);
         } catch (final RuntimeException e) {
-            log.warn("metadata change listener failed for {} {}: {}",
+            LOG.warn("metadata change listener failed for {} {}: {}",
                     definition.appId(), definition.version(), e.getMessage());
         }
     }
@@ -149,7 +149,7 @@ public final class MetadataService {
         try {
             backend.commandService().activate(CommandCatalog.compile(definition));
         } catch (final RuntimeException e) {
-            log.warn("command catalog not activated for {} {}: {}",
+            LOG.warn("command catalog not activated for {} {}: {}",
                     definition.appId(), definition.version(), e.getMessage());
         }
     }
@@ -195,7 +195,7 @@ public final class MetadataService {
                     .setEtag(published.etag())
                     .build());
         }
-        log.info("metadata updated (pushed METADATA_UPDATE): app={} version={} etag={}",
+        LOG.info("metadata updated (pushed METADATA_UPDATE): app={} version={} etag={}",
                 published.appId(), published.version(), published.etag());
         return published;
     }
@@ -334,7 +334,7 @@ public final class MetadataService {
             }
             try {
                 final String json = Files.readString(path, StandardCharsets.UTF_8);
-                log.info("loaded metadata from file {}", path.toAbsolutePath());
+                LOG.info("loaded metadata from file {}", path.toAbsolutePath());
                 return json;
             } catch (final IOException e) {
                 throw new UncheckedIOException("failed to read metadata file " + path.toAbsolutePath(), e);
@@ -345,7 +345,7 @@ public final class MetadataService {
                 throw new IllegalStateException("missing bundled metadata: " + resource);
             }
             final String json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-            log.info("loaded metadata from classpath resource {}", resource);
+            LOG.info("loaded metadata from classpath resource {}", resource);
             return json;
         } catch (final IOException e) {
             throw new UncheckedIOException("failed to read " + resource, e);

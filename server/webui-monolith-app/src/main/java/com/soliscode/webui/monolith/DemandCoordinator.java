@@ -55,7 +55,7 @@ import com.soliscode.webui.transport.spi.TableScope;
  */
 final class DemandCoordinator implements AutoCloseable {
 
-    private static final Logger log = LoggerFactory.getLogger(DemandCoordinator.class);
+    private static final Logger LOG = LoggerFactory.getLogger(DemandCoordinator.class);
 
     /**
      * How long a change waits for company before being published.
@@ -398,14 +398,14 @@ final class DemandCoordinator implements AutoCloseable {
             handedOver = Set.copyOf(demand);
             republishNeeded = false;
             onDemandChanged.accept(demand);
-            log.debug("declared demand for {} scope(s)", demand.size());
+            LOG.debug("declared demand for {} scope(s)", demand.size());
         } catch (final RuntimeException e) {
             // Contained: a failed publish must not kill the only thread that can ever publish again.
             // The next publish re-publishes the whole set, so a transient failure self-heals — and
             // `republishNeeded` is what makes "the next publish" happen even when the next change
             // turns out to move nothing.
             republishNeeded = true;
-            log.warn("failed to publish demand ({} scopes): {}", demand.size(), e.getMessage());
+            LOG.warn("failed to publish demand ({} scopes): {}", demand.size(), e.getMessage());
         }
     }
 

@@ -77,7 +77,7 @@ import com.soliscode.webui.view.Viewport;
  */
 final class ResumableSession {
 
-    private static final Logger log = LoggerFactory.getLogger(ResumableSession.class);
+    private static final Logger LOG = LoggerFactory.getLogger(ResumableSession.class);
     private static final int HEARTBEAT_MS = 5000;
     private static final int DEFAULT_CADENCE_MS = 100;
     // Welcome capability advertising the LOCATE row-locator query (full-table type-ahead, #53).
@@ -439,7 +439,7 @@ final class ResumableSession {
         final List<DroppedSub> dropped = injectedClaims.dropChanged(movedClaims, alreadyDenied,
                 List.copyOf(views.keySet()), subTableRefs::get, this::dropSub);
         if (!dropped.isEmpty()) {
-            log.info("SWP claim change dropped {} subscription(s): session={} claims={}",
+            LOG.info("SWP claim change dropped {} subscription(s): session={} claims={}",
                     dropped.size(), sessionId, movedClaims);
         }
         return dropped;
@@ -1041,7 +1041,7 @@ final class ResumableSession {
             for (final SentFrame frame : toReplay) {
                 writeBytes(frame.bytes());
             }
-            log.info("SWP resumed session={} controlSeq={} gap={}", sessionId, controlSeq, gapped);
+            LOG.info("SWP resumed session={} controlSeq={} gap={}", sessionId, controlSeq, gapped);
         }
     }
 
@@ -1286,7 +1286,7 @@ final class ResumableSession {
             }
             if (contractRaced) {
                 // Nothing further is installed: this sub id points at nothing now.
-                log.info("SWP contract/policy race on subscribe: session={} subId={} table={}",
+                LOG.info("SWP contract/policy race on subscribe: session={} subId={} table={}",
                         sessionId, subId, tableRef);
             } else {
             // Remembered so a later SUBSCRIBE_UPDATE recompiles its filter / a role downgrade can
@@ -1607,7 +1607,7 @@ final class ResumableSession {
                 if (error != null) {
                     // Escaped (scope params are the client's, #267). Not a plugin's failure — that is an
                     // outcome, logged by SourceRuntime. UNCOVERED, not passing: no test reaches this.
-                    log.warn("refresh of \"{}\" failed for session {}",
+                    LOG.warn("refresh of \"{}\" failed for session {}",
                             UntrustedText.forLog(String.valueOf(scope), UntrustedText.LOG_LIMIT), sessionId, error);
                     replyRefreshed(subId, correlation, RefreshOutcome.REFRESH_OUTCOME_SOURCE_FAILED);
                     return;
@@ -1862,7 +1862,7 @@ final class ResumableSession {
             final MarketDataBackend.TableHandle handle) {
         final ScopeResolver.ScopeResult result = ScopeResolver.resolveScope(
                 sub.getParamsMap(), handle.params(), claims,
-                (param, reason) -> log.warn("session {}: principal param '{}' on '{}' cannot be "
+                (param, reason) -> LOG.warn("session {}: principal param '{}' on '{}' cannot be "
                         + "injected — {}. Check webui.session.claims.{} against what the IdP emits.",
                         sessionId, param, sub.getTableRef(), reason, param),
                 scopesHeldByOthers(subId));

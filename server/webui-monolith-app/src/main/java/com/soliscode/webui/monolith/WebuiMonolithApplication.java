@@ -15,7 +15,11 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 // gate reads — a property that silently binds to nothing is the failure SessionClaimsBindingTest
 // exists for (#197).
 @EnableConfigurationProperties(SessionProperties.class)
-public class WebuiMonolithApplication {
+public final class WebuiMonolithApplication {
+
+    private WebuiMonolithApplication() {
+        // Spring Boot entry point; not instantiated (it has no @Bean methods to proxy).
+    }
 
     public static void main(final String[] args) {
         SpringApplication.run(WebuiMonolithApplication.class, args);

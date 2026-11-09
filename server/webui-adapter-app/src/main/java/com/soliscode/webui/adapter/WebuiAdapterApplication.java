@@ -12,7 +12,11 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
  */
 @SpringBootApplication
 @ConfigurationPropertiesScan
-public class WebuiAdapterApplication {
+public final class WebuiAdapterApplication {
+
+    private WebuiAdapterApplication() {
+        // Spring Boot entry point; not instantiated (it has no @Bean methods to proxy).
+    }
 
     public static void main(final String[] args) {
         SpringApplication.run(WebuiAdapterApplication.class, args);

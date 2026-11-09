@@ -27,7 +27,7 @@ import org.slf4j.LoggerFactory;
  */
 final class SessionMailbox {
 
-    private static final Logger log = LoggerFactory.getLogger(SessionMailbox.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SessionMailbox.class);
 
     private final Queue<Runnable> queue = new ConcurrentLinkedQueue<>();
     private final AtomicInteger size = new AtomicInteger();
@@ -63,7 +63,7 @@ final class SessionMailbox {
                     // Observable, bounded-memory loss: a slow client's notifications are dropped rather
                     // than queued without bound. The gap signal starts the client's heal (#51); it fires
                     // once per episode, on the episode's first drop.
-                    log.warn("notification mailbox full (capacity {}); dropping for a slow session", capacity);
+                    LOG.warn("notification mailbox full (capacity {}); dropping for a slow session", capacity);
                     onGap.accept(total);
                 }
                 return;
@@ -102,7 +102,7 @@ final class SessionMailbox {
                 try {
                     task.run();
                 } catch (final RuntimeException e) {
-                    log.warn("notification delivery failed", e);
+                    LOG.warn("notification delivery failed", e);
                 }
             }
         } finally {

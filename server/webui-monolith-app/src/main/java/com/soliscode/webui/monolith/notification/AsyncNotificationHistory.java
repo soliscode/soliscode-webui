@@ -59,7 +59,7 @@ public final class AsyncNotificationHistory implements NotificationHistory, Auto
     /** Bound on the read-side drain barrier: past this, serve the (best-effort) read anyway. */
     private static final Duration BARRIER_TIMEOUT = Duration.ofSeconds(2);
 
-    private static final Logger log = LoggerFactory.getLogger(AsyncNotificationHistory.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AsyncNotificationHistory.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final NotificationHistoryRepository repository;
@@ -109,7 +109,7 @@ public final class AsyncNotificationHistory implements NotificationHistory, Auto
             json = MAPPER.writeValueAsString(StoredEvent.from(event));
         } catch (final JsonProcessingException e) {
             droppedSinkError.increment();
-            log.warn("notification history serialization failed: id={}", event.id(), e);
+            LOG.warn("notification history serialization failed: id={}", event.id(), e);
             return;
         }
         for (final NotificationRecord row : expand(event, json)) {
@@ -137,7 +137,7 @@ public final class AsyncNotificationHistory implements NotificationHistory, Auto
             try {
                 events.add(MAPPER.readValue(row.eventJson(), StoredEvent.class).toEvent(row));
             } catch (final JsonProcessingException e) {
-                log.warn("skipping unreadable notification-history row: id={}", row.id(), e);
+                LOG.warn("skipping unreadable notification-history row: id={}", row.id(), e);
             }
         }
         return events;
@@ -149,10 +149,10 @@ public final class AsyncNotificationHistory implements NotificationHistory, Auto
             final long cutoff = System.currentTimeMillis() * 1000L - retentionMicros;
             final int removed = repository.deleteOlderThan(cutoff);
             if (removed > 0) {
-                log.debug("notification history sweep removed {} rows", removed);
+                LOG.debug("notification history sweep removed {} rows", removed);
             }
         } catch (final RuntimeException e) {
-            log.warn("notification history sweep failed", e);
+            LOG.warn("notification history sweep failed", e);
         }
     }
 
@@ -196,7 +196,7 @@ public final class AsyncNotificationHistory implements NotificationHistory, Auto
         final long deadline = System.nanoTime() + BARRIER_TIMEOUT.toNanos();
         while (resolved.get() < target) {
             if (System.nanoTime() > deadline) {
-                log.warn("notification history drain barrier timed out; serving a best-effort read");
+                LOG.warn("notification history drain barrier timed out; serving a best-effort read");
                 return;
             }
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
@@ -208,7 +208,7 @@ public final class AsyncNotificationHistory implements NotificationHistory, Auto
             repository.append(row);
         } catch (final RuntimeException e) {
             droppedSinkError.increment();
-            log.warn("notification history write failed: id={}", row.id(), e);
+            LOG.warn("notification history write failed: id={}", row.id(), e);
         }
     }
 

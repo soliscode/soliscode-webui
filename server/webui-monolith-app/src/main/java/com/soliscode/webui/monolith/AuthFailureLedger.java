@@ -47,7 +47,7 @@ public final class AuthFailureLedger {
     static final String WINDOW_PROPERTY = "webui.audit.auth-failure-window-ms";
     static final long DEFAULT_WINDOW_MS = 60_000L;
 
-    private static final Logger log = LoggerFactory.getLogger(AuthFailureLedger.class);
+    private static final Logger LOG = LoggerFactory.getLogger(AuthFailureLedger.class);
     private static final TokenValidationException.Reason[] REASONS = TokenValidationException.Reason.values();
     private static final AtomicReference<AuthFailureLedger> INSTANCE = new AtomicReference<>();
 
@@ -163,7 +163,7 @@ public final class AuthFailureLedger {
         if (takeDebt) {
             final long suppressed = logBudget.takeSuppressed();
             if (suppressed > 0) {
-                log.info("{} pre-handshake log lines suppressed", suppressed);
+                LOG.info("{} pre-handshake log lines suppressed", suppressed);
             }
         }
     }
@@ -191,7 +191,7 @@ public final class AuthFailureLedger {
         try {
             tick(takeDebt);
         } catch (final RuntimeException e) {
-            log.warn("auth failure window not recorded", e);
+            LOG.warn("auth failure window not recorded", e);
         }
     }
 
@@ -208,7 +208,7 @@ public final class AuthFailureLedger {
         scheduler.shutdown();
         try {
             if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
-                log.warn("auth failure ledger: a tick outlived the shutdown wait; the final tick runs anyway");
+                LOG.warn("auth failure ledger: a tick outlived the shutdown wait; the final tick runs anyway");
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();

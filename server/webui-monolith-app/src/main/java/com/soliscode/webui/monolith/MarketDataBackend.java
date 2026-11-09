@@ -107,7 +107,7 @@ public final class MarketDataBackend {
      */
     private static final List<DiscoveredPlugin> TEST_PLUGINS = new CopyOnWriteArrayList<>();
 
-    private static final Logger log = LoggerFactory.getLogger(MarketDataBackend.class);
+    private static final Logger LOG = LoggerFactory.getLogger(MarketDataBackend.class);
 
     /** Container-instantiated endpoints (not Spring beans) reach the shared backend through this. */
     private static volatile MarketDataBackend instance;
@@ -186,7 +186,7 @@ public final class MarketDataBackend {
                 .orElseThrow(() -> new IllegalStateException("no active Application Definition at startup"));
         final ServedSourceTables served = ServedSourceTables.derive(active, ADAPTER_GROUP);
         if (served.tables().isEmpty()) {
-            log.info("active app {} declares no in-group source tables; serving none", active.appId());
+            LOG.info("active app {} declares no in-group source tables; serving none", active.appId());
         }
         // UI-server side: drain each served table's bus into its materialized table, re-snapshotting on a
         // detected gap (so a virtual table tapping the table self-heals rather than diverging, #45). The
@@ -316,7 +316,7 @@ public final class MarketDataBackend {
                 new PluginActionParamsService(commandService::catalog, host::activePlugin));
 
         instance = this;
-        log.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
+        LOG.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
     }
 
     /**
@@ -554,7 +554,7 @@ public final class MarketDataBackend {
             try {
                 armStoreFence(handle.table(), tableRef, handle.params(), demanded);
             } catch (final RuntimeException e) {
-                log.warn("could not tell table {} what is demanded; its fence is unchanged: {}",
+                LOG.warn("could not tell table {} what is demanded; its fence is unchanged: {}",
                         tableRef, e.toString());
             }
         });
@@ -711,7 +711,7 @@ public final class MarketDataBackend {
         }
         final Path pluginDir = Path.of(configured);
         final PluginRegistry registry = PluginDiscovery.discover(pluginDir);
-        log.info("loaded {} plugin(s) from webui.plugins.dir={}", registry.size(), pluginDir);
+        LOG.info("loaded {} plugin(s) from webui.plugins.dir={}", registry.size(), pluginDir);
         return registry;
     }
 

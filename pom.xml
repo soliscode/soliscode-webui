@@ -79,8 +79,11 @@
     <nimbus-jose-jwt.version>10.9.1</nimbus-jose-jwt.version>
 
     <!-- Static analysis (doc 12 §Maven structure) -->
-    <checkstyle.version>10.26.1</checkstyle.version>
-    <error-prone.version>2.50.0</error-prone.version>
+    <checkstyle.version>13.4.2</checkstyle.version>
+    <error-prone.version>2.52.0</error-prone.version>
+    <!-- ADR-0051 D8.1: the parent's Checkstyle rules (soliscode/checkstyle.xml) are read from this jar,
+         the version soliscode-parent 0.1.6 names. The switch to the parent drops it. -->
+    <soliscode-build-tools.version>0.1.6</soliscode-build-tools.version>
 
     <!-- Plugin versions -->
     <maven-compiler-plugin.version>3.14.0</maven-compiler-plugin.version>
@@ -226,13 +229,14 @@
           <artifactId>maven-compiler-plugin</artifactId>
           <version>${maven-compiler-plugin.version}</version>
           <!-- ErrorProne as a javac plugin; JDK module exports it needs live in
-               .mvn/jvm.config (required on JDK 16+). -->
+               .mvn/jvm.config (required on JDK 16+).
+
+               ADR-0051 D8: main code (default-compile) gets soliscode-parent's ErrorProne gate as the
+               parent configures it: every warning fails the compile, with the parent's arguments
+               (generated sources left out, InvalidBlockTag off). NullAway is still to come, module by
+               module. Test code (default-testCompile) keeps ErrorProne at its default severities, as
+               before; the parent leaves test code alone, and webui keeps it. -->
           <configuration>
-            <compilerArgs>
-              <arg>-XDcompilePolicy=simple</arg>
-              <arg>--should-stop=ifError=FLOW</arg>
-              <arg>-Xplugin:ErrorProne</arg>
-            </compilerArgs>
             <annotationProcessorPaths>
               <path>
                 <groupId>com.google.errorprone</groupId>
@@ -241,6 +245,30 @@
               </path>
             </annotationProcessorPaths>
           </configuration>
+          <executions>
+            <execution>
+              <id>default-compile</id>
+              <configuration>
+                <failOnWarning>true</failOnWarning>
+                <showWarnings>true</showWarnings>
+                <compilerArgs>
+                  <arg>-XDcompilePolicy=simple</arg>
+                  <arg>--should-stop=ifError=FLOW</arg>
+                  <arg>-Xplugin:ErrorProne -XepDisableWarningsInGeneratedCode -XepExcludedPaths:.*/target/generated-sources/.* -Xep:InvalidBlockTag:OFF</arg>
+                </compilerArgs>
+              </configuration>
+            </execution>
+            <execution>
+              <id>default-testCompile</id>
+              <configuration>
+                <compilerArgs>
+                  <arg>-XDcompilePolicy=simple</arg>
+                  <arg>--should-stop=ifError=FLOW</arg>
+                  <arg>-Xplugin:ErrorProne</arg>
+                </compilerArgs>
+              </configuration>
+            </execution>
+          </executions>
         </plugin>
         <!-- failIfNoTests (#215): a module where NO TEST RAN fails, instead of reporting
              `Tests run: 0` under BUILD SUCCESS and being indistinguishable from one that passed.
@@ -472,20 +500,45 @@
             <artifactId>checkstyle</artifactId>
             <version>${checkstyle.version}</version>
           </dependency>
+          <dependency>
+            <groupId>com.soliscode</groupId>
+            <artifactId>soliscode-build-tools</artifactId>
+            <version>${soliscode-build-tools.version}</version>
+          </dependency>
         </dependencies>
         <configuration>
-          <configLocation>${maven.multiModuleProjectDirectory}/config/checkstyle/checkstyle.xml</configLocation>
           <includeTestSourceDirectory>true</includeTestSourceDirectory>
           <consoleOutput>true</consoleOutput>
           <failOnViolation>true</failOnViolation>
+          <!-- Named, not the compile source roots: generated sources stay out whatever phase adds them. -->
+          <sourceDirectories>${project.build.sourceDirectory}</sourceDirectories>
+          <testSourceDirectories>${project.build.testSourceDirectory}</testSourceDirectories>
         </configuration>
         <executions>
+          <!-- webui's own rules (config/checkstyle/checkstyle.xml) -->
           <execution>
             <id>checkstyle</id>
             <phase>validate</phase>
             <goals>
               <goal>check</goal>
             </goals>
+            <configuration>
+              <configLocation>${maven.multiModuleProjectDirectory}/config/checkstyle/checkstyle.xml</configLocation>
+            </configuration>
+          </execution>
+          <!-- ADR-0051 D8.1: soliscode-parent's rules beside them, as the parent's soliscode-checkstyle gate
+               runs them: main and test sources, every violation fails. -->
+          <execution>
+            <id>soliscode-rules</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>check</goal>
+            </goals>
+            <configuration>
+              <configLocation>soliscode/checkstyle.xml</configLocation>
+              <failsOnError>true</failsOnError>
+              <maxAllowedViolations>0</maxAllowedViolations>
+            </configuration>
           </execution>
         </executions>
       </plugin>

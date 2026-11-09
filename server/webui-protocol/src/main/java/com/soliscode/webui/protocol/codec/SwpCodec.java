@@ -151,7 +151,7 @@ public final class SwpCodec {
         final Frame envelope;
         try {
             envelope = Frame.parseFrom(bytes);
-        } catch (InvalidProtocolBufferException e) {
+        } catch (final InvalidProtocolBufferException e) {
             throw new SwpCodecException("malformed frame", e);
         }
         // Type 0 is "no type" — what empty bytes, or bytes of only unknown fields, parse to — not a newer
@@ -166,7 +166,7 @@ public final class SwpCodec {
         final Message payload;
         try {
             payload = prototype.getParserForType().parseFrom(envelope.getPayload());
-        } catch (InvalidProtocolBufferException e) {
+        } catch (final InvalidProtocolBufferException e) {
             throw new SwpCodecException("malformed payload for " + envelope.getType(), e);
         }
         return new SwpFrame(
@@ -194,7 +194,7 @@ public final class SwpCodec {
         if (payload != null) {
             try {
                 envelope.set("payload", mapper.readTree(payloadPrinter.print(payload)));
-            } catch (Exception e) {
+            } catch (final Exception e) {
                 throw new SwpCodecException("payload JSON rendering failed", e);
             }
         }
@@ -206,7 +206,7 @@ public final class SwpCodec {
         final JsonNode envelope;
         try {
             envelope = mapper.readTree(text);
-        } catch (Exception e) {
+        } catch (final Exception e) {
             throw new SwpCodecException("malformed JSON frame", e);
         }
         if (envelope == null || !envelope.isObject()) {
@@ -221,7 +221,7 @@ public final class SwpCodec {
         if (envelope.has("payload")) {
             try {
                 payloadParser.merge(envelope.get("payload").toString(), builder);
-            } catch (InvalidProtocolBufferException e) {
+            } catch (final InvalidProtocolBufferException e) {
                 throw new SwpCodecException("malformed payload for " + type, e);
             }
         }
@@ -288,7 +288,7 @@ public final class SwpCodec {
     private static MsgType typeFromShortName(final String name) {
         try {
             return MsgType.valueOf(TYPE_PREFIX + name);
-        } catch (IllegalArgumentException e) {
+        } catch (final IllegalArgumentException e) {
             throw new SwpCodecException("unsupported message type: " + name, e);
         }
     }

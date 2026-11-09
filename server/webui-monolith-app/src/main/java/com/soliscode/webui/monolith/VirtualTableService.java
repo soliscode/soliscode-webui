@@ -52,7 +52,7 @@ import com.soliscode.webui.view.vtable.VirtualTable;
  */
 final class VirtualTableService implements MetadataChangeListener {
 
-    private static final Logger log = LoggerFactory.getLogger(VirtualTableService.class);
+    private static final Logger LOG = LoggerFactory.getLogger(VirtualTableService.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final Map<String, TableHandle> tables;
@@ -164,7 +164,7 @@ final class VirtualTableService implements MetadataChangeListener {
     private void keepPreviousTables(final AppDefinition definition, final String reason) {
         activation = new Activation(activation.contract(), feedsOrKeep(definition));
         contributeDemand(definition, null);
-        log.error("could not compile virtual tables for {} {} — keeping the {} already served; "
+        LOG.error("could not compile virtual tables for {} {} — keeping the {} already served; "
                         + "this should be unreachable after the publish gate: {}",
                 definition.appId(), definition.version(),
                 activation.contract().byTable().size(), reason);
@@ -271,7 +271,7 @@ final class VirtualTableService implements MetadataChangeListener {
         awaitingSubscription.removeAll(baseDemand);
         awaitingSubscription.removeAll(fixedTables);
         if (!awaitingSubscription.isEmpty()) {
-            log.info("virtual tables in {} {} read parameterised table(s) {} through a param a"
+            LOG.info("virtual tables in {} {} read parameterised table(s) {} through a param a"
                     + " subscription supplies — demanded from subscriptions, not from metadata",
                     definition.appId(), definition.version(), awaitingSubscription);
         }
@@ -287,7 +287,7 @@ final class VirtualTableService implements MetadataChangeListener {
         physicalTables.removeAll(servedVirtual);
         coordinator.metadataDemand(demand, parameterised, fixed,
                 scope -> translated(current, servedVirtual, Set.copyOf(physicalTables), scope));
-        log.info("contributed demand for {} unscoped source table(s) {} and {} fixed scope(s): {}",
+        LOG.info("contributed demand for {} unscoped source table(s) {} and {} fixed scope(s): {}",
                 demand.size(), demand, fixed.size(), fixed);
     }
 
@@ -325,7 +325,7 @@ final class VirtualTableService implements MetadataChangeListener {
                     .allMatch(input -> tappable(input, catalog, desired))) {
                 desired.put(id, compiled);
             } else {
-                log.info("virtual table {} has an input with no materialized table — skipped", id);
+                LOG.info("virtual table {} has an input with no materialized table — skipped", id);
             }
         });
 
@@ -378,7 +378,7 @@ final class VirtualTableService implements MetadataChangeListener {
                     // handle so the table is unserved. A dependent that taps this now-missing output throws here
                     // too and is skipped the same way (its input tap resolves to null).
                     unserve(id);
-                    log.warn("could not instantiate virtual table {}; skipping it: {}", id, e.toString());
+                    LOG.warn("could not instantiate virtual table {}; skipping it: {}", id, e.toString());
                 }
             });
         republishContract(feeds, desired, previous);
@@ -422,7 +422,7 @@ final class VirtualTableService implements MetadataChangeListener {
             // the terminal form of the schema-change signal, reused because the answer is the same:
             // re-subscribe and find out what the table means now.
             changed.forEach(id -> {
-                log.info("scope contract changed for virtual table {} — fencing its subscribers", id);
+                LOG.info("scope contract changed for virtual table {} — fencing its subscribers", id);
                 invalidator.schemaChanged(id, Map.of());
             });
         }
@@ -543,7 +543,7 @@ final class VirtualTableService implements MetadataChangeListener {
             // hands each session to a pool, and a pool rejects after `SessionManager.shutdown` —
             // which would otherwise propagate out of here and abort the reconcile MID-TEARDOWN,
             // leaving `running` cleared and `tables` half-populated over a notification failure.
-            log.warn("could not fence subscribers of unserved virtual table {}: {}", id, e.toString());
+            LOG.warn("could not fence subscribers of unserved virtual table {}: {}", id, e.toString());
         }
     }
 
@@ -645,7 +645,7 @@ final class VirtualTableService implements MetadataChangeListener {
             // only on a republish.
             invalidator.schemaChanged(id, inputsMoved ? Map.of() : compiled.outputSchema());
         }
-        log.info("virtual table instantiated + served: {} over {}", id, compiled.immediateInputs());
+        LOG.info("virtual table instantiated + served: {} over {}", id, compiled.immediateInputs());
     }
 
     /**

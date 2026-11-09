@@ -91,7 +91,7 @@ class SubscriptionDataStateTest {
     }
 
     @Test
-    void UNREADAndABSENTAreTheSameAnswerToThisQuestion() {
+    void unreadAndAbsentAreTheSameAnswerToThisQuestion() {
         final SubscriptionDataState.DataState unknown = new SubscriptionDataState.DataState(false, true);
         assertEquals(unknown, answer(reads(false, PULL)), "absent: nothing holds the scope");
         states.put(TableScope.unscoped(PULL), ScopeState.UNREAD);
