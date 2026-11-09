@@ -53,6 +53,7 @@ import org.apache.kafka.common.header.internals.RecordHeader;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.webui.bus.v1.BusSnapshotChunk;
 import com.soliscode.webui.common.record.RecordDelta;
@@ -158,9 +159,10 @@ public final class KafkaTransport implements Transport {
     private final String namespace;
 
     private final Object producerLock = new Object();
-    private volatile Producer<byte[], byte[]> producer;
+    // Each lazily created resource below is null until first use (and the closeable ones again after close).
+    private volatile @Nullable Producer<byte[], byte[]> producer;
     private final Object adminLock = new Object();
-    private volatile Admin admin;
+    private volatile @Nullable Admin admin;
 
     private final ConcurrentHashMap<String, Boolean> ensuredTopics = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, AtomicLong[]> seqByTable = new ConcurrentHashMap<>();
@@ -184,20 +186,20 @@ public final class KafkaTransport implements Transport {
     private final AtomicLong subscriberIds = new AtomicLong();
 
     private final Object demandLock = new Object();
-    private DemandConsumer demandConsumer;
+    private @Nullable DemandConsumer demandConsumer;
     private final Object snapshotLock = new Object();
-    private SnapshotResponseConsumer snapshotResponseConsumer;
+    private @Nullable SnapshotResponseConsumer snapshotResponseConsumer;
 
     private final Duration leaseTtl;
     private final String replyServerId;
     private final Duration snapshotTimeout;
     private final Object leaseLock = new Object();
-    private volatile KafkaLeaseManager leaseManagerImpl;
+    private volatile @Nullable KafkaLeaseManager leaseManagerImpl;
     // Snapshot request timeouts + off-ingest-thread serving (a slow serialize must not stall the shared
     // request consumer); lazily created so a transport that never snapshots stays thread-free.
     private final Object snapshotExecLock = new Object();
-    private ScheduledExecutorService snapshotScheduler;
-    private ExecutorService snapshotServeExecutor;
+    private @Nullable ScheduledExecutorService snapshotScheduler;
+    private @Nullable ExecutorService snapshotServeExecutor;
 
     /** Production constructor: no namespace prefix. */
     public KafkaTransport(final String servers) {
@@ -247,7 +249,8 @@ public final class KafkaTransport implements Transport {
         return Math.floorMod(key.value().hashCode(), PARTITIONS);
     }
 
-    private static RecordKey keyOf(final RecordDelta delta) {
+    /** The delta's key, or null for a table-wide {@code Clear}. */
+    private static @Nullable RecordKey keyOf(final RecordDelta delta) {
         return switch (delta) {
             case Upsert u -> u.key();
             case Patch p -> p.key();
@@ -427,9 +430,10 @@ public final class KafkaTransport implements Transport {
 
     // Fire-and-forget: send returns a Future we deliberately don't block on — ordering and retries
     // are handled by the idempotent producer, and per-record failures surface through the callback.
+    // `key` is null for an unkeyed record (a Clear, a status), and `value` for a tombstone.
     @SuppressWarnings("FutureReturnValueIgnored")
-    private void send(final String topic, final int partition, final String key, final byte[] value,
-            final Headers headers) {
+    private void send(final String topic, final int partition, final @Nullable String key,
+            final byte @Nullable [] value, final Headers headers) {
         final byte[] keyBytes = key == null ? null : key.getBytes(StandardCharsets.UTF_8);
         producer().send(new ProducerRecord<>(topic, partition, keyBytes, value, headers), (md, ex) -> {
             if (ex != null) {
@@ -577,30 +581,36 @@ public final class KafkaTransport implements Transport {
         });
     }
 
+    // Each reads its field under the lock close() clears it under: read after the lock was released, a
+    // close() in between handed the caller null.
     private ScheduledExecutorService snapshotScheduler() {
-        ensureSnapshotExecutors();
-        return snapshotScheduler;
+        synchronized (snapshotExecLock) {
+            ensureSnapshotExecutorsLocked();
+            return Objects.requireNonNull(snapshotScheduler, "ensureSnapshotExecutorsLocked set it, under this lock");
+        }
     }
 
     private ExecutorService snapshotServeExecutor() {
-        ensureSnapshotExecutors();
-        return snapshotServeExecutor;
+        synchronized (snapshotExecLock) {
+            ensureSnapshotExecutorsLocked();
+            return Objects.requireNonNull(snapshotServeExecutor,
+                    "ensureSnapshotExecutorsLocked set it, under this lock");
+        }
     }
 
-    private void ensureSnapshotExecutors() {
-        synchronized (snapshotExecLock) {
-            if (snapshotScheduler == null) {
-                snapshotScheduler = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "kafka-snap-timeout"));
-                // BOUNDED serve concurrency AND queue (issue #44 slice 3): a full-table snapshot is expensive
-                // (it materializes the row set), so a gap storm or a noisy requester must not spawn unbounded
-                // concurrent serves, OS threads, OR queued tasks (many for requesters that already timed out).
-                // Overflow is DISCARDED (logged) — the requester times out and retries: natural backpressure.
-                snapshotServeExecutor = new ThreadPoolExecutor(SNAPSHOT_SERVE_THREADS, SNAPSHOT_SERVE_THREADS,
-                        0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(SNAPSHOT_SERVE_QUEUE),
-                        r -> daemon(r, "kafka-snap-serve"),
-                        (r, executor) -> LOG.log(System.Logger.Level.WARNING,
-                                () -> "snapshot serve rejected (overloaded); the requester will time out + retry"));
-            }
+    /** Create both snapshot executors if they are not there. The caller holds {@code snapshotExecLock}. */
+    private void ensureSnapshotExecutorsLocked() {
+        if (snapshotScheduler == null) {
+            snapshotScheduler = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "kafka-snap-timeout"));
+            // BOUNDED serve concurrency AND queue (issue #44 slice 3): a full-table snapshot is expensive
+            // (it materializes the row set), so a gap storm or a noisy requester must not spawn unbounded
+            // concurrent serves, OS threads, OR queued tasks (many for requesters that already timed out).
+            // Overflow is DISCARDED (logged) — the requester times out and retries: natural backpressure.
+            snapshotServeExecutor = new ThreadPoolExecutor(SNAPSHOT_SERVE_THREADS, SNAPSHOT_SERVE_THREADS,
+                    0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(SNAPSHOT_SERVE_QUEUE),
+                    r -> daemon(r, "kafka-snap-serve"),
+                    (r, executor) -> LOG.log(System.Logger.Level.WARNING,
+                            () -> "snapshot serve rejected (overloaded); the requester will time out + retry"));
         }
     }
 
@@ -766,7 +776,7 @@ public final class KafkaTransport implements Transport {
         }
     }
 
-    private void publishDemand(final String uiServerId, final byte[] value) {
+    private void publishDemand(final String uiServerId, final byte @Nullable [] value) {
         // Single partition (0): total order, trivial materialization. value == null is a compaction tombstone.
         send(demandTopic(), 0, uiServerId, value, new RecordHeaders());
     }
@@ -1187,7 +1197,7 @@ public final class KafkaTransport implements Transport {
          * the watermark and deliver the Clear conservatively rather than crash the consumer thread or
          * floor partitions with garbage from a short header's zero-fill.
          */
-        private long[] clearWatermarkOf(final ConsumerRecord<byte[], byte[]> record) {
+        private long @Nullable [] clearWatermarkOf(final ConsumerRecord<byte[], byte[]> record) {
             final Header header = record.headers().lastHeader(HEADER_CLEAR_WATERMARK);
             if (header == null) {
                 return null;
@@ -1226,7 +1236,7 @@ public final class KafkaTransport implements Transport {
         }
     }
 
-    private static String headerString(final Headers headers, final String name) {
+    private static @Nullable String headerString(final Headers headers, final String name) {
         final Header header = headers.lastHeader(name);
         return header == null ? null : new String(header.value(), StandardCharsets.UTF_8);
     }
@@ -1427,10 +1437,10 @@ public final class KafkaTransport implements Transport {
         private final String tableId;
         private final long fromEpoch;
         private final List<TableRecord> rows = new ArrayList<>();
-        private String lockedServeId;
+        private @Nullable String lockedServeId; // null until the first chunk locks a serve
         private long lockedEpoch = -1L;
         private long expectedSeq;
-        private volatile ScheduledFuture<?> timeout;
+        private volatile @Nullable ScheduledFuture<?> timeout; // set just after construction
 
         PendingSnapshot(final String table, final long from) {
             this.tableId = table;

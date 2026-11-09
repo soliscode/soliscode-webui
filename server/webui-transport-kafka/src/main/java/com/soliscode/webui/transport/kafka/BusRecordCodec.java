@@ -3,6 +3,7 @@ package com.soliscode.webui.transport.kafka;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
@@ -104,7 +105,8 @@ public final class BusRecordCodec {
     private static Map<String, FieldValue> toFieldValues(final FieldMap fields) {
         final Map<String, FieldValue> out = new LinkedHashMap<>();
         for (final String column : fields.columns()) {
-            out.put(column, toFieldValue(fields.get(column)));
+            out.put(column, toFieldValue(Objects.requireNonNull(fields.get(column),
+                    "a FieldMap holds no null value, and this is one of its own columns")));
         }
         return out;
     }
