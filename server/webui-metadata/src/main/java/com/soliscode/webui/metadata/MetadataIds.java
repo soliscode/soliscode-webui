@@ -1,5 +1,7 @@
 package com.soliscode.webui.metadata;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * The one rule for what an id in an Application Definition may be.
  *
@@ -39,7 +41,7 @@ final class MetadataIds {
      * one reporting style would have been declined by one of them, which is how it came to have two
      * implementations in the first place.
      */
-    static String problem(final String id) {
+    static @Nullable String problem(final String id) {
         if (id.length() > MAX_LENGTH) {
             return "id exceeds " + MAX_LENGTH + " characters";
         }

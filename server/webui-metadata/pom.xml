@@ -19,6 +19,10 @@
     invalid definitions at publish time with precise errors.</description>
 
   <dependencies>
+    <dependency>
+      <groupId>org.jspecify</groupId>
+      <artifactId>jspecify</artifactId>
+    </dependency>
     <!-- ScopeValues: the canonical form a scope value takes (ADR-0035 §7, #186). Publish and the
          serving tier must agree on what a param value IS, so the rule has ONE implementation and
          this is the module both can reach. webui-common is a leaf, so this adds no cycle. -->

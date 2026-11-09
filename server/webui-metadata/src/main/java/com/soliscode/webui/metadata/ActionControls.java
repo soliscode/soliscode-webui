@@ -10,6 +10,8 @@ import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.expr.ExprParseException;
 import com.soliscode.webui.expr.ExprParser;
@@ -92,7 +94,7 @@ public final class ActionControls {
      * @param schema19  the document is metadataVersion 1.9+ (the pin model, required menu path)
      * @param schema110 the document is 1.10+ (a row-inline action must declare an icon, #158)
      */
-    public record Site(Scope scope, String panelId, String viewId, boolean schema19,
+    public record Site(Scope scope, @Nullable String panelId, @Nullable String viewId, boolean schema19,
             boolean schema110) {
 
         /** GLOBAL 0, PANEL 1, VIEW 2, ROW 3 — compared against a container's depth in {@link #check}. */

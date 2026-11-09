@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
@@ -39,7 +41,7 @@ public final class ParamMap {
      * @param ref     the id of a param of the table DECLARING the map, or null
      * @param literal the value as written, un-coerced, or null
      */
-    public record Supplied(String ref, JsonNode literal) {
+    public record Supplied(@Nullable String ref, @Nullable JsonNode literal) {
     }
 
     /**
@@ -128,8 +130,10 @@ public final class ParamMap {
      * {@code $dir} is both a plausible reference and a plausible value. An unknown member is a typo
      * that would leave the value meaning nothing. And a value carrying BOTH is a document that
      * disagrees with itself — picking one would serve a scope the author did not write.
+     *
+     * @return the value, or null when it is malformed (reported)
      */
-    private static Supplied value(final JsonNode node, final String base,
+    private static @Nullable Supplied value(final JsonNode node, final String base,
             final BiConsumer<String, String> err) {
         if (!node.isObject()) {
             err.accept(base, "a paramMap value is {\"ref\": \"<param>\"} or {\"literal\": <scalar>}");

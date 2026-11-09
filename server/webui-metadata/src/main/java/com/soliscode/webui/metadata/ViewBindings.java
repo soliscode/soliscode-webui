@@ -8,6 +8,8 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
@@ -38,10 +40,10 @@ final class ViewBindings {
      */
     static void checkView(final JsonNode view, final String base, final String version,
             final ViewTypeCatalog catalog, final Set<String> tableIds,
-            final Function<String, Map<String, String>> columnsOf, final JsonNode appSettings,
+            final Function<String, @Nullable Map<String, String>> columnsOf, final JsonNode appSettings,
             final BiConsumer<String, String> err) {
         final String type = view.path("type").asText("");
-        final PackDeclaration.ViewType pack = catalog.packType(type);
+        final PackDeclaration.@Nullable ViewType pack = catalog.packType(type);
         final boolean v122 = !MetadataVersions.below(version, 1, 22);
         if (!v122) {
             if (pack != null) {
@@ -63,7 +65,7 @@ final class ViewBindings {
     }
 
     private static void checkPackView(final JsonNode view, final String base, final PackDeclaration.ViewType pack,
-            final Set<String> tableIds, final Function<String, Map<String, String>> columnsOf,
+            final Set<String> tableIds, final Function<String, @Nullable Map<String, String>> columnsOf,
             final BiConsumer<String, String> err) {
         final String table = view.path("table").asText("");
         if (table.isEmpty()) {
@@ -75,7 +77,7 @@ final class ViewBindings {
         if (!bind.isMissingNode() && !bind.isObject()) {
             err.accept(base + "/bind", "'bind' must be an object of slot → column");
         }
-        final Map<String, String> columns = tableIds.contains(table) ? columnsOf.apply(table) : null;
+        final @Nullable Map<String, String> columns = tableIds.contains(table) ? columnsOf.apply(table) : null;
         for (final Map.Entry<String, JsonNode> e : bind.properties()) {
             final String path = base + "/bind/" + e.getKey();
             final PackDeclaration.Slot slot = pack.slots().get(e.getKey());
@@ -129,7 +131,7 @@ final class ViewBindings {
     }
 
     private static void checkSettingDefaults(final JsonNode view, final String base, final String type,
-            final PackDeclaration.ViewType pack, final ViewTypeCatalog catalog, final JsonNode appSettings,
+            final PackDeclaration.@Nullable ViewType pack, final ViewTypeCatalog catalog, final JsonNode appSettings,
             final BiConsumer<String, String> err) {
         final JsonNode defaults = view.path("settingDefaults");
         if (defaults.isMissingNode()) {
@@ -184,7 +186,7 @@ final class ViewBindings {
         }
     }
 
-    private static JsonNode appDeclaration(final JsonNode appSettings, final String id) {
+    private static @Nullable JsonNode appDeclaration(final JsonNode appSettings, final String id) {
         for (final JsonNode s : appSettings) {
             if (id.equals(s.path("id").asText(""))) {
                 return s;

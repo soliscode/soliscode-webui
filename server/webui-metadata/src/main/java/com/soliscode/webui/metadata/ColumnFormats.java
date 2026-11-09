@@ -4,6 +4,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
@@ -129,20 +131,20 @@ final class ColumnFormats {
             return;
         }
         final String table = view.path("table").asText("");
-        final Map<String, String> schema = tableColumns.get(table);
+        // Null for a table absent from the map: a VIRTUAL table, whose output schema is derived.
+        final @Nullable Map<String, String> schema = tableColumns.get(table);
         for (int i = 0; i < columns.size(); i++) {
             final JsonNode column = columns.get(i);
             final JsonNode format = column.path("format");
             if (format.isMissingNode() || format.isNull()) {
                 continue;
             }
-            checkOne(column, format, base + "/config/columns/" + i, schema, schema == null,
-                    version, err);
+            checkOne(column, format, base + "/config/columns/" + i, schema, version, err);
         }
     }
 
     private static void checkOne(final JsonNode column, final JsonNode format, final String base,
-            final Map<String, String> schema, final boolean virtual, final String version,
+            final @Nullable Map<String, String> schema, final String version,
             final BiConsumer<String, String> err) {
         if (versionBelow(version)) {
             err(err, base + "/format", "a column 'format' requires metadataVersion " + VERSION
@@ -157,7 +159,7 @@ final class ColumnFormats {
             // The other half of the discriminated union (ADR-0034 §2). Its own path entirely: an
             // `intl` format has no pattern to parse and no currency placeholder to match, and the
             // grammar still decides which allow-list applies.
-            checkIntlForm(column, format, base, schema, virtual, err);
+            checkIntlForm(column, format, base, schema, err);
             return;
         } else if (format.isObject()) {
             pattern = readObjectForm(format, base, err);
@@ -171,7 +173,7 @@ final class ColumnFormats {
             return;
         }
 
-        final String grammar = resolveGrammar(column, format, base, schema, virtual, err);
+        final String grammar = resolveGrammar(column, format, base, schema, err);
         if (grammar == null) {
             return; // already reported; nothing can be said about a pattern with no grammar
         }
@@ -220,17 +222,18 @@ final class ColumnFormats {
      * REQUIRED. Publish knows the table is virtual even when it does not know the column's type, so
      * it can demand the one thing nobody else can supply.
      *
+     * @param schema the source table's column→type, or null for a VIRTUAL table
      * @return {@code "number"}, {@code "time"}, or {@code null} when an error was reported
      */
-    private static String resolveGrammar(final JsonNode column, final JsonNode format,
-            final String base, final Map<String, String> schema, final boolean virtual,
+    private static @Nullable String resolveGrammar(final JsonNode column, final JsonNode format,
+            final String base, final @Nullable Map<String, String> schema,
             final BiConsumer<String, String> err) {
         final String kind = format.isObject() ? format.path("kind").asText(null) : null;
         if (kind != null && !KINDS.contains(kind)) {
             err(err, base + "/format/kind", "a 'kind' is 'number' or 'time': " + kind);
             return null;
         }
-        if (virtual) {
+        if (schema == null) {
             if (kind == null) {
                 err(err, base + "/format",
                         "a 'format' on a column of a VIRTUAL table requires a 'kind' ('number' or"
@@ -279,7 +282,7 @@ final class ColumnFormats {
      * browser, while painting a cell. Publish is where an author can still be told.
      */
     private static void checkIntlForm(final JsonNode column, final JsonNode format,
-            final String base, final Map<String, String> schema, final boolean virtual,
+            final String base, final @Nullable Map<String, String> schema,
             final BiConsumer<String, String> err) {
         final var names = format.fieldNames();
         while (names.hasNext()) {
@@ -296,13 +299,13 @@ final class ColumnFormats {
             err(err, base + "/format/intl", "'intl' requires a non-empty object of options");
             return;
         }
-        final String grammar = resolveGrammar(column, format, base, schema, virtual, err);
+        final String grammar = resolveGrammar(column, format, base, schema, err);
         if (grammar == null) {
             return; // already reported
         }
         final boolean temporal = "time".equals(grammar);
         final Set<String> allowed = temporal ? INTL_DATE_KEYS : INTL_NUMBER_KEYS;
-        final String type = schema == null ? null : schema.get(column.path("ref").asText(""));
+        final @Nullable String type = schema == null ? null : schema.get(column.path("ref").asText(""));
         final var keys = intl.fieldNames();
         while (keys.hasNext()) {
             final String key = keys.next();
@@ -351,9 +354,12 @@ final class ColumnFormats {
         }
     }
 
-    /** {@code prefix}/{@code suffix}/{@code scale} — ours, not {@code Intl}'s. */
+    /**
+     * {@code prefix}/{@code suffix}/{@code scale} — ours, not {@code Intl}'s. {@code type} is the
+     * column's declared type, or null when it is not known (a VIRTUAL table's derived column).
+     */
     private static void checkIntlExtra(final JsonNode intl, final String key, final String base,
-            final String type, final BiConsumer<String, String> err) {
+            final @Nullable String type, final BiConsumer<String, String> err) {
         if (!"scale".equals(key)) {
             if (!intl.path(key).isTextual()) {
                 err(err, base + "/format/intl/" + key, "'" + key + "' is a string");
@@ -444,7 +450,7 @@ final class ColumnFormats {
     }
 
     /** @return the pattern, or {@code null} when the object form is malformed (already reported). */
-    private static String readObjectForm(final JsonNode format, final String base,
+    private static @Nullable String readObjectForm(final JsonNode format, final String base,
             final BiConsumer<String, String> err) {
         final var names = format.fieldNames();
         while (names.hasNext()) {

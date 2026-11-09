@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
@@ -47,7 +49,7 @@ final class HierarchyViews {
      * @param err         the error sink (path, message)
      */
     static void check(final JsonNode view, final String base,
-            final List<TableParams.Declared> tableParams, final Map<String, String> columns,
+            final List<TableParams.Declared> tableParams, final @Nullable Map<String, String> columns,
             final String version, final BiConsumer<String, String> err) {
         if (!"table".equals(view.path("type").asText(""))
                 || MetadataVersions.below(version, 1, MINOR)) {

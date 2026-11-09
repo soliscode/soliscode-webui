@@ -10,10 +10,13 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import org.jspecify.annotations.Nullable;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -287,7 +290,7 @@ public final class MetadataValidator {
          * null (unknown: skip). Deliberately chart-only: the other column rules keep reading
          * {@code tableColumns}, so passing virtual schemas tightens nothing but the charts.
          */
-        private Map<String, String> chartColumns(final String table) {
+        private @Nullable Map<String, String> chartColumns(final String table) {
             final Map<String, String> source = tableColumns.get(table);
             return source != null ? source : given.virtualSchemas().get(table);
         }
@@ -773,7 +776,7 @@ public final class MetadataValidator {
             // its own name namespace.
             // An EXPLICIT id only: a defaulted `view0` is the validator's invention, not the author's,
             // so an action beneath it has no id it could be pinned by (ADR-0029 §6, slice 5's lesson).
-            final String pinnableViewId = explicitId.isEmpty() ? null : explicitId;
+            final @Nullable String pinnableViewId = explicitId.isEmpty() ? null : explicitId;
             validateActionList(view.path("actions"), base + "/actions", Scope.VIEW, panelId,
                     pinnableViewId, viewId);
             validateActionList(view.path("config").path("rowActions"), base + "/config/rowActions",
@@ -1038,7 +1041,7 @@ public final class MetadataValidator {
          * grammar error at {@code errPath} when given one (the list checks each entry); a null path
          * means "just tell me the span" — the caller has already reported, or is cross-checking.
          */
-        private Double rangeSpan(final JsonNode node, final String type, final String errPath) {
+        private @Nullable Double rangeSpan(final JsonNode node, final String type, final @Nullable String errPath) {
             if ("value".equals(type)) {
                 if (node.isNumber() && Double.isFinite(node.asDouble()) && node.asDouble() > 0) {
                     return node.asDouble();
@@ -1055,7 +1058,8 @@ public final class MetadataValidator {
             if (node.isTextual() && RANGE_DURATION.matcher(node.asText()).matches()) {
                 final String text = node.asText();
                 final double count = Double.parseDouble(text.substring(0, text.length() - 1));
-                final double span = count * RANGE_UNIT_MS.get(text.charAt(text.length() - 1));
+                final double span = count * Objects.requireNonNull(RANGE_UNIT_MS.get(text.charAt(text.length() - 1)),
+                        "RANGE_DURATION admits only a unit RANGE_UNIT_MS maps");
                 if (Double.isFinite(span)) {
                     return span;
                 }
@@ -1456,7 +1460,7 @@ public final class MetadataValidator {
          * are accepted; `mode`/`confirm` are checked by {@link ActionControls} (ADR-0029 §9b).
          */
         private void validateActionList(final JsonNode actions, final String base, final Scope scope,
-                final String panelId, final String viewId, final String renderedViewId) {
+                final @Nullable String panelId, final @Nullable String viewId, final @Nullable String renderedViewId) {
             if (actions.isMissingNode() || actions.isNull()) {
                 return;
             }

@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -158,11 +159,16 @@ final class FirstRun {
         RequiredRoles.check("/chrome/eventLog", node, err);
     }
 
-    /** Whether the source emits a context type the sink consumes (both from their views' declared linking). */
+    /**
+     * Whether the source emits a context type the sink consumes (both from their views' declared linking).
+     * Both are first-run panels, and {@link #workspace} opens only an id {@code panels} holds.
+     */
     private static boolean carries(final String source, final String sink, final Map<String, JsonNode> panels,
             final Map<String, Set<String>> memo) {
-        final Set<String> emits = memo.computeIfAbsent("e:" + source, k -> types(panels.get(source), "emits"));
-        final Set<String> consumes = memo.computeIfAbsent("c:" + sink, k -> types(panels.get(sink), "consumes"));
+        final Set<String> emits = memo.computeIfAbsent("e:" + source, k -> types(Objects.requireNonNull(
+                panels.get(source), "a first-run panel is one the document declares"), "emits"));
+        final Set<String> consumes = memo.computeIfAbsent("c:" + sink, k -> types(Objects.requireNonNull(
+                panels.get(sink), "a first-run panel is one the document declares"), "consumes"));
         for (final String type : consumes) {
             if (emits.contains(type)) {
                 return true;

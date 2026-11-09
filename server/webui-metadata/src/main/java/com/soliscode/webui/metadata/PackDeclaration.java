@@ -11,6 +11,8 @@ import java.util.TreeSet;
 import java.util.function.BiConsumer;
 import java.util.regex.Pattern;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
@@ -82,13 +84,18 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
 
     /**
      * The feed (D3). {@code rows}: {@code window} and an optional {@code sort} slot. {@code series}:
-     * {@code x}, an optional {@code seriesKey}, {@code upsert} and {@code downsample}.
+     * {@code x}, an optional {@code seriesKey}, {@code upsert} and {@code downsample}. A field the
+     * other mode carries is null, and so are {@code sortSlot}/{@code sortDir} with no {@code sort} and
+     * {@code seriesKey} when none is declared.
      */
-    public record Data(String mode, int window, String sortSlot, String sortDir, String x, String seriesKey,
-            String upsert, String downsample) { }
+    public record Data(String mode, int window, @Nullable String sortSlot, @Nullable String sortDir,
+            @Nullable String x, @Nullable String seriesKey, @Nullable String upsert, @Nullable String downsample) { }
 
-    /** A parse: the declaration, or why not. Exactly one of the two is present. */
-    public record Parsed(PackDeclaration declaration, List<MetadataError> errors) { }
+    /**
+     * A parse: the declaration, or why not. Exactly one of the two is present: {@code declaration} is
+     * null when {@code errors} is not empty.
+     */
+    public record Parsed(@Nullable PackDeclaration declaration, List<MetadataError> errors) { }
 
     /** Parse and validate a declaration. Never throws on bad input. */
     public static Parsed parse(final JsonNode root) {
@@ -120,10 +127,11 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
         if (!types.isArray() || types.isEmpty()) {
             err.accept("/viewTypes", "a pack declares at least one view type");
         } else {
+            final Set<String> names = new HashSet<>();
             for (int i = 0; i < types.size(); i++) {
-                final ViewType vt = viewType(types.get(i), "/viewTypes/" + i, id, contract, err);
-                if (vt != null && viewTypes.putIfAbsent(id + "." + vt.name(), vt) != null) {
-                    err.accept("/viewTypes/" + i + "/name", "duplicate view type: " + vt.name());
+                final ViewType vt = viewType(types.get(i), "/viewTypes/" + i, id, contract, names, err);
+                if (vt != null) {
+                    viewTypes.putIfAbsent(id + "." + vt.name(), vt);
                 }
             }
         }
@@ -132,8 +140,13 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
                 : new Parsed(null, List.copyOf(errors));
     }
 
-    private static ViewType viewType(final JsonNode node, final String base, final String packId,
-            final int contract, final BiConsumer<String, String> err) {
+    /**
+     * One view type, or null when it is not an object or its {@code data} is malformed (both reported).
+     * A view type returned claims its name in {@code names}; one whose name is taken is reported as a
+     * duplicate and returned, and the caller keeps the first.
+     */
+    private static @Nullable ViewType viewType(final JsonNode node, final String base, final String packId,
+            final int contract, final Set<String> names, final BiConsumer<String, String> err) {
         if (!node.isObject()) {
             err.accept(base, "a view type must be an object");
             return null;
@@ -154,6 +167,12 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
         final Map<String, JsonNode> settings = declarations(node.path("settings"), base + "/settings", err,
                 (decl, path) -> setting(decl, path, packId, err));
         final Map<String, Intent> commands = intents(node.path("commands"), base + "/commands", contract, err);
+        if (data == null) {
+            return null; // reported; it claims no name, so it is never anyone's duplicate (as before)
+        }
+        if (!names.add(name)) {
+            err.accept(base + "/name", "duplicate view type: " + name);
+        }
         return new ViewType(name, title, data, slots, options, settings, commands);
     }
 
@@ -270,7 +289,8 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
         return slots;
     }
 
-    private static Data data(final JsonNode node, final String base, final Map<String, Slot> slots,
+    /** The feed, or null when it is malformed past reading (reported). */
+    private static @Nullable Data data(final JsonNode node, final String base, final Map<String, Slot> slots,
             final BiConsumer<String, String> err) {
         if (!node.isObject()) {
             err.accept(base, "a view type declares its 'data' feed");

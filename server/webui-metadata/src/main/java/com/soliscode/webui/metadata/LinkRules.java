@@ -4,6 +4,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
@@ -34,7 +36,7 @@ final class LinkRules {
      */
     static void check(final JsonNode rules, final String table, final String base,
             final boolean isEmit, final JsonNode view, final Set<String> declaredContextTypes,
-            final Map<String, String> columns, final Set<String> knownReactions,
+            final @Nullable Map<String, String> columns, final Set<String> knownReactions,
             final BiConsumer<String, String> err) {
         if (rules.isMissingNode() || rules.isNull()) {
             return;
