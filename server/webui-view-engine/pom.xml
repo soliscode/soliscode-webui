@@ -25,6 +25,10 @@
 
   <dependencies>
     <dependency>
+      <groupId>org.jspecify</groupId>
+      <artifactId>jspecify</artifactId>
+    </dependency>
+    <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-common</artifactId>
       <version>${project.version}</version>

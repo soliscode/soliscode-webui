@@ -10,6 +10,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 
@@ -113,7 +115,8 @@ public final class TreeViewInstance extends SubscriptionView {
     }
 
     @Override
-    void onRowChange(final RecordKey key, final FieldMap previous, final FieldMap current) {
+    void onRowChange(final RecordKey key, final @Nullable FieldMap previous,
+            final @Nullable FieldMap current) {
         if (current == null) {
             members.remove(key);
         } else {
@@ -241,10 +244,14 @@ public final class TreeViewInstance extends SubscriptionView {
     }
 
     private void sortByRow(final List<RecordKey> keys, final RowComparator comparator) {
-        keys.sort((a, b) -> comparator.compare(new Row(a, members.get(a)), new Row(b, members.get(b))));
+        keys.sort((a, b) -> comparator.compare(memberRow(a), memberRow(b)));
     }
 
-    private String parentValue(final FieldMap fields) {
+    private Row memberRow(final RecordKey key) {
+        return new Row(key, Objects.requireNonNull(members.get(key), "every sorted key is a member"));
+    }
+
+    private @Nullable String parentValue(final FieldMap fields) {
         final Object value = fields.get(parentKeyColumn);
         if (value == null) {
             return null;

@@ -67,16 +67,15 @@ public final class InProcLeaseManager implements LeaseManager {
             synchronized (InProcLeaseManager.this) {
                 final long now = clock.millis();
                 final Holding current = holdings.get(source);
-                final boolean free = current == null || current.expired(now);
-                if (!free && !current.holder().equals(member)) {
+                final Holding live = current == null || current.expired(now) ? null : current;
+                if (live != null && !live.holder().equals(member)) {
                     held = false;
                     return false;   // another member holds a live lease
                 }
-                final boolean renewing = current != null && current.holder().equals(member)
-                        && !current.expired(now);
-                // Renew keeps the tenure's epoch; any fresh acquisition (including re-acquiring after our own
-                // lapse, or after a close) advances the monotone per-source counter so the token never repeats.
-                final long epoch = renewing ? current.epoch() : lastEpoch.getOrDefault(source, 0L) + 1L;
+                // Past that check a live holding is ours, so `live != null` is a renewal. Renew keeps the
+                // tenure's epoch; any fresh acquisition (including re-acquiring after our own lapse, or
+                // after a close) advances the monotone per-source counter so the token never repeats.
+                final long epoch = live != null ? live.epoch() : lastEpoch.getOrDefault(source, 0L) + 1L;
                 lastEpoch.put(source, epoch);
                 holdings.put(source, new Holding(member, now + ttlMillis, epoch));
                 held = true;

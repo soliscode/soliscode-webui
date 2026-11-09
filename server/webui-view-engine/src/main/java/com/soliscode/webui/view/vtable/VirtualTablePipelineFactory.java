@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldType;
 
 /**
@@ -208,13 +210,16 @@ public final class VirtualTablePipelineFactory {
         for (final AggregateSpec spec : aggregate.aggregates()) {
             // An indexed aggregate publishes the INPUT column's own type — it emits that value
             // unchanged — while an additive one publishes its declared numeric carrier.
-            output.put(spec.id(), spec.fn().isIndexed() ? spec.valueType() : carrier(spec.type()));
+            // AggregateSpec's constructor requires the one this branch reads.
+            output.put(spec.id(), spec.fn().isIndexed()
+                    ? Objects.requireNonNull(spec.valueType(), "an indexed aggregate has a valueType")
+                    : carrier(Objects.requireNonNull(spec.type(), "an additive aggregate has a type")));
         }
         return output;
     }
 
     /** Convert a CEL result to the declared carrier type (CEL evaluates decimals as double). */
-    private static Object convert(final Object celResult, final FieldType type) {
+    private static @Nullable Object convert(final @Nullable Object celResult, final FieldType type) {
         if (celResult == null) {
             return null;
         }

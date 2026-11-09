@@ -16,6 +16,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.view.ViewDelta;
@@ -64,13 +66,13 @@ public final class ConflationScheduler implements AutoCloseable {
     // reentrant — which `deregister` needs (a resume holds it and drops) and a nested FLUSH must not
     // get: an inner flush would settle its newer snapshot first and the outer one would then overwrite
     // the client mirror with an older one, a lost value (D2). Unreachable today; refused, not assumed.
-    private Thread delivering;
+    private @Nullable Thread delivering;
     // Failures in the current streak, per subscription (#257). A failure that repeats does so on every
     // tick, so only the first of a streak is logged with its stack trace; success logs the recovery.
     // Guarded by flushLock: every read and write is under it, so a report cannot land on the NEXT
     // registration of a reused sub id (a re-SUBSCRIBE deregisters and registers the same id).
     private final Map<Integer, Integer> failureStreaks = new HashMap<>();
-    private ScheduledExecutorService timer;
+    private @Nullable ScheduledExecutorService timer;
 
     public ConflationScheduler(final FlushSink sink) {
         this.downstream = Objects.requireNonNull(sink, "sink");
@@ -277,14 +279,16 @@ public final class ConflationScheduler implements AutoCloseable {
     private static FieldMap changedFields(final FieldMap previous, final FieldMap current) {
         final FieldMap.Builder builder = FieldMap.builder();
         for (final String column : current.columns()) {
-            if (differs(previous.get(column), current.get(column))) {
-                builder.put(column, current.get(column));
+            final Object value = Objects.requireNonNull(current.get(column),
+                    "a FieldMap holds no null values, and column comes from its own columns()");
+            if (differs(previous.get(column), value)) {
+                builder.put(column, value);
             }
         }
         return builder.build();
     }
 
-    private static boolean differs(final Object a, final Object b) {
+    private static boolean differs(final @Nullable Object a, final Object b) {
         if (a instanceof final byte[] ba && b instanceof final byte[] bb) {
             return !Arrays.equals(ba, bb);
         }
@@ -338,23 +342,24 @@ public final class ConflationScheduler implements AutoCloseable {
          * (with each key's row and rank as sent, and the total), and the dirty set starts empty, so a
          * delta accepted during delivery is recorded as a fresh change. Null when there is nothing to send.
          */
-        InFlight claim() {
+        @Nullable InFlight claim() {
             final List<ViewDelta> out = new ArrayList<>();
             if (!clientTotalInit || clientTotal != total) {
                 out.add(new ViewDelta.TotalRows(total));
             }
             for (final RecordKey key : dirty) {
-                final boolean onClient = clientRows.containsKey(key);
-                final boolean present = rows.containsKey(key);
-                if (!onClient && present) {
-                    out.add(new ViewDelta.Enter(ranks.get(key), key, rows.get(key)));
-                } else if (onClient && !present) {
-                    out.add(new ViewDelta.Leave(clientRanks.get(key), key));
-                } else if (onClient) {
-                    final int newRank = ranks.get(key);
-                    final int oldRank = clientRanks.get(key);
-                    final FieldMap newFields = rows.get(key);
-                    final FieldMap oldFields = clientRows.get(key);
+                // No map here holds a null value, so a null row is an absent one.
+                final FieldMap newFields = rows.get(key);
+                final FieldMap oldFields = clientRows.get(key);
+                if (newFields == null) {
+                    if (oldFields != null) {
+                        out.add(new ViewDelta.Leave(rankOf(clientRanks, key), key));
+                    }
+                } else if (oldFields == null) {
+                    out.add(new ViewDelta.Enter(rankOf(ranks, key), key, newFields));
+                } else {
+                    final int newRank = rankOf(ranks, key);
+                    final int oldRank = rankOf(clientRanks, key);
                     if (!oldFields.columns().equals(newFields.columns())) {
                         out.add(new ViewDelta.Enter(newRank, key, newFields));
                     } else {
@@ -372,17 +377,26 @@ public final class ConflationScheduler implements AutoCloseable {
             }
             // What the client will hold for each claimed key once this batch lands: its row and rank
             // now, or absent. FieldMap is immutable, so holding the reference is holding the value.
-            final Map<RecordKey, Sent> sent = new LinkedHashMap<>();
+            final Map<RecordKey, @Nullable Sent> sent = new LinkedHashMap<>();
             for (final RecordKey key : dirty) {
-                sent.put(key, rows.containsKey(key) ? new Sent(rows.get(key), ranks.get(key)) : null);
+                final FieldMap row = rows.get(key);
+                sent.put(key, row != null ? new Sent(row, rankOf(ranks, key)) : null);
             }
             dirty.clear();
             return new InFlight(out, sent, total);
         }
 
+        /**
+         * A held row's rank. Every write that puts a row (Enter, Patch; settle on the client side)
+         * puts its rank beside it, and a Leave removes both, so a key with a row has a rank.
+         */
+        private static int rankOf(final Map<RecordKey, Integer> ranksByKey, final RecordKey key) {
+            return Objects.requireNonNull(ranksByKey.get(key), "a key with a row has a rank");
+        }
+
         /** The batch landed: the client mirror becomes what was SENT, not what is current now. */
         void settle(final InFlight inFlight) {
-            for (final Map.Entry<RecordKey, Sent> entry : inFlight.sent().entrySet()) {
+            for (final Map.Entry<RecordKey, @Nullable Sent> entry : inFlight.sent().entrySet()) {
                 final Sent value = entry.getValue();
                 if (value != null) {
                     clientRows.put(entry.getKey(), value.fields());
@@ -406,7 +420,7 @@ public final class ConflationScheduler implements AutoCloseable {
     }
 
     /** One claimed batch: what was sent, and per key what the client holds if it lands (null = absent). */
-    private record InFlight(List<ViewDelta> batch, Map<RecordKey, Sent> sent, long total) { }
+    private record InFlight(List<ViewDelta> batch, Map<RecordKey, @Nullable Sent> sent, long total) { }
 
     /** A key's row and rank as sent. */
     private record Sent(FieldMap fields, int rank) { }

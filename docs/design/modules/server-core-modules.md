@@ -27,7 +27,7 @@ framework-light: plain Spring/`jakarta` APIs, no Boot starters.
   `..common.util` (bounded MPSC queue, ring buffer — hot-path primitives).
 - **Public API vs internal**: everything except `..common.internal` (hot-path collection
   implementations) is API; `FieldMap` is the cross-SPI currency and is frozen per minor version.
-- **Dependencies**: none (JDK + `jakarta.annotation` only).
+- **Dependencies**: none (JDK + `jakarta.annotation` (provided) + `org.jspecify` (compile, for `@Nullable`)).
 - **Testing**: JUnit 5; jqwik property tests on `FieldMap` (round-trip, equality) and delta
   algebra (apply(Patch∘Upsert) laws).
 

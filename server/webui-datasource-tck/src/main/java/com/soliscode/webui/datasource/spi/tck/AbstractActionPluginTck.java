@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,7 +60,7 @@ public abstract class AbstractActionPluginTck {
     protected abstract ActionPlugin.ActionParamsRequest paramsRequest();
 
     /** A runnable command for the execution suite; return {@code null} (default) to skip it. */
-    protected CommandRequest commandRequest() {
+    protected @Nullable CommandRequest commandRequest() {
         return null;
     }
 
@@ -113,7 +114,8 @@ public abstract class AbstractActionPluginTck {
         if (answer.isFailure()) {
             // A failure is a REFUSAL, not a half-answer: the client shows the reason and renders
             // nothing. A payload alongside an error code is two contradictory instructions.
-            assertFalse(answer.errorCode().isBlank(), "a failure must carry a non-blank code");
+            final String code = answer.errorCode();   // isFailure() is exactly code != null
+            assertTrue(code != null && !code.isBlank(), "a failure must carry a non-blank code");
             assertTrue(answer.defaults().isEmpty(), "a failure carries no defaults");
             assertTrue(answer.options().isEmpty(), "a failure carries no options");
         } else {

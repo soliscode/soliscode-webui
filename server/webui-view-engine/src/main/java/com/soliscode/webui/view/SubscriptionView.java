@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 
@@ -20,7 +22,7 @@ public abstract class SubscriptionView implements AutoCloseable {
     abstract void seed(Map<RecordKey, FieldMap> rows);
 
     /** Apply one record change (insert/update/delete via null {@code current}) and emit any deltas. */
-    abstract void onRowChange(RecordKey key, FieldMap previous, FieldMap current);
+    abstract void onRowChange(RecordKey key, @Nullable FieldMap previous, @Nullable FieldMap current);
 
     /** The table was cleared; drop membership and re-emit. */
     abstract void onClear();

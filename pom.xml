@@ -84,6 +84,9 @@
     <!-- ADR-0051 D8.1: the parent's Checkstyle rules (soliscode/checkstyle.xml) are read from this jar,
          the version soliscode-parent 0.1.6 names. The switch to the parent drops it. -->
     <soliscode-build-tools.version>0.1.6</soliscode-build-tools.version>
+    <!-- ADR-0051 D8.2: soliscode-parent 0.1.7's NullAway and JSpecify, until the switch inherits them. -->
+    <nullaway.version>0.14.3</nullaway.version>
+    <jspecify.version>1.0.1</jspecify.version>
 
     <!-- Plugin versions -->
     <maven-compiler-plugin.version>3.14.0</maven-compiler-plugin.version>
@@ -205,6 +208,11 @@
         <groupId>com.google.errorprone</groupId>
         <artifactId>error_prone_annotations</artifactId>
         <version>${error-prone.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.jspecify</groupId>
+        <artifactId>jspecify</artifactId>
+        <version>${jspecify.version}</version>
       </dependency>
       <dependency>
         <groupId>com.ibm.icu</groupId>
@@ -381,6 +389,8 @@
                   <excludes>
                     <exclude>com.soliscode.webui:webui-datasource-spi</exclude>
                     <exclude>com.soliscode.webui:webui-common</exclude>
+                    <!-- Annotations only; the host has them through webui-common (ADR-0051 D8.2). -->
+                    <exclude>org.jspecify:jspecify</exclude>
                   </excludes>
                 </artifactSet>
                 <filters>
@@ -718,6 +728,54 @@
   </build>
 
   <profiles>
+
+    <!--
+      ADR-0051 D8.2: NullAway, as soliscode-parent's error-prone profile runs it, in each module with an
+      empty .errorprone file in its root (the parent's trigger, so the switch keeps every module that has
+      one). default-compile gets the parent's argument string and processor paths exactly; test code is
+      left alone, as in the parent. A module that turns it on depends on org.jspecify:jspecify for
+      @Nullable. The switch removes this profile: the parent's takes over.
+    -->
+    <profile>
+      <id>nullaway</id>
+      <activation>
+        <file>
+          <exists>${basedir}/.errorprone</exists>
+        </file>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-compiler-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>default-compile</id>
+                <configuration>
+                  <compilerArgs combine.self="override">
+                    <arg>-XDcompilePolicy=simple</arg>
+                    <arg>--should-stop=ifError=FLOW</arg>
+                    <arg>-Xplugin:ErrorProne -XepDisableWarningsInGeneratedCode -XepExcludedPaths:.*/target/generated-sources/.* -Xep:InvalidBlockTag:OFF -Xep:NullAway:ERROR -XepOpt:NullAway:AnnotatedPackages=com.soliscode,org.soliscode</arg>
+                  </compilerArgs>
+                  <annotationProcessorPaths combine.self="override">
+                    <path>
+                      <groupId>com.google.errorprone</groupId>
+                      <artifactId>error_prone_core</artifactId>
+                      <version>${error-prone.version}</version>
+                    </path>
+                    <path>
+                      <groupId>com.uber.nullaway</groupId>
+                      <artifactId>nullaway</artifactId>
+                      <version>${nullaway.version}</version>
+                    </path>
+                  </annotationProcessorPaths>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
 
     <!--
       Consumer artifacts: sources + javadoc jars.

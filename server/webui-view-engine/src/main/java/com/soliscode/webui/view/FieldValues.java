@@ -2,6 +2,9 @@ package com.soliscode.webui.view;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
+import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
 
 /**
  * Total ordering over {@link com.soliscode.webui.common.field.FieldMap} carrier values, shared by
@@ -34,12 +37,12 @@ public final class FieldValues {
     }
 
     /** True for a carrier value that cannot be ranked as a number: {@code null} or {@code NaN}. */
-    public static boolean isNonValue(final Object v) {
+    public static boolean isNonValue(final @Nullable Object v) {
         return v == null || (v instanceof final Double d && d.isNaN())
                 || (v instanceof final Float f && f.isNaN());
     }
 
-    public static int compare(final Object a, final Object b) {
+    public static int compare(final @Nullable Object a, final @Nullable Object b) {
         final int rankA = rank(a);
         final int rankB = rank(b);
         if (rankA != rankB) {
@@ -48,10 +51,12 @@ public final class FieldValues {
         if (rankA != RANK_VALUE) {
             return 0;   // null == null, NaN == NaN (a total order needs them equal to themselves)
         }
-        return compareValues(a, b);
+        // Both rank as values here, and rank() puts null at RANK_NULL, so neither is null.
+        return compareValues(Objects.requireNonNull(a, "a value-ranked a"),
+                Objects.requireNonNull(b, "a value-ranked b"));
     }
 
-    private static int rank(final Object v) {
+    private static int rank(final @Nullable Object v) {
         if (v == null) {
             return RANK_NULL;
         }

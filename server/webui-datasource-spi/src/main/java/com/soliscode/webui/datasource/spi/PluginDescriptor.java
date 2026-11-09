@@ -3,6 +3,8 @@ package com.soliscode.webui.datasource.spi;
 import java.util.Objects;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Static, self-describing metadata a {@link DataSourcePlugin} advertises (ADR-0009, plugin-spi.md).
  * {@link #capabilities()} is the single source of truth the host uses to route interactions; the
@@ -15,13 +17,17 @@ import java.util.Set;
  * {@link DataSourcePlugin#reconfigure(Config)} without a restart; the Plugin Host hot-patches a config
  * change whose changed keys are all patchable and restarts the source otherwise (empty ⇒ any config
  * change restarts). Added in SPI 0.2; the 4-arg constructor keeps pre-0.2 plugins source-compatible.
+ *
+ * <p>Versions are per interface (ADR-0029 §8): {@link #spiVersion()} is null for an action-only
+ * plugin ({@link #forActions}), and {@link #actionSpiVersion()} is null for a plugin that implements
+ * no action SPI. At least one of the two is non-null.
  */
 public record PluginDescriptor(String pluginId,
                                Version pluginVersion,
-                               Version spiVersion,
+                               @Nullable Version spiVersion,
                                Set<Capability> capabilities,
                                Set<String> patchableConfigKeys,
-                               Version actionSpiVersion,
+                               @Nullable Version actionSpiVersion,
                                Set<String> supportedParams,
                                Set<String> entitlementParams) {
 
@@ -51,13 +57,15 @@ public record PluginDescriptor(String pluginId,
      *
      * @param id            the plugin id
      * @param version       the plugin's own version
-     * @param spi           the datasource SPI version it was built against
+     * @param spi           the datasource SPI version it was built against, or null if it implements
+     *                      none (an action-only plugin)
      * @param caps          the capabilities it hosts
      * @param patchableKeys config keys it can hot-patch
      * @param actionSpi     the action SPI version, or null if it implements none
      */
-    public PluginDescriptor(final String id, final Version version, final Version spi,
-            final Set<Capability> caps, final Set<String> patchableKeys, final Version actionSpi) {
+    public PluginDescriptor(final String id, final Version version, final @Nullable Version spi,
+            final Set<Capability> caps, final Set<String> patchableKeys,
+            final @Nullable Version actionSpi) {
         this(id, version, spi, caps, patchableKeys, actionSpi, Set.of(), Set.of());
     }
 

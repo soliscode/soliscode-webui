@@ -3,6 +3,7 @@ package com.soliscode.webui.common.field;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Whether a ROW belongs to a scope, and whether it may be evicted — the rules two separate stores both
@@ -43,7 +44,9 @@ public final class ScopeMembership {
      */
     public static boolean inScope(final FieldMap row, final FieldMap scopeByColumn) {
         for (final String column : scopeByColumn.columns()) {
-            if (!ScopeValues.matches(row.get(column), scopeByColumn.get(column))) {
+            final Object scopeValue = Objects.requireNonNull(scopeByColumn.get(column),
+                    "a FieldMap holds no null values, and column comes from its own columns()");
+            if (!ScopeValues.matches(row.get(column), scopeValue)) {
                 return false;
             }
         }
@@ -150,7 +153,8 @@ public final class ScopeMembership {
         }
         final FieldMap.Builder out = FieldMap.builder();
         for (final String id : scopeById.columns()) {
-            out.put(columnById.getOrDefault(id, id), scopeById.get(id));
+            out.put(columnById.getOrDefault(id, id), Objects.requireNonNull(scopeById.get(id),
+                    "a FieldMap holds no null values, and id comes from its own columns()"));
         }
         return out.build();
     }

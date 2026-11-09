@@ -6,6 +6,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * The action-expression parser (ADR-0019 Phase B, B5b-2): a Java port of the {@code @soliscode/expr}
  * hand-written tokenizer + precedence-climbing parser, used to <strong>parse-check</strong>
@@ -414,7 +416,7 @@ public final class ExprParser {
     }
 
     /** The longest operator matching at {@code i} (the table is ordered multi-char first), or null. */
-    private static String matchOperator(final String src, final int i) {
+    private static @Nullable String matchOperator(final String src, final int i) {
         for (final String op : OPERATORS) {
             if (src.startsWith(op, i)) {
                 return op;

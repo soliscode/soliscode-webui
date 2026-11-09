@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 
@@ -129,11 +131,11 @@ public final class ViewInstance extends SubscriptionView {
         return fields == null ? -1 : tree.rank(new Row(recordKey, fields));
     }
 
-    private String sortValue(final String column, final int index) {
+    private @Nullable String sortValue(final String column, final int index) {
         return tree.select(index).fields().get(column) instanceof final String s ? s : null;
     }
 
-    private static boolean startsWith(final String value, final String prefix) {
+    private static boolean startsWith(final @Nullable String value, final String prefix) {
         return value != null && value.startsWith(prefix);
     }
 
@@ -153,7 +155,7 @@ public final class ViewInstance extends SubscriptionView {
     }
 
     /** Whether a row's sort value sorts strictly BEFORE the prefix block in the current order. */
-    private static boolean beforeBlock(final String value, final String prefix, final boolean desc) {
+    private static boolean beforeBlock(final @Nullable String value, final String prefix, final boolean desc) {
         if (value != null && value.startsWith(prefix)) {
             return false; // in the block
         }
@@ -240,24 +242,25 @@ public final class ViewInstance extends SubscriptionView {
     }
 
     @Override
-    void onRowChange(final RecordKey key, final FieldMap previous, final FieldMap current) {
-        final boolean wasMember = members.containsKey(key);
-        final boolean isMember = current != null && filter.test(key, current);
+    void onRowChange(final RecordKey key, final @Nullable FieldMap previous,
+            final @Nullable FieldMap current) {
+        // `members` holds no null values (insertMember is its only writer), so a held row is membership.
+        final FieldMap held = members.get(key);
+        final FieldMap admitted = current != null && filter.test(key, current) ? current : null;
         // The rank the visible slice extends to (the target window end, so a non-full window that
         // grows is still caught). A change is window-relevant only if its old or new rank is < this.
         final long windowEnd = (long) viewport.offset() + viewport.limit();
-        final long oldRank = wasMember ? tree.rank(new Row(key, members.get(key))) : Long.MAX_VALUE;
+        final long oldRank = held != null ? tree.rank(new Row(key, held)) : Long.MAX_VALUE;
 
-        if (wasMember && !isMember) {
-            removeMember(key);
-        } else if (!wasMember && isMember) {
-            insertMember(key, current);
-        } else if (wasMember) {
-            // Still a member: position and/or fields may have changed — reinsert at the new rank.
-            removeMember(key);
-            insertMember(key, current);
+        if (held != null) {
+            // Leaving, or still a member whose position and/or fields may have changed — in which case
+            // it is reinserted at the new rank below.
+            removeMember(key, held);
         }
-        final long newRank = isMember ? tree.rank(new Row(key, current)) : Long.MAX_VALUE;
+        if (admitted != null) {
+            insertMember(key, admitted);
+        }
+        final long newRank = admitted != null ? tree.rank(new Row(key, admitted)) : Long.MAX_VALUE;
 
         // Boundary-only emission: recompute the window slice only when the change touches it. A
         // change entirely below the viewport leaves the visible rows unchanged (the O(log n) rank
@@ -303,8 +306,8 @@ public final class ViewInstance extends SubscriptionView {
         members.put(key, fields);
     }
 
-    private void removeMember(final RecordKey key) {
-        final FieldMap fields = members.remove(key);
+    private void removeMember(final RecordKey key, final FieldMap fields) {
+        members.remove(key);
         tree.delete(new Row(key, fields));
     }
 
