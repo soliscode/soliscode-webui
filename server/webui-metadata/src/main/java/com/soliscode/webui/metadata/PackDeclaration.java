@@ -168,7 +168,9 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
                 (decl, path) -> setting(decl, path, packId, err));
         final Map<String, Intent> commands = intents(node.path("commands"), base + "/commands", contract, err);
         if (data == null) {
-            return null; // reported; it claims no name, so it is never anyone's duplicate (as before)
+            // Reported; it claims no name, so it is no one's duplicate, as in panel-sdk's parser
+            // (declaration.ts). Before #330 it claimed it, and a same-named view type got a duplicate error.
+            return null;
         }
         if (!names.add(name)) {
             err.accept(base + "/name", "duplicate view type: " + name);

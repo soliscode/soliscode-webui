@@ -51,6 +51,13 @@ class PackDeclarationMalformedDataTest {
     }
 
     @Test
+    void aViewTypeWithMalformedDataAfterAValidOneOfTheSameNameIsNotItsDuplicate() throws Exception {
+        final PackDeclaration.Parsed parsed = PackDeclaration.parse(pack(viewType(",\"data\":{\"mode\":\"rows\"}")
+                + "," + viewType(",\"data\":1")));
+        assertEquals(List.of("/viewTypes/1/data"), paths(parsed));
+    }
+
+    @Test
     void aDuplicateOfAValidViewTypeIsStillReported() throws Exception {
         final String valid = viewType(",\"data\":{\"mode\":\"rows\"}");
         final PackDeclaration.Parsed parsed = PackDeclaration.parse(pack(valid + "," + valid));

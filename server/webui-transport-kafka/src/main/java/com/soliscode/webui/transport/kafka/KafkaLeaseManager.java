@@ -358,6 +358,9 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
                             LOG.log(System.Logger.Level.WARNING,
                                     () -> "swp.lock record with null key at offset " + record.offset()
                                             + "; skipping");
+                            // Unverified at this site: LockMaterializerTest covers skip() itself, but no test
+                            // drives a keyless record through this loop (it needs a broker), so replacing
+                            // this call with a bare continue would leave the suite green.
                             materializer.skip(record.offset());
                             continue;
                         }
