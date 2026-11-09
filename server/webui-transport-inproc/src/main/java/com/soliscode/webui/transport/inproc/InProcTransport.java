@@ -16,6 +16,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordDelta.Clear;
 import com.soliscode.webui.common.record.RecordDelta.Delete;
@@ -93,7 +95,8 @@ public final class InProcTransport implements Transport {
         return Math.floorMod(key.value().hashCode(), PARTITIONS);
     }
 
-    private static RecordKey keyOf(final RecordDelta delta) {
+    /** The delta's key, or null for a {@code Clear}, which is table-wide. */
+    private static @Nullable RecordKey keyOf(final RecordDelta delta) {
         return switch (delta) {
             case Upsert u -> u.key();
             case Patch p -> p.key();

@@ -4,6 +4,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.datasource.spi.Capability;
 
 /**
@@ -54,9 +56,12 @@ public interface ActionPlugin extends Plugin {
      *
      * <p>An EMPTY option list is a real answer meaning "no choices in this context" — the control
      * renders unavailable, not errored.
+     *
+     * <p>{@code errorCode} and {@code errorMessage} are null on a successful answer ({@link #of}) and
+     * set by {@link #failed}; {@link #isFailure()} is whether {@code errorCode} is set.
      */
     record ActionParams(Map<String, Object> defaults, Map<String, List<String>> options,
-            String errorCode, String errorMessage) {
+            @Nullable String errorCode, @Nullable String errorMessage) {
 
         /**
          * Copies both maps, and every option list inside the second.

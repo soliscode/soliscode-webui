@@ -4,10 +4,12 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -113,17 +115,17 @@ public abstract class AbstractDataSourcePluginTck {
      * EQUAL, which is the only assertion shape that can see a discriminating message: the leak is a
      * difference, and a pattern match on either one alone would pass against both.
      */
-    protected List<FieldMap> indistinguishableRefusals() {
+    protected @Nullable List<FieldMap> indistinguishableRefusals() {
         return null;
     }
 
     /** A runnable query for the QUERY suite; return {@code null} (default) to skip it. */
-    protected QuerySpec querySpec() {
+    protected @Nullable QuerySpec querySpec() {
         return null;
     }
 
     /** A runnable command for the COMMAND suite; return {@code null} (default) to skip it. */
-    protected CommandRequest commandRequest() {
+    protected @Nullable CommandRequest commandRequest() {
         return null;
     }
 
@@ -571,7 +573,8 @@ public abstract class AbstractDataSourcePluginTck {
                     break;
                 }
             }
-            out.put(column, scope.get(id));
+            out.put(column, Objects.requireNonNull(scope.get(id),
+                    "a FieldMap holds no null values, and id comes from its own columns()"));
         }
         return out.build();
     }
@@ -612,9 +615,11 @@ public abstract class AbstractDataSourcePluginTck {
                 continue;
             }
             final Object got = row.get(column);
-            assertTrue(ScopeValues.matches(got, expected.get(column)),
+            final Object want = Objects.requireNonNull(expected.get(column),
+                    "a FieldMap holds no null values, and column comes from its own columns()");
+            assertTrue(ScopeValues.matches(got, want),
                     what + " carries " + column + "=" + got + " on a stream asked for "
-                            + expected.get(column) + " — a source must answer with the scope it was"
+                            + want + " — a source must answer with the scope it was"
                             + " given, and the host DROPS a row that does not (SourceIngestBridge"
                             + ".outOfScope), so this one would never reach a subscriber. Key: " + key);
         }
