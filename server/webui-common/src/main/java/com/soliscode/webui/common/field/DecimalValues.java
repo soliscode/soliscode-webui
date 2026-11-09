@@ -28,7 +28,7 @@ public final class DecimalValues {
     }
 
     /**
-     * Parse a decimal whose text is within {@code maxText}, or null.
+     * Parse a decimal whose text is within {@code maxText}, or null (also for null text).
      *
      * <p>Bounds the text BEFORE parsing, because the parse is the cost being bounded. For a caller
      * that will go on to render the value, see the three-argument form — this one leaves the scale
@@ -46,7 +46,7 @@ public final class DecimalValues {
     }
 
     /**
-     * Parse a decimal within both bounds, or null.
+     * Parse a decimal within both bounds, or null (also for null text).
      *
      * <p>{@code maxScale} bounds the magnitude in BOTH directions, because either sign renders: a
      * scale of +2e9 and one of -2e9 are each two billion characters of plain string.

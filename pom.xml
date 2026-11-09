@@ -389,6 +389,8 @@
                   <excludes>
                     <exclude>com.soliscode.webui:webui-datasource-spi</exclude>
                     <exclude>com.soliscode.webui:webui-common</exclude>
+                    <!-- Annotations only; the host has them through webui-common (ADR-0051 D8.2). -->
+                    <exclude>org.jspecify:jspecify</exclude>
                   </excludes>
                 </artifactSet>
                 <filters>

@@ -1,5 +1,6 @@
 package com.soliscode.webui.conflation;
 
+import java.util.EnumMap;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -7,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LaneWriterTest {
@@ -53,5 +55,23 @@ class LaneWriterTest {
         assertEquals(1, writer.size(Lane.DATA));
         assertFalse(writer.isEmpty());
         assertFalse(writer.isFull(Lane.DATA));
+    }
+
+    @Test
+    void refusesANullCapacityAtConstruction() {
+        final Map<Lane, Integer> capacities = new EnumMap<>(Lane.class);
+        capacities.put(Lane.DATA, null);
+
+        final NullPointerException e = assertThrows(NullPointerException.class, () -> new LaneWriter<>(capacities));
+        assertEquals("capacity for DATA", e.getMessage());
+    }
+
+    @Test
+    void refusesANullLane() {
+        final LaneWriter<String> writer = new LaneWriter<>();
+
+        assertEquals("lane", assertThrows(NullPointerException.class, () -> writer.size(null)).getMessage());
+        assertEquals("lane", assertThrows(NullPointerException.class, () -> writer.isFull(null)).getMessage());
+        assertEquals("lane", assertThrows(NullPointerException.class, () -> writer.offer(null, "f")).getMessage());
     }
 }

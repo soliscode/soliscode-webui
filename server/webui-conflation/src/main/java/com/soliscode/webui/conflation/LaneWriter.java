@@ -41,7 +41,8 @@ public final class LaneWriter<T> {
         Objects.requireNonNull(laneCapacities, "laneCapacities");
         for (final Lane lane : Lane.values()) {
             queues.put(lane, new ArrayDeque<>());
-            capacities.put(lane, laneCapacities.getOrDefault(lane, DEFAULT_CAPACITIES.get(lane)));
+            capacities.put(lane, Objects.requireNonNull(
+                    laneCapacities.getOrDefault(lane, DEFAULT_CAPACITIES.get(lane)), "capacity for " + lane));
         }
     }
 
@@ -73,12 +74,14 @@ public final class LaneWriter<T> {
     }
 
     public int size(final Lane lane) {
+        Objects.requireNonNull(lane, "lane");
         synchronized (lock) {
             return queue(lane).size();
         }
     }
 
     public boolean isFull(final Lane lane) {
+        Objects.requireNonNull(lane, "lane");
         synchronized (lock) {
             return queue(lane).size() >= capacity(lane);
         }
@@ -95,7 +98,8 @@ public final class LaneWriter<T> {
         }
     }
 
-    // The constructor fills both maps for every Lane, so a lookup finds an entry for any non-null lane.
+    // The constructor fills both maps for every Lane with non-null values (it refuses a null capacity),
+    // and every public method refuses a null lane, so these lookups always find an entry.
 
     private Deque<T> queue(final Lane lane) {
         return Objects.requireNonNull(queues.get(lane), "every lane has a queue");
