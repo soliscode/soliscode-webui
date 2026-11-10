@@ -32,8 +32,8 @@ when a child changes a gate, so:
   `default-testCompile`. Keep their configuration at execution level: plugin-level configuration merges
   into the parent's gate executions too.
 - `.errorprone` (an empty file in a module's root) is the parent's trigger for ErrorProne + NullAway on
-  main code. Every module with main code has one; a new module needs one, and JSpecify `@Nullable` where
-  null really flows.
+  main code. Every module with main code has one; a new module needs one (the `webui-require-errorprone`
+  execution fails `validate` without it), and JSpecify `@Nullable` where null really flows.
 - Every module with main code sets `jacoco.minimum.coverage` (0.80, or a measured floor recorded in its
   POM). There is no default; the guard refuses a module without one.
 
@@ -95,6 +95,9 @@ template is in no reactor and has no parent by design (it is shaped like an out-
 - Every pom's version is `${revision}` (ADR-0043). Sibling dependencies are `${project.version}`,
   never a literal, or a release ships depending on a SNAPSHOT.
 - After changing a module a downstream module or test depends on, reinstall it:
-  `mvn -o install -pl <module> -DskipTests` (add `-Djacoco.skip=true` if no tests run).
+  `mvn -o install -pl <module> -DskipTests` (add `-Djacoco.check.skip=true` if no tests run: the coverage
+  checks set their own `skip`, so `-Djacoco.skip=true` skips only the agent and the report, and a stale
+  `target/jacoco.exec` would still be checked).
 - A non-clean package can jar classes an IDE compiled into `target/`; use `clean` when building
-  something you will ship or test as an artifact.
+  something you will ship or test as an artifact. The same rewrite mid-build shows as JaCoCo "execution
+  data … does not match" for every class of a module, failing its line check; rebuild with `clean`.

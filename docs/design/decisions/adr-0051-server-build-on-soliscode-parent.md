@@ -111,7 +111,7 @@ JaCoCo `excludes`. buf's `java_package` options move from `com.soliscode.webui.p
 `com.soliscode.webui.protocol.generated.v1`, and from `com.soliscode.webui.bus.v1` to
 `com.soliscode.webui.bus.generated.v1`. The wire format is unchanged: the proto packages and every
 message, field and number stay, and only the Java package of the generated classes moves. The
-TypeScript side is unaffected: Protobuf-ES ignores `java_package`. No Java file in market, simulator,
+TypeScript side is unaffected: Protobuf-ES never reads `java_package`, though the descriptor it embeds carries it. No Java file in market, simulator,
 soliscode-quant or soliscode-common imports either package.
 
 This is a breaking change under buf's `FILE` rules (`buf.yaml`, `breaking: FILE`): `buf breaking`

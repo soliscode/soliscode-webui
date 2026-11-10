@@ -633,6 +633,48 @@
   <profiles>
 
     <!--
+      Main-code ErrorProne and NullAway come only from soliscode-parent's error-prone profile, which a
+      module turns on with an empty .errorprone file (ADR-0051 D1). A module with main code that forgets
+      the file would silently lose both: its test compile still runs ErrorProne, so the log looks normal.
+      This fails such a module at validate instead.
+    -->
+    <profile>
+      <id>webui-require-errorprone</id>
+      <activation>
+        <file>
+          <exists>${basedir}/src/main/java</exists>
+        </file>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-enforcer-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>webui-require-errorprone</id>
+                <phase>validate</phase>
+                <goals>
+                  <goal>enforce</goal>
+                </goals>
+                <configuration>
+                  <rules>
+                    <requireFilesExist>
+                      <files>
+                        <file>${project.basedir}/.errorprone</file>
+                      </files>
+                      <message>This module has main code but no .errorprone file, so soliscode-parent runs neither ErrorProne nor NullAway on it. Add an empty .errorprone in its root (ADR-0051 D1, .claude/rules/server.md).</message>
+                    </requireFilesExist>
+                  </rules>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+
+    <!--
       Consumer artifacts: sources + javadoc jars.
 
       A PROFILE rather than the default build, because every module would otherwise pay a javadoc run
