@@ -15,6 +15,11 @@ package com.soliscode.webui.view;
 @FunctionalInterface
 public interface ViewDeltaSink {
 
+    /**
+     * Receives one delta of the view, called holding the table's monitor, as the interface states.
+     *
+     * @param delta the change to the subscription's view
+     */
     void onViewDelta(ViewDelta delta);
 
     /**

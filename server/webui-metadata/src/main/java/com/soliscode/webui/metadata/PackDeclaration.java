@@ -79,14 +79,30 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
      */
     public record Intent(String id, String title, Map<String, String> params) { }
 
-    /** A slot: the column types it accepts and whether a view must bind it. */
+    /**
+     * A slot: the column types it accepts and whether a view must bind it.
+     *
+     * @param types    the doc 07 column types a column bound to it may have
+     * @param required whether a view of this type must bind it; false when the declaration omits it
+     */
     public record Slot(Set<String> types, boolean required) { }
 
     /**
      * The feed (D3). {@code rows}: {@code window} and an optional {@code sort} slot. {@code series}:
      * {@code x}, an optional {@code seriesKey}, {@code upsert} and {@code downsample}. A field the
-     * other mode carries is null, and so are {@code sortSlot}/{@code sortDir} with no {@code sort} and
-     * {@code seriesKey} when none is declared.
+     * other mode carries is null ({@code window}, an int, is 0), and so are {@code sortSlot}/{@code sortDir}
+     * with no {@code sort} and {@code seriesKey} when none is declared.
+     *
+     * @param mode       {@code rows} or {@code series}
+     * @param window     rows mode: the row cap, 1..10,000 (default 1,000)
+     * @param sortSlot   rows mode: the slot the rows are sorted by
+     * @param sortDir    rows mode: {@code asc} (the default when {@code sort} omits it) or {@code desc}
+     * @param x          series mode: the slot that is the x axis
+     * @param seriesKey  series mode: the slot whose value splits rows into series
+     * @param upsert     series mode: {@code append} (the default) or {@code byX}, which replaces the point
+     *                   at an existing x
+     * @param downsample series mode: {@code lttb} or {@code none}; defaults to {@code none} for a {@code byX}
+     *                   series, which cannot be downsampled, and to {@code lttb} otherwise
      */
     public record Data(String mode, int window, @Nullable String sortSlot, @Nullable String sortDir,
             @Nullable String x, @Nullable String seriesKey, @Nullable String upsert, @Nullable String downsample) { }
@@ -94,10 +110,18 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
     /**
      * A parse: the declaration, or why not. Exactly one of the two is present: {@code declaration} is
      * null when {@code errors} is not empty.
+     *
+     * @param declaration the parsed declaration, or null when it is invalid
+     * @param errors      every reason it is invalid; empty when it is valid
      */
     public record Parsed(@Nullable PackDeclaration declaration, List<MetadataError> errors) { }
 
-    /** Parse and validate a declaration. Never throws on bad input. */
+    /**
+     * Parse and validate a declaration. Never throws on bad input.
+     *
+     * @param root the parsed {@code pack.json}; a non-object is reported as an error
+     * @return the declaration, or every error found in it
+     */
     public static Parsed parse(final JsonNode root) {
         final List<MetadataError> errors = new ArrayList<>();
         final BiConsumer<String, String> err = (path, message) -> errors.add(new MetadataError(path, message));

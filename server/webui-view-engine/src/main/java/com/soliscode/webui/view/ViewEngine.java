@@ -7,7 +7,16 @@ package com.soliscode.webui.view;
  */
 public final class ViewEngine {
 
-    /** Creates a fresh, empty materialized source table; feed it via {@link MaterializedTable#apply}. */
+    /** Creates a view engine; it holds no state. */
+    public ViewEngine() {
+    }
+
+    /**
+     * Creates a fresh, empty materialized source table; feed it via {@link MaterializedTable#apply}.
+     *
+     * @param tableId the id of the source table, as named in the metadata
+     * @return a new table with no rows; each call returns a new instance
+     */
     public MaterializedTable materialize(final String tableId) {
         return new MaterializedTable(tableId);
     }

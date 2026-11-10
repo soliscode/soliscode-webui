@@ -33,22 +33,42 @@ public final class ThemeTokenValues {
     private static final Pattern LENGTH = Pattern.compile("(?:0|[0-9]+(?:\\.[0-9]+)?px)");
 
     /** The kind of theme a value belongs to: a color theme's values are colours, a density theme's lengths. */
-    public enum Kind { COLOR, DENSITY }
+    public enum Kind {
+        /** A color theme ({@code kind: "color"}, the default): its literal values are colours. */
+        COLOR,
+        /** A density theme ({@code kind: "density"}): its literal values are non-negative {@code px} lengths. */
+        DENSITY
+    }
 
     private ThemeTokenValues() {
     }
 
-    /** Whether {@code name} is a framework token name ({@code --sc-} and lowercase letters, digits, hyphens). */
+    /**
+     * Whether {@code name} is a framework token name ({@code --sc-} and lowercase letters, digits, hyphens).
+     *
+     * @param name a token name as written in a theme, e.g. {@code --sc-color-bg}
+     * @return true when it matches the framework token grammar
+     */
     public static boolean isTokenName(final String name) {
         return name != null && NAME.matcher(name).matches();
     }
 
-    /** Whether {@code name} may name a seed: its ramp's tokens are {@code --sc-ref-<seed>-<step>}. */
+    /**
+     * Whether {@code name} may name a seed: its ramp's tokens are {@code --sc-ref-<seed>-<step>}.
+     *
+     * @param name a {@code ref.seeds} key
+     * @return true when it is non-empty lowercase letters, digits and hyphens
+     */
     public static boolean isSeedName(final String name) {
         return name != null && SEED_NAME.matcher(name).matches();
     }
 
-    /** Whether {@code value} is exactly one {@code var(--sc-…)} reference. */
+    /**
+     * Whether {@code value} is exactly one {@code var(--sc-…)} reference.
+     *
+     * @param value a raw token value
+     * @return true when the whole value is a single reference to a framework token, with no fallback
+     */
     public static boolean isReference(final String value) {
         return value != null && REFERENCE.matcher(value).matches();
     }
@@ -56,6 +76,10 @@ public final class ThemeTokenValues {
     /**
      * Whether {@code value} is a valid raw token value for a theme of {@code kind}: empty, exactly one
      * {@code var(--sc-…)} reference, or a literal of the kind (a colour, or a non-negative {@code px} length).
+     *
+     * @param kind  the theme's kind, which decides what a literal must be
+     * @param value the raw token value
+     * @return true when the value is valid; always false past {@link #MAX_VALUE_LENGTH} characters
      */
     public static boolean isTokenValue(final Kind kind, final String value) {
         if (value == null || value.length() > MAX_VALUE_LENGTH) {
@@ -75,6 +99,9 @@ public final class ThemeTokenValues {
      * names the seed-name rule), {@code ref.ramps}, {@code semantic} and {@code component}; a density
      * theme's {@code tokens}. Non-string and empty values are skipped, as the client's {@code strRecord}
      * drops them.
+     *
+     * @param theme one raw {@code themes[]} entry
+     * @return the error message for the first offending token, or null when every token is valid
      */
     public static @Nullable String themeTokenError(final JsonNode theme) {
         final JsonNode tokens = theme.path("tokens");

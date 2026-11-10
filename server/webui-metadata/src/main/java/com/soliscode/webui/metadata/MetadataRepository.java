@@ -24,11 +24,20 @@ public final class MetadataRepository {
     private final Map<String, Map<String, AppDefinition>> versions = new ConcurrentHashMap<>();
     private final Map<String, String> activeVersion = new ConcurrentHashMap<>();
 
+    /** Creates an empty, in-memory repository with no published versions. */
+    public MetadataRepository() {
+    }
+
     /**
      * Validates and stores a new version, making it active; throws on any validation error.
      *
+     * @param json   the Application Definition document, as JSON text
      * @param inputs what validation needs beyond the document (ADR-0045 D6). There is deliberately no
      *               overload without it: a publish must say what it knows about the virtual tables.
+     * @return the stored definition, now active; re-publishing a version with identical content returns
+     *     the definition already stored
+     * @throws MetadataValidationException if the document is invalid, or if its version is already
+     *     published with different content (versions are immutable)
      */
     public AppDefinition publish(final String json, final ValidationInputs inputs) {
         final List<MetadataError> errors = validator.validate(json, inputs);
@@ -56,13 +65,24 @@ public final class MetadataRepository {
         return stored;
     }
 
-    /** The active version of an app, if any has been published. */
+    /**
+     * The active version of an app, if any has been published.
+     *
+     * @param appId the app's {@code app.id}
+     * @return the most recently published (activated) version, or empty if the app has none
+     */
     public Optional<AppDefinition> active(final String appId) {
         final String version = activeVersion.get(appId);
         return version == null ? Optional.empty() : get(appId, version);
     }
 
-    /** A specific stored version of an app, if present. */
+    /**
+     * A specific stored version of an app, if present.
+     *
+     * @param appId   the app's {@code app.id}
+     * @param version the {@code app.version} to look up
+     * @return that stored version, or empty if it was never published
+     */
     public Optional<AppDefinition> get(final String appId, final String version) {
         return Optional.ofNullable(versions.getOrDefault(appId, Map.of()).get(version));
     }

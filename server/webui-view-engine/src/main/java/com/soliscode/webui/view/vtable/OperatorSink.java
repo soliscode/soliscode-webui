@@ -6,5 +6,10 @@ import com.soliscode.webui.common.record.RecordDelta;
 @FunctionalInterface
 public interface OperatorSink {
 
+    /**
+     * Accept one output delta.
+     *
+     * @param delta an operator's output delta, or a source-table delta entering a pipeline's input port
+     */
     void emit(RecordDelta delta);
 }

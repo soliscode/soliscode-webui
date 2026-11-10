@@ -10,15 +10,30 @@ import java.util.Objects;
  */
 public sealed interface PipelineStage permits PipelineStage.Single, PipelineStage.Join, PipelineStage.Union {
 
-    /** A single-input operator (filter, project, derive, aggregate) in the chain. */
+    /**
+     * A single-input operator (filter, project, derive, aggregate) in the chain.
+     *
+     * @param operator the operator the previous stage's output feeds
+     */
     record Single(Operator operator) implements PipelineStage {
+        /** Rejects a null operator. */
         public Single {
             Objects.requireNonNull(operator, "operator");
         }
     }
 
-    /** A stream-table join whose right (lookup) side is fed by the table {@code rightTable}. */
+    /**
+     * A stream-table join whose right (lookup) side is fed by the table {@code rightTable}.
+     *
+     * @param join       the operator; the previous stage's output feeds its left side
+     * @param rightTable the source table that feeds its right side
+     */
     record Join(JoinOperator join, String rightTable) implements PipelineStage {
+        /**
+         * Validates the components.
+         *
+         * @throws IllegalArgumentException if {@code rightTable} is blank
+         */
         public Join {
             Objects.requireNonNull(join, "join");
             Objects.requireNonNull(rightTable, "rightTable");
@@ -31,8 +46,16 @@ public sealed interface PipelineStage permits PipelineStage.Single, PipelineStag
     /**
      * A head-only schema-aligned merge. Input 0 is the chain head (the source table); each of
      * {@code additionalInputs} feeds a further input port, so precedence is: head, then additional in order.
+     *
+     * @param union            the operator; the previous stage's output feeds its input 0
+     * @param additionalInputs the source tables that feed inputs 1..N, in precedence order
      */
     record Union(UnionOperator union, List<String> additionalInputs) implements PipelineStage {
+        /**
+         * Validates the components.
+         *
+         * @throws IllegalArgumentException if {@code additionalInputs} is empty
+         */
         public Union {
             Objects.requireNonNull(union, "union");
             additionalInputs = List.copyOf(Objects.requireNonNull(additionalInputs, "additionalInputs"));

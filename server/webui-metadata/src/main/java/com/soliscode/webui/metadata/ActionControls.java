@@ -76,7 +76,16 @@ public final class ActionControls {
             List.of("chrome.", "theme.", "dialog.", "sound.");
 
     /** Where an actions[] was declared — the scope rules of ADR-0029 §2 depend on it. */
-    public enum Scope { GLOBAL, PANEL, VIEW, ROW }
+    public enum Scope {
+        /** The document's top-level {@code actions[]}. */
+        GLOBAL,
+        /** A panel's {@code actions[]}. */
+        PANEL,
+        /** A view's {@code actions[]}. */
+        VIEW,
+        /** A view's {@code config.rowActions[]}. */
+        ROW
+    }
 
     /**
      * Where an action was declared and under which schema — everything the placement rules need that
@@ -127,6 +136,17 @@ public final class ActionControls {
      * {@code ["global"]} rejects the write). {@code SettingsAccessor.set} refuses both, so the user gets
      * a control that moves and springs back — worse than one that was never published.
      *
+     * @param action   the action node being checked
+     * @param base     the action's JSON-pointer path, which every reported error path starts with
+     * @param site     where the action was declared and under which schema
+     * @param err      receives each violation as (JSON-pointer path, message)
+     * @param settings the document's root {@code settings} node (a missing node when it declares none),
+     *     which a settings-backed toggle is cross-checked against
+     * @param commands the document's root {@code commands} node (a missing node when it declares none),
+     *     which the command an action names (its target, a dropdown's options, its defaults) is checked
+     *     against
+     * @param tables   the document's root {@code tables} node (a missing node when it declares none),
+     *     which a data-bound toggle state is checked against
      * @return whether the action is expected to carry a {@code target}. False only for a well-formed
      *     settings-backed toggle, which declares none — the caller must then skip its target check, or
      *     the very action this method just accepted is rejected on the next line. The shared vectors
@@ -906,6 +926,11 @@ public final class ActionControls {
      * here; and a string is TRIMMED, with blank meaning "no guard" rather than a parse error. That last
      * rule is why a guard and a `bind` value are not checked by the same helper — a blank bind source
      * IS a parse error client-side (it gets no trim/blank path).
+     *
+     * @param action the action node that may carry the guard
+     * @param field  the guard's field name, {@code enabledWhen} or {@code visibleWhen}
+     * @param base   the action's JSON-pointer path; the error is reported at {@code base/field}
+     * @param err    receives each violation as (JSON-pointer path, message)
      */
     public static void checkGuard(final JsonNode action, final String field, final String base,
         final BiConsumer<String, String> err) {

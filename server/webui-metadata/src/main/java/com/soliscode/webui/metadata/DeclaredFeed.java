@@ -31,7 +31,12 @@ public record DeclaredFeed(String mode, long refreshMs) {
     /** The plugin answers {@code snapshot}; the framework re-materialises and diffs. */
     public static final String MODE_SNAPSHOT = "snapshot";
 
-    /** What {@code table} declares — the WHOLE feed, not just the mode. */
+    /**
+     * What {@code table} declares — the WHOLE feed, not just the mode.
+     *
+     * @param table one {@code tables[]} entry
+     * @return its {@code mode} (default {@code subscribe}) and {@code refreshMs} (default 0)
+     */
     public static DeclaredFeed of(final JsonNode table) {
         return new DeclaredFeed(table.path("mode").asText(MODE_SUBSCRIBE),
                 table.path("refreshMs").asLong(0));
@@ -43,6 +48,8 @@ public record DeclaredFeed(String mode, long refreshMs) {
      * <p>The only question the data-state path asks. A table that is not pull has no materialisation
      * and therefore nothing to say about truncation — which is why it is IGNORABLE in a read set
      * rather than unknown.
+     *
+     * @return true when the declared mode is {@code snapshot}
      */
     public boolean isPull() {
         return MODE_SNAPSHOT.equals(mode);

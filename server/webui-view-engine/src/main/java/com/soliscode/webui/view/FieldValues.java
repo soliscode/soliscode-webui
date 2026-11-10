@@ -36,12 +36,25 @@ public final class FieldValues {
     private FieldValues() {
     }
 
-    /** True for a carrier value that cannot be ranked as a number: {@code null} or {@code NaN}. */
+    /**
+     * True for a carrier value that cannot be ranked as a number: {@code null} or {@code NaN}.
+     *
+     * @param v a field carrier value, or {@code null} for an absent value
+     * @return {@code true} if {@code v} is {@code null} or a {@code Double}/{@code Float} {@code NaN}
+     */
     public static boolean isNonValue(final @Nullable Object v) {
         return v == null || (v instanceof final Double d && d.isNaN())
                 || (v instanceof final Float f && f.isNaN());
     }
 
+    /**
+     * Compares two carrier values in the pinned total order described on this class
+     * ({@code null < NaN < -Infinity < finite < +Infinity}); two {@code null}s, or two {@code NaN}s, compare equal.
+     *
+     * @param a the first carrier value, or {@code null}
+     * @param b the second carrier value, or {@code null}
+     * @return a negative number, zero or a positive number as {@code a} sorts before, with, or after {@code b}
+     */
     public static int compare(final @Nullable Object a, final @Nullable Object b) {
         final int rankA = rank(a);
         final int rankB = rank(b);

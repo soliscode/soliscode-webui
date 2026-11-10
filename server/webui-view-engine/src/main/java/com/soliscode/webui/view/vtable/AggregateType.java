@@ -7,7 +7,10 @@ package com.soliscode.webui.view.vtable;
  * than silently wrapping).
  */
 public enum AggregateType {
+    /** A {@code Long}: a sum converts exactly (overflow or a fraction fails), an average rounds half-up. */
     LONG,
+    /** A {@code Double}; an average divides at {@code DECIMAL64} precision. */
     DOUBLE,
+    /** A {@code BigDecimal}, emitted unrounded for a sum; an average divides at {@code DECIMAL64} precision. */
     DECIMAL
 }

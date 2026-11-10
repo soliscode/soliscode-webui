@@ -17,6 +17,11 @@ import com.soliscode.webui.common.field.FieldMap;
  */
 public record DerivedColumn(String id, Function<FieldMap, Object> expression) {
 
+    /**
+     * Validates the components.
+     *
+     * @throws IllegalArgumentException if {@code id} is blank
+     */
     public DerivedColumn {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(expression, "expression");

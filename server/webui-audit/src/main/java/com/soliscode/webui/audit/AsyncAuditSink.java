@@ -57,10 +57,29 @@ public final class AsyncAuditSink implements AuditSink, AutoCloseable {
     private volatile boolean closed;
     private final AtomicInteger inFlight = new AtomicInteger();
 
+    /**
+     * Creates a sink with the default buffer capacity, batch size and wait, and starts its drainer.
+     *
+     * @param durableDelegate the durable sink each drained batch and every {@link #writeSync} event goes to
+     * @param registry where the drop counters, latency timers and buffer-depth gauge are registered
+     */
     public AsyncAuditSink(final AuditSink durableDelegate, final MeterRegistry registry) {
         this(durableDelegate, registry, DEFAULT_CAPACITY, DEFAULT_MAX_BATCH, DEFAULT_MAX_WAIT_MS);
     }
 
+    /**
+     * Creates a sink and starts its drainer virtual thread.
+     *
+     * @param durableDelegate the durable sink each drained batch and every {@link #writeSync} event goes to
+     * @param registry where the drop counters, latency timers and buffer-depth gauge are registered
+     * @param capacity the bounded buffer's size in events; an event offered while it is full is dropped
+     * @param batchSize the most events the drainer hands the delegate in one write (except the final drain
+     *     after an interrupt, which takes everything left)
+     * @param waitMs how long, in milliseconds, the drainer blocks on an empty buffer before re-checking for
+     *     close; a batch is flushed as soon as an event arrives, with whatever else is already buffered
+     * @throws IllegalArgumentException if {@code capacity} or {@code batchSize} is not positive, or
+     *     {@code waitMs} is negative
+     */
     public AsyncAuditSink(
             final AuditSink durableDelegate,
             final MeterRegistry registry,

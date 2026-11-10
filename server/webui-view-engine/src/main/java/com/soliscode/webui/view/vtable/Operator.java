@@ -8,12 +8,18 @@ import com.soliscode.webui.common.record.RecordDelta;
  * its output table, maintaining only the state it needs. Operators are pure per record (no wall-clock
  * dependence in Phase 1), so replaying the same input deltas yields the same output deltas.
  *
- * <p>Single-input operators (filter, project, derive) extend {@link SingleInputOperator}; multi-input
- * operators (join, union) and stateful reducers (aggregate) implement this directly. Implementations are
- * not thread-safe; the View Engine evaluates a virtual table on a single thread.
+ * <p>Single-input operators (filter, project, derive, aggregate) extend {@link SingleInputOperator}. The
+ * multi-input operators ({@link JoinOperator}, {@link UnionOperator}) do not implement this interface:
+ * each takes its inputs through its own per-input methods. Implementations are not thread-safe; the View
+ * Engine evaluates a virtual table on a single thread.
  */
 public interface Operator {
 
-    /** Apply one input delta, emitting any resulting output deltas to {@code out}. */
+    /**
+     * Apply one input delta, emitting any resulting output deltas to {@code out}.
+     *
+     * @param input the change to the operator's input table
+     * @param out   receives the resulting output deltas
+     */
     void apply(RecordDelta input, OperatorSink out);
 }

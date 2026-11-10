@@ -9,6 +9,11 @@ public final class FilterCompileException extends RuntimeException {
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * Creates the exception.
+     *
+     * @param message a human-readable reason the filter could not be compiled
+     */
     public FilterCompileException(final String message) {
         super(message);
     }

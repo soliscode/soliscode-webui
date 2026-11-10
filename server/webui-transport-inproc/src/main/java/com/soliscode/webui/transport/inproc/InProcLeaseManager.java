@@ -35,6 +35,13 @@ public final class InProcLeaseManager implements LeaseManager {
     private final Clock clock;
     private final long ttlMillis;
 
+    /**
+     * Creates a lease registry with no holders.
+     *
+     * @param wallClock the source of the current time, in epoch milliseconds, that expiries are measured on
+     * @param ttl how long an acquire or renew holds the lease, truncated to whole milliseconds
+     * @throws IllegalArgumentException if {@code ttl} is shorter than one millisecond
+     */
     public InProcLeaseManager(final Clock wallClock, final Duration ttl) {
         this.clock = Objects.requireNonNull(wallClock, "wallClock");
         this.ttlMillis = Objects.requireNonNull(ttl, "ttl").toMillis();

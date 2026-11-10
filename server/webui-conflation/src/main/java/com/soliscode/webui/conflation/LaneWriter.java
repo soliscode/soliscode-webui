@@ -33,10 +33,16 @@ public final class LaneWriter<T> {
     private final EnumMap<Lane, Deque<T>> queues = new EnumMap<>(Lane.class);
     private final EnumMap<Lane, Integer> capacities = new EnumMap<>(Lane.class);
 
+    /** Creates a writer with the default per-lane capacities (256 command-ack and control, 512 snapshot, 1024 data). */
     public LaneWriter() {
         this(DEFAULT_CAPACITIES);
     }
 
+    /**
+     * Creates a writer with the given per-lane capacities.
+     *
+     * @param laneCapacities the most frames each lane holds; a lane missing from the map gets its default
+     */
     public LaneWriter(final Map<Lane, Integer> laneCapacities) {
         Objects.requireNonNull(laneCapacities, "laneCapacities");
         for (final Lane lane : Lane.values()) {
@@ -46,7 +52,13 @@ public final class LaneWriter<T> {
         }
     }
 
-    /** Enqueues {@code frame} on {@code lane}; returns false (no enqueue) if that lane is full. */
+    /**
+     * Enqueues {@code frame} on {@code lane}; returns false (no enqueue) if that lane is full.
+     *
+     * @param lane the lane to enqueue on
+     * @param frame the frame to append to the tail of that lane's FIFO
+     * @return {@code true} if the frame was enqueued, {@code false} if the lane was at capacity
+     */
     public boolean offer(final Lane lane, final T frame) {
         Objects.requireNonNull(lane, "lane");
         Objects.requireNonNull(frame, "frame");
@@ -60,7 +72,11 @@ public final class LaneWriter<T> {
         }
     }
 
-    /** Removes and returns the head of the highest-priority non-empty lane, or null if all empty. */
+    /**
+     * Removes and returns the head of the highest-priority non-empty lane, or null if all empty.
+     *
+     * @return the oldest frame of the highest-priority non-empty lane, or {@code null} if every lane is empty
+     */
     public @Nullable T poll() {
         synchronized (lock) {
             for (final Lane lane : Lane.values()) {
@@ -73,6 +89,12 @@ public final class LaneWriter<T> {
         }
     }
 
+    /**
+     * The number of frames queued on one lane.
+     *
+     * @param lane the lane to measure
+     * @return how many frames {@code lane} holds right now
+     */
     public int size(final Lane lane) {
         Objects.requireNonNull(lane, "lane");
         synchronized (lock) {
@@ -80,6 +102,12 @@ public final class LaneWriter<T> {
         }
     }
 
+    /**
+     * Whether one lane is at capacity, so an {@link #offer} to it would return {@code false}.
+     *
+     * @param lane the lane to check
+     * @return {@code true} if {@code lane} holds as many frames as its capacity
+     */
     public boolean isFull(final Lane lane) {
         Objects.requireNonNull(lane, "lane");
         synchronized (lock) {
@@ -87,6 +115,11 @@ public final class LaneWriter<T> {
         }
     }
 
+    /**
+     * Whether every lane is empty, so {@link #poll} would return {@code null}.
+     *
+     * @return {@code true} if no lane holds a frame
+     */
     public boolean isEmpty() {
         synchronized (lock) {
             for (final Lane lane : Lane.values()) {

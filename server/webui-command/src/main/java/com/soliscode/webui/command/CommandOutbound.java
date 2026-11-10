@@ -8,5 +8,10 @@ package com.soliscode.webui.command;
 @FunctionalInterface
 public interface CommandOutbound {
 
+    /**
+     * Delivers one lifecycle event to the originating session.
+     *
+     * @param event the event to deliver
+     */
     void emit(CommandEvent event);
 }

@@ -73,13 +73,23 @@ public final class CommandRules {
 
     private CommandRules() { }
 
-    /** A table a successful command re-reads, resolved to the source that serves it (#316). */
+    /**
+     * A table a successful command re-reads, resolved to the source that serves it (#316).
+     *
+     * @param sourceId the table's declared {@code source}, or empty if the table declares none
+     * @param tableId  the table's id, as the command's {@code refreshes} entry names it
+     */
     public record Refresh(String sourceId, String tableId) { }
 
     /**
      * Resolve each command's {@code refreshes} to {@link Refresh} pairs, for the compile. Assumes
      * {@link #check} passed; an entry it would refuse is skipped rather than guessed at. Empty below 1.29,
      * whatever the key holds, so an older document's {@code refreshes} has no effect at runtime.
+     *
+     * @param root the whole Application Definition document
+     * @return a function from one {@code commands[]} entry to its refreshes: each declared table its
+     *     {@code refreshes} names, once, in the order listed, skipping an entry that names no declared table;
+     *     it returns an empty list for every command when the document is below 1.29
      */
     public static Function<JsonNode, List<Refresh>> refreshResolver(final JsonNode root) {
         if (!refreshesApply(root)) {
@@ -115,7 +125,12 @@ public final class CommandRules {
         return tables;
     }
 
-    /** Report every rule violation in {@code root}'s {@code commands[]} as {@code (JSON pointer, message)}. */
+    /**
+     * Report every rule violation in {@code root}'s {@code commands[]} as {@code (JSON pointer, message)}.
+     *
+     * @param root the whole Application Definition document
+     * @param err  receives each violation as (JSON-pointer path, message)
+     */
     public static void check(final JsonNode root, final BiConsumer<String, String> err) {
         final Map<String, String> groupBySource = new HashMap<>();
         for (final JsonNode source : root.path("dataSources")) {
@@ -316,7 +331,9 @@ public final class CommandRules {
      * compile then fails on the id itself ({@code ParamValidator}: "param id must not be blank"); a
      * non-finite number throws first, also an IllegalArgumentException. Either way it fails closed.
      *
+     * @param value a bound's JSON node, a string or a number
      * @return the value, or null for a string that is not an exact number within the length cap
+     * @throws IllegalArgumentException for a non-finite number
      */
     public static @Nullable BigDecimal boundValue(final JsonNode value) {
         return value.isTextual() ? DecimalValues.parseBounded(value.asText(), MAX_BOUND_TEXT) : value.decimalValue();

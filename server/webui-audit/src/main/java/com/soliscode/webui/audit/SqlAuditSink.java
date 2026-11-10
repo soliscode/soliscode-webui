@@ -28,6 +28,11 @@ public final class SqlAuditSink implements AuditSink {
 
     private final JdbcTemplate jdbc;
 
+    /**
+     * Creates a sink that writes through a {@link JdbcTemplate} on the given data source.
+     *
+     * @param dataSource the database holding the {@code audit_event} table
+     */
     public SqlAuditSink(final DataSource dataSource) {
         this.jdbc = new JdbcTemplate(dataSource);
     }

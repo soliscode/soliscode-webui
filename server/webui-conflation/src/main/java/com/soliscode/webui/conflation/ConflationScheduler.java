@@ -74,11 +74,22 @@ public final class ConflationScheduler implements AutoCloseable {
     private final Map<Integer, Integer> failureStreaks = new HashMap<>();
     private @Nullable ScheduledExecutorService timer;
 
+    /**
+     * Creates a scheduler with no subscriptions and no cadence timer; {@link #start} starts the timer.
+     *
+     * @param sink where each flushed batch is delivered, always called holding {@code flushLock}
+     */
     public ConflationScheduler(final FlushSink sink) {
         this.downstream = Objects.requireNonNull(sink, "sink");
     }
 
-    /** Registers a subscription and returns the sink the view engine feeds (one per subscription). */
+    /**
+     * Registers a subscription and returns the sink the view engine feeds (one per subscription).
+     *
+     * @param subId the client's subscription id; registering an id again replaces its state, and the
+     *     previous registration's sink then feeds nothing that is ever flushed
+     * @return the sink that absorbs this subscription's deltas until it is deregistered
+     */
     public ViewDeltaSink register(final int subId) {
         final SubState state = new SubState();
         subscriptions.put(subId, state);
@@ -95,6 +106,8 @@ public final class ConflationScheduler implements AutoCloseable {
      * Stops a subscription. Waits for an in-flight delivery of it to finish, so once this returns no
      * further {@link FlushSink#onFlush} for {@code subId}'s current registration happens (a later
      * {@link #register} of the same id is a new subscription).
+     *
+     * @param subId the subscription to stop; an id that is not registered is a no-op
      */
     public void deregister(final int subId) {
         synchronized (flushLock) {
@@ -113,6 +126,8 @@ public final class ConflationScheduler implements AutoCloseable {
      * none starts until it returns. For a caller that must hold a lock the sink also takes (a session's
      * send lock) while it deregisters — taking {@code flushLock} first keeps the order
      * flushLock &rarr; sink's locks that every flush uses.
+     *
+     * @param body the work to run on the calling thread while flushes are excluded
      */
     public void excludingFlushes(final Runnable body) {
         synchronized (flushLock) {
@@ -120,7 +135,11 @@ public final class ConflationScheduler implements AutoCloseable {
         }
     }
 
-    /** Whether the current thread holds {@code flushLock} — for callers asserting their lock order. */
+    /**
+     * Whether the current thread holds {@code flushLock} — for callers asserting their lock order.
+     *
+     * @return {@code true} if the calling thread holds {@code flushLock}
+     */
     public boolean flushesHeldByCurrentThread() {
         return Thread.holdsLock(flushLock);
     }
@@ -128,6 +147,9 @@ public final class ConflationScheduler implements AutoCloseable {
     /**
      * Atomically accepts a batch of deltas for one subscription under a single lock, so a concurrent
      * flush cannot observe a partial batch (used to seed a subscription without interleaving).
+     *
+     * @param subId the subscription the deltas belong to; if it is not registered they are ignored
+     * @param deltas the deltas to absorb, in order
      */
     public void acceptAll(final int subId, final List<ViewDelta> deltas) {
         final SubState state = subscriptions.get(subId);
@@ -152,6 +174,13 @@ public final class ConflationScheduler implements AutoCloseable {
      * under it, delivered under {@code flushLock} alone, and settled under it again. A delta accepted
      * while the batch is in flight re-dirties its key, and the next flush diffs it against what was
      * actually sent, never against what was current when this one settled.
+     *
+     * <p>A {@link RuntimeException} from the sink is reported, not thrown; an {@link Error} from it
+     * propagates after the claimed keys are restored.
+     *
+     * @param subId the subscription to flush; an unregistered or inactive one, or one with nothing dirty,
+     *     is a no-op
+     * @throws IllegalStateException if called from inside a delivery on this scheduler
      */
     public void flush(final int subId) {
         synchronized (flushLock) {
@@ -250,7 +279,13 @@ public final class ConflationScheduler implements AutoCloseable {
         }
     }
 
-    /** Starts a single global cadence timer flushing all subscriptions (v1; per-view wheel later). */
+    /**
+     * Starts a single global cadence timer flushing all subscriptions (v1; per-view wheel later).
+     *
+     * @param cadenceMillis the period between {@link #flushAll} runs, in milliseconds
+     * @throws IllegalArgumentException if {@code cadenceMillis} is not positive
+     * @throws IllegalStateException if the timer has already been started
+     */
     public void start(final long cadenceMillis) {
         if (cadenceMillis <= 0) {
             throw new IllegalArgumentException("cadence must be positive");

@@ -186,11 +186,28 @@ public final class MetadataValidator {
         }
     }
 
-    /** {@link #validate(String, ValidationInputs)} with {@link ValidationInputs#SOURCE_ONLY}. Tests only. */
+    /** Creates a validator; it holds no per-document state, so one instance can validate many documents. */
+    public MetadataValidator() {
+    }
+
+    /**
+     * {@link #validate(String, ValidationInputs)} with {@link ValidationInputs#SOURCE_ONLY}. Tests only.
+     *
+     * @param json the Application Definition document, as JSON text
+     * @return every validation failure; empty when the document is valid
+     */
     public List<MetadataError> validate(final String json) {
         return validate(json, ValidationInputs.SOURCE_ONLY);
     }
 
+    /**
+     * Validate a document against the rules of doc 07, cross-checked against what the deployment knows.
+     *
+     * @param json   the Application Definition document, as JSON text
+     * @param inputs the deployment's view types and the virtual tables' output schemas (ADR-0045 D6)
+     * @return every validation failure; empty when the document is valid. JSON that does not parse, or
+     *     whose root is not an object, yields a single error at {@code /}
+     */
     public List<MetadataError> validate(final String json, final ValidationInputs inputs) {
         final JsonNode root;
         try {

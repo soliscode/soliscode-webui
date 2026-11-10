@@ -8,7 +8,7 @@ import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 
 /**
- * Base for single-input operators (filter, project, derive) whose output is a function of the current
+ * Base for single-input operators (filter, project, derive, aggregate) whose output is a function of the current
  * full input row per key. It materializes the input table — applying {@code Upsert}/{@code Patch}/
  * {@code Delete}/{@code Clear} — so subclasses always see the <em>whole</em> row (a {@code Patch} carries
  * only changed columns), then react to the resulting per-key change.
@@ -16,6 +16,10 @@ import com.soliscode.webui.common.record.RecordKey;
 public abstract class SingleInputOperator implements Operator {
 
     private final Map<RecordKey, FieldMap> input = new HashMap<>();
+
+    /** Creates the operator with an empty materialized input. */
+    public SingleInputOperator() {
+    }
 
     @Override
     public final void apply(final RecordDelta delta, final OperatorSink out) {
@@ -41,13 +45,28 @@ public abstract class SingleInputOperator implements Operator {
         }
     }
 
-    /** The full current row for {@code key} changed (insert or update). */
+    /**
+     * The full current row for {@code key} changed (insert or update).
+     *
+     * @param key the input row's key
+     * @param row the whole row after the change, with any {@code Patch} already merged in
+     * @param out receives the operator's output deltas
+     */
     protected abstract void onRow(RecordKey key, FieldMap row, OperatorSink out);
 
-    /** The row for {@code key} was removed from the input. */
+    /**
+     * The row for {@code key} was removed from the input. Called only for a key the input held.
+     *
+     * @param key the removed row's key
+     * @param out receives the operator's output deltas
+     */
     protected abstract void onRemove(RecordKey key, OperatorSink out);
 
-    /** The input was reset; by default forward a {@code Clear} downstream. */
+    /**
+     * The input was reset; by default forward a {@code Clear} downstream.
+     *
+     * @param out receives the operator's output deltas
+     */
     protected void onClear(final OperatorSink out) {
         out.emit(new RecordDelta.Clear());
     }

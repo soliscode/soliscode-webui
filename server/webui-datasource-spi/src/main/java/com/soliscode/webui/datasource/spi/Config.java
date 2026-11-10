@@ -3,9 +3,10 @@ package com.soliscode.webui.datasource.spi;
 import java.util.Optional;
 
 /**
- * Typed, read-only access to a source instance's configuration (plugin-spi.md). The host resolves
- * {@code ${NAME}} environment placeholders before the plugin sees a value (an unset variable resolves to
- * empty, with a warning).
+ * Typed, read-only access to a source instance's configuration (plugin-spi.md). For a source defined in
+ * metadata, the host resolves {@code ${NAME}} environment placeholders before the plugin sees a value (an
+ * unset variable resolves to empty, with a warning); the adapter app takes source config from Spring
+ * properties, where Spring's own placeholder resolution applies instead.
  *
  * <p>Validation against a descriptor-declared config schema, and redaction of {@code secret}-marked keys,
  * are planned (plugin-spi.md §"Config schema declaration") but not implemented: values arrive as the

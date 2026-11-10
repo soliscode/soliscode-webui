@@ -16,6 +16,12 @@ public final class ProjectOperator extends SingleInputOperator {
 
     private final List<String> columns;
 
+    /**
+     * Creates the operator.
+     *
+     * @param projectedColumns the columns each output row keeps; a column absent from the input row is omitted
+     * @throws IllegalArgumentException if the list is empty
+     */
     public ProjectOperator(final List<String> projectedColumns) {
         this.columns = List.copyOf(Objects.requireNonNull(projectedColumns, "projectedColumns"));
         if (columns.isEmpty()) {
