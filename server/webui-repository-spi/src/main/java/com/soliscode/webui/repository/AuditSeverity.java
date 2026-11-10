@@ -6,8 +6,12 @@ package com.soliscode.webui.repository;
  * #WARNING}; sink/security failures escalate to {@link #ERROR}/{@link #CRITICAL}.
  */
 public enum AuditSeverity {
+    /** Routine: most user actions. */
     INFO,
+    /** A refusal or an incomplete action: command rejects and timeouts, authorization denials. */
     WARNING,
+    /** An escalated sink or security failure. */
     ERROR,
+    /** The most severe escalation of a sink or security failure. */
     CRITICAL
 }

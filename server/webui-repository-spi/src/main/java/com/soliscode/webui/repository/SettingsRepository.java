@@ -18,10 +18,21 @@ import java.util.Optional;
  */
 public interface SettingsRepository {
 
-    /** The owner's settings documents (all scope paths), full bodies included. Empty when none. */
+    /**
+     * The owner's settings documents (all scope paths), full bodies included. Empty when none.
+     *
+     * @param userId the owner whose documents are read
+     * @return the owner's documents, one per scope path
+     */
     List<SettingDoc> list(String userId);
 
-    /** One settings document by scope-path id within the {@code userId} tenancy; empty when none. */
+    /**
+     * One settings document by scope-path id within the {@code userId} tenancy; empty when none.
+     *
+     * @param userId the owner whose document is read
+     * @param id the scope path, such as {@code global} or {@code app:<appId>}
+     * @return the document, or empty when the owner has none at that scope path
+     */
     Optional<SettingDoc> get(String userId, String id);
 
     /**
@@ -29,10 +40,19 @@ public interface SettingsRepository {
      * bumped {@code revision}. Last-writer-wins (the revision is a save counter, not an expected-version
      * guard — the WS_* frame carries no expected revision). Returns empty when rejected by a resource
      * guard (per-user document cap, or an over-size id/name/document) — never a partial write.
+     *
+     * @param userId the owner the document is stored for
+     * @param document the document to store; its {@code id} is the scope path
+     * @return the stored document with its new {@code revision}, or empty when a resource guard refused it
      */
     Optional<SettingDoc> put(String userId, SettingDoc document);
 
-    /** Removes a settings document by scope-path id within the {@code userId} tenancy; idempotent. */
+    /**
+     * Removes a settings document by scope-path id within the {@code userId} tenancy; idempotent.
+     *
+     * @param userId the owner whose document is removed
+     * @param id the scope path, such as {@code global} or {@code app:<appId>}
+     */
     void delete(String userId, String id);
 
     /**

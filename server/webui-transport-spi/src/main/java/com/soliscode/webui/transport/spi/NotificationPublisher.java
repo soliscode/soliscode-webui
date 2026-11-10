@@ -9,7 +9,11 @@ package com.soliscode.webui.transport.spi;
  */
 public interface NotificationPublisher extends AutoCloseable {
 
-    /** Publish a notification to the UI tier (already source-stamped, id + tsMicros set by the caller). */
+    /**
+     * Publish a notification to the UI tier (already source-stamped, id + tsMicros set by the caller).
+     *
+     * @param notification the notification to publish
+     */
     void publish(BusNotification notification);
 
     @Override

@@ -17,10 +17,18 @@ import com.soliscode.webui.common.field.TableSchema;
  */
 public interface QueryCursor extends AutoCloseable {
 
-    /** The column types of this query's rows. */
+    /**
+     * The column types of this query's rows.
+     *
+     * @return the result schema every row of this cursor conforms to
+     */
     TableSchema schema();
 
-    /** The next page (up to the page size); an empty list means the cursor is exhausted. */
+    /**
+     * The next page (up to the page size); an empty list means the cursor is exhausted.
+     *
+     * @return at most {@link QuerySpec#pageSize()} rows; empty once exhausted or cancelled
+     */
     List<FieldMap> nextPage();
 
     /** Abort the query; safe from any thread. */

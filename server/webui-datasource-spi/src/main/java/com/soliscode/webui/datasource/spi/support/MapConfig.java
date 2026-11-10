@@ -15,10 +15,21 @@ public final class MapConfig implements Config {
 
     private final Map<String, String> values;
 
+    /**
+     * A config over a copy of {@code entries}.
+     *
+     * @param entries the config keys and their raw string values
+     * @throws NullPointerException if {@code entries}, or any key or value in it, is null
+     */
     public MapConfig(final Map<String, String> entries) {
         this.values = Map.copyOf(Objects.requireNonNull(entries, "entries"));
     }
 
+    /**
+     * A config with no keys set, so every lookup returns its default.
+     *
+     * @return an empty config
+     */
     public static MapConfig empty() {
         return new MapConfig(Map.of());
     }

@@ -21,6 +21,21 @@ import org.jspecify.annotations.Nullable;
  * <p>Versions are per interface (ADR-0029 §8): {@link #spiVersion()} is null for an action-only
  * plugin ({@link #forActions}), and {@link #actionSpiVersion()} is null for a plugin that implements
  * no action SPI. At least one of the two is non-null.
+ *
+ * @param pluginId            the plugin's id, unique among installed plugins; never blank
+ * @param pluginVersion       the plugin's own version
+ * @param spiVersion          the data-source SPI version the plugin was built against, or null if it
+ *                            implements no data-source SPI (an action-only plugin)
+ * @param capabilities        the data-source interactions the plugin serves; non-empty exactly when
+ *                            {@code spiVersion} is non-null
+ * @param patchableConfigKeys the config keys the plugin can adopt live without a restart; empty means
+ *                            any config change restarts the source
+ * @param actionSpiVersion    the action SPI version the plugin was built against, or null if it implements
+ *                            no action SPI
+ * @param supportedParams     the param ids this plugin's tables may declare (ADR-0035), or a set holding
+ *                            {@link #ANY_PARAM} for a plugin whose params are named by its config
+ * @param entitlementParams   the params whose value decides what a caller is allowed to see, and so must
+ *                            come from the session (ADR-0035 §6); a subset of {@code supportedParams}
  */
 public record PluginDescriptor(String pluginId,
                                Version pluginVersion,
@@ -69,6 +84,16 @@ public record PluginDescriptor(String pluginId,
         this(id, version, spi, caps, patchableKeys, actionSpi, Set.of(), Set.of());
     }
 
+    /**
+     * Validates the descriptor and takes unmodifiable copies of its sets.
+     *
+     * @throws NullPointerException     if any component other than the two SPI versions is null, or a set
+     *                                  holds a null element
+     * @throws IllegalArgumentException if {@code pluginId} is blank; if both SPI versions are null; if a
+     *                                  data-source plugin declares no capability, or a plugin with no
+     *                                  data-source SPI declares one; or if {@code entitlementParams}
+     *                                  holds {@link #ANY_PARAM} or a param not in {@code supportedParams}
+     */
     public PluginDescriptor {
         Objects.requireNonNull(pluginId, "pluginId");
         Objects.requireNonNull(supportedParams, "supportedParams");
@@ -119,39 +144,81 @@ public record PluginDescriptor(String pluginId,
         patchableConfigKeys = Set.copyOf(patchableConfigKeys);
     }
 
-    /** A descriptor with no hot-patchable config keys (any config change restarts the source). */
+    /**
+     * A descriptor with no hot-patchable config keys (any config change restarts the source), for a
+     * data-source plugin implementing no action SPI and declaring no params.
+     *
+     * @param id        the plugin id
+     * @param pluginVer the plugin's own version
+     * @param spiVer    the data-source SPI version it was built against
+     * @param caps      the capabilities it hosts; must not be empty
+     */
     public PluginDescriptor(final String id, final Version pluginVer, final Version spiVer,
             final Set<Capability> caps) {
         this(id, pluginVer, spiVer, caps, Set.of(), null);
     }
 
-    /** The pre-ADR-0029 five-arg shape: a data-source plugin implementing no action SPI. */
+    /**
+     * The pre-ADR-0029 five-arg shape: a data-source plugin implementing no action SPI.
+     *
+     * @param id        the plugin id
+     * @param pluginVer the plugin's own version
+     * @param spiVer    the data-source SPI version it was built against
+     * @param caps      the capabilities it hosts; must not be empty
+     * @param patchable config keys it can hot-patch
+     */
     public PluginDescriptor(final String id, final Version pluginVer, final Version spiVer,
             final Set<Capability> caps, final Set<String> patchable) {
         this(id, pluginVer, spiVer, caps, patchable, null);
     }
 
-    /** An ACTION-ONLY plugin: no data-source SPI, and therefore no capabilities. */
+    /**
+     * An ACTION-ONLY plugin: no data-source SPI, and therefore no capabilities.
+     *
+     * @param id           the plugin id
+     * @param pluginVer    the plugin's own version
+     * @param actionSpiVer the action SPI version it was built against
+     * @return a descriptor with a null {@link #spiVersion()}, no capabilities, no patchable keys and no params
+     */
     public static PluginDescriptor forActions(final String id, final Version pluginVer,
             final Version actionSpiVer) {
         return new PluginDescriptor(id, pluginVer, null, Set.of(), Set.of(), actionSpiVer);
     }
 
-    /** Whether a table of this plugin may declare param {@code id}: named, or {@link #ANY_PARAM}. */
+    /**
+     * Whether a table of this plugin may declare param {@code id}: named, or {@link #ANY_PARAM}.
+     *
+     * @param id the param id a table declares
+     * @return {@code true} if {@link #supportedParams()} names {@code id} or holds {@link #ANY_PARAM}
+     */
     public boolean supportsParam(final String id) {
         return supportedParams.contains(id) || supportedParams.contains(ANY_PARAM);
     }
 
+    /**
+     * Whether this plugin declares {@code capability}; the host invokes only declared capabilities.
+     *
+     * @param capability the interaction shape to check
+     * @return {@code true} if {@link #capabilities()} contains it
+     */
     public boolean supports(final Capability capability) {
         return capabilities.contains(capability);
     }
 
-    /** Whether this plugin implements the data-source SPI at all. */
+    /**
+     * Whether this plugin implements the data-source SPI at all.
+     *
+     * @return {@code true} if {@link #spiVersion()} is non-null
+     */
     public boolean servesData() {
         return spiVersion != null;
     }
 
-    /** Whether this plugin implements the action SPI at all. */
+    /**
+     * Whether this plugin implements the action SPI at all.
+     *
+     * @return {@code true} if {@link #actionSpiVersion()} is non-null
+     */
     public boolean servesActions() {
         return actionSpiVersion != null;
     }

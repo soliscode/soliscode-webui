@@ -21,6 +21,7 @@ import java.util.List;
 public record BusNotification(String id, String sourceId, String severity, String title, String body,
         String eventClass, List<BusNotificationAction> actions, long tsMicros) {
 
+    /** Copies {@code actions}; a {@code null} list becomes empty. */
     public BusNotification {
         actions = actions == null ? List.of() : List.copyOf(actions);
     }

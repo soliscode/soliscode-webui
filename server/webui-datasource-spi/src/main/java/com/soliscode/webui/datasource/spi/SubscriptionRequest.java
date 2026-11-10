@@ -41,6 +41,12 @@ public record SubscriptionRequest(FieldMap params, Optional<FilterExpr> filter, 
     /** The bound a request carries when a caller states none — high enough to mean "no opinion". */
     public static final int UNBOUNDED = Integer.MAX_VALUE;
 
+    /**
+     * Validates the request; a null {@code filter} is taken as empty.
+     *
+     * @throws NullPointerException     if {@code params} is null
+     * @throws IllegalArgumentException if {@code maxRows} is not positive
+     */
     public SubscriptionRequest {
         Objects.requireNonNull(params, "params");
         if (filter == null) {
@@ -51,12 +57,22 @@ public record SubscriptionRequest(FieldMap params, Optional<FilterExpr> filter, 
         }
     }
 
-    /** A scoped request with no filter and no row bound — the ordinary shape for a scoped table. */
+    /**
+     * A scoped request with no filter and no row bound — the ordinary shape for a scoped table.
+     *
+     * @param params the declared params for the subscription's scope
+     * @return a request bounded by {@link #UNBOUNDED}
+     * @throws NullPointerException if {@code params} is null
+     */
     public static SubscriptionRequest of(final FieldMap params) {
         return new SubscriptionRequest(params, Optional.empty(), UNBOUNDED);
     }
 
-    /** The request a table with no declared params produces — what every source saw before ADR-0035. */
+    /**
+     * The request a table with no declared params produces — what every source saw before ADR-0035.
+     *
+     * @return a request with empty params, no filter, bounded by {@link #UNBOUNDED}
+     */
     public static SubscriptionRequest unscoped() {
         return new SubscriptionRequest(FieldMap.empty(), Optional.empty(), UNBOUNDED);
     }

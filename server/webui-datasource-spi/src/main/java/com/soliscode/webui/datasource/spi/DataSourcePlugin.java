@@ -30,6 +30,13 @@ public interface DataSourcePlugin extends Plugin {
     /**
      * Capability {@link Capability#SUBSCRIBE}: stream {@code table}'s records to {@code listener}
      * until the returned {@link Subscription} is closed.
+     *
+     * <p>The legacy, unscoped form: the host calls the scoped overload instead.
+     *
+     * @param table    the table to stream
+     * @param listener where records go
+     * @return the open subscription; closing it stops delivery
+     * @throws UnsupportedOperationException by default, naming the scoped overload to call instead
      */
     default Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {
         // Not "SUBSCRIBE not supported": a plugin that overrode only the SCOPED overload below reaches
@@ -61,6 +68,7 @@ public interface DataSourcePlugin extends Plugin {
      * @param table    the table to stream
      * @param request  the scope, plus a filter and row bound the plugin may honour or ignore
      * @param listener where records go
+     * @return the open subscription; closing it stops delivery
      */
     default Subscription subscribe(final TableSpec table, final SubscriptionRequest request,
             final SubscriptionListener listener) {
@@ -76,6 +84,11 @@ public interface DataSourcePlugin extends Plugin {
      * plugin keeps no timer, no prior state and no diff of its own. Capability
      * {@link Capability#SUBSCRIBE} makes it the adjunct that seeds a late subscriber directly; a
      * plugin that does not implement it there falls back to the host's cache of the live stream.
+     *
+     * @param table   the table to snapshot
+     * @param request the scope, plus the filter and row bound the snapshot must honour
+     * @return the snapshot rows; the caller closes it
+     * @throws UnsupportedOperationException by default, for a plugin that does not implement snapshots
      */
     default SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
         throw new UnsupportedOperationException(
@@ -153,6 +166,10 @@ public interface DataSourcePlugin extends Plugin {
 
     /**
      * Capability {@link Capability#QUERY}: run a paged, on-demand query, returning a {@link QueryCursor}.
+     *
+     * @param spec the query to run, its bound parameters and its page size
+     * @return a cursor over the query's result pages; the caller closes it
+     * @throws UnsupportedOperationException by default, for a plugin that does not implement queries
      */
     default QueryCursor query(final QuerySpec spec) {
         throw new UnsupportedOperationException(

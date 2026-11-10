@@ -11,6 +11,12 @@ import java.util.Objects;
  */
 public record FieldError(String field, String message) {
 
+    /**
+     * Validates the error.
+     *
+     * @throws NullPointerException     if {@code field} or {@code message} is null
+     * @throws IllegalArgumentException if {@code field} is blank
+     */
     public FieldError {
         Objects.requireNonNull(field, "field");
         Objects.requireNonNull(message, "message");
