@@ -28,14 +28,31 @@ public record CommandEnvelope(String commandId, String sourceId, UUID routeId, l
         String sessionId, FieldMap params, Map<String, String> traceContext, Duration timeout,
         List<TableRef> refreshes) {
 
-    /** A table, by the source that serves it. */
+    /**
+     * A table, by the source that serves it.
+     *
+     * @param sourceId the data source instance that serves the table
+     * @param tableId  the table, as named in the metadata
+     */
     public record TableRef(String sourceId, String tableId) {
+        /**
+         * Checks the components.
+         *
+         * @throws NullPointerException if {@code sourceId} or {@code tableId} is {@code null}
+         */
         public TableRef {
             Objects.requireNonNull(sourceId, "sourceId");
             Objects.requireNonNull(tableId, "tableId");
         }
     }
 
+    /**
+     * Checks the components and copies {@code traceContext} and {@code refreshes}.
+     *
+     * @throws NullPointerException     if any component other than {@code correlation} is {@code null}
+     * @throws IllegalArgumentException if {@code commandId} or {@code sourceId} is blank, or {@code timeout}
+     *                                  is zero or negative
+     */
     public CommandEnvelope {
         Objects.requireNonNull(commandId, "commandId");
         Objects.requireNonNull(sourceId, "sourceId");

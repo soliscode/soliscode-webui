@@ -7,6 +7,7 @@ package com.soliscode.webui.transport.spi;
  */
 public final class SingleMemberLeaseManager implements LeaseManager {
 
+    /** The shared instance; it holds no state. */
     public static final SingleMemberLeaseManager INSTANCE = new SingleMemberLeaseManager();
 
     /** The sole holding's fencing token; constant because there is never a takeover. */

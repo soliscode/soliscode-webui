@@ -6,6 +6,11 @@ import java.util.Set;
 /** Adapter-side view of the demanded-table union across all UI servers. */
 public interface DemandView {
 
+    /**
+     * The demanded table ids across all UI servers.
+     *
+     * @return the union of every UI server's current demand, as table ids
+     */
     Set<String> demandedTables();
 
     /**
@@ -22,6 +27,8 @@ public interface DemandView {
      * <p>Today the in-process transport overrides this; Kafka does not, and until its compacted demand
      * topic carries scope sets a parameterised table is simply not demandable there. That is a real
      * limitation stated out loud, rather than a source quietly serving the wrong thing.
+     *
+     * @return the union of every UI server's demanded scopes; by default, one unscoped scope per demanded table
      */
     default Set<TableScope> demandedScopes() {
         final Set<TableScope> scopes = new LinkedHashSet<>();
@@ -38,6 +45,9 @@ public interface DemandView {
      * listener must re-read {@link #demandedTables()} and tolerate spurious calls (it may fire when the union
      * is unchanged, and a transport may coalesce or drop hints). The default is a no-op — a transport without
      * a push signal relies on the caller's polling. Close the returned handle to unregister.
+     *
+     * @param listener the hint to run when the demanded union may have changed
+     * @return the registration handle; close it to unregister {@code listener}
      */
     default AutoCloseable onChange(final Runnable listener) {
         return () -> {

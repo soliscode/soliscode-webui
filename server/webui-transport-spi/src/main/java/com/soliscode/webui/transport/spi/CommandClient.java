@@ -14,9 +14,18 @@ public interface CommandClient {
      * Fire the command toward {@code adapterGroup}; the stage completes when the bus has accepted it for
      * delivery, or completes exceptionally if no owner is reachable (the router maps that to
      * {@code ROUTING_UNAVAILABLE} with no ACK).
+     *
+     * @param adapterGroup the adapter group that owns the command's source
+     * @param command      the routed command, carrying the {@code routeId} its reply is matched to
+     * @return a stage completing once the bus has accepted the command for delivery
      */
     CompletionStage<Void> send(String adapterGroup, CommandEnvelope command);
 
-    /** Register a reply handler; close the returned handle to unregister (no global leak on restart). */
+    /**
+     * Register a reply handler; close the returned handle to unregister (no global leak on restart).
+     *
+     * @param handler the consumer every {@link CommandReply} received is delivered to
+     * @return the registration handle; close it to unregister {@code handler}
+     */
     AutoCloseable onReply(Consumer<CommandReply> handler);
 }

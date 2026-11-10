@@ -8,5 +8,10 @@ package com.soliscode.webui.transport.spi;
 @FunctionalInterface
 public interface NotificationHandler {
 
+    /**
+     * Receive one notification; may be a redelivery of one already received (same {@code id}).
+     *
+     * @param notification the notification an adapter published
+     */
     void onNotification(BusNotification notification);
 }
