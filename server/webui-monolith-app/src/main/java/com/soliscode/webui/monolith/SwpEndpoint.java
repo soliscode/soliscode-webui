@@ -955,7 +955,8 @@ public final class SwpEndpoint {
 
     /**
      * The socket closed: the session, if the handshake made one, is detached and kept for the retention
-     * window so a reconnect can resume it. Only a {@code BYE} ends a session.
+     * window so a reconnect can resume it; a close alone never ends the session at once, as a {@code BYE}
+     * does.
      *
      * @param src the socket that closed
      */

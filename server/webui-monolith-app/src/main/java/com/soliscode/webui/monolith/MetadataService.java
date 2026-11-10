@@ -120,7 +120,7 @@ public final class MetadataService {
      * currently active version (if any) so it need not race the initial publish. Used to make metadata
      * activation drive the Plugin Host's data sources (ADR-0021 / O7).
      *
-     * @param listener the listener; an exception it throws is logged and does not stop the other
+     * @param listener the listener; a RuntimeException it throws is logged and does not stop the other
      *     listeners or the publish
      */
     public synchronized void subscribe(final MetadataChangeListener listener) {

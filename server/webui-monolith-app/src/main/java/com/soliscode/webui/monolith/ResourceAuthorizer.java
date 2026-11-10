@@ -238,7 +238,7 @@ public final class ResourceAuthorizer {
     /**
      * True iff {@code roles} satisfy every gate over {@code tableRef} — see the class javadoc.
      *
-     * @param roles the session's roles, from the validated access token
+     * @param roles the session's roles (its token's realm roles, or DEV mode's configured ones)
      * @param tableRef the table a subscription names
      * @return {@code true} if the app gate, the table's document gate and its configured gate all pass;
      *     always {@code false} before an activation has been indexed, or after one for a different app
@@ -281,7 +281,7 @@ public final class ResourceAuthorizer {
      * re-points a virtual table at a differently-gated source with an identical output schema fences
      * nobody. Within doc 09 (which asks for the sweep on a ROLE change), and a gap — see #233.
      *
-     * @param roles the session's roles, from the validated access token
+     * @param roles the session's roles (its token's realm roles, or DEV mode's configured ones)
      * @param tableRef the table a subscription names
      * @param contract the subscription's contract for {@code tableRef}, or null when it has none
      * @return {@code true} if {@link #canSubscribe} admits {@code tableRef} and every one of the
@@ -319,7 +319,7 @@ public final class ResourceAuthorizer {
      * something it may read, is dropped where {@code current} alone would allow it. Its re-subscribe is
      * accepted against the current contract alone, so the floor binds only the live subscription.
      *
-     * @param roles     the session's roles, from the validated access token
+     * @param roles     the session's roles (its token's realm roles, or DEV mode's configured ones)
      * @param tableRef  the table the live subscription reads
      * @param current   what {@code tableRef} reads now, from the active contract
      * @param committed what it read when this subscription was admitted, or null when it remembered none

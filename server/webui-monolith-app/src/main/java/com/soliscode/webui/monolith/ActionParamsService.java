@@ -84,7 +84,9 @@ public interface ActionParamsService {
     /**
      * Resolve defaults and options for one action over one selection.
      *
-     * @param request the action and selection, already validated by the frame handler
+     * @param request the action and selection, as the session admitted it: the action is in the caller's
+     *                action index and, when a table is named, the caller may read it and it belongs to the
+     *                action; the session's classification checks both before calling
      * @return the defaults and options, or a failed answer carrying the reason
      */
     Answer resolve(Request request);

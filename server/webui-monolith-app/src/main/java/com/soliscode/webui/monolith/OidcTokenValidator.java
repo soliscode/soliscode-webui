@@ -46,7 +46,7 @@ public final class OidcTokenValidator {
     private final SessionClaims sessionClaims;
 
     /**
-     * Builds a validator for one issuer. The JWKS is fetched lazily, on the first validation.
+     * Builds a validator for one issuer, with an RS256-only key selector over the issuer's JWKS.
      *
      * @param issuer     the exact {@code iss} a token must carry
      * @param audience   the audience the token's {@code aud} must include

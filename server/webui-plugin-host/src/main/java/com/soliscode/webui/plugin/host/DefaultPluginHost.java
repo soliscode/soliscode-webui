@@ -1077,7 +1077,8 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      *
      * @param tableId the table whose source refused — an input of a virtual table, not necessarily the
      *                table that was asked about
-     * @param reason  the plugin's reason, never blank, cut to at most 256 characters
+     * @param reason  the plugin's reason; the host never builds one from a blank reason, and cuts it to at
+     *                most 256 characters
      */
     public record ScopeRefusal(String tableId, String reason) { }
 

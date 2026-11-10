@@ -35,7 +35,7 @@ public final class CommandService implements AutoCloseable {
     @FunctionalInterface
     public interface TableRefresher {
         /**
-         * Re-read every held scope of one table. A failure thrown here is logged by the service and does
+         * Re-read every held scope of one table. A RuntimeException thrown here is logged by the service and does
          * not stop the command's other tables from refreshing.
          *
          * @param sourceId the data source that serves the table, as bound onto the command at submit
