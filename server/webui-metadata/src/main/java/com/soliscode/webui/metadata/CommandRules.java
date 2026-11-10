@@ -12,6 +12,8 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.common.field.DecimalValues;
 
@@ -270,7 +272,8 @@ public final class CommandRules {
         }
     }
 
-    private static BigDecimal bound(final String commandId, final String id, final JsonNode param,
+    /** @return the bound's value, or null when it is absent or was refused (already reported). */
+    private static @Nullable BigDecimal bound(final String commandId, final String id, final JsonNode param,
             final String field, final String scalar, final String base, final BiConsumer<String, String> err) {
         final JsonNode value = param.get(field);
         if (value == null || value.isNull()) {
@@ -312,8 +315,10 @@ public final class CommandRules {
      * not refuse first, an empty id: a malformed string there reads as null ({@code parseBounded}) and the
      * compile then fails on the id itself ({@code ParamValidator}: "param id must not be blank"); a
      * non-finite number throws first, also an IllegalArgumentException. Either way it fails closed.
+     *
+     * @return the value, or null for a string that is not an exact number within the length cap
      */
-    public static BigDecimal boundValue(final JsonNode value) {
+    public static @Nullable BigDecimal boundValue(final JsonNode value) {
         return value.isTextual() ? DecimalValues.parseBounded(value.asText(), MAX_BOUND_TEXT) : value.decimalValue();
     }
 }

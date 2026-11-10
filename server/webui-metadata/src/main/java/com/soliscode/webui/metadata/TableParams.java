@@ -8,6 +8,8 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BiConsumer;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
@@ -104,7 +106,7 @@ final class TableParams {
      * @return the declared params, for the view-side checks
      */
     static List<Declared> check(final JsonNode table, final String base,
-            final Map<String, String> columnTypes, final List<String> keyColumns,
+            final @Nullable Map<String, String> columnTypes, final List<String> keyColumns,
             final String version, final BiConsumer<String, String> err) {
         final JsonNode params = table.path("params");
         if (params.isMissingNode() || params.isNull()) {
@@ -144,7 +146,7 @@ final class TableParams {
 
     /** @return whether the param is well-formed enough for the view-side rules to reason about. */
     private static boolean checkOne(final JsonNode param, final String base,
-            final Map<String, String> columnTypes, final List<String> keyColumns,
+            final @Nullable Map<String, String> columnTypes, final List<String> keyColumns,
             final Set<String> ids, final String version, final BiConsumer<String, String> err) {
         final String id = param.path("id").asText("");
         if (id.isBlank()) {
@@ -296,7 +298,7 @@ final class TableParams {
      * files in one panel, a long way from this file.
      */
     private static void checkScopedTableContract(final JsonNode param, final String base,
-            final String id, final Map<String, String> columnTypes, final List<String> keyColumns,
+            final String id, final @Nullable Map<String, String> columnTypes, final List<String> keyColumns,
             final BiConsumer<String, String> err) {
         final String column = param.path("column").asText(id);
         if (columnTypes == null) {

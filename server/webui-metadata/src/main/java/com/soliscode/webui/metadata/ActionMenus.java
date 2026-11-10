@@ -7,6 +7,8 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.regex.Pattern;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
@@ -70,7 +72,7 @@ final class ActionMenus {
      * and the blank rule is spelled in codepoints ({@link #BLANK_SEGMENT}) rather than delegated — see
      * that field for the measurements, and #141 for the last time "whitespace" meant two things.
      */
-    static List<String> segments(final String path) {
+    static @Nullable List<String> segments(final String path) {
         if (path.isEmpty() || path.charAt(0) == SEPARATOR
                 || path.charAt(path.length() - 1) == SEPARATOR) {
             return null;
@@ -95,7 +97,7 @@ final class ActionMenus {
      * @return the action's resolved path segments, or null when it declared none or a malformed one —
      *     the caller collects them to detect a branch/leaf collision across the surface.
      */
-    static List<String> check(final JsonNode action, final String base, final ActionControls.Site site,
+    static @Nullable List<String> check(final JsonNode action, final String base, final ActionControls.Site site,
             final BiConsumer<String, String> err) {
         checkPlacement(action, base, site, err);
         checkBulkMode(action, base, site, err);
@@ -195,9 +197,12 @@ final class ActionMenus {
      * holds its row actions plus every inherited action placed {@code context}. Checking a list at a
      * time therefore misses exactly the collisions that involve two different scopes — which is most of
      * them, since a path an author repeats is most easily repeated one scope up.
+     *
+     * <p>{@code path} is null when the action declared no menu path or a malformed one (reported), and
+     * {@code placement} when it declared none.
      */
-    record Entry(ActionControls.Scope scope, String panelId, String viewId, List<String> path,
-            JsonNode toolbars, String placement, String base) {
+    record Entry(ActionControls.Scope scope, @Nullable String panelId, @Nullable String viewId,
+            @Nullable List<String> path, JsonNode toolbars, @Nullable String placement, String base) {
     }
 
     /** Accumulates entries and the set of views, so surfaces can be derived once the document is read. */

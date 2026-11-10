@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
@@ -57,10 +59,11 @@ public final class ViewTypeCatalog {
         final List<String> problems = new ArrayList<>();
         byOrigin.forEach((origin, json) -> {
             final PackDeclaration.Parsed p = PackDeclaration.parse(json);
-            if (p.declaration() == null) {
+            final PackDeclaration declaration = p.declaration();
+            if (declaration == null) {
                 problems.add(origin + ": " + p.errors());
             } else {
-                parsed.add(p.declaration());
+                parsed.add(declaration);
             }
         });
         if (!problems.isEmpty()) {
@@ -70,12 +73,12 @@ public final class ViewTypeCatalog {
     }
 
     /** The pack view type {@code type} names, or null when it is not an installed pack's. */
-    public PackDeclaration.ViewType packType(final String type) {
+    public PackDeclaration.@Nullable ViewType packType(final String type) {
         return packTypes.get(type);
     }
 
     /** The installed declaration with this pack id, or null. */
-    public PackDeclaration pack(final String id) {
+    public @Nullable PackDeclaration pack(final String id) {
         return packs.get(id);
     }
 

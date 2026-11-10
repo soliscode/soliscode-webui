@@ -5,6 +5,8 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BiConsumer;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
@@ -57,7 +59,7 @@ final class ChartColumns {
         }
     }
 
-    static void checkCartesian(final JsonNode config, final String base, final Map<String, String> columns,
+    static void checkCartesian(final JsonNode config, final String base, final @Nullable Map<String, String> columns,
             final BiConsumer<String, String> err) {
         if (columns == null) {
             return;

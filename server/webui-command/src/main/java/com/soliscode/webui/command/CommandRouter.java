@@ -14,7 +14,8 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
+
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.transport.spi.CommandClient;
@@ -51,14 +52,14 @@ public final class CommandRouter implements AutoCloseable {
 
     private static final System.Logger LOG = System.getLogger(CommandRouter.class.getName());
 
-    private final AtomicReference<CommandCatalog> catalog;
+    private volatile CommandCatalog catalog;
     private final CommandClient client;
     private final CommandAdmission admission;
     private final CommandAudit audit;
     private final DeadlineScheduler scheduler;
     private final int maxInFlightPerSession;
     private final Executor auditExecutor;
-    private final ExecutorService ownedAuditExecutor;
+    private final @Nullable ExecutorService ownedAuditExecutor;
 
     private final Map<String, CommandState> byCorrelation = new ConcurrentHashMap<>();
     private final Map<UUID, CommandState> byRoute = new ConcurrentHashMap<>();
@@ -90,7 +91,7 @@ public final class CommandRouter implements AutoCloseable {
             final CommandAdmission commandAdmission, final CommandAudit commandAudit,
             final DeadlineScheduler deadlineScheduler, final int inFlightLimit, final Executor executor,
             final boolean ownExecutor) {
-        this.catalog = new AtomicReference<>(Objects.requireNonNull(initialCatalog, "initialCatalog"));
+        this.catalog = Objects.requireNonNull(initialCatalog, "initialCatalog");
         this.client = Objects.requireNonNull(commandClient, "client");
         this.admission = Objects.requireNonNull(commandAdmission, "admission");
         this.audit = Objects.requireNonNull(commandAudit, "audit");
@@ -103,17 +104,17 @@ public final class CommandRouter implements AutoCloseable {
 
     /** The catalog currently in force — the same snapshot {@link #submit} would route against. */
     public CommandCatalog catalog() {
-        return catalog.get();
+        return catalog;
     }
 
     /** Atomically replace the catalog on metadata activation (in-flight commands keep their compiled form). */
     public void activate(final CommandCatalog newCatalog) {
-        catalog.set(Objects.requireNonNull(newCatalog, "newCatalog"));
+        catalog = Objects.requireNonNull(newCatalog, "newCatalog");
     }
 
     /** Submit a command for the full lifecycle (command-router.md). */
     public void submit(final CommandContext ctx, final CommandFrame frame) {
-        final CompiledCommand command = catalog.get().find(frame.commandId()).orElse(null);
+        final CompiledCommand command = catalog.find(frame.commandId()).orElse(null);
         if (command == null) {
             rejectImmediate(ctx, frame, null, UNKNOWN_COMMAND, "no such command", List.of());
             return;
@@ -207,7 +208,8 @@ public final class CommandRouter implements AutoCloseable {
         // else: a reply for an unknown/expired route (restart race) — dropped
     }
 
-    private void rejectImmediate(final CommandContext ctx, final CommandFrame frame, final CompiledCommand command,
+    private void rejectImmediate(final CommandContext ctx, final CommandFrame frame,
+            final @Nullable CompiledCommand command,
             final String code, final String message, final List<CommandEvent.FieldError> errors) {
         final UUID routeId = UUID.randomUUID();
         final FieldMap redacted = command == null ? FieldMap.empty()
@@ -219,7 +221,7 @@ public final class CommandRouter implements AutoCloseable {
     }
 
     /** Execute the side effects decided by a reducer transition, outside the per-command lock. */
-    private void run(final CommandState state, final Action action) {
+    private void run(final CommandState state, final @Nullable Action action) {
         if (action == null) {
             return;
         }
@@ -282,7 +284,8 @@ public final class CommandRouter implements AutoCloseable {
         final FieldMap.Builder builder = FieldMap.builder();
         for (final String column : params.columns()) {
             if (!sensitiveIds.contains(column)) {
-                builder.put(column, params.get(column));
+                builder.put(column, Objects.requireNonNull(params.get(column),
+                        "a FieldMap holds no null value, and this is one of its own columns"));
             }
         }
         return builder.build();
@@ -320,8 +323,8 @@ public final class CommandRouter implements AutoCloseable {
      * {@link CommandState#onAckEmitted} to drain a reply that raced the emit and otherwise arm the deadline
      * — so the ACK is always externally emitted before any terminal or timeout (#95).
      */
-    private record Action(List<CommandEvent> events, String outcome,
-            DeadlineScheduler.Cancellable cancelDeadline, boolean releaseInFlight, boolean drainAfterAck) {
+    private record Action(List<CommandEvent> events, @Nullable String outcome,
+            DeadlineScheduler.@Nullable Cancellable cancelDeadline, boolean releaseInFlight, boolean drainAfterAck) {
     }
 
     /**
@@ -338,16 +341,16 @@ public final class CommandRouter implements AutoCloseable {
         private final long timeoutMs;
 
         private boolean auditDone;
-        private CommandAudit.Disposition auditDisposition;
+        private CommandAudit.@Nullable Disposition auditDisposition;
         private boolean handoffDone;
         private boolean acked;
         // Set by run() AFTER the ACK is externally emitted (an emission-observed gate, NOT the ACK-decision
         // gate `acked`): a reply arriving before this is buffered, not terminated independently (#95).
         private boolean ackEmitted;
         private boolean terminal;
-        private CommandReply bufferedReply;
-        private CommandEvent cachedTerminalEvent;
-        private DeadlineScheduler.Cancellable deadline;
+        private @Nullable CommandReply bufferedReply;
+        private @Nullable CommandEvent cachedTerminalEvent;
+        private DeadlineScheduler.@Nullable Cancellable deadline;
 
         private CommandState(final CommandContext context, final long correlationId, final UUID route,
                 final int paramsFingerprint, final long timeout) {
@@ -358,18 +361,18 @@ public final class CommandRouter implements AutoCloseable {
             this.timeoutMs = timeout;
         }
 
-        synchronized Action onAuditDone(final CommandAudit.Disposition disposition) {
+        synchronized @Nullable Action onAuditDone(final CommandAudit.Disposition disposition) {
             auditDone = true;
             auditDisposition = disposition;
             return maybeAck();
         }
 
-        synchronized Action onHandoffDone() {
+        synchronized @Nullable Action onHandoffDone() {
             handoffDone = true;
             return maybeAck();
         }
 
-        synchronized Action onHandoffFailed() {
+        synchronized @Nullable Action onHandoffFailed() {
             if (terminal) {
                 return null;
             }
@@ -377,7 +380,7 @@ public final class CommandRouter implements AutoCloseable {
                     "command could not be routed", List.of()), "REJECT:" + ROUTING_UNAVAILABLE);
         }
 
-        private Action maybeAck() {
+        private @Nullable Action maybeAck() {
             if (acked || terminal || !auditDone || !handoffDone) {
                 return null;
             }
@@ -415,7 +418,7 @@ public final class CommandRouter implements AutoCloseable {
          * Records the emission and drains a reply that raced the emit into a terminal (so ACK precedes it);
          * returns null when no reply raced in (run then arms the deadline) — #95.
          */
-        synchronized Action onAckEmitted() {
+        synchronized @Nullable Action onAckEmitted() {
             ackEmitted = true;
             if (bufferedReply != null) {
                 final CommandReply reply = bufferedReply;
@@ -426,7 +429,7 @@ public final class CommandRouter implements AutoCloseable {
             return null;
         }
 
-        synchronized Action onReply(final CommandReply reply) {
+        synchronized @Nullable Action onReply(final CommandReply reply) {
             if (terminal) {
                 return null;                  // late reply after a terminal — dropped
             }
@@ -443,7 +446,7 @@ public final class CommandRouter implements AutoCloseable {
                     reply instanceof CommandReply.Reject r ? "REJECT:" + r.code() : "RESULT");
         }
 
-        synchronized Action onTimeout() {
+        synchronized @Nullable Action onTimeout() {
             if (terminal) {
                 return null;   // the deadline is armed at ACK, so a timeout can only race a reply, never precede ACK
             }
@@ -464,7 +467,7 @@ public final class CommandRouter implements AutoCloseable {
             }
         }
 
-        synchronized CommandEvent cachedTerminal() {
+        synchronized @Nullable CommandEvent cachedTerminal() {
             return cachedTerminalEvent;
         }
 

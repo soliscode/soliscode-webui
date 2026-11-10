@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
@@ -174,7 +176,7 @@ final class ViewParams {
      * one directory scopes `dir` and leaves `path` free, and requiring both would forbid the listing.
      */
     private static void checkTableViewParams(final JsonNode view, final String base,
-            final Map<String, String> columns, final BiConsumer<String, String> err) {
+            final @Nullable Map<String, String> columns, final BiConsumer<String, String> err) {
         if (!view.path("params").isObject() || view.path("params").isEmpty()) {
             err.accept(base + "/params", "params must be a non-empty object");
             return;

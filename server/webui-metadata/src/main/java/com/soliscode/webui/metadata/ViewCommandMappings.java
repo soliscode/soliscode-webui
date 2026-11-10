@@ -5,6 +5,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.expr.ExprParseException;
 import com.soliscode.webui.expr.ExprParser;
@@ -33,8 +35,8 @@ final class ViewCommandMappings {
      * @param commands command id → its shape, every command in the document
      */
     static void check(final JsonNode view, final String base, final String version,
-            final PackDeclaration.ViewType packType, final boolean isPack, final Map<String, CommandShape> commands,
-            final BiConsumer<String, String> err) {
+            final PackDeclaration.@Nullable ViewType packType, final boolean isPack,
+            final Map<String, CommandShape> commands, final BiConsumer<String, String> err) {
         if (!view.has("commands")) {
             return;
         }

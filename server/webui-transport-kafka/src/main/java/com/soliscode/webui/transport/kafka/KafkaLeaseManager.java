@@ -32,6 +32,7 @@ import org.apache.kafka.common.errors.TopicExistsException;
 import org.apache.kafka.common.errors.WakeupException;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.webui.transport.spi.LeaseManager;
 import com.soliscode.webui.transport.spi.SourceLease;
@@ -67,8 +68,8 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
     private final Object startLock = new Object();
     // A DEDICATED producer (not the transport's) so its max.block.ms bounds the heartbeat append — the shared
     // record-path producer's default 60 s block would hang the heartbeat under the source-controller lock.
-    private Producer<byte[], byte[]> producer;
-    private LockConsumer consumer;
+    private @Nullable Producer<byte[], byte[]> producer; // null until started, and again once closed
+    private @Nullable LockConsumer consumer;
     private volatile boolean closed;
 
     KafkaLeaseManager(final String servers, final String topic, final Duration ttl,
@@ -152,14 +153,16 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
 
     private void verifyLockTopic() {
         try {
-            final int partitions = admin.describeTopics(List.of(lockTopic)).allTopicNames().get()
-                    .get(lockTopic).partitions().size();
+            final int partitions = Objects.requireNonNull(admin.describeTopics(List.of(lockTopic)).allTopicNames()
+                    .get().get(lockTopic), "describeTopics answers for the topic it was asked about")
+                    .partitions().size();
             if (partitions != 1) {
                 throw new IllegalStateException("lock topic " + lockTopic + " must have 1 partition, has "
                         + partitions);
             }
             final ConfigResource resource = new ConfigResource(ConfigResource.Type.TOPIC, lockTopic);
-            final Config config = admin.describeConfigs(List.of(resource)).all().get().get(resource);
+            final Config config = Objects.requireNonNull(admin.describeConfigs(List.of(resource)).all().get()
+                    .get(resource), "describeConfigs answers for the resource it was asked about");
             final String cleanup = value(config, TopicConfig.CLEANUP_POLICY_CONFIG);
             final Set<String> policies = cleanup == null ? Set.of()
                     : Arrays.stream(cleanup.split(",")).map(String::trim).collect(Collectors.toSet());
@@ -193,12 +196,12 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
         }
     }
 
-    private static String value(final Config config, final String key) {
+    private static @Nullable String value(final Config config, final String key) {
         final var entry = config.get(key);
         return entry == null ? null : entry.value();
     }
 
-    private static long parseLong(final String s, final long fallback) {
+    private static long parseLong(final @Nullable String s, final long fallback) {
         try {
             return s == null ? fallback : Long.parseLong(s.trim());
         } catch (final NumberFormatException e) {
@@ -279,12 +282,13 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
             }
             // Recompute time AFTER the read-back: a slow round-trip must not report a just-expired lease held.
             final LockMaterializer.Tenure fin = materializer.holderIfLive(source, clock.millis());
-            held = fin != null && fin.holder().equals(member);
-            if (held) {
+            final boolean nowHeld = fin != null && fin.holder().equals(member);
+            held = nowHeld; // written before the epoch, as before
+            if (fin != null && nowHeld) {
                 heldAcqOffset = fin.acqOffset();
                 heldEpoch = fin.acqOffset() + 1L;
             }
-            return held;
+            return nowHeld;
         }
 
         @Override
@@ -348,13 +352,16 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
                     for (final ConsumerRecord<byte[], byte[]> record : records) {
                         final byte[] key = record.key();
                         // A null-key record is malformed (a lock record is always keyed by sourceId) — skip
-                        // its election but still ADVANCE the read-back watermark (apply() with a null claim),
-                        // so one bad record can't NPE-kill the consumer and strand every handle's read-back.
+                        // its election but still ADVANCE the read-back watermark (skip()), so one bad record
+                        // can't NPE-kill the consumer and strand every handle's read-back.
                         if (key == null) {
                             LOG.log(System.Logger.Level.WARNING,
                                     () -> "swp.lock record with null key at offset " + record.offset()
                                             + "; skipping");
-                            materializer.apply(null, null, record.offset(), record.timestamp());
+                            // Unverified at this site: LockMaterializerTest covers skip() itself, but no test
+                            // drives a keyless record through this loop (it needs a broker), so replacing
+                            // this call with a bare continue would leave the suite green.
+                            materializer.skip(record.offset());
                             continue;
                         }
                         materializer.apply(new String(key, StandardCharsets.UTF_8),

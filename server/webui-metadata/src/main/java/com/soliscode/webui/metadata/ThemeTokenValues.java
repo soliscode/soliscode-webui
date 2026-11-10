@@ -4,6 +4,8 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
@@ -74,7 +76,7 @@ public final class ThemeTokenValues {
      * theme's {@code tokens}. Non-string and empty values are skipped, as the client's {@code strRecord}
      * drops them.
      */
-    public static String themeTokenError(final JsonNode theme) {
+    public static @Nullable String themeTokenError(final JsonNode theme) {
         final JsonNode tokens = theme.path("tokens");
         if ("density".equals(theme.path("kind").asText("color"))) {
             return mapError(Kind.DENSITY, tokens, "tokens");
@@ -88,7 +90,7 @@ public final class ThemeTokenValues {
         return error != null ? error : mapError(Kind.COLOR, tokens.path("component"), "tokens.component");
     }
 
-    private static String mapError(final Kind kind, final JsonNode map, final String where) {
+    private static @Nullable String mapError(final Kind kind, final JsonNode map, final String where) {
         if (!map.isObject()) {
             return null;
         }
@@ -106,7 +108,7 @@ public final class ThemeTokenValues {
         return null;
     }
 
-    private static String seriesError(final JsonNode series, final String where) {
+    private static @Nullable String seriesError(final JsonNode series, final String where) {
         if (!series.isArray()) {
             return null;
         }
@@ -119,7 +121,7 @@ public final class ThemeTokenValues {
         return null;
     }
 
-    private static String seedsError(final JsonNode seeds) {
+    private static @Nullable String seedsError(final JsonNode seeds) {
         if (!seeds.isObject()) {
             return null;
         }

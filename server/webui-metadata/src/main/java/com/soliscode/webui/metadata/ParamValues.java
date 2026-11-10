@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.util.Map;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.common.field.DecimalValues;
 import com.soliscode.webui.common.field.ScopeValues;
@@ -141,8 +143,10 @@ public final class ParamValues {
      *       and then refuse every subscribe forever. {@code coerce} refuses rather than rounds, so
      *       {@code 1.9} for an `int64` is still rejected.</li>
      * </ul>
+     *
+     * <p>A null {@code raw} (the token does not carry the claim) supplies nothing: null.
      */
-    public static Object scalarClaimValue(final String type, final Object raw) {
+    public static @Nullable Object scalarClaimValue(final String type, final @Nullable Object raw) {
         if (raw == null || raw instanceof Iterable || raw instanceof Map || raw.getClass().isArray()) {
             return null;
         }
@@ -159,9 +163,9 @@ public final class ParamValues {
      * parsed to a double, so the scale is gone and the scope would silently match no row (#186). It is
      * the one kind whose looser reading is wrong rather than merely absent. {@code float64} additionally
      * requires finiteness — {@code 1e400} is a JSON number whose double is Infinity, which coerces
-     * non-null and would otherwise become a scope nobody can name (#188).
+     * non-null and would otherwise become a scope nobody can name (#188). A null literal matches no type.
      */
-    public static boolean kindMatches(final String type, final JsonNode literal) {
+    public static boolean kindMatches(final String type, final @Nullable JsonNode literal) {
         if (literal == null) {
             return false;
         }
@@ -180,9 +184,9 @@ public final class ParamValues {
      * <p>The declared type is the authority, not the wire carrier. Refusals rather than roundings
      * throughout: a float64 {@code 1.9} for an int64 param is not a narrower scope, it is a different
      * value, and {@code Boolean.valueOf} would map every non-"true" string to false so that
-     * {@code "lol-nope"} resolved to a real scope of {@code false}.
+     * {@code "lol-nope"} resolved to a real scope of {@code false}. A null {@code raw} coerces to null.
      */
-    public static Object coerce(final String type, final Object raw) {
+    public static @Nullable Object coerce(final String type, final @Nullable Object raw) {
         if (raw == null) {
             return null;
         }
@@ -250,8 +254,10 @@ public final class ParamValues {
      * param published cleanly before this change, because the entry was read with {@code asText()}.
      * Refusing it now would break documents outside this repo for no defect — and for a BUNDLED
      * document a publish refusal is not an error, it is a server that will not boot.
+     *
+     * <p>A null entry is not admissible: false.
      */
-    public static boolean entryKindMatches(final String type, final JsonNode entry) {
+    public static boolean entryKindMatches(final String type, final @Nullable JsonNode entry) {
         if (entry == null || !entry.isValueNode()) {
             return false;
         }
@@ -263,8 +269,11 @@ public final class ParamValues {
         return "decimal".equals(type) ? kindMatches(type, entry) : true;
     }
 
-    /** Kind check and coercion together, for a declared literal or enumeration entry. */
-    public static Object fromLiteral(final String type, final JsonNode literal) {
+    /**
+     * Kind check and coercion together, for a declared literal or enumeration entry: the value, or
+     * null when the literal's kind cannot express {@code type} or it does not coerce.
+     */
+    public static @Nullable Object fromLiteral(final String type, final JsonNode literal) {
         if (!kindMatches(type, literal)) {
             return null;
         }
@@ -293,7 +302,7 @@ public final class ParamValues {
      * toPlainString()} is the amplifier, so bounding after the whole canonical form is built is an
      * OutOfMemoryError rather than a rejection.
      */
-    private static Object boundedDecimal(final String text) {
+    private static @Nullable Object boundedDecimal(final String text) {
         // A PARAM's population: an identity value someone typed. The row population is different and
         // lives with its own caller — see DecimalValues.
         final BigDecimal parsed = DecimalValues.parseBounded(text, MAX_DECIMAL_TEXT);
@@ -309,7 +318,7 @@ public final class ParamValues {
     }
 
     /** A double, or null when it is not finite — NaN and the infinities are not scopes. */
-    private static Object finiteOrNull(final double value) {
+    private static @Nullable Object finiteOrNull(final double value) {
         return Double.isFinite(value) ? value : null;
     }
 
@@ -325,7 +334,7 @@ public final class ParamValues {
      * still refuses what it should: {@code 1.5} is not an integer, and {@code 99999999999999999999}
      * does not fit.
      */
-    private static Object exactLong(final Object raw, final String text) {
+    private static @Nullable Object exactLong(final Object raw, final String text) {
         if (raw instanceof final Long value) {
             return value;
         }
@@ -340,7 +349,7 @@ public final class ParamValues {
     }
 
     /** A boolean, or null for anything that is not exactly `true` or `false`. */
-    private static Object exactBool(final Object raw, final String text) {
+    private static @Nullable Object exactBool(final Object raw, final String text) {
         if (raw instanceof final Boolean value) {
             return value;
         }
@@ -354,8 +363,8 @@ public final class ParamValues {
         return null;
     }
 
-    /** An enumeration entry's value, by its own (narrower) kind rule and the shared coercion. */
-    public static Object fromEntry(final String type, final JsonNode entry) {
+    /** An enumeration entry's value, by its own (narrower) kind rule and the shared coercion, or null. */
+    public static @Nullable Object fromEntry(final String type, final JsonNode entry) {
         if (!entryKindMatches(type, entry)) {
             return null;
         }

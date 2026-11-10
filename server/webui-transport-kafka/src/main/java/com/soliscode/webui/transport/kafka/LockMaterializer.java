@@ -3,6 +3,8 @@ package com.soliscode.webui.transport.kafka;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * The pure, deterministic state machine behind the Kafka adapter-group lease (issue #44). It folds the
  * {@code swp.lock} log — the same records whether replayed from the beginning on bootstrap or tailed live —
@@ -48,8 +50,11 @@ final class LockMaterializer {
         this.ttlMillis = leaseTtlMillis;
     }
 
-    /** Fold one lock record (key = {@code sourceId}, value already decoded) at {@code offset}, ts {@code T}. */
-    void apply(final String sourceId, final LockClaim claim, final long offset, final long recordTs) {
+    /**
+     * Fold one lock record (key = {@code sourceId}, value already decoded) at {@code offset}, ts {@code T}. A
+     * null {@code claim} (a malformed value) elects nothing but still advances the read-back watermark.
+     */
+    void apply(final String sourceId, final @Nullable LockClaim claim, final long offset, final long recordTs) {
         if (claim != null) {
             final long prior = logicalTs.getOrDefault(sourceId, Long.MIN_VALUE);
             final long logical = Math.max(recordTs, prior);
@@ -61,6 +66,11 @@ final class LockMaterializer {
             logicalTs.put(sourceId, logical);
             elect(sourceId, claim, offset, logical);
         }
+        advance(offset);
+    }
+
+    /** A record with no key: no election, but the read-back watermark still advances past it. */
+    void skip(final long offset) {
         advance(offset);
     }
 
@@ -118,7 +128,7 @@ final class LockMaterializer {
     }
 
     /** The tenure holding {@code sourceId} iff live as of {@code nowMillis} (wall clock), else {@code null}. */
-    Tenure holderIfLive(final String sourceId, final long nowMillis) {
+    @Nullable Tenure holderIfLive(final String sourceId, final long nowMillis) {
         final Tenure cur = current.get(sourceId);
         return cur != null && nowMillis - cur.lastTs() < ttlMillis ? cur : null;
     }

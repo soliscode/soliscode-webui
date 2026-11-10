@@ -3,7 +3,9 @@ package com.soliscode.webui.transport.kafka;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The deterministic election state machine (issue #44) — Kafka-free. Every case drives the SAME record
@@ -180,5 +182,16 @@ class LockMaterializerTest {
         assertEquals("C", a.holder());
         assertEquals(a.holder(), b.holder(), "replay reproduces the live holder");
         assertEquals(a.acqOffset(), b.acqOffset(), "replay reproduces the epoch");
+    }
+
+    @Test
+    void aKeylessRecordOrAMalformedClaimElectsNothingButAdvancesTheReadBack() {
+        final LockMaterializer m = new LockMaterializer(TTL);
+        assertFalse(m.awaitProcessed(0L, 1L), "nothing folded yet");
+        m.skip(0L); // a record with no key
+        assertTrue(m.awaitProcessed(0L, 1L), "a keyless record still advances the watermark");
+        m.apply(S, null, 1L, 1_000L); // a keyed record whose value does not decode
+        assertTrue(m.awaitProcessed(1L, 1L), "a malformed claim still advances the watermark");
+        assertNull(m.holderIfLive(S, 1_000L), "neither elects anyone");
     }
 }

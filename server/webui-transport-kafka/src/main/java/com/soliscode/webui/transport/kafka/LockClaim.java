@@ -2,6 +2,8 @@ package com.soliscode.webui.transport.kafka;
 
 import java.nio.charset.StandardCharsets;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * One record on the {@code swp.lock} adapter-group lease log (issue #44; plugin-host.md §adapterGroup).
  * The value of a claim record; the record's Kafka key is the {@code sourceId} and its
@@ -38,7 +40,7 @@ record LockClaim(String memberId, Kind kind, long acqOffset) {
         }
 
         /** The kind written as {@code code}, or {@code null} for an unknown one. */
-        static Kind ofCode(final int code) {
+        static @Nullable Kind ofCode(final int code) {
             return switch (code) {
                 case 0 -> ACQUIRE;
                 case 1 -> RENEW;
@@ -64,7 +66,7 @@ record LockClaim(String memberId, Kind kind, long acqOffset) {
     }
 
     /** Decodes a claim, or {@code null} if the bytes are malformed (an unknown kind or a short record). */
-    static LockClaim decode(final byte[] value) {
+    static @Nullable LockClaim decode(final byte @Nullable [] value) {
         if (value == null || value.length < HEADER_LEN) {
             return null;
         }
