@@ -10,9 +10,20 @@ import com.soliscode.webui.common.record.RecordKey;
 @FunctionalInterface
 public interface RowFilter {
 
+    /**
+     * Whether the row belongs to the view.
+     *
+     * @param key the row's record key
+     * @param row the row's current field values
+     * @return {@code true} to admit the row into the view's membership
+     */
     boolean test(RecordKey key, FieldMap row);
 
-    /** A filter that admits every row. */
+    /**
+     * A filter that admits every row.
+     *
+     * @return a filter whose {@link #test} is always {@code true}
+     */
     static RowFilter all() {
         return (key, row) -> true;
     }

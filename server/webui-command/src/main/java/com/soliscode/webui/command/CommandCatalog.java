@@ -30,25 +30,53 @@ import com.soliscode.webui.metadata.CommandRules;
  */
 public final class CommandCatalog {
 
+    /** A catalog with no commands: every lookup misses, so every submission is rejected as unknown. */
     public static final CommandCatalog EMPTY = new CommandCatalog(Map.of());
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final Map<String, CompiledCommand> byId;
 
+    /**
+     * A catalog over already-compiled commands; the map is copied, so later changes to it are not seen.
+     *
+     * @param commands the compiled commands keyed by command id; neither keys nor values may be null
+     * @throws NullPointerException if {@code commands}, or any key or value in it, is null
+     */
     public CommandCatalog(final Map<String, CompiledCommand> commands) {
         this.byId = Map.copyOf(commands);
     }
 
+    /**
+     * Looks up a command by id.
+     *
+     * @param commandId the command id from a submission
+     * @return the compiled command, or empty if this catalog has no command with that id
+     */
     public Optional<CompiledCommand> find(final String commandId) {
         return Optional.ofNullable(byId.get(commandId));
     }
 
+    /**
+     * The number of commands in this catalog.
+     *
+     * @return the command count; 0 for {@link #EMPTY}
+     */
     public int size() {
         return byId.size();
     }
 
-    /** Compile every command in {@code app} into the catalog (fails closed on any unresolvable command). */
+    /**
+     * Compile every command in {@code app} into the catalog (fails closed on any unresolvable command).
+     *
+     * @param app the validated Application Definition whose {@code commands} are compiled
+     * @return a catalog of every command in {@code app}
+     * @throws IllegalArgumentException if the definition's JSON is null or invalid, breaks a
+     *     {@link CommandRules} rule, has a non-array {@code commands}, or declares a command with a blank id
+     *     or source, an unknown source, a duplicate id, or a parameter with a blank id, an unknown type, or a
+     *     non-finite numeric bound
+     * @throws NullPointerException if {@code app} is null
+     */
     public static CommandCatalog compile(final AppDefinition app) {
         final JsonNode root = parse(app.json());
         CommandRules.check(root, (path, message) -> {

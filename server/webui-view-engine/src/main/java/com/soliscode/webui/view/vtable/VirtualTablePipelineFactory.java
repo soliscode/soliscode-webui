@@ -28,8 +28,13 @@ public final class VirtualTablePipelineFactory {
      * A compiled pipeline: the runnable {@link OperatorPipeline} plus the virtual table's final output
      * {@code column → type} schema (needed to serve SUBSCRIBED and to type a downstream virtual table that
      * reads this one).
+     *
+     * @param pipeline     the wired, runnable pipeline
+     * @param outputSchema the virtual table's output columns and their types, in column order (copied,
+     *                     unmodifiable)
      */
     public record CompiledPipeline(OperatorPipeline pipeline, Map<String, FieldType> outputSchema) {
+        /** Validates the components and copies the schema, keeping its column order. */
         public CompiledPipeline {
             Objects.requireNonNull(pipeline, "pipeline");
             // Preserve column order (project/aggregate build an ordered schema; SUBSCRIBED is ordered) — a
@@ -45,6 +50,8 @@ public final class VirtualTablePipelineFactory {
      * @param spec         the virtual table definition
      * @param tableSchemas column→type schema per input table (the source and every join's right table)
      * @param output       where the virtual table's deltas are emitted
+     * @return the runnable pipeline
+     * @throws IllegalArgumentException if the definition fails a static check, as for {@link #compile}
      */
     public static OperatorPipeline build(final VirtualTableSpec spec,
             final Map<String, Map<String, FieldType>> tableSchemas, final OperatorSink output) {
@@ -60,6 +67,12 @@ public final class VirtualTablePipelineFactory {
      * @param spec         the virtual table definition
      * @param tableSchemas column→type schema per input table (the source and every join's right table)
      * @param output       where the virtual table's deltas are emitted
+     * @return the runnable pipeline and the virtual table's output schema
+     * @throws IllegalArgumentException if a referenced table or column is missing, or the definition fails
+     *         a static check: those above, a column id that is not a usable CEL identifier where an
+     *         expression is compiled, a union that is not the head stage or whose {@code inputs[0]} is
+     *         not the source table, a union input whose schema differs, a join select column that collides
+     *         with an existing one, a blank derived column id, or an empty join, derive or aggregate
      */
     public static CompiledPipeline compile(final VirtualTableSpec spec,
             final Map<String, Map<String, FieldType>> tableSchemas, final OperatorSink output) {

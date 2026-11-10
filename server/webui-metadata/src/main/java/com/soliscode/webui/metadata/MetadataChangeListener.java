@@ -13,6 +13,10 @@ package com.soliscode.webui.metadata;
 @FunctionalInterface
 public interface MetadataChangeListener {
 
-    /** React to a newly-activated Application Definition version. */
+    /**
+     * React to a newly-activated Application Definition version.
+     *
+     * @param definition the version that is now active for its app
+     */
     void onActivated(AppDefinition definition);
 }

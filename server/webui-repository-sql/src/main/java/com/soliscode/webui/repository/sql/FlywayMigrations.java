@@ -19,7 +19,11 @@ public final class FlywayMigrations {
     private FlywayMigrations() {
     }
 
-    /** Apply all pending migrations found on the classpath to {@code dataSource}. */
+    /**
+     * Apply all pending migrations found on the classpath to {@code dataSource}.
+     *
+     * @param dataSource the database to migrate; its Flyway schema-history table records what was applied
+     */
     public static void migrate(final DataSource dataSource) {
         Flyway.configure()
                 .dataSource(dataSource)

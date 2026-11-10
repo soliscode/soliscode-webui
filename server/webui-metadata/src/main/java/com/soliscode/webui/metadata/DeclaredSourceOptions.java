@@ -37,6 +37,9 @@ public final class DeclaredSourceOptions {
      * strings — so unlike {@code dataSources[].config}, which coerces a number to its text and an object
      * to {@code ""}, nothing silently changes shape here. That divergence between two adjacent string maps
      * is documented in doc 07 rather than smoothed over.
+     *
+     * @param table one {@code tables[]} entry
+     * @return an immutable map of option name to value; empty when the field is absent or not an object
      */
     public static Map<String, String> of(final JsonNode table) {
         final JsonNode options = table.path(TableSourceOptions.FIELD);

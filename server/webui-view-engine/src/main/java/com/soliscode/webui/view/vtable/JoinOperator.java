@@ -48,6 +48,13 @@ public final class JoinOperator {
     private final Map<RecordKey, String> rightKeyToJoin = new HashMap<>();
     private final Map<String, LinkedHashMap<RecordKey, FieldMap>> rightCandidates = new HashMap<>();
 
+    /**
+     * Creates the operator.
+     *
+     * @param joinOn        the equality pairs that form the join key, in key order
+     * @param selectColumns the right columns copied onto a matched left row, as output column → right column
+     * @throws IllegalArgumentException if {@code joinOn} is empty
+     */
     public JoinOperator(final List<JoinOn> joinOn, final Map<String, String> selectColumns) {
         this.on = List.copyOf(Objects.requireNonNull(joinOn, "joinOn"));
         this.select = Map.copyOf(Objects.requireNonNull(selectColumns, "selectColumns"));
@@ -56,7 +63,12 @@ public final class JoinOperator {
         }
     }
 
-    /** Apply a delta from the streaming left input. */
+    /**
+     * Apply a delta from the streaming left input.
+     *
+     * @param delta the left-side change; a {@code Patch} is merged onto the left row already held
+     * @param out   receives the re-emitted (enriched) left row, its {@code Delete}, or a {@code Clear}
+     */
     public void applyLeft(final RecordDelta delta, final OperatorSink out) {
         switch (delta) {
             case RecordDelta.Upsert upsert -> onLeftRow(upsert.key(), upsert.fields(), out);
@@ -72,7 +84,13 @@ public final class JoinOperator {
         }
     }
 
-    /** Apply a delta from the materialized right (lookup) input. */
+    /**
+     * Apply a delta from the materialized right (lookup) input.
+     *
+     * @param delta the right-side change; a {@code Patch} is merged onto the right row already held
+     * @param out   receives an {@code Upsert} of every left row whose join key matches the right row's old
+     *              or new join key (of every left row, on a {@code Clear})
+     */
     public void applyRight(final RecordDelta delta, final OperatorSink out) {
         switch (delta) {
             case RecordDelta.Upsert upsert -> onRightRow(upsert.key(), upsert.fields(), out);

@@ -26,7 +26,17 @@ public final class UnionOperator {
 
     private final Map<RecordKey, NavigableMap<Integer, FieldMap>> byKey = new HashMap<>();
 
-    /** Apply a delta from input {@code index} (0 = highest precedence), emitting merged-output deltas. */
+    /** Creates the operator with no rows from any input. */
+    public UnionOperator() {
+    }
+
+    /**
+     * Apply a delta from input {@code index} (0 = highest precedence), emitting merged-output deltas.
+     *
+     * @param index the input the delta came from; a lower index takes precedence
+     * @param delta the change to that input; a {@code Patch} is merged onto that input's row for the key
+     * @param out   receives the merged-output deltas
+     */
     public void applyInput(final int index, final RecordDelta delta, final OperatorSink out) {
         switch (delta) {
             case RecordDelta.Upsert upsert -> put(index, upsert.key(), upsert.fields(), out);

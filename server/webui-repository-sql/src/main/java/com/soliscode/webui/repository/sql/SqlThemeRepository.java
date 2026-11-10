@@ -48,12 +48,21 @@ public final class SqlThemeRepository implements ThemeRepository {
     private final JdbcTemplate jdbc;
     private final LongSupplier nowMs;
 
-    /** Uses the wall clock for {@code modified_ms}. */
+    /**
+     * Uses the wall clock for {@code modified_ms}.
+     *
+     * @param dataSource the database holding the {@code user_theme} table
+     */
     public SqlThemeRepository(final DataSource dataSource) {
         this(dataSource, System::currentTimeMillis);
     }
 
-    /** Clock injectable for deterministic tests. */
+    /**
+     * Clock injectable for deterministic tests.
+     *
+     * @param dataSource the database holding the {@code user_theme} table
+     * @param clock the source of {@code modified_ms}, in epoch milliseconds, read on each write
+     */
     public SqlThemeRepository(final DataSource dataSource, final LongSupplier clock) {
         this.jdbc = new JdbcTemplate(dataSource);
         this.nowMs = clock;

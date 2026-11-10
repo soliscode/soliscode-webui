@@ -10,5 +10,12 @@ public interface ScheduledHandle {
      */
     void cancel();
 
+    /**
+     * Whether {@link #cancel()} took effect before the task completed (an in-flight run still finishes). A
+     * one-shot task that had already completed when cancel was called is not cancelled (the reference
+     * scheduler follows {@link java.util.concurrent.Future#isCancelled}).
+     *
+     * @return {@code true} if the task was cancelled before it completed
+     */
     boolean isCancelled();
 }

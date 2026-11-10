@@ -28,13 +28,25 @@ public record SnapshotResponse(
         List<TableRecord> rows, Map<Integer, Long> highWaterSeqByPartition, boolean truncated,
         long leaseEpoch) {
 
+    /**
+     * Copies {@code rows} and {@code highWaterSeqByPartition}.
+     *
+     * @throws NullPointerException if {@code rows} or {@code highWaterSeqByPartition} is {@code null}
+     */
     public SnapshotResponse {
         rows = List.copyOf(Objects.requireNonNull(rows, "rows"));
         highWaterSeqByPartition =
                 Map.copyOf(Objects.requireNonNull(highWaterSeqByPartition, "highWaterSeqByPartition"));
     }
 
-    /** An unfenced response (lease epoch 0) — a non-singleton source / single-adapter deployment. */
+    /**
+     * An unfenced response (lease epoch 0) — a non-singleton source / single-adapter deployment.
+     *
+     * @param snapshotRows keyed last-value rows (defensively copied; immutable)
+     * @param watermark    per-partition watermark the rows reflect (defensively copied; immutable)
+     * @param sizeCapped   whether the row set was size-capped
+     * @throws NullPointerException if {@code snapshotRows} or {@code watermark} is {@code null}
+     */
     public SnapshotResponse(final List<TableRecord> snapshotRows,
             final Map<Integer, Long> watermark, final boolean sizeCapped) {
         this(snapshotRows, watermark, sizeCapped, 0L);

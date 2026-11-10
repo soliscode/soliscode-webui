@@ -12,7 +12,12 @@ package com.soliscode.webui.view.vtable;
  */
 public interface LingerScheduler {
 
-    /** Schedule {@code teardown} to run after the linger window; the returned handle cancels it. */
+    /**
+     * Schedule {@code teardown} to run after the linger window; the returned handle cancels it.
+     *
+     * @param teardown the registry's expiry, which closes the table only if it is still idle and current
+     * @return the handle that cancels the pending teardown
+     */
     Handle scheduleTeardown(Runnable teardown);
 
     /** A pending teardown; cancelled when the table is re-acquired within the linger window. */

@@ -127,6 +127,10 @@ public final class AssetRef {
     /**
      * Check an icon ref (doc 07, ADR-0019): a registry token, or an {@code {asset}} object whose asset is
      * a safe ref. Absent or null is fine — the affordance simply shows text.
+     *
+     * @param icon the icon node (a missing node when the field is absent)
+     * @param path the error path to report against
+     * @param err  the reporter, {@code (path, message)}
      */
     public static void checkIcon(final JsonNode icon, final String path,
             final BiConsumer<String, String> err) {
@@ -149,6 +153,10 @@ public final class AssetRef {
      * <p>Shape mirrors the interpreter exactly (an entry is dropped client-side unless {@code event} and
      * {@code default} are both non-empty), so a document that publishes matches what the client plays
      * rather than silently losing a sound.
+     *
+     * @param sounds the document's root {@code sounds} node (a missing node when it declares none); errors
+     *     are reported under {@code /sounds}
+     * @param err    the reporter, {@code (path, message)}
      */
     public static void checkSounds(final JsonNode sounds, final BiConsumer<String, String> err) {
         if (sounds.isMissingNode() || sounds.isNull()) {
@@ -193,6 +201,10 @@ public final class AssetRef {
      * <p>A user's own override <em>value</em> is a different trust path and is deliberately out of scope
      * (ADR-0026 §4): it is bounded by {@code media-src}/{@code connect-src 'self'} and reaches only its
      * author's browser.
+     *
+     * @param setting one {@code settings[]} entry
+     * @param path    that entry's error path; a bad default is reported at {@code path/default}
+     * @param err     the reporter, {@code (path, message)}
      */
     public static void checkSettingDeclaration(final JsonNode setting, final String path,
             final BiConsumer<String, String> err) {

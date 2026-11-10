@@ -33,6 +33,11 @@ public final class DecimalValues {
      * <p>Bounds the text BEFORE parsing, because the parse is the cost being bounded. For a caller
      * that will go on to render the value, see the three-argument form — this one leaves the scale
      * unbounded, which is safe only if nothing downstream calls {@code toPlainString()}.
+     *
+     * @param text the decimal's text, as {@code new BigDecimal(String)} reads it; may be null
+     * @param maxText the longest text, in characters, that is parsed; longer text yields null unparsed
+     * @return the decimal, or {@code null} if {@code text} is null, longer than {@code maxText}, or not a
+     *     decimal
      */
     public static @Nullable BigDecimal parseBounded(final @Nullable String text, final int maxText) {
         if (text == null || text.length() > maxText) {
@@ -50,6 +55,12 @@ public final class DecimalValues {
      *
      * <p>{@code maxScale} bounds the magnitude in BOTH directions, because either sign renders: a
      * scale of +2e9 and one of -2e9 are each two billion characters of plain string.
+     *
+     * @param text the decimal's text, as {@code new BigDecimal(String)} reads it; may be null
+     * @param maxText the longest text, in characters, that is parsed; longer text yields null unparsed
+     * @param maxScale the largest absolute {@link BigDecimal#scale()} accepted
+     * @return the decimal, or {@code null} if {@code text} is null, longer than {@code maxText}, not a
+     *     decimal, or of a scale whose absolute value exceeds {@code maxScale}
      */
     public static @Nullable BigDecimal parseBounded(
             final @Nullable String text, final int maxText, final int maxScale) {

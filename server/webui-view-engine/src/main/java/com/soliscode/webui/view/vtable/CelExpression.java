@@ -75,11 +75,17 @@ public final class CelExpression {
      * signed carrier and would wrap), non-scalar and dynamic types (lists, maps, timestamps, bytes, dyn).
      */
     public enum ResultKind {
+        /** CEL {@code bool}, evaluated as a {@code Boolean}. */
         BOOL,
+        /** CEL {@code int} (signed 64-bit), evaluated as a {@code Long}. */
         INT,
+        /** CEL {@code double}, evaluated as a {@code Double}. */
         DOUBLE,
+        /** CEL {@code string}, evaluated as a {@code String}. */
         STRING,
+        /** The type of the {@code null} literal. */
         NULL,
+        /** Any type with no direct carrier: unsigned ints, lists, maps, timestamps, bytes, {@code dyn}. */
         OTHER
     }
 
@@ -98,7 +104,16 @@ public final class CelExpression {
         this.resultKind = celResultKind;
     }
 
-    /** Compile {@code expression} with {@code schema}'s columns as typed variables. */
+    /**
+     * Compile {@code expression} with {@code schema}'s columns as typed variables.
+     *
+     * @param expression the CEL source, within the source-length cap
+     * @param schema     the table's columns and their types; a column whose type has no CEL carrier
+     *                   (timestamp, bytes, enum) is left undeclared
+     * @return the compiled, type-checked expression
+     * @throws IllegalArgumentException if the source is too long, a column id is not a usable CEL
+     *         identifier, or the expression fails to parse, type-check or build
+     */
     public static CelExpression compile(final String expression, final Map<String, FieldType> schema) {
         Objects.requireNonNull(expression, "expression");
         Objects.requireNonNull(schema, "schema");
@@ -148,7 +163,11 @@ public final class CelExpression {
         }
     }
 
-    /** The static (checked) result kind of this expression — known without evaluating a row. */
+    /**
+     * The static (checked) result kind of this expression — known without evaluating a row.
+     *
+     * @return the kind of value {@link #eval} yields
+     */
     public ResultKind resultKind() {
         return resultKind;
     }
@@ -172,7 +191,14 @@ public final class CelExpression {
         };
     }
 
-    /** Evaluate against {@code row}, returning the raw CEL result (Long / Double / Boolean / String). */
+    /**
+     * Evaluate against {@code row}, returning the raw CEL result (Long / Double / Boolean / String).
+     *
+     * @param row the row whose columns bind the variables; an absent column binds to its type's zero
+     * @return the expression's value
+     * @throws IllegalStateException if a column's value cannot be bound (it is not its declared carrier,
+     *         or a decimal is outside the double range), or evaluation fails
+     */
     public Object eval(final FieldMap row) {
         final Map<String, Object> arguments = new HashMap<>();
         for (final Binding binding : bindings) {
@@ -190,7 +216,13 @@ public final class CelExpression {
         }
     }
 
-    /** Evaluate as a boolean predicate (for filters); fails if the expression is not boolean-typed. */
+    /**
+     * Evaluate as a boolean predicate (for filters); fails if the expression is not boolean-typed.
+     *
+     * @param row the row whose columns bind the variables
+     * @return whether the row satisfies the predicate
+     * @throws IllegalStateException if the result is not a boolean, or {@link #eval} fails
+     */
     public boolean evalBoolean(final FieldMap row) {
         final Object result = eval(row);
         if (result instanceof final Boolean bool) {

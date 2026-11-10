@@ -12,5 +12,13 @@ import com.soliscode.webui.view.ViewDelta;
 @FunctionalInterface
 public interface FlushSink {
 
+    /**
+     * Delivers one flush of a subscription. Called by {@link ConflationScheduler} holding its flush lock,
+     * never with a subscription's state lock held. If this throws a {@link RuntimeException}, the batch's
+     * keys are put back in the dirty set and resent, at their latest values, by the next flush.
+     *
+     * @param subId the client's subscription id the batch belongs to
+     * @param deltas the net, non-empty delta batch since the previous successful flush
+     */
     void onFlush(int subId, List<ViewDelta> deltas);
 }

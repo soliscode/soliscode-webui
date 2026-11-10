@@ -36,7 +36,12 @@ public final class ViewTypeCatalog {
     private final Map<String, PackDeclaration> packs;
     private final Map<String, PackDeclaration.ViewType> packTypes;
 
-    /** @throws IllegalArgumentException when two declarations share a pack id */
+    /**
+     * A catalog of the core view types plus every type the given packs declare.
+     *
+     * @param declarations the installed packs' parsed declarations
+     * @throws IllegalArgumentException when two declarations share a pack id
+     */
     public ViewTypeCatalog(final List<PackDeclaration> declarations) {
         final Map<String, PackDeclaration> byId = new LinkedHashMap<>();
         final Map<String, PackDeclaration.ViewType> types = new LinkedHashMap<>();
@@ -53,6 +58,10 @@ public final class ViewTypeCatalog {
     /**
      * A catalog from raw declarations, each named by where it came from. A declaration that does not
      * parse is a boot failure naming its origin and every problem with it.
+     *
+     * @param byOrigin each raw {@code pack.json}, keyed by where it came from (named in a failure)
+     * @return the catalog of the core types plus every declared pack type
+     * @throws IllegalArgumentException when a declaration is invalid, or two declarations share a pack id
      */
     public static ViewTypeCatalog fromDeclarations(final Map<String, JsonNode> byOrigin) {
         final List<PackDeclaration> parsed = new ArrayList<>();
@@ -72,22 +81,41 @@ public final class ViewTypeCatalog {
         return new ViewTypeCatalog(parsed);
     }
 
-    /** The pack view type {@code type} names, or null when it is not an installed pack's. */
+    /**
+     * The pack view type {@code type} names, or null when it is not an installed pack's.
+     *
+     * @param type a qualified view type, {@code <pack id>.<name>}
+     * @return its declaration, or null (always null for a core type)
+     */
     public PackDeclaration.@Nullable ViewType packType(final String type) {
         return packTypes.get(type);
     }
 
-    /** The installed declaration with this pack id, or null. */
+    /**
+     * The installed declaration with this pack id, or null.
+     *
+     * @param id a pack id
+     * @return that pack's declaration, or null when no installed pack has the id
+     */
     public @Nullable PackDeclaration pack(final String id) {
         return packs.get(id);
     }
 
-    /** The installed pack ids (their setting namespaces). */
+    /**
+     * The installed pack ids (their setting namespaces).
+     *
+     * @return an unmodifiable view of the ids, in the order the declarations were given
+     */
     public Set<String> packIds() {
         return packs.keySet();
     }
 
-    /** The settings a CORE view type consumes; empty for an unknown type. */
+    /**
+     * The settings a CORE view type consumes; empty for an unknown type.
+     *
+     * @param type a core view type name, e.g. {@code table}
+     * @return the setting ids it consumes, an immutable list
+     */
     public List<String> coreConsumedSettings(final String type) {
         return CORE_CONSUMED_SETTINGS.getOrDefault(type, List.of());
     }

@@ -60,7 +60,11 @@ public final class VirtualTableRegistry {
         this(defaultLingerScheduler());
     }
 
-    /** A registry whose linger teardown is scheduled by {@code scheduler} (injected for policy/testing). */
+    /**
+     * A registry whose linger teardown is scheduled by {@code scheduler} (injected for policy/testing).
+     *
+     * @param scheduler schedules the teardown of a table whose last lease was released
+     */
     public VirtualTableRegistry(final LingerScheduler scheduler) {
         this.lingerScheduler = Objects.requireNonNull(scheduler, "scheduler");
     }
@@ -69,6 +73,11 @@ public final class VirtualTableRegistry {
      * Acquire a shared lease on the virtual table {@code id}, building it via {@code creator} on the first
      * acquire (subsequent acquires share that instance and ignore {@code creator}). Re-acquiring a table
      * that is lingering (idle, awaiting teardown) cancels the teardown and reuses the instance.
+     *
+     * @param id      the virtual table id
+     * @param creator builds the table when none is live for {@code id}; called under the registry's lock
+     *                and must not return {@code null}
+     * @return a new lease on the shared instance; close it to release
      */
     public synchronized Lease acquire(final String id, final Supplier<VirtualTable> creator) {
         Objects.requireNonNull(id, "id");
@@ -83,7 +92,12 @@ public final class VirtualTableRegistry {
         return new Lease(holder);
     }
 
-    /** Whether a virtual table is currently instantiated — including while it is lingering (idle). */
+    /**
+     * Whether a virtual table is currently instantiated — including while it is lingering (idle).
+     *
+     * @param id the virtual table id
+     * @return {@code true} from its first acquire until its linger teardown runs
+     */
     public synchronized boolean isLive(final String id) {
         return live.containsKey(id);
     }

@@ -10,5 +10,11 @@ import java.util.function.Consumer;
 @FunctionalInterface
 public interface CommandHandler {
 
+    /**
+     * Execute one routed command.
+     *
+     * @param command the routed command
+     * @param reply   the sink to emit exactly one terminal {@link CommandReply} to
+     */
     void handle(CommandEnvelope command, Consumer<CommandReply> reply);
 }

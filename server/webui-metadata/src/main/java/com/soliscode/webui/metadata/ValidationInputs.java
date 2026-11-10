@@ -31,6 +31,13 @@ public record ValidationInputs(Map<String, Map<String, String>> virtualSchemas, 
     /** No virtual schemas, no packs: virtual-table checks are skipped. Tests only (see the class comment). */
     public static final ValidationInputs SOURCE_ONLY = new ValidationInputs(Map.of(), ViewTypeCatalog.CORE);
 
+    /**
+     * Copies {@code virtualSchemas} into an unmodifiable map whose inner schemas are unmodifiable too.
+     *
+     * @param virtualSchemas virtual table id → its output {@code column → type}
+     * @param viewTypes      the core view types and every installed pack's
+     * @throws NullPointerException if {@code viewTypes}, {@code virtualSchemas} or one of its schemas is null
+     */
     public ValidationInputs {
         Objects.requireNonNull(viewTypes, "viewTypes");
         final Map<String, Map<String, String>> copy = new LinkedHashMap<>();
@@ -39,7 +46,13 @@ public record ValidationInputs(Map<String, Map<String, String>> virtualSchemas, 
         virtualSchemas = Collections.unmodifiableMap(copy);
     }
 
-    /** The inputs for a production publish: the deployment's view types and every virtual table's schema. */
+    /**
+     * The inputs for a production publish: the deployment's view types and every virtual table's schema.
+     *
+     * @param schemas   virtual table id → its compiled output schema, {@code column → field type}
+     * @param viewTypes the core view types and every installed pack's
+     * @return the inputs, with each field type named as its doc 07 column type ({@code BOOL} → {@code bool})
+     */
     public static ValidationInputs of(final Map<String, Map<String, FieldType>> schemas,
             final ViewTypeCatalog viewTypes) {
         final Map<String, Map<String, String>> named = new LinkedHashMap<>();

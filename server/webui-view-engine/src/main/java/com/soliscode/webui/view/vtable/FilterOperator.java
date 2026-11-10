@@ -20,6 +20,11 @@ public final class FilterOperator extends SingleInputOperator {
     private final Predicate<FieldMap> predicate;
     private final Set<RecordKey> passing = new HashSet<>();
 
+    /**
+     * Creates the operator.
+     *
+     * @param rowPredicate the test a full input row must pass to be emitted
+     */
     public FilterOperator(final Predicate<FieldMap> rowPredicate) {
         this.predicate = Objects.requireNonNull(rowPredicate, "rowPredicate");
     }

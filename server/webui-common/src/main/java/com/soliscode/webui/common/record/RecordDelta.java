@@ -12,24 +12,53 @@ import com.soliscode.webui.common.field.FieldMap;
 public sealed interface RecordDelta
         permits RecordDelta.Upsert, RecordDelta.Patch, RecordDelta.Delete, RecordDelta.Clear {
 
-    /** Full row at this key. */
+    /**
+     * Full row at this key.
+     *
+     * @param key the record's key within its table
+     * @param fields every column of the row
+     */
     record Upsert(RecordKey key, FieldMap fields) implements RecordDelta {
+        /**
+         * Validates the delta.
+         *
+         * @throws NullPointerException if {@code key} or {@code fields} is null
+         */
         public Upsert {
             Objects.requireNonNull(key, "key");
             Objects.requireNonNull(fields, "fields");
         }
     }
 
-    /** Only the changed fields at this key; the view engine maintains the full current row. */
+    /**
+     * Only the changed fields at this key; the view engine maintains the full current row.
+     *
+     * @param key the record's key within its table
+     * @param changed the columns that changed, with their new values; the rest are unchanged
+     */
     record Patch(RecordKey key, FieldMap changed) implements RecordDelta {
+        /**
+         * Validates the delta.
+         *
+         * @throws NullPointerException if {@code key} or {@code changed} is null
+         */
         public Patch {
             Objects.requireNonNull(key, "key");
             Objects.requireNonNull(changed, "changed");
         }
     }
 
-    /** Removes the key. */
+    /**
+     * Removes the key.
+     *
+     * @param key the key of the record removed
+     */
     record Delete(RecordKey key) implements RecordDelta {
+        /**
+         * Validates the delta.
+         *
+         * @throws NullPointerException if {@code key} is null
+         */
         public Delete {
             Objects.requireNonNull(key, "key");
         }

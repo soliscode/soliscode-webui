@@ -17,12 +17,29 @@ import java.time.Duration;
  */
 public interface Scheduler {
 
-    /** Runs a task once, asynchronously. */
+    /**
+     * Runs a task once, asynchronously.
+     *
+     * @param task the work to run
+     */
     void execute(Runnable task);
 
-    /** Runs a task once after {@code delay}. */
+    /**
+     * Runs a task once after {@code delay}.
+     *
+     * @param task  the work to run
+     * @param delay how long to wait before running it
+     * @return a handle that cancels the run if it has not started
+     */
     ScheduledHandle schedule(Runnable task, Duration delay);
 
-    /** Runs a task repeatedly at a fixed rate; runs never overlap for a given handle. */
+    /**
+     * Runs a task repeatedly at a fixed rate; runs never overlap for a given handle.
+     *
+     * @param task         the work to run
+     * @param initialDelay how long to wait before the first run
+     * @param period       the time between the starts of successive runs
+     * @return a handle that stops future runs
+     */
     ScheduledHandle scheduleAtFixedRate(Runnable task, Duration initialDelay, Duration period);
 }

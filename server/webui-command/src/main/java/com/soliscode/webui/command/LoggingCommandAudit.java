@@ -11,6 +11,11 @@ public final class LoggingCommandAudit implements CommandAudit {
 
     private static final System.Logger LOG = System.getLogger(LoggingCommandAudit.class.getName());
 
+    /** A logging audit; it holds no state. */
+    public LoggingCommandAudit() {
+        // nothing to initialize: every event goes straight to the logger
+    }
+
     @Override
     public Disposition captureSubmission(final Submission submission) {
         LOG.log(Level.INFO, () -> "command submit: session=" + submission.sessionId()

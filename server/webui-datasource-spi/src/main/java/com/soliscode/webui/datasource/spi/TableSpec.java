@@ -13,6 +13,14 @@ import com.soliscode.webui.common.field.TableSchema;
  * (plugin-spi.md): the table id, key columns, the typed {@link TableSchema}, and free-form source
  * options. The schema is authoritative for the table's column types (snapshot/query results reference it
  * rather than re-declaring a schema); every key column must appear in it.
+ *
+ * @param tableId       the table id, as named in the metadata; never blank
+ * @param keyColumns    the columns whose values together identify a row; at least one, each in
+ *                      {@code schema}
+ * @param schema        the table's typed columns
+ * @param sourceOptions source-specific static options from the table definition
+ * @param params        the params the table declares (ADR-0035); empty for an unscoped table, ids unique
+ * @param feed          how the table's rows arrive, and how often a pull table is re-read
  */
 public record TableSpec(String tableId, List<String> keyColumns, TableSchema schema,
         Map<String, String> sourceOptions, List<Param> params, Feed feed) {
@@ -38,6 +46,13 @@ public record TableSpec(String tableId, List<String> keyColumns, TableSchema sch
      *                never — a cadence nobody chose is a poll nobody budgeted (§4)
      */
     public record Feed(Mode mode, Duration refresh) {
+        /**
+         * Validates the feed.
+         *
+         * @throws NullPointerException     if {@code mode} or {@code refresh} is null
+         * @throws IllegalArgumentException if {@code refresh} is negative, or non-zero on a
+         *                                  {@link Mode#SUBSCRIBE} feed
+         */
         public Feed {
             Objects.requireNonNull(mode, "mode");
             Objects.requireNonNull(refresh, "refresh");
@@ -51,16 +66,31 @@ public record TableSpec(String tableId, List<String> keyColumns, TableSchema sch
             }
         }
 
-        /** The default: the plugin pushes, and nothing re-materialises. */
+        /**
+         * The default: the plugin pushes, and nothing re-materialises.
+         *
+         * @return a {@link Mode#SUBSCRIBE} feed with no refresh cadence
+         */
         public static Feed pushed() {
             return new Feed(Mode.SUBSCRIBE, Duration.ZERO);
         }
 
-        /** A pull table refreshed on a cadence; {@link Duration#ZERO} means only on a param change. */
+        /**
+         * A pull table refreshed on a cadence; {@link Duration#ZERO} means only on a param change.
+         *
+         * @param every how often the framework re-reads the table; not negative
+         * @return a {@link Mode#SNAPSHOT} feed
+         * @throws IllegalArgumentException if {@code every} is negative
+         */
         public static Feed polled(final Duration every) {
             return new Feed(Mode.SNAPSHOT, every);
         }
 
+        /**
+         * Whether the framework pulls this table through {@code snapshot}.
+         *
+         * @return {@code true} for a {@link Mode#SNAPSHOT} feed
+         */
         public boolean isPull() {
             return mode == Mode.SNAPSHOT;
         }
@@ -101,6 +131,12 @@ public record TableSpec(String tableId, List<String> keyColumns, TableSchema sch
      * @param provenance where its value is permitted to originate
      */
     public record Param(String id, String column, Provenance provenance) {
+        /**
+         * Validates the param.
+         *
+         * @throws NullPointerException     if any component is null
+         * @throws IllegalArgumentException if {@code id} or {@code column} is blank
+         */
         public Param {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(column, "column");
@@ -113,12 +149,22 @@ public record TableSpec(String tableId, List<String> keyColumns, TableSchema sch
             }
         }
 
-        /** A param whose column is its id — the ordinary case. */
+        /**
+         * A param whose column is its id — the ordinary case.
+         *
+         * @param paramId the param name, also used as its column
+         * @param origin  where its value is permitted to originate
+         */
         public Param(final String paramId, final Provenance origin) {
             this(paramId, paramId, origin);
         }
 
-        /** A client-supplied param whose column is its id — the ordinary case, and the untrusted one. */
+        /**
+         * A client-supplied param whose column is its id — the ordinary case, and the untrusted one.
+         *
+         * @param id the param name, also used as its column
+         * @return a {@link Provenance#CLIENT} param
+         */
         public static Param of(final String id) {
             return new Param(id, id, Provenance.CLIENT);
         }
@@ -138,12 +184,27 @@ public record TableSpec(String tableId, List<String> keyColumns, TableSchema sch
         this(id, keys, columns, options, List.<Param>of());
     }
 
-    /** The pre-slice-4 shape: a table whose plugin pushes it. */
+    /**
+     * The pre-slice-4 shape: a table whose plugin pushes it.
+     *
+     * @param id       the table id
+     * @param keys     its key columns
+     * @param columns  its schema
+     * @param options  source-specific static options
+     * @param declared the params it declares
+     */
     public TableSpec(final String id, final List<String> keys, final TableSchema columns,
             final Map<String, String> options, final List<Param> declared) {
         this(id, keys, columns, options, declared, Feed.pushed());
     }
 
+    /**
+     * Validates the spec and takes unmodifiable copies of its collections.
+     *
+     * @throws NullPointerException     if any component is null
+     * @throws IllegalArgumentException if {@code tableId} is blank, {@code keyColumns} is empty or names a
+     *                                  column not in {@code schema}, or two params share an id
+     */
     public TableSpec {
         Objects.requireNonNull(tableId, "tableId");
         Objects.requireNonNull(keyColumns, "keyColumns");
@@ -171,7 +232,14 @@ public record TableSpec(String tableId, List<String> keyColumns, TableSchema sch
         }
     }
 
-    /** A table with an explicit schema and no source options. */
+    /**
+     * A table with an explicit schema and no source options; it declares no params and is pushed.
+     *
+     * @param tableId    the table id
+     * @param keyColumns its key columns
+     * @param schema     its schema, which must contain every key column
+     * @return the spec
+     */
     public static TableSpec of(final String tableId, final List<String> keyColumns, final TableSchema schema) {
         return new TableSpec(tableId, keyColumns, schema, Map.of());
     }
@@ -179,6 +247,10 @@ public record TableSpec(String tableId, List<String> keyColumns, TableSchema sch
     /**
      * A table whose only known columns are its (string) keys — the minimal schema for a SUBSCRIBE-only
      * source that streams full rows without a declared column schema.
+     *
+     * @param tableId    the table id
+     * @param keyColumns its key columns, each typed {@link FieldType#STRING}
+     * @return the spec, with no source options and no params, pushed
      */
     public static TableSpec of(final String tableId, final List<String> keyColumns) {
         return new TableSpec(tableId, keyColumns, keyOnlySchema(keyColumns), Map.of());

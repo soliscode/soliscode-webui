@@ -8,6 +8,7 @@ package com.soliscode.webui.command;
 @FunctionalInterface
 public interface CommandAdmission {
 
+    /** The default gate: admits every submission from every session (no rate limiting). */
     CommandAdmission ALLOW_ALL = sessionId -> true;
 
     /**

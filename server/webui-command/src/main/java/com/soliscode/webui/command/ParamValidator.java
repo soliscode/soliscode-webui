@@ -18,10 +18,32 @@ import com.soliscode.webui.common.field.FieldType;
  * <p>A {@code list} param (#67) sets {@code item} to the element validator (and {@code type} is null): the
  * value must be a {@code List} whose every element passes {@code item}, mirroring the client field contract.
  * A scalar's {@code item} is null; {@code minimum} and {@code maximum} are null when unbounded.
+ *
+ * @param id the parameter id, as named in the command's metadata and in the submitted params
+ * @param type the scalar carrier type, or null for a list param
+ * @param required whether a value must be present (for a list, non-empty)
+ * @param enumValues the allowed values; empty means any value of the type
+ * @param minimum the inclusive lower bound, or null when unbounded below
+ * @param maximum the inclusive upper bound, or null when unbounded above
+ * @param item the element validator of a list param, or null for a scalar
  */
 public record ParamValidator(String id, @Nullable FieldType type, boolean required, Set<String> enumValues,
         @Nullable BigDecimal minimum, @Nullable BigDecimal maximum, @Nullable ParamValidator item) {
 
+    /**
+     * Validates the shape (exactly one of {@code type} and {@code item}) and copies {@code enumValues}.
+     *
+     * @param id the parameter id
+     * @param type the scalar carrier type, or null for a list
+     * @param required whether a value must be present
+     * @param enumValues the allowed values
+     * @param minimum the inclusive lower bound, or null
+     * @param maximum the inclusive upper bound, or null
+     * @param item the list element validator, or null
+     * @throws NullPointerException if {@code id} or {@code enumValues} is null, or both {@code type} and
+     *     {@code item} are null
+     * @throws IllegalArgumentException if {@code id} is blank, or both {@code type} and {@code item} are set
+     */
     public ParamValidator {
         Objects.requireNonNull(id, "id");
         if (item == null) {
@@ -37,21 +59,48 @@ public record ParamValidator(String id, @Nullable FieldType type, boolean requir
         enumValues = Set.copyOf(Objects.requireNonNull(enumValues, "enumValues"));
     }
 
-    /** A scalar param (no list element validator). */
+    /**
+     * A scalar param (no list element validator).
+     *
+     * @param scalarId the parameter id
+     * @param scalarType the carrier type the value must have
+     * @param isRequired whether a value must be present
+     * @param enums the allowed values; empty means any value of the type
+     * @param min the inclusive lower bound, or null when unbounded below
+     * @param max the inclusive upper bound, or null when unbounded above
+     * @return the scalar validator
+     * @throws NullPointerException if {@code scalarId}, {@code scalarType} or {@code enums} is null
+     * @throws IllegalArgumentException if {@code scalarId} is blank
+     */
     public static ParamValidator scalar(final String scalarId, final FieldType scalarType,
             final boolean isRequired, final Set<String> enums, final @Nullable BigDecimal min,
             final @Nullable BigDecimal max) {
         return new ParamValidator(scalarId, scalarType, isRequired, enums, min, max, null);
     }
 
-    /** A {@code list} param: the value is a homogeneous list validated element-by-element by {@code item}. */
+    /**
+     * A {@code list} param: the value is a homogeneous list validated element-by-element by {@code item}.
+     *
+     * @param listId the parameter id
+     * @param isRequired whether a non-empty list must be present
+     * @param element the validator every element must pass
+     * @return the list validator
+     * @throws NullPointerException if {@code listId} or {@code element} is null
+     * @throws IllegalArgumentException if {@code listId} is blank
+     */
     public static ParamValidator list(final String listId, final boolean isRequired,
             final ParamValidator element) {
         return new ParamValidator(listId, null, isRequired, Set.of(), null, null,
                 Objects.requireNonNull(element, "element"));
     }
 
-    /** Validate {@code value} (a FieldMap carrier, possibly null); empty result means it passed. */
+    /**
+     * Validate {@code value} (a FieldMap carrier, possibly null); empty result means it passed.
+     *
+     * @param value the bound value of this parameter, or null when absent
+     * @return the first error found (e.g. {@code is required}, {@code must be >= 0}), or empty if the value
+     *     passes
+     */
     public Optional<String> validate(final @Nullable Object value) {
         final ParamValidator element = item;
         if (element != null) {

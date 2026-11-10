@@ -57,6 +57,13 @@ public final class AggregateOperator extends SingleInputOperator {
     /** One per-operator counter; a long cannot overflow at any plausible update rate. */
     private long sequence;
 
+    /**
+     * Creates the operator.
+     *
+     * @param groupByColumns the input columns whose values key each output group row, in key order
+     * @param aggregateSpecs the aggregate output columns each group row carries
+     * @throws IllegalArgumentException if either list is empty
+     */
     public AggregateOperator(final List<String> groupByColumns, final List<AggregateSpec> aggregateSpecs) {
         this.groupBy = List.copyOf(Objects.requireNonNull(groupByColumns, "groupByColumns"));
         this.aggregates = List.copyOf(Objects.requireNonNull(aggregateSpecs, "aggregateSpecs"));

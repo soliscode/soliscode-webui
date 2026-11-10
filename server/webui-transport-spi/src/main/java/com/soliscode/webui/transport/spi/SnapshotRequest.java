@@ -18,6 +18,11 @@ import com.soliscode.webui.common.field.FieldMap;
  */
 public record SnapshotRequest(long fromEpoch, FieldMap params) {
 
+    /**
+     * Checks the components.
+     *
+     * @throws NullPointerException if {@code params} is {@code null}
+     */
     public SnapshotRequest {
         Objects.requireNonNull(params, "params");
     }
@@ -27,7 +32,11 @@ public record SnapshotRequest(long fromEpoch, FieldMap params) {
         this(0L);
     }
 
-    /** The pre-ADR-0035 shape: a whole-table request at an epoch. */
+    /**
+     * The pre-ADR-0035 shape: a whole-table request at an epoch.
+     *
+     * @param epoch the caller's minimum expected lease epoch; {@code 0} for an unfenced request
+     */
     public SnapshotRequest(final long epoch) {
         this(epoch, FieldMap.empty());
     }

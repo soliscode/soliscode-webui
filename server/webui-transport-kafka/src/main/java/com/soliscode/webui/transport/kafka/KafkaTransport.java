@@ -201,12 +201,18 @@ public final class KafkaTransport implements Transport {
     private @Nullable ScheduledExecutorService snapshotScheduler;
     private @Nullable ExecutorService snapshotServeExecutor;
 
-    /** Production constructor: no namespace prefix. */
+    /**
+     * Production constructor: no namespace prefix.
+     *
+     * @param servers the {@code host:port} Kafka bootstrap string
+     */
     public KafkaTransport(final String servers) {
         this(servers, "");
     }
 
     /**
+     * A transport whose topic names carry a prefix, with the default lease TTL and snapshot timeout.
+     *
      * @param servers       the {@code host:port} Kafka bootstrap string
      * @param topicNamespace topic-name prefix isolating this transport's topics on a shared broker
      *                       (empty for production; a unique value per test case).
@@ -216,8 +222,13 @@ public final class KafkaTransport implements Transport {
     }
 
     /**
+     * A transport with a given lease TTL, a random {@code ui-} reply identity and the default snapshot timeout.
+     *
+     * @param servers the {@code host:port} Kafka bootstrap string
+     * @param topicNamespace topic-name prefix isolating this transport's topics (empty for production)
      * @param ttl the adapter-group lease TTL (a test uses a short value to drive failover quickly); the
      *            host heartbeat must be ≤ {@code ttl}/3.
+     * @throws IllegalArgumentException if {@code ttl} is null or shorter than one second
      */
     public KafkaTransport(final String servers, final String topicNamespace, final Duration ttl) {
         this(servers, topicNamespace, ttl, "ui-" + UUID.randomUUID().toString().replace("-", "")
@@ -225,10 +236,16 @@ public final class KafkaTransport implements Transport {
     }
 
     /**
+     * The full constructor; every other one delegates here.
+     *
+     * @param servers the {@code host:port} Kafka bootstrap string
+     * @param topicNamespace topic-name prefix isolating this transport's topics (empty for production)
+     * @param ttl the adapter-group lease TTL; at least one second
      * @param serverId        this UI-server instance's reply identity — its {@code swp.snap.resp.<uiServerId>}
      *                        topic (issue #44). Must be unique per concurrently-running UI server.
      * @param snapshotTimeoutValue how long a cross-process snapshot request waits before failing closed (a
      *                        test uses a short value; the no-owner case resolves as a timeout).
+     * @throws IllegalArgumentException if {@code ttl} is null or shorter than one second
      */
     public KafkaTransport(final String servers, final String topicNamespace, final Duration ttl,
             final String serverId, final Duration snapshotTimeoutValue) {
