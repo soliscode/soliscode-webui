@@ -38,7 +38,10 @@ POM and `package.json` name a version, never a location.
 <activeProfiles><activeProfile>webui-release</activeProfile></activeProfiles>
 ```
 
-then `<webui.version>0.1.N</webui.version>`. [`tools/plugin-template`](../../tools/plugin-template)'s
+then `<webui.version>0.1.N</webui.version>`. Besides `com.soliscode.webui:*`, the repository holds
+the parent POM every released webui POM names, `com.soliscode:soliscode-parent` (the version is the
+`<parent>` of `webui-parent-0.1.N.pom`; ADR-0051 D6). If you mirror or proxy the release repository,
+carry that too, or no module resolves. Its `junit-bom` import comes from Maven Central. [`tools/plugin-template`](../../tools/plugin-template)'s
 `webui-release` profile is the same block, except that its repository id is `webui-plugin-release`
 and it takes the URL from the `webui.release.repo` property. The release process builds the template through that profile before
 publishing, so this recipe is under test.
