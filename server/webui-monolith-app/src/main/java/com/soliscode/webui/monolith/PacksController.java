@@ -8,8 +8,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.CacheControl;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -88,12 +88,12 @@ public final class PacksController {
                 .header("X-Content-Type-Options", NOSNIFF)
                 // Revalidated on every load, conservatively. Bundle names are content-hashed, so a proxy or
                 // CDN in front may cache them hard; the no-cache index is what changes when a pack does.
-                .header(HttpHeaders.CACHE_CONTROL, CacheControl.noCache().getHeaderValue())
+                .cacheControl(CacheControl.noCache())
                 .body(Files.readAllBytes(real));
     }
 
     /** The served type by extension, or null for a file a pack does not serve. */
-    static MediaType typeOf(final String file) {
+    static @Nullable MediaType typeOf(final String file) {
         if (file.endsWith(".js") || file.endsWith(".mjs")) {
             return new MediaType("text", "javascript");
         }

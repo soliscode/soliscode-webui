@@ -9,6 +9,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.transport.spi.TableScope;
 
@@ -125,7 +127,8 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
      * @param fromParam the virtual param supplying it after full composition, or null for a literal
      * @param declared the target's own declaration — a constraint here can tighten on its own
      */
-    record Reached(String table, String param, Object literal, String fromParam, ScopeParam declared,
+    record Reached(String table, String param, @Nullable Object literal, @Nullable String fromParam,
+            ScopeParam declared,
             String path, boolean physical) {
 
         /** Two entries belong to the same SCOPE when they arrived by the same route. */
@@ -162,12 +165,14 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
      * <p>Checked against the TARGET's declaration at every boundary, which is the whole point: the
      * virtual table's own resolver has already applied ITS constraints, and those may be looser.
      */
-    String refuse(final String tableId, final FieldMap scope) {
+    @Nullable String refuse(final String tableId, final FieldMap scope) {
         for (final Reached reached : reached(tableId)) {
-            if (reached.fromParam() == null || !scope.has(reached.fromParam())) {
+            final String fromParam = reached.fromParam();
+            // A FieldMap holds no null value, so `get` is null exactly when the param is absent.
+            final Object value = fromParam == null ? null : scope.get(fromParam);
+            if (value == null) {
                 continue;   // a literal was checked at compile time; an absent optional sends nothing
             }
-            final Object value = scope.get(reached.fromParam());
             if (!reached.declared().permitsValue(value)) {
                 return "param '" + reached.fromParam() + "' carries a value that '" + reached.table()
                         + "' does not permit for its own param '" + reached.param() + "'";
@@ -347,7 +352,8 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
             }
             final FieldMap.Builder builder = FieldMap.builder();
             params.forEach(builder::put);
-            scopes.add(new TableScope(tableOf.get(route), builder.build()));
+            scopes.add(new TableScope(Objects.requireNonNull(tableOf.get(route),
+                    "the loop above puts every route's table before it groups the route"), builder.build()));
         });
         final Set<String> unresolvedTables = new LinkedHashSet<>();
         incomplete.forEach(route -> unresolvedTables.add(tableOf.get(route)));
@@ -568,7 +574,7 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
                         inner.declared(), inner.path(), inner.physical());
     }
 
-    private static ScopeParam declaredParam(final List<ScopeParam> params, final String id) {
+    private static @Nullable ScopeParam declaredParam(final List<ScopeParam> params, final String id) {
         return new ArrayList<>(params).stream().filter(p -> p.id().equals(id)).findFirst().orElse(null);
     }
 }

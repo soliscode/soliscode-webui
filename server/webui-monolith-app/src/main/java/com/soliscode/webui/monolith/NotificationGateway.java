@@ -10,6 +10,7 @@ import java.util.concurrent.Executors;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 import com.soliscode.webui.datasource.spi.NotificationSeverity;
@@ -46,7 +47,7 @@ public final class NotificationGateway {
 
     // The SwpEndpoint (a JSR-356 endpoint, not a Spring bean) reaches this via instance() — the same
     // static-holder pattern as AuditGateway and the other endpoint-facing services.
-    private static volatile NotificationGateway instance;
+    private static volatile @Nullable NotificationGateway instance;
 
     private final SessionManager sessions;
     private final MetadataService metadata;
@@ -74,8 +75,8 @@ public final class NotificationGateway {
         deliveryExecutor.shutdownNow();
     }
 
-    /** The running gateway, for the (non-Spring) SwpEndpoint; null until the context is up. */
-    static NotificationGateway instance() {
+    /** The running gateway, for the (non-Spring) SwpEndpoint; null until the context is up and after shutdown. */
+    static @Nullable NotificationGateway instance() {
         return instance;
     }
 

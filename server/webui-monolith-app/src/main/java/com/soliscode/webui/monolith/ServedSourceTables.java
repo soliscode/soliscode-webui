@@ -6,6 +6,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -41,11 +43,11 @@ final class ServedSourceTables {
 
     private final Map<String, List<ColumnSchema>> tables;
     private final Map<String, List<ScopeParam>> params;
-    private final List<ColumnSchema> treeSchema;
+    private final @Nullable List<ColumnSchema> treeSchema;
 
     private ServedSourceTables(final Map<String, List<ColumnSchema>> served,
             final Map<String, List<ScopeParam>> declaredParams,
-            final List<ColumnSchema> treeColumns) {
+            final @Nullable List<ColumnSchema> treeColumns) {
         this.params = Map.copyOf(declaredParams);
         // unmodifiableMap (not Map.copyOf) — declaration order is part of the contract.
         this.tables = Collections.unmodifiableMap(served);
@@ -118,7 +120,7 @@ final class ServedSourceTables {
     }
 
     /** The declared {@code tree} fixture schema, or null when the active app doesn't declare it. */
-    List<ColumnSchema> treeSchema() {
+    @Nullable List<ColumnSchema> treeSchema() {
         return treeSchema;
     }
 

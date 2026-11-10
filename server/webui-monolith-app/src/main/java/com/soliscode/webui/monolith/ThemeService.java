@@ -5,6 +5,7 @@ import java.util.Optional;
 
 import jakarta.annotation.PostConstruct;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -32,7 +33,7 @@ public final class ThemeService {
 
     private static final Logger LOG = LoggerFactory.getLogger(ThemeService.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static volatile ThemeService instance;
+    private static volatile @Nullable ThemeService instance;
 
     private final ThemeRepository repository;
 
@@ -47,7 +48,7 @@ public final class ThemeService {
     }
 
     /** The running service, or null before startup (container-instantiated endpoints use this). */
-    public static ThemeService instance() {
+    public static @Nullable ThemeService instance() {
         return instance;
     }
 
@@ -75,7 +76,7 @@ public final class ThemeService {
     }
 
     /** The reason a stored theme document breaks the token rule, or null. */
-    static String documentError(final String documentJson) {
+    static @Nullable String documentError(final String documentJson) {
         try {
             // Strict about trailing content, as the browser's JSON.parse is: `{…} garbage` would be stored
             // here and then dropped by the client, an invisible row on the user's cap (Codex review, !487).

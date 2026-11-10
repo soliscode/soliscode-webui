@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.common.field.ScopeValues;
 import com.soliscode.webui.metadata.ParamValues;
@@ -28,7 +30,7 @@ import com.soliscode.webui.metadata.ParamValues;
  *                     metadataVersion that defines the member (#187)
  */
 public record ScopeParam(String id, String column, String type, boolean required,
-        String provenance, List<String> values, Pattern pattern, Object literalValue) {
+        String provenance, List<String> values, @Nullable Pattern pattern, @Nullable Object literalValue) {
 
     /** A param whose value comes from the session and from nothing else (§6). */
     public static final String PROVENANCE_PRINCIPAL = "principal";
@@ -102,7 +104,7 @@ public record ScopeParam(String id, String column, String type, boolean required
     }
 
     /** The pattern as its SOURCE, which is the part that carries meaning. */
-    private String regex() {
+    private @Nullable String regex() {
         return pattern == null ? null : pattern.pattern();
     }
 
@@ -132,9 +134,9 @@ public record ScopeParam(String id, String column, String type, boolean required
      * same one and cannot call into here (#138's shape). This is the WIRE path, which deliberately
      * takes the coercion without the JSON-kind check — a client sends a pid as the text `4821` for an
      * int64 param, so every value arrives as a string and a kind check here would refuse the ordinary
-     * case.
+     * case. A null {@code raw} (a claim the session does not carry) coerces to null.
      */
-    public Object coerce(final Object raw) {
+    public @Nullable Object coerce(final @Nullable Object raw) {
         return ParamValues.coerce(type, raw);
     }
 

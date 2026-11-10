@@ -3,6 +3,7 @@ package com.soliscode.webui.monolith;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -14,6 +15,7 @@ import java.util.function.LongSupplier;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -49,7 +51,7 @@ public final class AuthFailureLedger {
     static final long DEFAULT_WINDOW_MS = 60_000L;
 
     private static final Logger LOG = LoggerFactory.getLogger(AuthFailureLedger.class);
-    private static final AtomicReference<AuthFailureLedger> INSTANCE = new AtomicReference<>();
+    private static final AtomicReference<@Nullable AuthFailureLedger> INSTANCE = new AtomicReference<>();
 
     private final AuditGateway gateway;
     private final MeterRegistry registry;
@@ -60,7 +62,8 @@ public final class AuthFailureLedger {
     private final Map<TokenValidationException.Reason, LongAdder> hello = cells();
     private final Map<TokenValidationException.Reason, LongAdder> refresh = cells();
     private long windowStartMicros;
-    private ScheduledFuture<?> ticking;
+    /** The scheduled tick: null until {@link #start()} schedules it. */
+    private @Nullable ScheduledFuture<?> ticking;
 
     @Autowired
     public AuthFailureLedger(final Environment env, final AuditGateway auditGateway,
@@ -116,12 +119,12 @@ public final class AuthFailureLedger {
     }
 
     /** The live ledger, or null before startup and after shutdown. Read it when recording, never cache it. */
-    static AuthFailureLedger instance() {
+    static @Nullable AuthFailureLedger instance() {
         return INSTANCE.get();
     }
 
     /** Make {@code ledger} the live one (or none): for tests that must put back what they displaced. */
-    static void registerForTest(final AuthFailureLedger ledger) {
+    static void registerForTest(final @Nullable AuthFailureLedger ledger) {
         INSTANCE.set(ledger);
     }
 
@@ -134,12 +137,17 @@ public final class AuthFailureLedger {
     void authFailed(final String phase, final TokenValidationException.Reason reason) {
         registry.counter(Metrics.AUTH_FAILURES, Metrics.TAG_PHASE, phase, Metrics.TAG_REASON, reason.tag())
                 .increment();
-        (Metrics.PHASE_REFRESH.equals(phase) ? refresh : hello).get(reason).increment();
+        Objects.requireNonNull((Metrics.PHASE_REFRESH.equals(phase) ? refresh : hello).get(reason),
+                "cells() creates a cell for every Reason, and nothing adds or removes one").increment();
     }
 
     /** How long until the next scheduled tick, for the test that pins the initial delay. */
     long nextTickDelayMs() {
-        return ticking.getDelay(TimeUnit.MILLISECONDS);
+        final ScheduledFuture<?> scheduled = ticking;
+        if (scheduled == null) {
+            throw new IllegalStateException("no tick is scheduled before start()");
+        }
+        return scheduled.getDelay(TimeUnit.MILLISECONDS);
     }
 
     /**

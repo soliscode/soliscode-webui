@@ -5,6 +5,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.command.CompiledCommand;
 import com.soliscode.webui.command.ParamValidator;
@@ -52,6 +54,9 @@ final class PluginActionParamsService implements ActionParamsService {
      */
     static final int MAX_OPTIONS_PER_PARAM = 500;
 
+    /** The message of a plugin failure that set a code and no message. */
+    static final String NO_REASON = "the plugin gave no reason";
+
     private final Supplier<CommandCatalog> catalog;
 
     private final CommandBridge.SourceResolver sources;
@@ -95,8 +100,13 @@ final class PluginActionParamsService implements ActionParamsService {
         if (answer == null) {
             return Answer.failed("ACTION_PARAMS_FAILED", "the plugin answered nothing");
         }
-        if (answer.isFailure()) {
-            return Answer.failed(answer.errorCode(), answer.errorMessage());
+        // Read once: `isFailure()` is whether the code is set. A plugin can build a failure with a code and
+        // no message (the record's constructor is public), and the code is what the client acts on, so it
+        // passes through with a message saying the plugin gave none.
+        final String errorCode = answer.errorCode();
+        if (errorCode != null) {
+            final String errorMessage = answer.errorMessage();
+            return Answer.failed(errorCode, errorMessage == null ? NO_REASON : errorMessage);
         }
         final String violation = check(command, answer);
         return violation == null
@@ -105,7 +115,7 @@ final class PluginActionParamsService implements ActionParamsService {
     }
 
     /** The first thing wrong with a plugin's answer, or null if there is nothing wrong with it. */
-    private static String check(final CompiledCommand command, final ActionPlugin.ActionParams answer) {
+    private static @Nullable String check(final CompiledCommand command, final ActionPlugin.ActionParams answer) {
         for (final Map.Entry<String, Object> entry : answer.defaults().entrySet()) {
             final ParamValidator param = paramOf(command, entry.getKey());
             if (param == null) {
@@ -145,7 +155,7 @@ final class PluginActionParamsService implements ActionParamsService {
         return null;
     }
 
-    private static ParamValidator paramOf(final CompiledCommand command, final String paramId) {
+    private static @Nullable ParamValidator paramOf(final CompiledCommand command, final String paramId) {
         for (final ParamValidator param : command.params()) {
             if (param.id().equals(paramId)) {
                 return param;

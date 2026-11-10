@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 
 import jakarta.annotation.PostConstruct;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -56,7 +57,7 @@ public final class AuditGateway implements CommandAudit {
     }
 
     private static final Logger LOG = LoggerFactory.getLogger(AuditGateway.class);
-    private static volatile AuditGateway instance;
+    private static volatile @Nullable AuditGateway instance;
 
     /** audit_event column bounds (V1__audit_event.sql) — over-length client input is truncated, not dropped. */
     private static final int MAX_ACTION = 128;
@@ -142,7 +143,8 @@ public final class AuditGateway implements CommandAudit {
         instance = this;
     }
 
-    public static AuditGateway instance() {
+    /** The running audit gateway, or null before startup (container-instantiated endpoints use this). */
+    public static @Nullable AuditGateway instance() {
         return instance;
     }
 

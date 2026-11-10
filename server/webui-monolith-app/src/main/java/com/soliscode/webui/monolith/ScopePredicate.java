@@ -3,6 +3,8 @@ package com.soliscode.webui.monolith;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.field.ScopeValues;
@@ -22,8 +24,14 @@ final class ScopePredicate {
     private ScopePredicate() {
     }
 
+    /**
+     * The user filter ANDed with the scope's membership predicate.
+     *
+     * @param handle the table the scope's columns resolve against, or null when it is gone: a
+     *               non-empty scope then throws rather than degrade to no predicate
+     */
     static RowFilter and(final RowFilter userFilter, final FieldMap scope,
-            final MarketDataBackend.TableHandle handle, final Map<String, FieldType> fieldTypes) {
+            final MarketDataBackend.@Nullable TableHandle handle, final Map<String, FieldType> fieldTypes) {
         if (scope == null || scope.size() == 0) {
             return userFilter;
         }

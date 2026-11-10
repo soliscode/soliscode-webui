@@ -1,7 +1,10 @@
 package com.soliscode.webui.monolith;
 
+import java.util.Objects;
+
 import com.soliscode.webui.protocol.v1.SubscribeReject;
 import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
+import com.soliscode.webui.view.FilterCompileException;
 
 /**
  * The per-subscription {@code SUBSCRIBE_REJECT} frames, as values.
@@ -21,6 +24,12 @@ final class SubscribeRejects {
     /** A filter the server will not compile; the live stream survives. */
     static SubscribeReject filter(final String message) {
         return of(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_FILTER, "invalid filter: " + message);
+    }
+
+    /** A filter compile failure's message: the exception is final, and its one constructor takes a non-null one. */
+    static String messageOf(final FilterCompileException e) {
+        return Objects.requireNonNull(e.getMessage(),
+                "FilterCompileException is final, and its one constructor takes a non-null message");
     }
 
     /** A limit the subscription exceeded. Structural on the client — it tears the stream down. */

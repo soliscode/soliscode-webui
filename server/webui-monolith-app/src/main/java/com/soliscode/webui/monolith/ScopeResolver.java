@@ -9,6 +9,8 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.plugin.host.DefaultPluginHost;
 import com.soliscode.webui.protocol.v1.FieldValue;
@@ -37,6 +39,10 @@ final class ScopeResolver {
     }
 
     /**
+     * A resolved scope, or the rejection that refused one: exactly one of the two is set.
+     *
+     * @param scope          the resolved scope, or null when refused
+     * @param rejection      why the scope was refused, or null when it resolved
      * @param injectedClaims which claims this scope was INJECTED from (#197), empty on a refusal.
      *                       Carried rather than re-derived by the caller: today it is exactly the
      *                       declared `principal` params, because a client-supplied one is refused
@@ -45,10 +51,13 @@ final class ScopeResolver {
      *                       either rule changed. The session records these per subscription so a
      *                       later claim change knows which subscriptions were scoped by what.
      */
-    record ScopeResult(FieldMap scope, ActionParamsRules.Rejection rejection, boolean sessionFault,
-            Set<String> injectedClaims) {
+    record ScopeResult(@Nullable FieldMap scope, ActionParamsRules.@Nullable Rejection rejection,
+            boolean sessionFault, Set<String> injectedClaims) {
 
         ScopeResult {
+            if ((scope == null) == (rejection == null)) {
+                throw new IllegalArgumentException("a scope result carries exactly one of a scope and a rejection");
+            }
             injectedClaims = Set.copyOf(injectedClaims);
         }
 
@@ -281,7 +290,7 @@ final class ScopeResolver {
      *
      * @param mayRead whether this session could subscribe to a given table in its own right
      */
-    static String refusedBySource(final MarketDataBackend backend, final String tableRef,
+    static @Nullable String refusedBySource(final MarketDataBackend backend, final String tableRef,
             final FieldMap scope, final Set<VirtualScopeContract.Reached> reached,
             final Predicate<String> mayRead) {
         if (scope.size() == 0) {

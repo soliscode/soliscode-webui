@@ -6,10 +6,12 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -56,7 +58,7 @@ final class VirtualTableService implements MetadataChangeListener {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final Map<String, TableHandle> tables;
-    private final DemandCoordinator coordinator;
+    private final @Nullable DemandCoordinator coordinator;
     /**
      * What a scope on each served table currently MEANS, and a counter that changes whenever any of
      * it does. Volatile because the subscribe path reads it from a session thread while a metadata
@@ -142,7 +144,7 @@ final class VirtualTableService implements MetadataChangeListener {
      */
     VirtualTableService(final Map<String, TableHandle> servedTables,
             final SchemaChangeInvalidator schemaChangeInvalidator,
-            final DemandCoordinator demandCoordinator, final Set<String> servedSources,
+            final @Nullable DemandCoordinator demandCoordinator, final Set<String> servedSources,
             final Set<String> withParams) {
         this.tables = servedTables;
         this.invalidator = schemaChangeInvalidator;
@@ -161,7 +163,7 @@ final class VirtualTableService implements MetadataChangeListener {
      * it defends against is a non-deterministic failure silently tearing down tables that are
      * serving, which is why it keeps them rather than reconciling whatever did compile.
      */
-    private void keepPreviousTables(final AppDefinition definition, final String reason) {
+    private void keepPreviousTables(final AppDefinition definition, final @Nullable String reason) {
         activation = new Activation(activation.contract(), feedsOrKeep(definition));
         contributeDemand(definition, null);
         LOG.error("could not compile virtual tables for {} {} — keeping the {} already served; "
@@ -230,7 +232,7 @@ final class VirtualTableService implements MetadataChangeListener {
      * <p>A null {@code catalog} means the parse failed — declare the base demand (the directly
      * served sources) rather than dropping demand entirely, exactly as the separate listener did.
      */
-    private void contributeDemand(final AppDefinition definition, final VirtualTableCatalog catalog) {
+    private void contributeDemand(final AppDefinition definition, final @Nullable VirtualTableCatalog catalog) {
         if (coordinator == null) {
             return;   // no demand wiring (tests construct the service with the serving half alone)
         }
@@ -355,7 +357,7 @@ final class VirtualTableService implements MetadataChangeListener {
             Collections.reverse(teardownOrder);
             final Map<String, Running> retained = new LinkedHashMap<>();
             for (final String id : teardownOrder) {
-                final Running current = running.get(id);
+                final Running current = runningOf(id);
                 current.table().close(); // closes its input taps
                 if (desired.containsKey(id)) {
                     retained.put(id, current);
@@ -376,7 +378,7 @@ final class VirtualTableService implements MetadataChangeListener {
                     // unexpected — isolate it so one bad virtual table can't abort the whole reconcile and leave a
                     // partial running set. VirtualTable.instantiate rolls back its own partial taps; drop any stale
                     // handle so the table is unserved. A dependent that taps this now-missing output throws here
-                    // too and is skipped the same way (its input tap resolves to null).
+                    // too and is skipped the same way (servedInput refuses an input that is not served).
                     unserve(id);
                     LOG.warn("could not instantiate virtual table {}; skipping it: {}", id, e.toString());
                 }
@@ -474,7 +476,7 @@ final class VirtualTableService implements MetadataChangeListener {
      * {@code {tenant: literal, dir: ref}} it filters `tenant`, because the subscription's own
      * predicate narrows on the VIRTUAL table's params and `tenant` is not one of them.
      */
-    private static Predicate<FieldMap> pinnedRows(final VirtualTableCatalog.Compiled compiled,
+    private static @Nullable Predicate<FieldMap> pinnedRows(final VirtualTableCatalog.Compiled compiled,
             final String input, final Function<String, List<ScopeParam>> paramsOf) {
         final Map<String, String> columnOf = new LinkedHashMap<>();
         paramsOf.apply(input).forEach(param -> columnOf.put(param.id(), param.column()));
@@ -559,7 +561,7 @@ final class VirtualTableService implements MetadataChangeListener {
 
     private void instantiate(final String id, final VirtualTableCatalog.Compiled compiled,
             final VirtualTableCatalog catalog, final Map<String, VirtualTableCatalog.Compiled> desired,
-            final Running retained, final boolean inputsMoved) {
+            final @Nullable Running retained, final boolean inputsMoved) {
         // Reuse the prior output table ONLY when the announced schema is byte-identical (same columns, types,
         // and order): a persisting id then keeps its live subscribers attached — they converge via the reseed
         // diff, not stranded. A schema CHANGE gets a FRESH table so no live subscriber keeps receiving rows under the
@@ -588,7 +590,7 @@ final class VirtualTableService implements MetadataChangeListener {
         // re-subscribe on a republish, and nothing republishes in production.
         final boolean reuse = retained != null && !inputsMoved
                 && sameSchema(retained.compiled().outputSchema(), compiled.outputSchema());
-        final MaterializedTable output = reuse ? retained.output() : new MaterializedTable(id);
+        final MaterializedTable output = reuse && retained != null ? retained.output() : new MaterializedTable(id);
         final Map<String, Map<String, FieldType>> inputSchemas = new LinkedHashMap<>();
         for (final String input : compiled.immediateInputs()) {
             inputSchemas.put(input, schemaOf(input, catalog, desired));
@@ -598,7 +600,7 @@ final class VirtualTableService implements MetadataChangeListener {
         final VirtualTable.SourceSubscriber subscriber = (tableId, onDelta) -> {
             final Predicate<FieldMap> pinned = pinnedRows(compiled, tableId, paramsOf(desired));
             if (pinned == null) {
-                return tables.get(tableId).table().tap(onDelta::accept);
+                return servedInput(tableId).table().tap(onDelta::accept);
             }
             // A LITERAL-pinned input is filtered AT THE PORT: demand asks for the literal's scope,
             // but one store holds every scope anyone demanded, so without this the pipeline consumes
@@ -612,7 +614,7 @@ final class VirtualTableService implements MetadataChangeListener {
             // rebuilds its key set from the new snapshot; a direct subscriber to the same
             // MaterializedTable shares the table and never the filter.
             final FilterOperator port = new FilterOperator(pinned);
-            return tables.get(tableId).table().tap(delta -> port.apply(delta, onDelta::accept));
+            return servedInput(tableId).table().tap(delta -> port.apply(delta, onDelta::accept));
         };
         final VirtualTable table;
         if (reuse) {
@@ -718,12 +720,30 @@ final class VirtualTableService implements MetadataChangeListener {
         return !was.equals(now);
     }
 
+    /** A running table by id, for a caller iterating a copy of {@link #running}'s keys under this lock. */
+    private Running runningOf(final String id) {
+        return Objects.requireNonNull(running.get(id),
+                "the id is from a copy of running's keys, and only synchronized methods change running");
+    }
+
+    /**
+     * The served table a virtual table's input taps. Thrown, not NPE'd, when it is missing: instantiate's
+     * caller catches it and unserves this one table.
+     */
+    private TableHandle servedInput(final String tableId) {
+        final TableHandle handle = tables.get(tableId);
+        if (handle == null) {
+            throw new IllegalStateException("input '" + tableId + "' is not served");
+        }
+        return handle;
+    }
+
     /** Tear down every running virtual table (reverse dependency order) — detaches its input taps. */
     synchronized void shutdown() {
         final List<String> order = new ArrayList<>(running.keySet());
         Collections.reverse(order);
         for (final String id : order) {
-            running.get(id).table().close();
+            runningOf(id).table().close();
             tables.remove(id);
         }
         running.clear();
@@ -745,7 +765,15 @@ final class VirtualTableService implements MetadataChangeListener {
     private static Map<String, FieldType> schemaOf(final String input, final VirtualTableCatalog catalog,
             final Map<String, VirtualTableCatalog.Compiled> desired) {
         final Map<String, FieldType> source = catalog.sourceSchemas().get(input);
-        return source != null ? source : desired.get(input).outputSchema();
+        if (source != null) {
+            return source;
+        }
+        final VirtualTableCatalog.Compiled upstream = desired.get(input);
+        if (upstream == null) {
+            // Thrown into instantiate's caller, which unserves this one table, as the NPE here did before.
+            throw new IllegalStateException("input '" + input + "' is neither a source nor a desired virtual table");
+        }
+        return upstream.outputSchema();
     }
 
     /** The served-schema contract is the ordered {@code column → type} map; reuse needs it byte-identical. */

@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -93,10 +94,18 @@ public final class VirtualTableSpecParser {
                 .sorted().toList();
     }
 
+    /**
+     * A virtual table's declaration by id. Every id asked about is in {@code pending}, which starts as
+     * a copy of the virtual tables' ids and only shrinks, and {@code nodes} is always those tables.
+     */
+    private static JsonNode nodeOf(final Map<String, JsonNode> nodes, final String id) {
+        return Objects.requireNonNull(nodes.get(id), "a pending id is a virtual table's id");
+    }
+
     private static boolean reaches(final String from, final String target,
             final Map<String, JsonNode> nodes, final Set<String> pending,
             final Set<String> seen) {
-        for (final String input : inputTables(nodes.get(from))) {
+        for (final String input : inputTables(nodeOf(nodes, from))) {
             if (!pending.contains(input)) {
                 continue;   // resolved or a source: it is not what blocked anything
             }
@@ -151,7 +160,7 @@ public final class VirtualTableSpecParser {
             progressed = false;
             for (final Iterator<String> it = pending.iterator(); it.hasNext();) {
                 final String id = it.next();
-                final Set<String> inputs = inputTables(virtualNodes.get(id));
+                final Set<String> inputs = inputTables(nodeOf(virtualNodes, id));
                 if (inputs.stream().anyMatch(refused::containsKey)) {
                     // A dependent of a refused table can never become resolvable, so it is refused
                     // now rather than left to the leftover pass — which would report it as a cycle.
@@ -171,7 +180,7 @@ public final class VirtualTableSpecParser {
                 // author fixing a document learned about one break at a time. A refused table is
                 // simply absent from `resolved`, which is the state the serve side already skips.
                 try {
-                    final VirtualTableCatalog.Compiled compiled = compile(id, virtualNodes.get(id),
+                    final VirtualTableCatalog.Compiled compiled = compile(id, nodeOf(virtualNodes, id),
                             sourceSchemas, sourceKeys, sourceParams, resolved);
                     resolved.put(id, compiled);
                     // COUNTED, not materialised (#236). A chain of diamonds multiplies the entries
@@ -211,7 +220,7 @@ public final class VirtualTableSpecParser {
         // of them, because "everything left is a cycle" sends an author to edit a table that is fine:
         // a graph `a -> b -> a` with `top -> a` leaves all three pending and only two are cyclic.
         for (final String id : pending) {
-            final Set<String> inputs = inputTables(virtualNodes.get(id));
+            final Set<String> inputs = inputTables(nodeOf(virtualNodes, id));
             final List<String> unknown = inputs.stream()
                     .filter(t -> !sourceSchemas.containsKey(t) && !virtualNodes.containsKey(t))
                     .sorted().toList();
@@ -454,7 +463,10 @@ public final class VirtualTableSpecParser {
                         // NPEs. This must stay identical to VirtualTablePipelineFactory's runtime
                         // schema, since THIS is the client-visible one (#135).
                         aggregated.put(aggregate.id(), aggregate.fn().isIndexed()
-                                ? aggregate.valueType() : carrier(aggregate.type()));
+                                ? Objects.requireNonNull(aggregate.valueType(),
+                                        "AggregateSpec requires a valueType for an indexed aggregate")
+                                : carrier(Objects.requireNonNull(aggregate.type(),
+                                        "AggregateSpec requires a type for every other aggregate")));
                     }
                     schema.clear();
                     schema.putAll(aggregated);

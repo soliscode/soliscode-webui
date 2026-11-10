@@ -3,6 +3,8 @@ package com.soliscode.webui.monolith;
 import java.math.BigDecimal;
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
+
 import com.google.protobuf.ByteString;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
@@ -58,7 +60,7 @@ final class DeltaFrames {
         return row.build();
     }
 
-    private static FieldValue toFieldValue(final Object value) {
+    private static FieldValue toFieldValue(final @Nullable Object value) {
         final FieldValue.Builder fv = FieldValue.newBuilder();
         if (value instanceof final String s) {
             fv.setStringValue(s);

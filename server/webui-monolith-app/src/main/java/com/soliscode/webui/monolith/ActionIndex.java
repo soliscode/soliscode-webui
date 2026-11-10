@@ -4,6 +4,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.metadata.MetadataFilter;
@@ -145,7 +147,7 @@ public final class ActionIndex {
     }
 
     /** What the action a wire id names targets, or {@code null} if this definition declares no such action. */
-    public Entry entry(final String scopedActionId) {
+    public @Nullable Entry entry(final String scopedActionId) {
         return entries.get(scopedActionId);
     }
 

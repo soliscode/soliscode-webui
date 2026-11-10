@@ -8,6 +8,8 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.metadata.ParamValues;
 
 /**
@@ -76,7 +78,7 @@ record SessionClaimValues(Map<String, Object> byClaim) {
     }
 
     /** This session's value for {@code claim}, or null when it cannot supply one. */
-    Object valueFor(final String claim) {
+    @Nullable Object valueFor(final String claim) {
         return byClaim.get(claim);
     }
 

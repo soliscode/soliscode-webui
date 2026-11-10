@@ -6,6 +6,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.jspecify.annotations.Nullable;
+
 import com.google.protobuf.ByteString;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.metadata.ParamValues;
@@ -43,7 +45,8 @@ final class FieldValues {
         return out;
     }
 
-    static Object fromFieldValue(final FieldValue value) {
+    /** Proto value → its carrier, or null for an unset value or a decimal over the length bound. */
+    static @Nullable Object fromFieldValue(final FieldValue value) {
         return switch (value.getValueCase()) {
             case STRING_VALUE -> value.getStringValue();
             case INT64_VALUE -> value.getInt64Value();
@@ -82,7 +85,8 @@ final class FieldValues {
         };
     }
 
-    static FieldValue toFieldValue(final Object value) {
+    /** A carrier → its proto value; null, or a type with no arm, encodes as an unset value. */
+    static FieldValue toFieldValue(final @Nullable Object value) {
         final FieldValue.Builder field = FieldValue.newBuilder();
         if (value instanceof final String string) {
             field.setStringValue(string);

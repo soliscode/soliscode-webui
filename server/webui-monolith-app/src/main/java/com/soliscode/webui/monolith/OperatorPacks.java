@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -50,7 +52,8 @@ public final class OperatorPacks {
      * @param bundle      the bundle file name, or null when it cannot be served
      * @param problem     why the bundle cannot be served, or null
      */
-    public record Pack(String id, Path root, String origin, JsonNode declaration, String bundle, String problem) {
+    public record Pack(String id, Path root, String origin, JsonNode declaration, @Nullable String bundle,
+            @Nullable String problem) {
     }
 
     /** No operator packs. */

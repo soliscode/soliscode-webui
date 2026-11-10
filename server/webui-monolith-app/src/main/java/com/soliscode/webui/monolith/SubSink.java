@@ -3,6 +3,8 @@ package com.soliscode.webui.monolith;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.conflation.ConflationScheduler;
 import com.soliscode.webui.view.ViewDelta;
 import com.soliscode.webui.view.ViewDeltaSink;
@@ -27,8 +29,8 @@ final class SubSink implements ViewDeltaSink {
     private final int subId;
     private final List<ViewDelta> buffer = new ArrayList<>();      // pre-activation view seed
     private final List<ViewDelta> batch = new ArrayList<>();       // an open bracket's deltas
-    private ViewDeltaSink liveSink;
-    private boolean live;
+    /** The activated sink: null until {@link #activate}, which is what "live" means here. */
+    private @Nullable ViewDeltaSink liveSink;
     private boolean batching;
 
     SubSink(final ConflationScheduler conflationScheduler, final int subscriptionId) {
@@ -40,7 +42,7 @@ final class SubSink implements ViewDeltaSink {
     public synchronized void onViewDelta(final ViewDelta delta) {
         if (batching) {
             batch.add(delta); // isolate a bracket's deltas (regardless of activation) — see endBatch()
-        } else if (live) {
+        } else if (liveSink != null) {
             liveSink.onViewDelta(delta);
         } else {
             buffer.add(delta); // pre-activation view seed
@@ -58,7 +60,7 @@ final class SubSink implements ViewDeltaSink {
             batching = false; // an operation that changed nothing visible
             return;
         }
-        if (live) {
+        if (liveSink != null) {
             // Hand the whole bracket to the scheduler atomically (conflated to the net visible frame).
             scheduler.acceptAll(subId, batch);
         } else {
@@ -73,6 +75,5 @@ final class SubSink implements ViewDeltaSink {
         scheduler.acceptAll(subId, buffer);
         buffer.clear();
         this.liveSink = sink;
-        this.live = true;
     }
 }

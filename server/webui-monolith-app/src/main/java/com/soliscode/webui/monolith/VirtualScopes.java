@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.metadata.ParamMap;
@@ -33,7 +35,7 @@ final class VirtualScopes {
      * every row forever — an empty panel with nothing wrong in it. The target's declared type is
      * only visible once the pipeline is compiled, which is why the syntax and this are two steps.
      */
-    record Supplied(String ref, Object literal) {
+    record Supplied(@Nullable String ref, @Nullable Object literal) {
     }
 
     /** One stage's mapping AS WRITTEN: input table id → (that input's param id → the value). */
@@ -92,7 +94,7 @@ final class VirtualScopes {
                     return;
                 }
                 declared.stream().filter(param -> param.id().equals(paramId)).findFirst()
-                        .map(param -> VirtualScopeChecks.coerceLiteral(param, raw.literal()))
+                        .map(param -> VirtualScopeChecks.coerceLiteral(param, VirtualScopeChecks.literalOf(raw)))
                         .ifPresent(literal -> byInput.computeIfAbsent(input, k -> new LinkedHashMap<>())
                                 .put(paramId, new Supplied(null, literal)));
             });
@@ -120,10 +122,12 @@ final class VirtualScopes {
             byInput.forEach((input, map) -> {
                 final FieldMap.Builder builder = FieldMap.builder();
                 map.forEach((param, supplied) -> {
-                    if (supplied.literal() != null) {
-                        builder.put(param, supplied.literal());
-                    } else if (scope.has(supplied.ref())) {
-                        builder.put(param, scope.get(supplied.ref()));
+                    final Object literal = supplied.literal();
+                    final String ref = supplied.ref();
+                    // A FieldMap holds no null value, so `get` is null exactly when the column is absent.
+                    final Object value = literal != null ? literal : ref == null ? null : scope.get(ref);
+                    if (value != null) {
+                        builder.put(param, value);
                     }
                 });
                 scopes.put(input, builder.build());

@@ -17,6 +17,7 @@ import java.util.regex.Pattern;
 
 import jakarta.annotation.PostConstruct;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -56,7 +57,7 @@ public final class MetadataService {
     /** The leading `major.minor` of an app version — the two parts the derived "v2" version bumps. */
     private static final Pattern APP_VERSION = Pattern.compile("^(\\d{1,9})\\.(\\d{1,9})");
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static volatile MetadataService instance;
+    private static volatile @Nullable MetadataService instance;
 
     private final MetadataRepository repository = new MetadataRepository();
     /**
@@ -155,7 +156,7 @@ public final class MetadataService {
     }
 
     /** The running service, or null before startup (container-instantiated endpoints use this). */
-    public static MetadataService instance() {
+    public static @Nullable MetadataService instance() {
         return instance;
     }
 
