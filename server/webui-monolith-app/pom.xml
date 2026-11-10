@@ -245,18 +245,6 @@
           <classesDirectory>${project.build.outputDirectory}</classesDirectory>
         </configuration>
       </plugin>
-      <!-- Generated protobuf carries no jacoco/coverage obligation here; the app's own
-           skeleton code is small. Keep the default gate (line >= 0.80) lenient via the
-           module's own threshold until M1 adds substantive logic. -->
-      <plugin>
-        <groupId>org.jacoco</groupId>
-        <artifactId>jacoco-maven-plugin</artifactId>
-        <configuration>
-          <excludes>
-            <exclude>**/WebuiMonolithApplication.class</exclude>
-          </excludes>
-        </configuration>
-      </plugin>
     </plugins>
   </build>
 </project>
