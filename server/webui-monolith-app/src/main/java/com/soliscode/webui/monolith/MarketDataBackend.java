@@ -21,6 +21,7 @@ import java.util.stream.Collectors;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.DependsOn;
@@ -110,7 +111,7 @@ public final class MarketDataBackend {
     private static final Logger LOG = LoggerFactory.getLogger(MarketDataBackend.class);
 
     /** Container-instantiated endpoints (not Spring beans) reach the shared backend through this. */
-    private static volatile MarketDataBackend instance;
+    private static volatile @Nullable MarketDataBackend instance;
 
     // Subscribable tables by ref → the table + the schema announced in SUBSCRIBED.
     private final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
@@ -212,9 +213,10 @@ public final class MarketDataBackend {
         // doesn't declare it (demo-system) doesn't expose it. It is registered HERE, ahead of the
         // activation below, because a virtual table may tap it: every table a pipeline can read has
         // to exist before the listener that serves those pipelines runs.
-        if (served.treeSchema() != null) {
+        final List<ColumnSchema> treeSchema = served.treeSchema();
+        if (treeSchema != null) {
             final MaterializedTable treeTable = new MaterializedTable(TREE_TABLE_REF);
-            tables.put(TREE_TABLE_REF, new TableHandle(treeTable, served.treeSchema()));
+            tables.put(TREE_TABLE_REF, new TableHandle(treeTable, treeSchema));
             seedTree(treeTable);
         }
 
@@ -363,7 +365,7 @@ public final class MarketDataBackend {
      * while comparing against an OLD contract, which is precisely the "new-contract predicate on an
      * old-contract subscription" the comparison exists to prevent.
      */
-    ScopedLookup lookupForUpdate(final String tableRef) {
+    @Nullable ScopedLookup lookupForUpdate(final String tableRef) {
         final long captured = scopeGeneration();
         if (captured % 2 != 0) {
             return null;
@@ -405,7 +407,7 @@ public final class MarketDataBackend {
      * end of the activation is what makes the silence temporary. Only the PARITY is consulted — the
      * counter moves on every activation and says nothing about whether any contract changed (#191).
      */
-    VirtualScopeContract.Reads readsOf(final String tableRef, final TableScope scope) {
+    VirtualScopeContract.@Nullable Reads readsOf(final String tableRef, final TableScope scope) {
         // CAPTURE, READ, RE-CHECK — the seqlock idiom this class already uses for the subscribe
         // path, not a one-sided sample. Sampling the parity and then reading the contract leaves
         // exactly the window the check exists to close: an activation starting between the two is
@@ -438,7 +440,7 @@ public final class MarketDataBackend {
      * <p>The read set is derived ONCE and both the membership test and the value are taken from it,
      * so a contract republished mid-pass cannot match under one and compute under another.
      */
-    SubscriptionDataState.DataState subscriptionState(final VirtualScopeContract.Reads reads) {
+    SubscriptionDataState.DataState subscriptionState(final VirtualScopeContract.@Nullable Reads reads) {
         final Map<String, DeclaredFeed> declared = virtualTableService == null
                 ? Map.of() : virtualTableService.activation().feeds();
         return SubscriptionDataState.of(reads,
@@ -644,7 +646,7 @@ public final class MarketDataBackend {
     }
 
     /** The running backend, or null before startup (used by container-instantiated endpoints). */
-    public static MarketDataBackend instance() {
+    public static @Nullable MarketDataBackend instance() {
         return instance;
     }
 

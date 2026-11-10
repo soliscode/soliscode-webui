@@ -5,9 +5,12 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+
+import org.jspecify.annotations.Nullable;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.common.field.FieldType;
@@ -57,7 +60,6 @@ final class VirtualScopeChecks {
             final List<VirtualScopes.StageMap> stages,
             final Function<String, List<ScopeParam>> paramsOf,
             final List<String> outputKey, final Map<String, FieldType> outputSchema) {
-        final Set<String> outputColumns = outputSchema.keySet();
         final List<String> errors = new ArrayList<>();
         final JsonNode pipeline = node.path("pipeline");
 
@@ -65,17 +67,18 @@ final class VirtualScopeChecks {
         //    OUTPUT, and that column is a key column. It is what a subscription narrows on, so a
         //    param naming a column the pipeline does not emit is a table that cannot be scoped.
         for (final ScopeParam param : params) {
-            if (!outputColumns.contains(param.column())) {
+            final FieldType columnType = outputSchema.get(param.column());
+            if (columnType == null) {
                 errors.add(id + ": param '" + param.id() + "' names column '" + param.column()
                         + "', which this pipeline does not emit");
-            } else if (!declaredAs(outputSchema.get(param.column())).equals(param.type())) {
+            } else if (!declaredAs(columnType).equals(param.type())) {
                 // Publish checks this for a SOURCE table against its declared columns; a virtual
                 // table has no columns to check against until here. Its failure is the silent kind:
                 // a Long scope never equals a String column, so the panel is empty forever — the
                 // same shape as the decimal-carrier problem, one type away.
                 errors.add(id + ": param '" + param.id() + "' is declared " + param.type()
                         + " but column '" + param.column() + "' is "
-                        + declaredAs(outputSchema.get(param.column())));
+                        + declaredAs(columnType));
             } else if (!outputKey.contains(param.column())) {
                 errors.add(id + ": param '" + param.id() + "' names column '" + param.column()
                         + "', which is not in the key — two scopes' rows would merge");
@@ -468,7 +471,7 @@ final class VirtualScopeChecks {
                             + " — a mapping carries a value, it does not convert one"));
             return;
         }
-        final Object coerced = coerceLiteral(param, supplied.literal());
+        final Object coerced = coerceLiteral(param, literalOf(supplied));
         if (coerced == null) {
             errors.add(id + ": input '" + input + "' param '" + param.id() + "' is " + param.type()
                     + ", which its literal " + supplied.literal() + " is not"
@@ -535,7 +538,7 @@ final class VirtualScopeChecks {
      * parsed as a double and its trailing zero is gone before anything here sees it, so a numeric
      * decimal literal would pin a scope that matches no row and says nothing about it (#186).
      */
-    static Object coerceLiteral(final ScopeParam param, final JsonNode literal) {
+    static @Nullable Object coerceLiteral(final ScopeParam param, final JsonNode literal) {
         // Delegates: the JSON-kind rule and the coercion are ONE rule, and they live where publish can
         // apply them too. Keeping a copy here is the two-gate drift #138 was filed for — and it had
         // already started: a per-type kind list written independently said `float64` takes "a JSON
@@ -550,7 +553,16 @@ final class VirtualScopeChecks {
         return ParamValues.fromLiteral(param.type(), literal);
     }
 
-    private static String columnOf(final List<ScopeParam> params, final String paramId) {
+    /**
+     * The literal of a {@code paramMap} value that has no {@code ref}: {@link ParamMap#parse} builds
+     * each value with exactly one of the two set.
+     */
+    static JsonNode literalOf(final Supplied supplied) {
+        return Objects.requireNonNull(supplied.literal(),
+                "ParamMap.parse builds a value with exactly one of ref and literal");
+    }
+
+    private static @Nullable String columnOf(final List<ScopeParam> params, final String paramId) {
         return params.stream().filter(p -> p.id().equals(paramId))
                 .map(ScopeParam::column).findFirst().orElse(null);
     }

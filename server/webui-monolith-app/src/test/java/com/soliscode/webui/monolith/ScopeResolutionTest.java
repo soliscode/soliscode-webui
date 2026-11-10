@@ -3,10 +3,12 @@ package com.soliscode.webui.monolith;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.protocol.v1.FieldValue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -14,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -723,5 +726,17 @@ final class ScopeResolutionTest {
                 ScopeParam.PROVENANCE_LITERAL, List.of(), null, "/home"),
                 "...while two parses of the SAME declaration stay equal, which is what the custom"
                         + " equals exists for");
+    }
+
+    @Test
+    void aScopeResultCarriesAScopeOrARejectionAndNeverBothOrNeither() {
+        // The subscribe path reads a result with no rejection as one that carries its scope (M8.330).
+        final ActionParamsRules.Rejection refused = new ActionParamsRules.Rejection("INVALID_PARAMS", "no");
+        assertThrows(IllegalArgumentException.class,
+                () -> new ScopeResolver.ScopeResult(null, null, false, Set.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ScopeResolver.ScopeResult(FieldMap.empty(), refused, false, Set.of()));
+        assertNull(ScopeResolver.ScopeResult.of(FieldMap.empty()).rejection());
+        assertNull(ScopeResolver.ScopeResult.refused("no").scope());
     }
 }
