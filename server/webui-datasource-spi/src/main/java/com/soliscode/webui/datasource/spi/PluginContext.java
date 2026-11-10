@@ -24,7 +24,7 @@ public interface PluginContext {
     /**
      * This source's configuration.
      *
-     * @return the source's current, schema-validated config
+     * @return the source's config, with environment placeholders resolved
      */
     Config config();
 
@@ -82,7 +82,8 @@ public interface PluginContext {
      * Declare the version you built against.
      *
      * @param tableId the table whose scope is stale, as named in the metadata
-     * @param params  the scope's params, exactly the {@link FieldMap} the host handed this source
+     * @param params  the scope's params: pass back the {@link FieldMap} received in
+     *                {@link SnapshotRequest#params()}, since one rebuilt with other value types matches nothing
      */
     default void invalidate(final String tableId, final FieldMap params) {
         // no-op until the host supplies an invalidation-capable context

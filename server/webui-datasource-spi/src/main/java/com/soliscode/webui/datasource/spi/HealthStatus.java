@@ -4,8 +4,9 @@ import java.util.Objects;
 
 /**
  * A plugin's self-reported health (plugin-spi.md). The host polls {@link DataSourcePlugin#health()}
- * cheaply and maps transitions to client staleness — {@code DEGRADED}/{@code DOWN} surface as
- * {@code STALE}/{@code ERROR} table status.
+ * cheaply and maps transitions to table status: {@code DEGRADED} surfaces as {@code STALE} while the
+ * source keeps serving; {@code DOWN} makes the host stop and restart the source, its tables {@code STALE}
+ * while it restarts and {@code ERROR} once the restart budget is spent.
  *
  * @param state  how healthy the source is
  * @param detail a human-readable explanation of the state; empty when there is nothing to say
@@ -16,9 +17,15 @@ public record HealthStatus(State state, String detail) {
     public enum State {
         /** The source is serving normally. */
         UP,
-        /** The source is serving, but impaired; its tables surface as {@code STALE}. */
+        /**
+         * The source is serving, but impaired. The host keeps it running and its tables surface as
+         * {@code STALE} until it reports {@code UP} again.
+         */
         DEGRADED,
-        /** The source is not serving; its tables surface as {@code ERROR}. */
+        /**
+         * The source is not serving. The host stops and restarts it: its tables surface as {@code STALE}
+         * while it restarts, and as {@code ERROR} once the restart budget is spent.
+         */
         DOWN
     }
 

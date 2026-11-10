@@ -169,7 +169,7 @@ public interface DataSourcePlugin extends Plugin {
      *
      * @param spec the query to run, its bound parameters and its page size
      * @return a cursor over the query's result pages; the caller closes it
-     * @throws UnsupportedOperationException by default, for a plugin that does not declare {@code QUERY}
+     * @throws UnsupportedOperationException by default, for a plugin that does not implement queries
      */
     default QueryCursor query(final QuerySpec spec) {
         throw new UnsupportedOperationException(

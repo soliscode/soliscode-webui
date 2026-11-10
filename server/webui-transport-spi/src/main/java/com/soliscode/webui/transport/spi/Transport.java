@@ -136,7 +136,8 @@ public interface Transport extends AutoCloseable {
      *
      * @param uiServerId   the subscribing UI server instance; each instance receives every notification
      * @param adapterGroup the adapter group whose notifications to receive
-     * @param handler      the receiver, called on a transport-owned thread
+     * @param handler      the receiver; the in-process transport calls it synchronously on the publisher's
+     *                     thread, Kafka on the subscription's consumer thread
      * @return the subscription handle; close it to stop delivery
      * @throws UnsupportedOperationException by default, when the transport does not support notifications
      */

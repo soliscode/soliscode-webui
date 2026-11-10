@@ -54,8 +54,11 @@ public interface ActionPlugin extends Plugin {
      * What the host asks about. Selection KEYS, not rows — the plugin holds the rows.
      *
      * @param actionId      the action's id, as it arrived on the wire
-     * @param tableRef      the table the selection belongs to, empty for a scope that has none;
-     *                      client-supplied, and only entitlement-checked, so not proof of the table's shape
+     * @param tableRef      the table the selection belongs to, empty for a scope that has none. Client-supplied:
+     *                      the host checks the session may subscribe to a non-empty one and, for a view- or
+     *                      row-scoped action, that it equals that view's table (an empty one is accepted
+     *                      there only with no selection keys); a global or panel action's table gets the
+     *                      entitlement check alone. None of this proves the table's shape
      * @param selectionKeys the keys of the selected rows; empty when nothing is selected
      */
     record ActionParamsRequest(String actionId, String tableRef, List<String> selectionKeys) { }
@@ -70,8 +73,10 @@ public interface ActionPlugin extends Plugin {
      * <p>{@code errorCode} and {@code errorMessage} are null on a successful answer ({@link #of}) and
      * set by {@link #failed}; {@link #isFailure()} is whether {@code errorCode} is set.
      *
-     * @param defaults     the default value for each parameter, by parameter id; {@code null} means none
-     * @param options      the permitted choices for each parameter, by parameter id; {@code null} means none
+     * @param defaults     the default value for each parameter, by parameter id; a null map (from code
+     *                     outside NullAway) is read as none
+     * @param options      the permitted choices for each parameter, by parameter id; a null map (from code
+     *                     outside NullAway) is read as none
      * @param errorCode    a stable code the client can act on, or null for a successful answer
      * @param errorMessage a human-readable reason for the failure, or null for a successful answer
      */
@@ -104,8 +109,10 @@ public interface ActionPlugin extends Plugin {
         /**
          * A successful answer.
          *
-         * @param defaults the default value for each parameter, by parameter id; {@code null} means none
-         * @param options  the permitted choices for each parameter, by parameter id; {@code null} means none
+         * @param defaults the default value for each parameter, by parameter id; a null map (from code
+         *                 outside NullAway) is read as none
+         * @param options  the permitted choices for each parameter, by parameter id; a null map (from code
+         *                 outside NullAway) is read as none
          * @return an answer with no error
          */
         public static ActionParams of(final Map<String, Object> defaults,

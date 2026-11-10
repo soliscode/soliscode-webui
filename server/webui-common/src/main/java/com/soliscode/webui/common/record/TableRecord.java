@@ -11,8 +11,10 @@ import com.soliscode.webui.common.field.FieldMap;
  *
  * @param tableId the table the record belongs to, as named in the metadata
  * @param key the record's key within the table
- * @param seq the sequence number, monotonic per (table, partition) and assigned at the adapter
- * @param srcTimestampMicros the time the record entered from its source, in epoch microseconds
+ * @param seq the sequence number, monotonic per (table, partition) and assigned at the adapter; 0 for a
+ *            snapshot row, which carries none
+ * @param srcTimestampMicros the time the record entered from its source, in epoch microseconds; 0 for a
+ *                           snapshot row
  * @param fields the record's columns
  */
 public record TableRecord(

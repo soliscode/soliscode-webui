@@ -22,7 +22,8 @@ public interface AuditSink {
     /**
      * Durably write a batch (async path). May throw if the underlying sink is unavailable.
      *
-     * @param batch the events to write, in the order they occurred
+     * @param batch the events to write, in the order the caller supplies them (which need not be the order
+     *              they occurred)
      */
     void write(List<AuditEvent> batch);
 

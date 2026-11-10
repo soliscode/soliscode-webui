@@ -53,7 +53,8 @@ public abstract class AbstractActionPluginTck {
     /**
      * A fresh, un-initialized plugin instance.
      *
-     * @return a new plugin, called once before every test; the suite calls {@code init} and {@code stop}
+     * @return a new plugin, created before every test; {@code stop} always runs after it, while
+     *         {@code init} and {@code start} run only in the cases that need them
      */
     protected abstract ActionPlugin createPlugin();
 

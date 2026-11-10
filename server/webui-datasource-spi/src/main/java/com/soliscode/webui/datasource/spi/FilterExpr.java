@@ -28,6 +28,9 @@ public sealed interface FilterExpr permits FilterExpr.Compare, FilterExpr.And, F
      * @return whether {@code row} matches
      * @throws IllegalArgumentException if an ordered operator ({@code LT}, {@code LTE}, {@code GT},
      *                                  {@code GTE}) meets operands that are not both strings or both numbers
+     *                                  ({@code Long}, {@code Integer}, {@code Double}, {@code BigDecimal}), or
+     *                                  a {@code Double} operand that is NaN or infinite (a
+     *                                  {@link NumberFormatException} from {@code BigDecimal.valueOf})
      */
     boolean evaluate(FieldMap row);
 
