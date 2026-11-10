@@ -133,6 +133,13 @@ public final class AuditGateway implements CommandAudit {
     private final MeterRegistry registry;
     private final ObjectMapper mapper = new ObjectMapper();
 
+    /**
+     * Create the gateway. It becomes reachable through {@link #instance()} once Spring runs its
+     * {@code @PostConstruct}.
+     *
+     * @param sink where every audit event is written, on its sync or async path
+     * @param meterRegistry where client metrics are recorded and audit fallbacks and drops are counted
+     */
     public AuditGateway(final AuditSink sink, final MeterRegistry meterRegistry) {
         this.auditSink = sink;
         this.registry = meterRegistry;
@@ -143,7 +150,11 @@ public final class AuditGateway implements CommandAudit {
         instance = this;
     }
 
-    /** The running audit gateway, or null before startup (container-instantiated endpoints use this). */
+    /**
+     * The running audit gateway, or null before startup (container-instantiated endpoints use this).
+     *
+     * @return the gateway registered by the last {@code @PostConstruct}, or {@code null} before one has run
+     */
     public static @Nullable AuditGateway instance() {
         return instance;
     }
@@ -164,12 +175,24 @@ public final class AuditGateway implements CommandAudit {
      *
      * <p>Best effort by design: a failure to audit must not deny the user a session. It is logged and
      * counted rather than thrown, so an audit outage degrades observably instead of blocking logins.
+     *
+     * @param sessionId the server-assigned session id
+     * @param userId the authenticated subject
+     * @param appId the server-derived application id; truncated to the {@code app_id} column width
      */
     public void recordSessionStart(final String sessionId, final String userId, final String appId) {
         recordSessionEvent(sessionId, userId, appId, "session.start", mapper.createObjectNode().toString());
     }
 
-    /** Audit a session end with its cause ({@code bye}, a client-supplied BYE reason, …). See above. */
+    /**
+     * Audit a session end with its cause ({@code bye}, a client-supplied BYE reason, …). See above.
+     *
+     * @param sessionId the server-assigned session id
+     * @param userId the authenticated subject
+     * @param appId the server-derived application id; truncated to the {@code app_id} column width
+     * @param reason why the session ended; client-supplied, so truncated to 128 characters and
+     *     JSON-encoded into the detail
+     */
     public void recordSessionEnd(final String sessionId, final String userId, final String appId,
             final String reason) {
         // Built through Jackson like every other detail document here — the reason is client-supplied, and
@@ -185,6 +208,14 @@ public final class AuditGateway implements CommandAudit {
      * entitle {@code tableRef}, so the server revoked the live stream. A durable authorization-denial
      * record (doc 09) — the forced drop is otherwise only app-logged. The roles are the post-change set,
      * from the validated token (bounded); each is truncated defensively, like {@code appId}.
+     *
+     * @param sessionId the server-assigned session id
+     * @param userId the authenticated subject
+     * @param appId the server-derived application id; truncated to the {@code app_id} column width
+     * @param subId the revoked subscription's id within the session
+     * @param tableRef the table the new roles no longer entitle; truncated to 128 characters
+     * @param roles the session's roles after the change; at most 32 are recorded, sorted, each truncated
+     *     to 64 characters, and only their count if the detail would still be too long
      */
     public void recordSubscriptionRevoked(final String sessionId, final String userId, final String appId,
             final int subId, final String tableRef, final Set<String> roles) {
@@ -250,6 +281,11 @@ public final class AuditGateway implements CommandAudit {
      * A token refresh refused on a live session: per event, sync, with the identity the session already
      * has. Safe to write per event because only a socket that completed a handshake can send a refresh,
      * and the endpoint writes this at most once per socket.
+     *
+     * @param sessionId the server-assigned session id
+     * @param userId the session's authenticated subject
+     * @param appId the server-derived application id; truncated to the {@code app_id} column width
+     * @param reasonTag the refusal's reason tag ({@code TokenValidationException.Reason#tag()})
      */
     public void recordTokenRefreshRejected(final String sessionId, final String userId, final String appId,
             final String reasonTag) {
@@ -263,6 +299,10 @@ public final class AuditGateway implements CommandAudit {
      * One window's auth failures, counted by phase and reason: ONE row however many attempts, because a
      * failed HELLO can be caused by anyone and a row per attempt would be the attacker's to multiply.
      * No identity: there is none before authentication, and the columns take "" for that (AuditEvent).
+     *
+     * @param windowStartMicros the window's start, in epoch microseconds
+     * @param windowEndMicros the window's end, in epoch microseconds
+     * @param byPhase the failure counts, keyed by phase and then by reason tag
      */
     public void recordAuthFailureWindow(final long windowStartMicros, final long windowEndMicros,
             final Map<String, Map<String, Long>> byPhase) {
@@ -343,6 +383,15 @@ public final class AuditGateway implements CommandAudit {
      * reason this exists at all — rate-limited and unknown-subscription refreshes are what an operator
      * looks for after a source falls over, and they leave no trace in the data plane — so they are
      * recorded at WARNING while a served one is INFO.
+     *
+     * @param sessionId the server-assigned session id
+     * @param userId the session's authenticated subject
+     * @param appId the active application id; truncated to the {@code app_id} column width
+     * @param subId the subscription the refresh named
+     * @param outcome the refresh outcome's enum name; anything but {@code REFRESH_OUTCOME_APPLIED} is
+     *     recorded at WARNING
+     * @param tableId the subscription's table, or empty if the subscription is unknown; truncated to
+     *     128 characters
      */
     public void recordRefresh(final String sessionId, final String userId, final String appId,
             final int subId, final String outcome, final String tableId) {
@@ -359,7 +408,17 @@ public final class AuditGateway implements CommandAudit {
 
     // ── ACTION_LOG ingest (async; client detail already redacted at capture, doc 09) ───────────────
 
-    /** Enrich + write a client action batch. {@code userId}/{@code appId} are the session's identity. */
+    /**
+     * Enrich + write a client action batch. {@code userId}/{@code appId} are the session's identity.
+     *
+     * <p>Written on the async path. An action id outside the client allow-list is recorded as
+     * {@code action.unknown}, with the claimed id kept in the detail.
+     *
+     * @param sessionId the server-assigned session id
+     * @param userId the session's authenticated subject
+     * @param appId the session's application id; truncated to the {@code app_id} column width
+     * @param events the client's batch; an empty batch writes nothing
+     */
     public void recordActions(
             final String sessionId,
             final String userId,
@@ -455,6 +514,8 @@ public final class AuditGateway implements CommandAudit {
      * are recorded — each as its catalog meter kind (counter/timer/summary) — so untrusted client input
      * cannot grow the registry without bound; unknown names are dropped + counted. Tag is {@code
      * origin=client} only (client-supplied tags are not applied — cardinality bound, doc 10 follow-up).
+     *
+     * @param samples the client's batch; a timer sample's value is in milliseconds
      */
     public void recordClientMetrics(final List<ClientMetricSample> samples) {
         for (final ClientMetricSample sample : samples) {

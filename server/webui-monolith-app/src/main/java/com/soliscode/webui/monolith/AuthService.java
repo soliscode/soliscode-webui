@@ -73,6 +73,20 @@ public final class AuthService {
      */
     private final SessionClaimValues devClaimValues;
 
+    /**
+     * Picks the mode from configuration: VALIDATE when {@code webui.oidc.issuer} is set, DEV when
+     * {@code webui.oidc.dev-mode=true} under the {@code dev} profile, and DENY otherwise.
+     *
+     * @param env           the Spring environment the {@code webui.oidc.*} properties and profiles are read from
+     * @param sessionClaims the claim model: which claims a token supplies, and the subject claim's name
+     * @param session       the session properties; DEV mode reads its {@code dev-claims}
+     * @throws IllegalStateException if dev-mode is on under {@code prod} or without {@code dev}, if a
+     *                               {@code webui.session.dev-claims} entry names the subject claim, names an
+     *                               undeclared claim or does not coerce to its type, or (with an issuer) if
+     *                               {@code webui.oidc.jwks-uri} is not a valid URL
+     * @throws IllegalArgumentException with an issuer, if {@code webui.oidc.jwks-uri} is neither https nor a
+     *                                  loopback host
+     */
     public AuthService(final Environment env, final SessionClaims sessionClaims,
             final SessionProperties session) {
         this.devRoles = Set.copyOf(Arrays.stream(env.getProperty("webui.oidc.dev-roles", "").split(","))
@@ -164,12 +178,23 @@ public final class AuthService {
     /**
      * The running auth service, or null before startup and after shutdown (container-instantiated
      * endpoints use this).
+     *
+     * @return the registered service, or null outside the context's lifetime
      */
     public static @Nullable AuthService instance() {
         return instance;
     }
 
-    /** Authenticates a token, returning the identity, or throws if it is not trustworthy. */
+    /**
+     * Authenticates a token, returning the identity, or throws if it is not trustworthy.
+     *
+     * @param token the OIDC access token from {@code HELLO} or {@code TOKEN_REFRESH}; ignored in DEV mode
+     * @return the token's identity, or in DEV mode the synthetic {@code dev} principal with the configured
+     *         dev roles and claims
+     * @throws TokenValidationException in DENY mode ({@code NOT_CONFIGURED}); in VALIDATE mode when the token
+     *                                  is null or blank ({@code MISSING}) or fails validation (its reason
+     *                                  says why)
+     */
     public AuthPrincipal authenticate(final String token) throws TokenValidationException {
         return switch (mode) {
             case DEV -> new AuthPrincipal(DEV_SUBJECT, DEV_SUBJECT, devRoles, devClaimValues);

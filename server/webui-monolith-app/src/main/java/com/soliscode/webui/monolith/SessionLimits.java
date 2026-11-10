@@ -21,6 +21,14 @@ public final class SessionLimits {
     private final double subscribesPerSecond;
     private final double refreshesPerSecond;
 
+    /**
+     * Reads the {@code webui.limits.*} properties, each clamped to a floor so a misconfiguration cannot lock
+     * a session out: {@code max-subscriptions} (default 200, at least 1), {@code max-viewport-rows} (1000,
+     * at least 1), {@code max-frame-bytes} (1 MiB, at least 64), {@code subscribes-per-second} (50, at least
+     * 1) and {@code refreshes-per-second} (5, at least 1). Publishes this instance for {@link #instance()}.
+     *
+     * @param env the environment the limits are read from
+     */
     public SessionLimits(final Environment env) {
         // Clamp to sane minimums so a misconfiguration (e.g. a zero/fractional rate) can't silently
         // lock out all subscribes or admit an empty viewport/frame budget.
@@ -40,32 +48,56 @@ public final class SessionLimits {
         instance = this;
     }
 
-    /** The running limits, or null before startup (container-instantiated endpoints use this). */
+    /**
+     * The running limits, or null before startup (container-instantiated endpoints use this).
+     *
+     * @return the most recently constructed limits, or null before any is
+     */
     public static @Nullable SessionLimits instance() {
         return instance;
     }
 
-    /** Manual refreshes a session may ask for per second (slice 4d). */
+    /**
+     * Manual refreshes a session may ask for per second (slice 4d).
+     *
+     * @return {@code webui.limits.refreshes-per-second}, at least 1
+     */
     public double refreshesPerSecond() {
         return refreshesPerSecond;
     }
 
-    /** Max concurrent subscriptions a session may hold (C3 cap). */
+    /**
+     * Max concurrent subscriptions a session may hold (C3 cap).
+     *
+     * @return {@code webui.limits.max-subscriptions}, at least 1
+     */
     public int maxSubscriptions() {
         return maxSubscriptions;
     }
 
-    /** Max rows a single viewport may request; larger windows are clamped to this. */
+    /**
+     * Max rows a single viewport may request; larger windows are clamped to this.
+     *
+     * @return {@code webui.limits.max-viewport-rows}, at least 1
+     */
     public int maxViewportRows() {
         return maxViewportRows;
     }
 
-    /** Max inbound frame size; a larger frame is a protocol violation (closed). */
+    /**
+     * Max inbound frame size; a larger frame is a protocol violation (closed).
+     *
+     * @return {@code webui.limits.max-frame-bytes}, in bytes, at least 64
+     */
     public int maxFrameBytes() {
         return maxFrameBytes;
     }
 
-    /** Sustained SUBSCRIBE rate a session may issue (token-bucket capacity = this). */
+    /**
+     * Sustained SUBSCRIBE rate a session may issue (token-bucket capacity = this).
+     *
+     * @return {@code webui.limits.subscribes-per-second}, at least 1
+     */
     public double subscribesPerSecond() {
         return subscribesPerSecond;
     }

@@ -45,6 +45,15 @@ public final class OidcTokenValidator {
     /** Which claims to pull from a token, and the type each must arrive as (#197). */
     private final SessionClaims sessionClaims;
 
+    /**
+     * Builds a validator for one issuer. The JWKS is fetched lazily, on the first validation.
+     *
+     * @param issuer     the exact {@code iss} a token must carry
+     * @param audience   the audience the token's {@code aud} must include
+     * @param jwkSetUri  the issuer's JWKS endpoint; must be https unless it is loopback
+     * @param claimModel which claims to extract from a token, and the type each must arrive as
+     * @throws IllegalArgumentException if {@code jwkSetUri} is neither https nor a loopback host
+     */
     public OidcTokenValidator(final String issuer, final String audience, final URL jwkSetUri,
             final SessionClaims claimModel) {
         this.sessionClaims = claimModel;
@@ -75,7 +84,15 @@ public final class OidcTokenValidator {
         }
     }
 
-    /** Validates {@code token} and returns its identity, or throws if it is not trustworthy. */
+    /**
+     * Validates {@code token} and returns its identity, or throws if it is not trustworthy.
+     *
+     * @param token the compact-serialized JWT access token
+     * @return the token's subject, username ({@code preferred_username}, else the subject), realm roles and
+     *         declared claims
+     * @throws TokenValidationException if the token fails any check; its {@link TokenValidationException.Reason}
+     *                                  classifies the failure
+     */
     public AuthPrincipal validate(final String token) throws TokenValidationException {
         final JWTClaimsSet claims;
         try {

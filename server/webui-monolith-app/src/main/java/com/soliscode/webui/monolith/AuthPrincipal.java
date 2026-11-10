@@ -12,10 +12,16 @@ import java.util.Set;
  * has to travel. They are a {@link SessionClaimValues} rather than a bare map so the scalar-only
  * invariant and the "what counts as changed" rule have one home instead of being re-derived at each
  * reader.
+ *
+ * @param subject  the token's {@code sub}: the stable identity sessions, audiences and settings key on
+ * @param username a display name: {@code preferred_username} when the token carries one, else the subject
+ * @param roles    the realm roles ({@code realm_access.roles}); copied, so it must not be null
+ * @param claims   the declared claims this token supplies, as scalars of their declared type
  */
 public record AuthPrincipal(String subject, String username, Set<String> roles,
         SessionClaimValues claims) {
 
+    /** Copies {@code roles} immutably. */
     public AuthPrincipal {
         roles = Set.copyOf(roles);
     }
