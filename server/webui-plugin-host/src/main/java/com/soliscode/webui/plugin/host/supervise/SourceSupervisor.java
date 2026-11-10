@@ -67,6 +67,18 @@ public final class SourceSupervisor {
     // generation never becomes externally visible. Default never-cancelled for direct/test callers.
     private BooleanSupplier cancelled = () -> false;
 
+    /**
+     * A supervisor with no {@link InstanceListener} (it uses {@link InstanceListener#NOOP}).
+     *
+     * @param factory           yields a fresh plugin instance per (re)start
+     * @param pluginContext     handed to each instance's {@code init}; its source id names this supervisor
+     * @param tableSpecs        the source's tables, whose status is published on each transition
+     * @param taskScheduler     runs health polls, backoff waits and fire-and-forget stops
+     * @param wallClock         the clock failures are recorded against for the restart budget
+     * @param policy            this source's own restart policy
+     * @param sink              where table status is published
+     * @param supervisionConfig the {@code health()} poll cadence
+     */
     public SourceSupervisor(final Supplier<Plugin> factory, final PluginContext pluginContext,
             final List<TableSpec> tableSpecs, final Scheduler taskScheduler, final Clock wallClock,
             final RestartPolicy policy, final TableStatusSink sink, final SupervisionConfig supervisionConfig) {
@@ -74,6 +86,19 @@ public final class SourceSupervisor {
                 InstanceListener.NOOP, supervisionConfig);
     }
 
+    /**
+     * A supervisor in {@link SupervisionState#NEW}; nothing runs until {@link #start()}.
+     *
+     * @param factory           yields a fresh plugin instance per (re)start
+     * @param pluginContext     handed to each instance's {@code init}; its source id names this supervisor
+     * @param tableSpecs        the source's tables, whose status is published on each transition
+     * @param taskScheduler     runs health polls, backoff waits and fire-and-forget stops
+     * @param wallClock         the clock failures are recorded against for the restart budget
+     * @param policy            this source's own restart policy
+     * @param sink              where table status is published
+     * @param listener          told as each instance enters and leaves service
+     * @param supervisionConfig the {@code health()} poll cadence
+     */
     public SourceSupervisor(final Supplier<Plugin> factory, final PluginContext pluginContext,
             final List<TableSpec> tableSpecs, final Scheduler taskScheduler, final Clock wallClock,
             final RestartPolicy policy, final TableStatusSink sink, final InstanceListener listener,
@@ -90,10 +115,20 @@ public final class SourceSupervisor {
         this.sourceId = pluginContext.sourceId();
     }
 
+    /**
+     * The supervised source's id.
+     *
+     * @return the id from the plugin context
+     */
     public String sourceId() {
         return sourceId;
     }
 
+    /**
+     * The current state, read under the transition monitor.
+     *
+     * @return the state as of the last transition
+     */
     public synchronized SupervisionState state() {
         return state;
     }
@@ -109,6 +144,9 @@ public final class SourceSupervisor {
      * abandoned it because {@code start()} blocked past the deadline and only now returned — the instance is
      * stopped WITHOUT entering service (no {@code onActivate}, no health/status publish), so an abandoned
      * generation is never externally visible.
+     *
+     * @param cancelledSupplier answers whether the starting reconcile has abandoned this source
+     * @throws IllegalStateException when the supervisor is stopped or already started
      */
     public synchronized void start(final BooleanSupplier cancelledSupplier) {
         if (closed) {

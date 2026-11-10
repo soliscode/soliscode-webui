@@ -33,6 +33,18 @@ public final class RestartPolicy {
     private final Deque<Instant> restarts = new ArrayDeque<>();
     private int consecutiveFailures;
 
+    /**
+     * A policy with no restarts recorded yet.
+     *
+     * @param baseBackoff   the backoff before the first restart of a run of failures; positive
+     * @param maxBackoff    the cap the doubling stops at, before jitter; at least {@code baseBackoff}
+     * @param restartBudget how many restarts the window allows before the next failure gives up; at least 1
+     * @param window        the sliding window the budget counts restarts in; positive
+     * @param jitterSource  a value in [0, 1] (clamped) per backoff; the jitter adds up to 20% of the capped
+     *                      backoff on top
+     * @throws IllegalArgumentException when a duration is not positive, {@code maxBackoff} is below
+     *                                  {@code baseBackoff}, or {@code restartBudget} is below 1
+     */
     public RestartPolicy(final Duration baseBackoff, final Duration maxBackoff, final int restartBudget,
             final Duration window, final DoubleSupplier jitterSource) {
         this.baseMillis = positive(baseBackoff, "baseBackoff");
@@ -51,13 +63,27 @@ public final class RestartPolicy {
         this.jitter = Objects.requireNonNull(jitterSource, "jitter");
     }
 
-    /** Production defaults: 1 s → 60 s backoff, 5 restarts per 10 minutes, random jitter. */
+    /**
+     * Production defaults: 1 s → 60 s backoff, 5 restarts per 10 minutes, random jitter.
+     *
+     * @return a fresh policy; each source needs its own, as the policy is stateful
+     */
     public static RestartPolicy defaults() {
         return new RestartPolicy(Duration.ofSeconds(1), Duration.ofSeconds(60), 5,
                 Duration.ofMinutes(10), () -> ThreadLocalRandom.current().nextDouble());
     }
 
-    /** Deterministic variant for tests: no jitter (backoff is exactly the capped exponential). */
+    /**
+     * Deterministic variant for tests: no jitter (backoff is exactly the capped exponential).
+     *
+     * @param baseBackoff  the backoff before the first restart of a run of failures; positive
+     * @param maxBackoff   the cap the doubling stops at; at least {@code baseBackoff}
+     * @param budget       how many restarts the window allows before the next failure gives up; at least 1
+     * @param budgetWindow the sliding window the budget counts restarts in; positive
+     * @return a fresh policy with no restarts recorded
+     * @throws IllegalArgumentException as
+     *         {@link #RestartPolicy(Duration, Duration, int, Duration, DoubleSupplier) the constructor} does
+     */
     public static RestartPolicy withoutJitter(final Duration baseBackoff, final Duration maxBackoff,
             final int budget, final Duration budgetWindow) {
         return new RestartPolicy(baseBackoff, maxBackoff, budget, budgetWindow, () -> 0.0);
@@ -67,6 +93,9 @@ public final class RestartPolicy {
      * Record a failure at {@code now} and decide: restart after a backoff, or give up because the
      * budget is spent. Evicts restarts older than the window first, so the budget is a true sliding
      * window.
+     *
+     * @param now when the failure happened, by the supervisor's clock
+     * @return restart after the backoff for this run of failures, or give up when the window's budget is spent
      */
     public Decision onFailure(final Instant now) {
         Objects.requireNonNull(now, "now");
@@ -110,7 +139,12 @@ public final class RestartPolicy {
         return d.toMillis();
     }
 
-    /** The outcome of {@link #onFailure}: restart after {@link #backoff()}, or give up ({@code FAILED}). */
+    /**
+     * The outcome of {@link #onFailure}: restart after {@link #backoff()}, or give up ({@code FAILED}).
+     *
+     * @param shouldRestart true to restart, false to give up and park the source {@code FAILED}
+     * @param backoff       how long to wait before the restart; {@link Duration#ZERO} when giving up
+     */
     public record Decision(boolean shouldRestart, Duration backoff) {
 
         static Decision restartAfter(final Duration backoff) {

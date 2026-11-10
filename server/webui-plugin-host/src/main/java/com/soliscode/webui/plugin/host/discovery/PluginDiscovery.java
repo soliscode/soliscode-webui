@@ -64,7 +64,14 @@ public final class PluginDiscovery {
     private PluginDiscovery() {
     }
 
-    /** Discover plugins in {@code pluginDir} against this host's SPI versions. */
+    /**
+     * Discover plugins in {@code pluginDir} against this host's SPI versions.
+     *
+     * @param pluginDir the directory whose {@code *.jar} files are the plugins
+     * @return the registry of every plugin found, each behind its own child-first loader
+     * @throws PluginLoadException when the path is empty or not a directory, or any jar is bad (see the class
+     *                             description); the loaders opened so far are closed
+     */
     public static PluginRegistry discover(final Path pluginDir) {
         return discover(pluginDir, HostSpi.VERSION, HostSpi.ACTION_VERSION,
                 PluginDiscovery.class.getClassLoader());

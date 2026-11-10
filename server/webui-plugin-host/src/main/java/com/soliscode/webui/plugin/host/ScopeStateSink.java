@@ -18,5 +18,10 @@ import com.soliscode.webui.transport.spi.TableScope;
 @FunctionalInterface
 public interface ScopeStateSink {
 
+    /**
+     * Wakes the reader for one scope; the reader then reads the current state itself.
+     *
+     * @param scope the scope whose state changed
+     */
     void changed(TableScope scope);
 }

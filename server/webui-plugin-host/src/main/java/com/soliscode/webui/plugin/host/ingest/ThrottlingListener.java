@@ -77,7 +77,11 @@ public final class ThrottlingListener implements SubscriptionListener, AutoClose
                 : 0L;
     }
 
-    /** Start the coalescing drain on {@code scheduler}. No drain when {@code coalesce=false} (nothing buffers). */
+    /**
+     * Start the coalescing drain on {@code scheduler}. No drain when {@code coalesce=false} (nothing buffers).
+     *
+     * @param scheduler the source's scheduler, which runs a drain tick every {@code drainInterval}
+     */
     public void start(final Scheduler scheduler) {
         if (config.coalesce()) {
             drain = scheduler.scheduleAtFixedRate(this::drainTick, config.drainInterval(), config.drainInterval());

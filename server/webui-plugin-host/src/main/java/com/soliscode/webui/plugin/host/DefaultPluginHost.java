@@ -200,11 +200,31 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
 
     private volatile PluginRegistry registry = PluginRegistry.of(List.of());
 
+    /**
+     * A host with an empty registry and the default 1 s demand poll. Construction starts no thread; the
+     * demand loop starts with the first source.
+     *
+     * @param bus           the transport the sources publish to and read demand from; the caller owns it
+     * @param wallClock     the clock the restart budgets and inbound throttles read
+     * @param policyFactory makes a fresh restart policy for each started source
+     * @param config        each supervisor's timing, the {@code health()} poll cadence
+     */
     public DefaultPluginHost(final Transport bus, final Clock wallClock,
             final Supplier<RestartPolicy> policyFactory, final SupervisionConfig config) {
         this(bus, wallClock, policyFactory, config, DEFAULT_DEMAND_POLL_INTERVAL);
     }
 
+    /**
+     * A host with an empty registry. Construction starts no thread; the demand loop starts with the
+     * first source.
+     *
+     * @param bus           the transport the sources publish to and read demand from; the caller owns it
+     * @param wallClock     the clock the restart budgets and inbound throttles read
+     * @param policyFactory makes a fresh restart policy for each started source
+     * @param config        each supervisor's timing, the {@code health()} poll cadence
+     * @param demandPoll    how often the demand loop re-reads bus demand (and a singleton heartbeats)
+     * @throws IllegalArgumentException when {@code demandPoll} is zero or negative
+     */
     public DefaultPluginHost(final Transport bus, final Clock wallClock,
             final Supplier<RestartPolicy> policyFactory, final SupervisionConfig config,
             final Duration demandPoll) {
@@ -232,7 +252,12 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         this.registry = Objects.requireNonNull(preloaded, "preloaded");
     }
 
-    /** Production defaults: system clock, default restart policy, 10 s health polling, 1 s demand poll. */
+    /**
+     * Production defaults: system clock, default restart policy, 10 s health polling, 1 s demand poll.
+     *
+     * @param bus the transport the sources publish to and read demand from; the caller owns it
+     * @return a host with an empty registry, to be filled by {@link #loadPlugins}
+     */
     public static DefaultPluginHost create(final Transport bus) {
         return new DefaultPluginHost(bus, Clock.systemUTC(), RestartPolicy::defaults,
                 SupervisionConfig.defaults(), DEFAULT_DEMAND_POLL_INTERVAL);
@@ -241,6 +266,10 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     /**
      * Production defaults over a pre-built registry — for an embedder that bundles its plugins on the
      * classpath (e.g. the monolith) rather than discovering jars from a directory.
+     *
+     * @param bus      the transport the sources publish to and read demand from; the caller owns it
+     * @param registry the plugins this host can run
+     * @return a host over {@code registry}
      */
     public static DefaultPluginHost create(final Transport bus, final PluginRegistry registry) {
         return new DefaultPluginHost(registry, bus, Clock.systemUTC(), RestartPolicy::defaults,
@@ -790,6 +819,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     /**
      * The currently-active plugin instance for a source, if it is running and elected (used by the command
      * bridge to dispatch a routed command). Empty if the source is unknown, restarting, or not the leader.
+     *
+     * @param sourceId the configured source id
+     * @return the live, active instance, or empty
      */
     public Optional<Plugin> activePlugin(final String sourceId) {
         final SourceController controller = sources.get(sourceId);
@@ -825,6 +857,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     /**
      * Set where rate-capped, source-stamped plugin notifications go (notification-service.md). The
      * monolith wires this to the NotificationService; the distributed adapter wires it to the bus.
+     *
+     * @param sink the new destination; it applies to notifications raised from now on, including by
+     *             sources already running
      */
     public void setNotificationSink(final PluginNotifications.Sink sink) {
         this.notificationSink = sink;
@@ -833,6 +868,8 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     /**
      * Set where a scope's {@link ScopeState} change is announced (ADR-0035 §4). The monolith wires
      * this to the session tier, which then READS the current state when it sends.
+     *
+     * @param sink the new destination, used by sources already running as well as later ones; not null
      */
     public void setScopeStateSink(final ScopeStateSink sink) {
         this.scopeStateSink = Objects.requireNonNull(sink, "sink");
@@ -848,6 +885,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * STARTED rather than finished (a slow source must not extend its own refusal window) and is
      * checked before anything is queued, because a control left pending while it waits out a rate
      * limit is the pending-with-no-answer failure this design is shaped around.
+     *
+     * @param scope the table and params to re-read
+     * @return the read's outcome once it completes, or empty when no source here materialises the scope
      */
     public Optional<CompletionStage<RefreshOutcome>> refresh(final TableScope scope) {
         for (final SourceController controller : sources.values()) {
@@ -869,6 +909,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * <p>Distinct from "this scope has a materialisation": a subscription's first read may still be
      * opening, and a user who asks then is asking for something that IS coming — which is a
      * different answer from asking a push table to re-read itself.
+     *
+     * @param tableId the table id, as named in the metadata
+     * @return true when a running source here serves it as a pull table
      */
     public boolean isPullTable(final String tableId) {
         return sources.values().stream().map(SourceController::runtime).anyMatch(r -> r.isPull(tableId));
@@ -1031,6 +1074,10 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * <p>The table id is carried because the asker may not be the refuser: a virtual table's scope is
      * translated to its inputs, so the answer has to say which input objected or it names nothing the
      * user can act on.
+     *
+     * @param tableId the table whose source refused — an input of a virtual table, not necessarily the
+     *                table that was asked about
+     * @param reason  the plugin's reason, never blank, cut to at most 256 characters
      */
     public record ScopeRefusal(String tableId, String reason) { }
 
@@ -1041,6 +1088,10 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * number an operator may need on a slow network filesystem, AND the one the SUBSCRIBE-path test in
      * the session tier must shorten to reach the abandon path — which a package-private setter
      * ({@code setReconcileActionTimeout}'s scope) would put out of reach.
+     *
+     * @param timeout one deadline for all the asks of a SUBSCRIBE, measured from when they are submitted;
+     *                default one second
+     * @throws IllegalArgumentException when {@code timeout} is zero or negative
      */
     public void setScopeRefusalTimeout(final Duration timeout) {
         Objects.requireNonNull(timeout, "timeout");
@@ -1065,6 +1116,11 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * it does not serve, a push table with nothing to re-materialise, a scope nobody holds, or params
      * that do not compare equal to the ones the source was handed. Logged at DEBUG naming the scope,
      * because otherwise "correct race" and "this never worked" are the same observation.
+     *
+     * @param sourceId the calling source, stamped by its context
+     * @param tableId  the table of the stale scope; null or blank is a no-op
+     * @param params   the scope's params, compared for equality with the ones the source was handed; null is
+     *                 a no-op
      */
     public void invalidate(final String sourceId, final String tableId, final FieldMap params) {
         // The INBOUND edge (#221). A plugin calls this from its own thread, which carries the plugin's
@@ -1115,6 +1171,8 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      *
      * <p>No caller yet, deliberately: the value it is here for is the Micrometer binding that reads
      * counters like this one and {@code ThrottleMetrics}' once observability lands.
+     *
+     * @return the running total since the host was created
      */
     public long invalidationsAccepted() {
         return invalidations.get();
@@ -1134,6 +1192,8 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * is added here. An unknown source, a push table and a table with no held scope are ordinary
      * and return 0, logged at DEBUG.
      *
+     * @param sourceId the source that serves the table, as the metadata names it; null returns 0
+     * @param tableId  the table the command named in its {@code refreshes}; null returns 0
      * @return how many held scopes accepted the re-read
      */
     public int invalidateTable(final String sourceId, final String tableId) {
@@ -1150,12 +1210,21 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         }
     }
 
-    /** Scopes re-read because a successful command's {@code refreshes} named their table (#316). */
+    /**
+     * Scopes re-read because a successful command's {@code refreshes} named their table (#316).
+     *
+     * @return the running total of {@link #invalidateTable} acceptances since the host was created
+     */
     public long commandRefreshesAccepted() {
         return commandRefreshes.get();
     }
 
-    /** Set the floor between two source-signalled reads of one scope (see {@link #INVALIDATION_FLOOR}). */
+    /**
+     * Set the floor between two source-signalled reads of one scope (see {@link #INVALIDATION_FLOOR}).
+     *
+     * @param floor the minimum interval; zero is allowed; default 250 ms
+     * @throws IllegalArgumentException when {@code floor} is negative
+     */
     public void setInvalidationFloor(final Duration floor) {
         Objects.requireNonNull(floor, "floor");
         if (floor.isNegative()) {
@@ -1170,6 +1239,10 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * <p>Separate from {@link #refresh} so the tier above can answer RATE_LIMITED without starting
      * anything, and so the stamp is taken at the moment the read is allowed rather than when it
      * finishes.
+     *
+     * @param scope the table and params a user asked to refresh
+     * @return true when a source here serves the table and its floor has passed for this scope; false also
+     *         when nothing here materialises it
      */
     public boolean allowManualRefresh(final TableScope scope) {
         for (final SourceController controller : sources.values()) {
@@ -1181,7 +1254,11 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         return false;
     }
 
-    /** The minimum interval between MANUAL reads of one scope (slice 4d); default one second. */
+    /**
+     * The minimum interval between MANUAL reads of one scope (slice 4d); default one second.
+     *
+     * @param floor the minimum interval; not null
+     */
     public void setManualRefreshFloor(final Duration floor) {
         this.manualRefreshFloor = Objects.requireNonNull(floor, "floor");
     }
@@ -1192,6 +1269,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * <p>Read at SEND time by the tier that renders it, which is why this is a lookup rather than a
      * value pushed through the sink: a value carried through an asynchronous fan-out can arrive out
      * of order, and a reader left holding the older of two states has nothing to correct it.
+     *
+     * @param scope the table and params to look up
+     * @return the scope's current state, or empty when no source here materialises it
      */
     public Optional<ScopeState> scopeState(final TableScope scope) {
         for (final SourceController controller : sources.values()) {

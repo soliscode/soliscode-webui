@@ -61,22 +61,55 @@ public final class SourceIngestBridge implements SubscriptionListener {
     private volatile boolean warnedForeignDelete;
     private volatile boolean warnedScopedClear;
 
+    /**
+     * A standalone, unscoped, unfenced bridge with a lock of its own (no replacement bridge to fence).
+     *
+     * @param table           the table this bridge publishes, as named in the metadata
+     * @param lastValueCache  the table's cache, updated before each publish
+     * @param recordPublisher the table's bus publisher
+     */
     public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
             final RecordPublisher recordPublisher) {
         this(table, lastValueCache, recordPublisher, new Object(), 0L);
     }
 
+    /**
+     * An unscoped bridge for a non-singleton source (lease epoch 0).
+     *
+     * @param table           the table this bridge publishes, as named in the metadata
+     * @param lastValueCache  the table's cache, updated before each publish
+     * @param recordPublisher the table's bus publisher
+     * @param tableWriteLock  the lock shared by every bridge of the table, serializing cache-then-publish
+     */
     public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
             final RecordPublisher recordPublisher, final Object tableWriteLock) {
         this(table, lastValueCache, recordPublisher, tableWriteLock, 0L);
     }
 
+    /**
+     * An unscoped bridge (a table with no param columns).
+     *
+     * @param table           the table this bridge publishes, as named in the metadata
+     * @param lastValueCache  the table's cache, updated before each publish
+     * @param recordPublisher the table's bus publisher
+     * @param tableWriteLock  the lock shared by every bridge of the table, serializing cache-then-publish
+     * @param tenureLeaseEpoch the singleton tenure's lease epoch stamped on each record; 0 for a
+     *                         non-singleton source
+     */
     public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
             final RecordPublisher recordPublisher, final Object tableWriteLock, final long tenureLeaseEpoch) {
         this(table, lastValueCache, recordPublisher, tableWriteLock, tenureLeaseEpoch, List.of());
     }
 
     /**
+     * A bridge for a whole-table stream of a table that may declare param columns.
+     *
+     * @param table           the table this bridge publishes, as named in the metadata
+     * @param lastValueCache  the table's cache, updated before each publish
+     * @param recordPublisher the table's bus publisher
+     * @param tableWriteLock  the lock shared by every bridge of the table, serializing cache-then-publish
+     * @param tenureLeaseEpoch the singleton tenure's lease epoch stamped on each record; 0 for a
+     *                         non-singleton source
      * @param scopeColumns the table's declared param columns, which every row of a scoped table must
      *                     carry so its scope can be derived (ADR-0035 §3)
      */
@@ -88,6 +121,14 @@ public final class SourceIngestBridge implements SubscriptionListener {
     }
 
     /**
+     * A bridge for one scope's stream.
+     *
+     * @param table           the table this bridge publishes, as named in the metadata
+     * @param lastValueCache  the table's cache, updated before each publish
+     * @param recordPublisher the table's bus publisher
+     * @param tableWriteLock  the lock shared by every bridge of the table, serializing cache-then-publish
+     * @param tenureLeaseEpoch the singleton tenure's lease epoch stamped on each record; 0 for a
+     *                         non-singleton source
      * @param scopeColumns the table's declared param columns, which every row of a scoped table must
      *                     carry so its scope can be derived (ADR-0035 §3)
      * @param openedFor    the scope this stream was opened for, keyed by column — rows disagreeing
@@ -105,6 +146,11 @@ public final class SourceIngestBridge implements SubscriptionListener {
         this.leaseEpoch = tenureLeaseEpoch;
     }
 
+    /**
+     * The table this bridge publishes.
+     *
+     * @return the table id, as named in the metadata
+     */
     public String tableId() {
         return tableId;
     }

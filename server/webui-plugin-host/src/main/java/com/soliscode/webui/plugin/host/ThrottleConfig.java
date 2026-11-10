@@ -28,6 +28,11 @@ public record ThrottleConfig(int maxUpdatesPerSecPerKey, int maxUpdatesPerSec, b
     /** Default coalescing drain cadence (plugin-host.md §Inbound throttle). */
     public static final Duration DEFAULT_DRAIN_INTERVAL = Duration.ofMillis(100);
 
+    /**
+     * Validates the policy.
+     *
+     * @throws IllegalArgumentException when either rate is negative or {@code drainInterval} is not positive
+     */
     public ThrottleConfig {
         Objects.requireNonNull(drainInterval, "drainInterval");
         if (maxUpdatesPerSecPerKey < 0) {
@@ -41,17 +46,32 @@ public record ThrottleConfig(int maxUpdatesPerSecPerKey, int maxUpdatesPerSec, b
         }
     }
 
-    /** No throttling — every update publishes immediately. The default for a source without a policy. */
+    /**
+     * No throttling — every update publishes immediately. The default for a source without a policy.
+     *
+     * @return a policy with both limits off
+     */
     public static ThrottleConfig unlimited() {
         return new ThrottleConfig(0, 0, true, DEFAULT_DRAIN_INTERVAL);
     }
 
-    /** The metadata shape: a per-key rate with the coalesce/drop choice, default drain cadence. */
+    /**
+     * The metadata shape: a per-key rate with the coalesce/drop choice, default drain cadence.
+     *
+     * @param maxUpdatesPerSecPerKey per-key rate limit (updates/sec); {@code 0} = unlimited
+     * @param coalesce               merge over-rate updates (true) vs. drop-count them (false)
+     * @return a policy with no absolute per-source cap and the {@link #DEFAULT_DRAIN_INTERVAL}
+     * @throws IllegalArgumentException when {@code maxUpdatesPerSecPerKey} is negative
+     */
     public static ThrottleConfig perKey(final int maxUpdatesPerSecPerKey, final boolean coalesce) {
         return new ThrottleConfig(maxUpdatesPerSecPerKey, 0, coalesce, DEFAULT_DRAIN_INTERVAL);
     }
 
-    /** Whether either rate limit is active; when false the host skips the throttle stage entirely. */
+    /**
+     * Whether either rate limit is active; when false the host skips the throttle stage entirely.
+     *
+     * @return true when either limit is above {@code 0}
+     */
     public boolean enabled() {
         return maxUpdatesPerSecPerKey > 0 || maxUpdatesPerSec > 0;
     }

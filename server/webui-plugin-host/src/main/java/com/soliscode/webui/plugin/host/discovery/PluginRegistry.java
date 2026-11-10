@@ -23,6 +23,10 @@ public final class PluginRegistry {
     /**
      * Build a registry from a known set of plugins — for embedding a plugin directly, or tests that
      * bypass jar discovery. Duplicate plugin ids fail loudly, as in discovery.
+     *
+     * @param plugins the plugins, in the order the registry keeps
+     * @return a registry holding exactly those plugins
+     * @throws PluginLoadException if two of them share a plugin id
      */
     public static PluginRegistry of(final Collection<DiscoveredPlugin> plugins) {
         final Map<String, DiscoveredPlugin> byId = new LinkedHashMap<>();
@@ -50,6 +54,9 @@ public final class PluginRegistry {
      * here: they control the directory and not the bundled set, so "duplicate" alone leaves them
      * looking for a second jar that does not exist.
      *
+     * @param bundled    the plugins shipped inside the server
+     * @param discovered the plugins found in the operator's plugin directory
+     * @return one registry, the bundled plugins first
      * @throws PluginLoadException if any {@code pluginId} appears on both sides
      */
     public static PluginRegistry merge(final PluginRegistry bundled, final PluginRegistry discovered) {
@@ -67,19 +74,40 @@ public final class PluginRegistry {
         return new PluginRegistry(byId);
     }
 
+    /**
+     * Resolves a source definition's plugin reference.
+     *
+     * @param pluginId the plugin id the definition names
+     * @return the plugin, or empty when none here has that id
+     */
     public Optional<DiscoveredPlugin> find(final String pluginId) {
         return Optional.ofNullable(byId.get(pluginId));
     }
 
+    /**
+     * Whether a plugin with this id is registered.
+     *
+     * @param pluginId the plugin id a source definition names
+     * @return true when {@link #find} would return it
+     */
     public boolean contains(final String pluginId) {
         return byId.containsKey(pluginId);
     }
 
-    /** All discovered plugins, in discovery order. */
+    /**
+     * All discovered plugins, in discovery order.
+     *
+     * @return an unmodifiable copy
+     */
     public Collection<DiscoveredPlugin> all() {
         return List.copyOf(byId.values());
     }
 
+    /**
+     * How many plugins are registered.
+     *
+     * @return the number of distinct plugin ids
+     */
     public int size() {
         return byId.size();
     }

@@ -382,6 +382,9 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * reconcile subscriptions: open streams for newly-demanded served tables on the active instance,
      * close those no longer demanded. Tables this source does not serve are ignored. The explicit seam
      * behind {@link SourceHandle#demand}; the bus-driven path is {@link #reconcileDemand}.
+     *
+     * @param tableIds every table id demanded right now, each taken unscoped; a parameterised table is
+     *                 skipped with a warning, since a scope cannot be invented for it. A no-op once closed.
      */
     public synchronized void demand(final Set<String> tableIds) {
         if (closed) {
@@ -395,7 +398,12 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         reconcile();
     }
 
-    /** The scoped form of {@link #demand(Set)} — the full-set replace a scoped caller declares. */
+    /**
+     * The scoped form of {@link #demand(Set)} — the full-set replace a scoped caller declares.
+     *
+     * @param scopes every scope demanded right now; those on tables this source does not serve are ignored.
+     *               A no-op once closed.
+     */
     public synchronized void demandScopes(final Set<TableScope> scopes) {
         if (closed) {
             return;
@@ -472,7 +480,11 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         active = null;
     }
 
-    /** The currently-active plugin instance, if one is running (used by the command bridge to dispatch). */
+    /**
+     * The currently-active plugin instance, if one is running (used by the command bridge to dispatch).
+     *
+     * @return the active instance, or empty while restarting, stopped or not yet activated
+     */
     public synchronized Optional<Plugin> activePlugin() {
         return Optional.ofNullable(active);
     }
@@ -494,6 +506,8 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * with instance swaps (a concurrent restart never sees a half-applied config). A no-op while the source
      * is restarting (no active instance) — that restart re-inits from the patched context config instead. A
      * plugin exception propagates to the host, which contains it to this source and reports the failure.
+     *
+     * @param newConfig the patched config, passed to the live instance's {@code reconfigure}
      */
     public synchronized void reconfigure(final Config newConfig) {
         if (closed || active == null) {

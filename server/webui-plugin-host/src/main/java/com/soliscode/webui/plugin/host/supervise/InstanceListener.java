@@ -33,6 +33,8 @@ public interface InstanceListener {
      * capabilities (e.g. {@code subscribe}) may be invoked on it. Fired once per instance, before its
      * first health evaluation, so subscriptions open as soon as the instance is usable rather than
      * waiting on the backend to report healthy.
+     *
+     * @param instance the started instance now in service
      */
     void onActivate(Plugin instance);
 

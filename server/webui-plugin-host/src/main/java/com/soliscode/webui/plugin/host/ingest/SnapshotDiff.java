@@ -33,11 +33,17 @@ public final class SnapshotDiff {
      */
     public record Delta(Map<RecordKey, FieldMap> upserts, Set<RecordKey> deletes) {
 
+        /** Copies both collections, so a delta is unmodifiable. */
         public Delta {
             upserts = Map.copyOf(upserts);
             deletes = Set.copyOf(deletes);
         }
 
+        /**
+         * Whether the refresh changed nothing.
+         *
+         * @return true when there is nothing to upsert or delete
+         */
         public boolean isEmpty() {
             return upserts.isEmpty() && deletes.isEmpty();
         }
@@ -54,6 +60,7 @@ public final class SnapshotDiff {
      *                  or a refresh of one directory would delete every other directory's rows
      * @param fresh     what the source just returned for this scope
      * @param truncated whether the source cut the result at {@code maxRows}
+     * @return the rows to upsert whole and, unless {@code truncated}, the keys to delete
      */
     public static Delta between(final Map<RecordKey, FieldMap> held,
             final Map<RecordKey, FieldMap> fresh, final boolean truncated) {

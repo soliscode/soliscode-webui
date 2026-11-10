@@ -20,11 +20,18 @@ package com.soliscode.webui.plugin.host.supervise;
  * </ul>
  */
 public enum SupervisionState {
+    /** Constructed, not yet started. */
     NEW,
+    /** {@code init → start} in progress. */
     STARTING,
+    /** Started and healthy; tables are {@code LIVE}. */
     RUNNING,
+    /** Started but {@code health() == DEGRADED}; tables are {@code STALE}, and it still serves. */
     DEGRADED,
+    /** Stopping and waiting out the backoff before the next start; tables are {@code STALE}. */
     RESTARTING,
+    /** Restart budget exhausted; parked until operator action or metadata republish; tables are {@code ERROR}. */
     FAILED,
+    /** Instantiated but not started, yielding to the active member of an {@code adapterGroup}. */
     STANDBY
 }

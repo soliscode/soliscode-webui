@@ -27,7 +27,17 @@ public final class LastValueCache {
 
     private final Map<RecordKey, FieldMap> rows = new ConcurrentHashMap<>();
 
-    /** Apply a delta: {@code Upsert} replaces, {@code Patch} merges, {@code Delete}/{@code Clear} remove. */
+    /** An empty cache. */
+    public LastValueCache() {
+        // nothing to initialise beyond the empty map
+    }
+
+    /**
+     * Apply a delta: {@code Upsert} replaces, {@code Patch} merges, {@code Delete}/{@code Clear} remove.
+     *
+     * @param delta the change, as the ingest bridge is about to publish it; a {@code Patch} on an absent key
+     *              inserts its changed fields
+     */
     public void apply(final RecordDelta delta) {
         switch (delta) {
             case RecordDelta.Upsert upsert -> rows.put(upsert.key(), upsert.fields());
@@ -37,7 +47,12 @@ public final class LastValueCache {
         }
     }
 
-    /** The current keyed last-value rows for {@code tableId} (seq/srcTs are stamped by the transport). */
+    /**
+     * The current keyed last-value rows for {@code tableId} (seq/srcTs are stamped by the transport).
+     *
+     * @param tableId the table id stamped on each record; the cache holds one table, so it does not filter
+     * @return every held row, with seq and srcTs 0
+     */
     public List<TableRecord> rows(final String tableId) {
         return rows(tableId, FieldMap.empty());
     }
@@ -48,6 +63,10 @@ public final class LastValueCache {
      * <p>Every scope of a table shares this one cache, so a snapshot for `/home` must not hand back
      * `/etc`'s rows just because they are still resident. Empty params mean the whole table, which is
      * every table that declares none.
+     *
+     * @param tableId the table id stamped on each record; the cache holds one table, so it does not filter
+     * @param params  the scope, keyed by param column; empty for the whole table
+     * @return the held rows whose param columns match {@code params}, with seq and srcTs 0
      */
     public List<TableRecord> rows(final String tableId, final FieldMap params) {
         final List<TableRecord> out = new ArrayList<>(rows.size());
@@ -79,6 +98,11 @@ public final class LastValueCache {
      * <p>A row that does not carry the param column at all matches no scope, so it is never evicted
      * here. That is deliberate: such a row is a plugin bug (§3 requires the param to be a column), and
      * silently deleting data nobody can attribute is the worse of the two failures.
+     *
+     * @param params   the released scope, keyed by param column; must not be empty
+     * @param retained the scopes of this table still held, whose rows are kept
+     * @return how many rows were evicted
+     * @throws IllegalArgumentException when {@code params} is empty
      */
     public int evictScope(final FieldMap params, final Collection<FieldMap> retained) {
         if (params.size() == 0) {
@@ -122,6 +146,9 @@ public final class LastValueCache {
      * key and would otherwise rebuild the same map on every refresh. Scoped rather than whole-table
      * for the reason that matters: diffing a refresh of ONE directory against every directory's rows
      * would delete all the others.
+     *
+     * @param params the scope, keyed by param column; empty for the whole table
+     * @return a new map of the matching rows, in the cache's iteration order
      */
     public Map<RecordKey, FieldMap> scopedRows(final FieldMap params) {
         final Map<RecordKey, FieldMap> out = new java.util.LinkedHashMap<>();
@@ -133,7 +160,12 @@ public final class LastValueCache {
         return out;
     }
 
-    /** Whether a key is currently held — used to tell an insert-shaped patch from a real one. */
+    /**
+     * Whether a key is currently held — used to tell an insert-shaped patch from a real one.
+     *
+     * @param key the row key
+     * @return true when a row is held for it, in any scope
+     */
     public boolean contains(final RecordKey key) {
         return rows.containsKey(key);
     }
@@ -155,12 +187,21 @@ public final class LastValueCache {
      * <p>Answers {@code false} for a key that is not held at all, so a caller cannot mistake
      * "absent" for "mine" — the fail-closed direction, and the insert-shaped case is
      * {@link #contains}'s to distinguish.
+     *
+     * @param key    the row key a patch names
+     * @param params the asking stream's scope, keyed by param column
+     * @return true when a row is held for {@code key} and its param columns match {@code params}
      */
     public boolean heldInScope(final RecordKey key, final FieldMap params) {
         final FieldMap held = rows.get(key);
         return held != null && inScope(held, params);
     }
 
+    /**
+     * How many rows are held, across every scope.
+     *
+     * @return the number of keys
+     */
     public int size() {
         return rows.size();
     }
