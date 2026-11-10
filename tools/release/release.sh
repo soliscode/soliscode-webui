@@ -253,9 +253,12 @@ if ! done_step built; then
       || { grep -E '^\[ERROR\]' "$DIR/build-maven.log" | head -20; exit 1; }
     # ADR-0051 D6: every released POM reaches the parent the root names (flatten keeps it), so staging
     # carries that parent's POM, deployed as it is from ~/.m2. Its coordinates come from C's root
-    # <parent>; parent-pom refuses when it is not installed.
+    # <parent>; parent-pom refuses when it is not installed. Deployed from a COPY: maven-deploy-plugin
+    # refuses a -Dfile that is the artifact's own path in the local repository. Same bytes, so
+    # check-parent's staging-vs-installed comparison still holds.
     parent_pom="$(python3 -I tools/release/release_lib.py parent-pom "$M2")" || exit 1
-    mvn -B -q deploy:deploy-file -Dfile="$parent_pom" -DpomFile="$parent_pom" -Dpackaging=pom -DgeneratePom=false \
+    cp "$parent_pom" "$DIR/parent.pom" || exit 1
+    mvn -B -q deploy:deploy-file -Dfile="$DIR/parent.pom" -DpomFile="$DIR/parent.pom" -Dpackaging=pom -DgeneratePom=false \
       -DrepositoryId="webui-release-staging-$VERSION" -Durl="file://$DIR/maven" >> "$DIR/build-maven.log" 2>&1 \
       || { grep -E '^\[ERROR\]' "$DIR/build-maven.log" | head -20; exit 1; }
     # Each panel pack's install directory, as a zip (ADR-0046 D3): from THIS build's dist/, deployed beside
@@ -284,20 +287,25 @@ src_lib=(python3 -I "$DIR/src/tools/release/release_lib.py")
 # ---- D7: prove it from staging, as each consumer will see it -----------------------------------------
 # An EMPTY local repository of its own ($out/m2), so nothing comes from ~/.m2: there the parent POM is a
 # local install (`>=`), which Maven serves for any repository id, and the check would pass with the
-# parent missing from $url (ADR-0051 D6). Then resolved-from proves every webui V artifact AND the parent
-# came through the consumer pom's id, and check-parent that $url's parent POM is the installed one.
+# parent missing from $url (ADR-0051 D6). And an EMPTY user settings file ($out/settings.xml), so no
+# settings repository or mirror applies: an active profile naming the release repository (the
+# docs/consuming recipe) is asked BEFORE the consumer pom's, and what it served would record its id.
+# Then resolved-from proves every webui V artifact AND the parent came through the consumer pom's id, and
+# check-parent that $url's parent POM is byte-identical to REFERENCE's (~/.m2 before publishing; staging
+# after, so a parent re-installed since cannot fail a resume).
 maven_consumer_check() {
-  local url="$1" out="$2" parent
+  local url="$1" out="$2" reference="$3" parent
   rm -rf "$out"
   parent="$("${src_lib[@]}" parent-gav)"
   "${src_lib[@]}" consumer-pom "$VERSION" "$url" "$out"
-  mvn -B -q -f "$out/pom.xml" -Dmaven.repo.local="$out/m2" dependency:list -DoutputFile="$out/deps.txt" \
-    > "$out/list.log" 2>&1 \
+  echo '<settings/>' > "$out/settings.xml"
+  mvn -B -q -s "$out/settings.xml" -f "$out/pom.xml" -Dmaven.repo.local="$out/m2" dependency:list \
+    -DoutputFile="$out/deps.txt" > "$out/list.log" 2>&1 \
     || { tail -30 "$out/list.log"; die "$VERSION does not resolve from $url as a consumer's dependency graph"; }
   "${src_lib[@]}" check-deps "$out/deps.txt" "$VERSION"
   "${src_lib[@]}" resolved-from "$out/m2" "$VERSION" "webui-release-staging-$VERSION" "$parent" \
     || die "the consumer check resolved a webui $VERSION artifact or $parent from somewhere other than $url (above)"
-  "${src_lib[@]}" check-parent "$url" "$M2"
+  "${src_lib[@]}" check-parent "$url" "$reference"
 }
 
 if ! done_step checked; then
@@ -305,9 +313,10 @@ if ! done_step checked; then
   "${src_lib[@]}" npm-check-staging "$DIR/npm" "$VERSION" "$DIR/src"
 
   mc="$DIR/check-maven"
-  maven_consumer_check "$STAGING_URL" "$mc"
+  maven_consumer_check "$STAGING_URL" "$mc" "$M2"
   for a in "webui-plugin-kafka:$VERSION:jar:plugin" "webui-monolith-app:$VERSION:jar"; do
-    mvn -B -q -f "$mc/pom.xml" -Dmaven.repo.local="$mc/m2" dependency:copy -Dartifact="com.soliscode.webui:$a" \
+    mvn -B -q -s "$mc/settings.xml" -f "$mc/pom.xml" -Dmaven.repo.local="$mc/m2" dependency:copy \
+      -Dartifact="com.soliscode.webui:$a" \
       -DoutputDirectory="$mc/files" \
       >> "$mc/copy.log" 2>&1 || { tail -20 "$mc/copy.log"; die "could not fetch com.soliscode.webui:$a from staging"; }
   done
@@ -315,9 +324,9 @@ if ! done_step checked; then
   # The panel packs install by the documented recipe and the staged UI server serves them (ADR-0046 D9).
   # Purged FIRST: pack-install-check refuses a ~/.m2 holding V and asserts every V artifact came through
   # its own id (#292). The consumer check above resolves into its own local repository now, so this is
-  # belt and braces. The jar it runs was already copied to $mc/files. Both template checks below resolve
-  # the parent POM from ~/.m2's local install, so they do not prove the release carries it; the consumer
-  # check does (ADR-0051 D6).
+  # belt and braces. The jar it runs was already copied to $mc/files. pack-install-check and the plugin
+  # template's verify.sh --released resolve the parent POM from ~/.m2's local install, so they do not prove
+  # the release carries it; the consumer check does (ADR-0051 D6).
   purge_m2
   bash "$DIR/src/tools/release/pack-install-check.sh" "$VERSION" "$STAGING_URL" \
     "$mc/files/webui-monolith-app-$VERSION.jar" || die "the staged panel packs do not install and serve"
@@ -343,6 +352,10 @@ if ! done_step checked; then
     tail -20 "$nc/tsc.txt"; die "tsc exited $tsc_code without reporting a type error; the typecheck did not run"
   fi
   "${src_lib[@]}" tsc-check "$nc/tsc.txt"
+  # ADR-0051 D6: the parent version may already be in the repository (an earlier release on it). If that
+  # differs from staging, maven-publish would refuse it AFTER `publishing` is recorded, stranding a release
+  # that wrote nothing. Refused here instead, while the release can still be abandoned.
+  "${src_lib[@]}" parent-publishable "$DIR/maven" "$WEBUI_MAVEN_REPO"
   record checked
 fi
 
@@ -377,7 +390,7 @@ if ! done_step published; then
   done <<<"$names"
   # D7: and Maven, as a consumer resolves it from the REPOSITORY now, not from staging.
   purge_m2
-  maven_consumer_check "$WEBUI_MAVEN_REPO" "$DIR/check-published"
+  maven_consumer_check "$WEBUI_MAVEN_REPO" "$DIR/check-published" "$DIR/maven"
   purge_m2
   record published
 fi
@@ -465,6 +478,6 @@ fi
 
 # A crash in here resumes: after `recorded`, nothing reads staging (see the resume preconditions).
 git worktree remove --force "$DIR/src" 2>/dev/null || true
-rm -rf "$DIR/maven" "$DIR/npm" "$DIR/check-maven" "$DIR/check-npm" "$DIR/check-published"
+rm -rf "$DIR/maven" "$DIR/npm" "$DIR/check-maven" "$DIR/check-npm" "$DIR/check-published" "$DIR/parent.pom"
 record done
 say "$VERSION released: $WEBUI_MAVEN_REPO, $WEBUI_NPM_REGISTRY, tag v$VERSION$($push && echo ' (pushed)' || echo ' (not pushed: --push)')"

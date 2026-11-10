@@ -19,8 +19,9 @@ The release repository also carries **the parent POM** the root `pom.xml` names
 (a plugin dependency, which consumers never resolve). Its coordinates are read from the root's
 `<parent>` (`release_lib.py parent-gav`), so a parent bump needs no tooling change. `release.sh` deploys
 it into staging from `~/.m2`, refusing when it is not installed (`parent-pom`), and `maven-publish`
-copies it first: a later release on the same parent version accepts byte-identical files and refuses
-different ones, before any module is copied.
+copies it first, its version directory renamed in whole: a later release on the same parent version
+accepts exactly the same files, byte-identical, and refuses different bytes or a different file set, before
+any module is copied. `maven-metadata.xml` is merged, and never moves `latest`/`release` back.
 
 ## Making one
 
@@ -83,7 +84,7 @@ Without the explicit `unpublish` deny in [`verdaccio/config.yaml`](verdaccio/con
 
 | check | the consumer it stands for |
 |---|---|
-| every module resolves at `0.1.N` through the BOM (or pinned, for the 13 it does not manage), and every panel pack's zip (`webui-pack-<id>:zip`, ADR-0046) through the BOM with no version given, with no SNAPSHOT anywhere in the graph; `module-sets` refuses a BOM that misses a pack or manages anything that is neither a module nor a pack. It resolves into an EMPTY local repository of its own, because `~/.m2`'s parent is a local install that Maven serves for any repository id; every webui artifact and the parent POM must then record the check's repository id (`resolved-from … <parent G:A:V>`), and the repository's parent POM must be byte-identical to the installed one (`check-parent`). It runs against staging, and again against the release repository after publishing (ADR-0051 D6) | every Maven consumer |
+| every module resolves at `0.1.N` through the BOM (or pinned, for the 13 it does not manage), and every panel pack's zip (`webui-pack-<id>:zip`, ADR-0046) through the BOM with no version given, with no SNAPSHOT anywhere in the graph; `module-sets` refuses a BOM that misses a pack or manages anything that is neither a module nor a pack. It resolves into an EMPTY local repository of its own, because `~/.m2`'s parent is a local install that Maven serves for any repository id, and with an empty user settings file (`-s <settings/>`), because a settings repository (such as the `webui-release` profile `docs/consuming` recommends) is asked before the POM's. Every webui artifact and the parent POM must then record the check's repository id (`resolved-from … <parent G:A:V>`), and the repository's parent POM must be byte-identical to the installed one (`check-parent`). It runs against staging, and again against the release repository after publishing, where the parent is compared with staging's copy (ADR-0051 D6). Before publishing, `parent-publishable` refuses a release whose parent version is already in the release repository with other files or bytes, while the release can still be abandoned | every Maven consumer |
 | `webui-plugin-kafka:jar:plugin` declares its SPI version; every `webui-*` jar inside `webui-monolith-app` is `0.1.N` | market, which runs both |
 | `tools/plugin-template/verify.sh --released`, through the `webui-release` profile consumers copy; every `com.soliscode.webui` artifact it resolved must record that profile's repository id in `_remote.repositories` (`release_lib.py resolved-from`), so a `~/.m2/settings.xml` repository or mirror cannot stand in for staging (#292) | an out-of-repo plugin (simulator's shape) |
 | `tools/pack-template/verify.sh --tarballs <staged npm>`: the template installs the staged packages outside the repo, typechecks, passes the pack kit (and the kit's own selftest) and builds through the preset (#276) | an out-of-repo panel pack |
