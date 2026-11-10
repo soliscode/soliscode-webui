@@ -47,6 +47,10 @@ public final class ScopeValues {
      * <p>{@code float64} is deliberately NOT given a numeric branch. {@code Double.compare(-0.0, 0.0)}
      * is not zero, so {@code filter} keeps the two apart; unifying them here would make {@code params}
      * and {@code filter} disagree about float64 exactly as they disagreed about decimal.
+     *
+     * @param rowValue the row's value for the column, or {@code null} if the row lacks it
+     * @param scopeValue the scope's value for the column
+     * @return {@code true} if the row's value is in the scope
      */
     public static boolean matches(final @Nullable Object rowValue, final Object scopeValue) {
         if (rowValue == null) {
@@ -80,6 +84,9 @@ public final class ScopeValues {
      * that already hold a bounded value (a decoder re-canonicalising one this server produced) can use
      * it directly.
      *
+     * @param value a scope value, as its {@link FieldType} carrier
+     * @return for a {@code BigDecimal}, its canonical form with a non-negative scale; otherwise
+     *     {@code value} itself
      * @throws ArithmeticException if stripping overflows the scale; callers coerce inside a guard that
      *     already fails closed on it, and an escape at reconcile would take a whole catalog down.
      */

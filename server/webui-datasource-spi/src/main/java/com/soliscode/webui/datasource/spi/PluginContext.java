@@ -14,20 +14,40 @@ import com.soliscode.webui.common.field.FieldMap;
  */
 public interface PluginContext {
 
-    /** The configured source id this instance serves (one plugin class, many sources). */
+    /**
+     * The configured source id this instance serves (one plugin class, many sources).
+     *
+     * @return the source id, as named in the metadata
+     */
     String sourceId();
 
+    /**
+     * This source's configuration.
+     *
+     * @return the source's config, with environment placeholders resolved
+     */
     Config config();
 
-    /** SLF4J replaces this once the host owns logging; {@code System.Logger} keeps the SPI dep-free. */
+    /**
+     * SLF4J replaces this once the host owns logging; {@code System.Logger} keeps the SPI dep-free.
+     *
+     * @return a logger named for this source
+     */
     Logger logger();
 
+    /**
+     * The host-owned scheduler, the only way this plugin runs work of its own.
+     *
+     * @return the scheduler for this source's tasks
+     */
     Scheduler scheduler();
 
     /**
      * Raise a server-originated notification (notification-service.md). The host stamps this source's id
      * and applies a per-source rate cap (a flood is coalesced into a summary, not dropped silently)
      * before delivery to entitled sessions. Default no-op for contexts that predate the host wiring.
+     *
+     * @param spec the notification to raise
      */
     default void raiseNotification(final NotificationSpec spec) {
         // no-op until the host supplies a notification-capable context
@@ -60,6 +80,10 @@ public interface PluginContext {
      * carry the SPI — it links the host's. A plugin that uses this while declaring an older version
      * loads and then fails with {@code NoSuchMethodError} at the first call, contained and logged.
      * Declare the version you built against.
+     *
+     * @param tableId the table whose scope is stale, as named in the metadata
+     * @param params  the scope's params: pass back the {@link FieldMap} received in
+     *                {@link SnapshotRequest#params()}, since one rebuilt with other value types matches nothing
      */
     default void invalidate(final String tableId, final FieldMap params) {
         // no-op until the host supplies an invalidation-capable context

@@ -20,6 +20,9 @@ public interface SnapshotProvider {
      * emitted record missing from these rows would be lost on resume — neither in the snapshot nor
      * replayed. Returning rows newer than the watermark is harmless: keyed last-value semantics make the
      * snapshot⊕delta overlap idempotent.
+     *
+     * @param request the snapshot request, carrying the scope's params (empty for the whole table)
+     * @return the table's current keyed last-value rows for that scope
      */
     List<TableRecord> rows(SnapshotRequest request);
 }

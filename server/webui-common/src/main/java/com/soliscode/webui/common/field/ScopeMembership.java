@@ -41,6 +41,11 @@ public final class ScopeMembership {
      * <p>An EMPTY scope matches every row — "the whole table", which is right for a table that
      * declares no params. Callers for whom that would be catastrophic (an eviction, where it would mean
      * "clear the table") must refuse the empty scope themselves rather than relying on this.
+     *
+     * @param row the row, or a partial one; a column it lacks is out of scope
+     * @param scopeByColumn the scope's values, keyed by row column
+     * @return {@code true} if every column the scope names holds a matching value in {@code row}
+     *     ({@link ScopeValues#matches}); {@code true} for an empty scope
      */
     public static boolean inScope(final FieldMap row, final FieldMap scopeByColumn) {
         for (final String column : scopeByColumn.columns()) {
@@ -53,7 +58,13 @@ public final class ScopeMembership {
         return true;
     }
 
-    /** Whether {@code row} is a member of ANY of {@code scopesByColumn}; false for an empty collection. */
+    /**
+     * Whether {@code row} is a member of ANY of {@code scopesByColumn}; false for an empty collection.
+     *
+     * @param row the row, or a partial one
+     * @param scopesByColumn the scopes, each keyed by row column
+     * @return {@code true} if {@link #inScope} holds for at least one of the scopes
+     */
     public static boolean inAnyScope(final FieldMap row, final Collection<FieldMap> scopesByColumn) {
         for (final FieldMap scope : scopesByColumn) {
             if (inScope(row, scope)) {
@@ -68,6 +79,10 @@ public final class ScopeMembership {
      *
      * <p>ADR-0035 §3 requires each param to be a column so a row's scope is derivable from it. A row
      * that omits one belongs to no scope, and that is a plugin bug rather than a licence to delete it.
+     *
+     * @param row the row
+     * @param paramColumns the row columns that carry the table's params
+     * @return {@code true} if {@code row} holds a value in every one of {@code paramColumns}
      */
     public static boolean attributable(final FieldMap row, final List<String> paramColumns) {
         for (final String column : paramColumns) {
@@ -83,6 +98,11 @@ public final class ScopeMembership {
      *
      * <p>The UI-server shape: there is no "released" scope to name, only the set still demanded. An
      * unattributable row is kept — see the class javadoc.
+     *
+     * @param row the row held, merged in full
+     * @param paramColumns the row columns that carry the table's params
+     * @param demandedByColumn the scopes still demanded, each keyed by row column
+     * @return {@code true} if {@code row} is attributable and in none of {@code demandedByColumn}
      */
     public static boolean evictable(final FieldMap row, final List<String> paramColumns,
             final Collection<FieldMap> demandedByColumn) {
@@ -119,6 +139,11 @@ public final class ScopeMembership {
      * <p>Callers judging an UPDATE to a row they already hold should ask {@link #evictable} about the
      * MERGED row instead — a held row has already passed this door, and a patch carries only what
      * changed.
+     *
+     * @param row the row being admitted
+     * @param paramColumns the row columns that carry the table's params
+     * @param demandedByColumn the scopes demanded, each keyed by row column
+     * @return {@code true} if {@code row} is unattributable or in none of {@code demandedByColumn}
      */
     public static boolean inadmissible(final FieldMap row, final List<String> paramColumns,
             final Collection<FieldMap> demandedByColumn) {
@@ -145,6 +170,7 @@ public final class ScopeMembership {
      *
      * @param scopeById  the scope, keyed by param id
      * @param columnById param id → row column, for the params the table declares
+     * @return the scope keyed by row column; {@code scopeById} itself when either map is empty
      */
     public static FieldMap byColumn(final FieldMap scopeById,
             final Map<String, String> columnById) {

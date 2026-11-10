@@ -31,9 +31,18 @@ public interface CommandCallback {
      * plugin that answers before it commits, or that only starts work it finishes later, gets a re-read
      * of the old state. Answer when the effect lands, or, for a table your own source serves, call
      * {@link PluginContext#invalidate} then.
+     *
+     * @param payload the command's result fields, as returned to the caller
      */
     void result(FieldMap payload);
 
-    /** Terminal failure with a stable {@code code}, a message, and any per-field errors. */
+    /**
+     * Terminal failure with a stable {@code code}, a message, and any per-field errors.
+     *
+     * @param code        a stable, machine-readable reason the caller can branch on
+     * @param message     a human-readable explanation shown to the user
+     * @param fieldErrors per-parameter errors a form can show against its inputs; empty when the failure is
+     *                    not tied to a field
+     */
     void reject(String code, String message, List<FieldError> fieldErrors);
 }

@@ -28,10 +28,17 @@ public final class VirtualThreadScheduler implements Scheduler, AutoCloseable {
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
     private final ScheduledThreadPoolExecutor timer;
 
+    /** A scheduler whose periodic and delayed work runs on two timer threads. */
     public VirtualThreadScheduler() {
         this(2);
     }
 
+    /**
+     * A scheduler with a chosen number of timer threads for periodic and delayed work.
+     *
+     * @param timerThreads the core size of the timer pool (daemon threads); one-shot work does not use it
+     * @throws IllegalArgumentException if {@code timerThreads} is negative
+     */
     public VirtualThreadScheduler(final int timerThreads) {
         final AtomicInteger seq = new AtomicInteger();
         final ThreadFactory factory = runnable -> {

@@ -11,6 +11,13 @@ package com.soliscode.webui.repository;
  * owns the (de)serialization. {@code serverTsMicros} is the event's producer-stamped timestamp (epoch
  * microseconds); history reads order by it, newest first. Reads return records with an empty principal
  * (the collapse loses which row matched — irrelevant to backfill).
+ *
+ * @param id the notification event's id, shared by the rows of one event
+ * @param userId the user of a user row; empty otherwise (null is normalised to empty)
+ * @param role the role of a role row; empty otherwise (null is normalised to empty)
+ * @param appId the app the notification was raised in
+ * @param eventJson the serialized notification payload, opaque to the repository
+ * @param serverTsMicros the event's producer-stamped timestamp, in epoch microseconds
  */
 public record NotificationRecord(
         String id,
@@ -20,6 +27,7 @@ public record NotificationRecord(
         String eventJson,
         long serverTsMicros) {
 
+    /** Normalises a null {@code userId} or {@code role} to the empty string. */
     public NotificationRecord {
         userId = userId == null ? "" : userId;
         role = role == null ? "" : role;

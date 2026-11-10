@@ -64,15 +64,31 @@ public abstract class AbstractDataSourcePluginTck {
     private VirtualThreadScheduler scheduler;
     private PluginContext context;
 
-    /** A fresh, un-initialized plugin instance. */
+    /** Creates the suite; a subclass supplies the plugin and its fixtures through the methods below. */
+    public AbstractDataSourcePluginTck() {
+        // State is created per test in initPlugin().
+    }
+
+    /**
+     * A fresh, un-initialized plugin instance.
+     *
+     * @return a new plugin, created before every test; {@code stop} always runs after it, while
+     *         {@code init} and {@code start} run only in the cases that need them
+     */
     protected abstract DataSourcePlugin createPlugin();
 
-    /** Config for the source instance under test. */
+    /**
+     * Config for the source instance under test.
+     *
+     * @return the config handed to the plugin's {@link PluginContext}
+     */
     protected abstract Map<String, String> config();
 
     /**
      * A table the plugin can serve. Used by the SUBSCRIBE suite and, since #209, by
      * {@code snapshotRowsAreWellFormed} — so a plugin declaring SNAPSHOT alone must supply one too.
+     *
+     * @return the table the subscribe, snapshot and scope cases read
      */
     protected abstract TableSpec table();
 
@@ -90,6 +106,8 @@ public abstract class AbstractDataSourcePluginTck {
      * <p>Since #210 it also feeds two cases that assert the rows coming back BELONG to it —
      * {@code subscribedRowsBelongToTheScopeAskedFor} and {@code snapshotRowsBelongToTheScopeAskedFor}
      * — so a non-empty value here is the switch that turns on scope conformance for this plugin.
+     *
+     * @return the scope params every scoped call is made with; {@link FieldMap#empty()} by default
      */
     protected FieldMap scopeParams() {
         return FieldMap.empty();
@@ -101,6 +119,8 @@ public abstract class AbstractDataSourcePluginTck {
      * <p>Runs {@code snapshotRowsAreWellFormed} for any plugin; {@code snapshotIsNonEmptyAfterDeliveries}
      * additionally needs SUBSCRIBE, because it streams the data it then asserts on. So a pull-only
      * source sees one of the two, not both — that is the design, not a fault.
+     *
+     * @return {@code true} to run the snapshot cases; {@code false} by default
      */
     protected boolean providesSnapshot() {
         return false;
@@ -114,17 +134,30 @@ public abstract class AbstractDataSourcePluginTck {
      * outside the root that exists and one that does not. The suite then asserts the reasons are
      * EQUAL, which is the only assertion shape that can see a discriminating message: the leak is a
      * difference, and a pattern match on either one alone would pass against both.
+     *
+     * @return at least two scopes the plugin refuses for {@link #table()}, each of whose reasons must equal
+     *         the first's; {@code null} (the default) or fewer than two skips the pairwise case
      */
     protected @Nullable List<FieldMap> indistinguishableRefusals() {
         return null;
     }
 
-    /** A runnable query for the QUERY suite; return {@code null} (default) to skip it. */
+    /**
+     * A runnable query for the QUERY suite; return {@code null} (default) to skip it.
+     *
+     * @return a query the plugin can page through, or {@code null}; the QUERY cases also skip unless the
+     *         descriptor declares {@code QUERY}
+     */
     protected @Nullable QuerySpec querySpec() {
         return null;
     }
 
-    /** A runnable command for the COMMAND suite; return {@code null} (default) to skip it. */
+    /**
+     * A runnable command for the COMMAND suite; return {@code null} (default) to skip it.
+     *
+     * @return a command the plugin executes, or {@code null}; the COMMAND case also skips unless the
+     *         descriptor declares {@code COMMAND}
+     */
     protected @Nullable CommandRequest commandRequest() {
         return null;
     }

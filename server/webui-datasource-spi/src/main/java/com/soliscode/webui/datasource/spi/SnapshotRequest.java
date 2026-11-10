@@ -26,6 +26,12 @@ import com.soliscode.webui.common.field.FieldMap;
  */
 public record SnapshotRequest(FieldMap params, Optional<FilterExpr> filter, int maxRows) {
 
+    /**
+     * Validates the request; a null {@code filter} is taken as empty.
+     *
+     * @throws NullPointerException     if {@code params} is null
+     * @throws IllegalArgumentException if {@code maxRows} is not positive
+     */
     public SnapshotRequest {
         Objects.requireNonNull(params, "params");
         if (filter == null) {
@@ -46,12 +52,26 @@ public record SnapshotRequest(FieldMap params, Optional<FilterExpr> filter, int 
         this(FieldMap.empty(), predicate, rowLimit);
     }
 
-    /** An unfiltered, unscoped snapshot bounded by {@code maxRows}. */
+    /**
+     * An unfiltered, unscoped snapshot bounded by {@code maxRows}.
+     *
+     * @param maxRows the maximum number of rows to return (must be positive)
+     * @return a request with empty params and no filter
+     * @throws IllegalArgumentException if {@code maxRows} is not positive
+     */
     public static SnapshotRequest of(final int maxRows) {
         return new SnapshotRequest(FieldMap.empty(), Optional.empty(), maxRows);
     }
 
-    /** A scoped snapshot bounded by {@code maxRows}. */
+    /**
+     * A scoped snapshot bounded by {@code maxRows}.
+     *
+     * @param params  the declared params for the snapshot's scope
+     * @param maxRows the maximum number of rows to return (must be positive)
+     * @return an unfiltered request
+     * @throws NullPointerException     if {@code params} is null
+     * @throws IllegalArgumentException if {@code maxRows} is not positive
+     */
     public static SnapshotRequest of(final FieldMap params, final int maxRows) {
         return new SnapshotRequest(params, Optional.empty(), maxRows);
     }

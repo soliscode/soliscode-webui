@@ -23,10 +23,18 @@ import com.soliscode.webui.common.record.RecordKey;
  */
 public interface SnapshotResult extends AutoCloseable {
 
-    /** The snapshot rows, streamed in no particular order; iterate once. */
+    /**
+     * The snapshot rows, streamed in no particular order; iterate once.
+     *
+     * @return the rows, each a full row under its key, at most one per key
+     */
     Iterator<Map.Entry<RecordKey, FieldMap>> rows();
 
-    /** Whether the snapshot was cut short of the full result (e.g. by {@code maxRows}). */
+    /**
+     * Whether the snapshot was cut short of the full result (e.g. by {@code maxRows}).
+     *
+     * @return {@code true} if rows were left out
+     */
     boolean truncated();
 
     @Override

@@ -13,19 +13,46 @@ import com.soliscode.webui.common.field.FieldMap;
  */
 public sealed interface CommandReply permits CommandReply.Result, CommandReply.Reject {
 
+    /**
+     * The server-assigned route id of the command this replies to.
+     *
+     * @return the {@link CommandEnvelope#routeId()} the reply is matched to; never {@code null}
+     */
     UUID routeId();
 
-    /** Terminal success with a result payload. */
+    /**
+     * Terminal success with a result payload.
+     *
+     * @param routeId the {@link CommandEnvelope#routeId()} of the command this replies to
+     * @param payload the command's result fields
+     */
     record Result(UUID routeId, FieldMap payload) implements CommandReply {
+        /**
+         * Checks the components.
+         *
+         * @throws NullPointerException if {@code routeId} or {@code payload} is {@code null}
+         */
         public Result {
             Objects.requireNonNull(routeId, "routeId");
             Objects.requireNonNull(payload, "payload");
         }
     }
 
-    /** Terminal failure with a stable code, a message, and any per-field errors. */
+    /**
+     * Terminal failure with a stable code, a message, and any per-field errors.
+     *
+     * @param routeId     the {@link CommandEnvelope#routeId()} of the command this replies to
+     * @param code        the stable, machine-readable rejection code
+     * @param message     the human-readable reason
+     * @param fieldErrors the per-field validation errors, empty if none (defensively copied; immutable)
+     */
     record Reject(UUID routeId, String code, String message, List<CommandFieldError> fieldErrors)
             implements CommandReply {
+        /**
+         * Checks the components and copies {@code fieldErrors}.
+         *
+         * @throws NullPointerException if any component is {@code null}
+         */
         public Reject {
             Objects.requireNonNull(routeId, "routeId");
             Objects.requireNonNull(code, "code");
@@ -34,8 +61,18 @@ public sealed interface CommandReply permits CommandReply.Result, CommandReply.R
         }
     }
 
-    /** A per-field validation error (mapped to a form input by id). */
+    /**
+     * A per-field validation error (mapped to a form input by id).
+     *
+     * @param field   the id of the command parameter (form input) the error is about
+     * @param message the human-readable error shown beside that input
+     */
     record CommandFieldError(String field, String message) {
+        /**
+         * Checks the components.
+         *
+         * @throws NullPointerException if {@code field} or {@code message} is {@code null}
+         */
         public CommandFieldError {
             Objects.requireNonNull(field, "field");
             Objects.requireNonNull(message, "message");

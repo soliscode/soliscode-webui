@@ -21,6 +21,12 @@ import com.soliscode.webui.common.field.FieldMap;
 public record CommandRequest(String commandId, UUID routeId, FieldMap params,
         Map<String, String> traceContext, Duration timeout) {
 
+    /**
+     * Validates the request and takes an unmodifiable copy of {@code traceContext}.
+     *
+     * @throws NullPointerException     if any component is null
+     * @throws IllegalArgumentException if {@code commandId} is blank or {@code timeout} is not positive
+     */
     public CommandRequest {
         Objects.requireNonNull(commandId, "commandId");
         Objects.requireNonNull(routeId, "routeId");

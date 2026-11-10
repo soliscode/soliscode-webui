@@ -22,6 +22,12 @@ import com.soliscode.webui.common.field.FieldMap;
  */
 public record TableScope(String tableId, FieldMap params) {
 
+    /**
+     * Checks the components.
+     *
+     * @throws NullPointerException     if {@code tableId} or {@code params} is {@code null}
+     * @throws IllegalArgumentException if {@code tableId} is blank
+     */
     public TableScope {
         Objects.requireNonNull(tableId, "tableId");
         Objects.requireNonNull(params, "params");
@@ -30,12 +36,23 @@ public record TableScope(String tableId, FieldMap params) {
         }
     }
 
-    /** The whole of a table that declares no params — what every demand was before ADR-0035. */
+    /**
+     * The whole of a table that declares no params — what every demand was before ADR-0035.
+     *
+     * @param tableId the table being demanded
+     * @return a scope of {@code tableId} with empty params
+     * @throws NullPointerException     if {@code tableId} is {@code null}
+     * @throws IllegalArgumentException if {@code tableId} is blank
+     */
     public static TableScope unscoped(final String tableId) {
         return new TableScope(tableId, FieldMap.empty());
     }
 
-    /** Whether this scope carries any params at all. */
+    /**
+     * Whether this scope carries no params at all.
+     *
+     * @return {@code true} if {@code params} is empty
+     */
     public boolean isUnscoped() {
         return params.size() == 0;
     }
