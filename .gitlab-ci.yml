@@ -18,6 +18,11 @@ variables:
 
 .maven:
   image: maven:3.9-eclipse-temurin-25
+  # The root POM's parent, soliscode-parent, and its soliscode-build-tools jar are released locally only
+  # (no remote repository holds them until 1.0.0), so each Maven job builds the release the POM names
+  # into its maven.repo.local first (#332). A cached .m2 that holds it skips the build.
+  before_script:
+    - tools/ci/install-soliscode-parent.sh
   cache:
     key: maven
     paths:
@@ -90,6 +95,8 @@ integration:monolith:
     paths:
       - .pnpm-store
   before_script:
+    # pnpm e2e builds the server, which needs soliscode-parent (see .maven).
+    - tools/ci/install-soliscode-parent.sh
     - curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
     - apt-get install -y nodejs
     - corepack enable pnpm
