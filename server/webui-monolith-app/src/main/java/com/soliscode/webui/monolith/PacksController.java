@@ -36,7 +36,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public final class PacksController {
 
     private static final String NOSNIFF = "nosniff";
-    /** The header {@code CacheControl.noCache()} renders, as the constant it always is. */
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final OperatorPacks operatorPacks;
