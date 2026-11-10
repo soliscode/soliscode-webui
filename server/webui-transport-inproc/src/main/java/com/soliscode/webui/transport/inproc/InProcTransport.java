@@ -86,7 +86,13 @@ public final class InProcTransport implements Transport {
         this(Clock.systemUTC(), DEFAULT_LEASE_TTL);
     }
 
-    /** Test seam: an injectable clock + lease TTL so two-host adapter failover is deterministic. */
+    /**
+     * Test seam: an injectable clock + lease TTL so two-host adapter failover is deterministic.
+     *
+     * @param clock the clock the transport's {@link InProcLeaseManager} measures lease expiry on
+     * @param leaseTtl how long an acquire or renew holds a lease; at least one millisecond
+     * @throws IllegalArgumentException if {@code leaseTtl} is shorter than one millisecond
+     */
     public InProcTransport(final Clock clock, final Duration leaseTtl) {
         this.leaseManager = new InProcLeaseManager(clock, leaseTtl);
     }

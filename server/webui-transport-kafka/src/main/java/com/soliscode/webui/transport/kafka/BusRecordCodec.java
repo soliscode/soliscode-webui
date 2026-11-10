@@ -49,12 +49,27 @@ public final class BusRecordCodec {
     private BusRecordCodec() {
     }
 
-    /** Encodes a delta to the bus message value. */
+    /**
+     * Encodes a delta to the bus message value.
+     *
+     * @param delta the record change to carry
+     * @return the serialized {@link BusRecord}
+     * @throws IllegalArgumentException if a field value has a type the bus cannot carry, or is a decimal
+     *     wider than the row bound
+     */
     public static byte[] encode(final RecordDelta delta) {
         return toBusRecord(delta).toByteArray();
     }
 
-    /** Decodes a bus message value back to a delta; throws on malformed/empty input. */
+    /**
+     * Decodes a bus message value back to a delta; throws on malformed/empty input.
+     *
+     * @param bytes a Kafka message value from the record bus
+     * @return the decoded record change
+     * @throws IllegalArgumentException if {@code bytes} is not a well-formed {@link BusRecord}: unparseable,
+     *     of unspecified kind, carrying fields or a key its kind forbids, or holding an unsupported or
+     *     out-of-bounds field value
+     */
     public static RecordDelta decode(final byte[] bytes) {
         try {
             return toDelta(BusRecord.parseFrom(bytes));

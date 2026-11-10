@@ -18,7 +18,13 @@ public final class BusNotificationCodec {
     private BusNotificationCodec() {
     }
 
-    /** Encodes a notification to the bus message value. */
+    /**
+     * Encodes a notification to the bus message value.
+     *
+     * @param notification the notification to carry; a null string field, its own or an action's, is
+     *     encoded as empty
+     * @return the serialized {@code bus.v1.BusNotification}
+     */
     public static byte[] encode(final BusNotification notification) {
         final com.soliscode.webui.bus.v1.BusNotification.Builder builder =
                 com.soliscode.webui.bus.v1.BusNotification.newBuilder()
@@ -39,7 +45,13 @@ public final class BusNotificationCodec {
         return builder.build().toByteArray();
     }
 
-    /** Decodes a bus message value back to a notification; throws on malformed input. */
+    /**
+     * Decodes a bus message value back to a notification; throws on malformed input.
+     *
+     * @param bytes a Kafka message value from {@code swp.notify.<group>}
+     * @return the decoded notification; its absent string fields are empty, never null
+     * @throws IllegalArgumentException if {@code bytes} is not a {@code BusNotification}, or its id is blank
+     */
     public static BusNotification decode(final byte[] bytes) {
         try {
             final com.soliscode.webui.bus.v1.BusNotification proto =
