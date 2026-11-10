@@ -6,9 +6,9 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.SubscribeReject;
-import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.SubscribeReject;
+import com.soliscode.webui.protocol.generated.v1.SubscribeRejectCode;
 
 /**
  * How a FORCED subscription drop is reported, and which drops are audited.

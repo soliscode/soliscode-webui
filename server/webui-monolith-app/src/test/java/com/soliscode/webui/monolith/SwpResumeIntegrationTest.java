@@ -9,13 +9,13 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 
 import com.soliscode.webui.protocol.codec.SwpFrame;
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.Ping;
-import com.soliscode.webui.protocol.v1.Resume;
-import com.soliscode.webui.protocol.v1.ResumeVerdict;
-import com.soliscode.webui.protocol.v1.Resumed;
-import com.soliscode.webui.protocol.v1.SubResume;
-import com.soliscode.webui.protocol.v1.Welcome;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.Ping;
+import com.soliscode.webui.protocol.generated.v1.Resume;
+import com.soliscode.webui.protocol.generated.v1.ResumeVerdict;
+import com.soliscode.webui.protocol.generated.v1.Resumed;
+import com.soliscode.webui.protocol.generated.v1.SubResume;
+import com.soliscode.webui.protocol.generated.v1.Welcome;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;

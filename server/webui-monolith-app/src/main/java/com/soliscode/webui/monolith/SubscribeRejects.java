@@ -2,8 +2,8 @@ package com.soliscode.webui.monolith;
 
 import java.util.Objects;
 
-import com.soliscode.webui.protocol.v1.SubscribeReject;
-import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
+import com.soliscode.webui.protocol.generated.v1.SubscribeReject;
+import com.soliscode.webui.protocol.generated.v1.SubscribeRejectCode;
 import com.soliscode.webui.view.FilterCompileException;
 
 /**

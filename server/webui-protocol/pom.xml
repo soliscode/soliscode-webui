@@ -100,9 +100,9 @@
         <artifactId>jacoco-maven-plugin</artifactId>
         <configuration>
           <excludes>
-            <exclude>com/soliscode/webui/protocol/v1/**</exclude>
-            <!-- buf-generated bus record types (soliscode.bus.v1); exercised by webui-transport-kafka. -->
-            <exclude>com/soliscode/webui/bus/v1/**</exclude>
+            <exclude>com/soliscode/webui/protocol/generated/v1/**</exclude>
+            <!-- buf-generated bus record types (soliscode.bus.v1, Java package com.soliscode.webui.bus.generated.v1); exercised by webui-transport-kafka. -->
+            <exclude>com/soliscode/webui/bus/generated/v1/**</exclude>
           </excludes>
         </configuration>
       </plugin>

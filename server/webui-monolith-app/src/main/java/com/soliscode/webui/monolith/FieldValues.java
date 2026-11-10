@@ -11,8 +11,8 @@ import org.jspecify.annotations.Nullable;
 import com.google.protobuf.ByteString;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.metadata.ParamValues;
-import com.soliscode.webui.protocol.v1.FieldValue;
-import com.soliscode.webui.protocol.v1.ListValue;
+import com.soliscode.webui.protocol.generated.v1.FieldValue;
+import com.soliscode.webui.protocol.generated.v1.ListValue;
 
 /**
  * Conversions between SWP proto {@link FieldValue} maps (command params/results) and the domain

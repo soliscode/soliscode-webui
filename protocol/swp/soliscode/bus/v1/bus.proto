@@ -7,7 +7,7 @@ syntax = "proto3";
 
 package soliscode.bus.v1;
 
-option java_package = "com.soliscode.webui.bus.v1";
+option java_package = "com.soliscode.webui.bus.generated.v1";
 option java_multiple_files = true;
 
 import "soliscode/swp/v1/types.proto";

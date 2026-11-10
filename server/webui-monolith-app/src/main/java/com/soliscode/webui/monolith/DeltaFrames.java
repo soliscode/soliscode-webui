@@ -8,11 +8,11 @@ import org.jspecify.annotations.Nullable;
 import com.google.protobuf.ByteString;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
-import com.soliscode.webui.protocol.v1.Delta;
-import com.soliscode.webui.protocol.v1.FieldValue;
-import com.soliscode.webui.protocol.v1.Row;
-import com.soliscode.webui.protocol.v1.RowMove;
-import com.soliscode.webui.protocol.v1.RowRef;
+import com.soliscode.webui.protocol.generated.v1.Delta;
+import com.soliscode.webui.protocol.generated.v1.FieldValue;
+import com.soliscode.webui.protocol.generated.v1.Row;
+import com.soliscode.webui.protocol.generated.v1.RowMove;
+import com.soliscode.webui.protocol.generated.v1.RowRef;
 import com.soliscode.webui.view.ViewDelta;
 
 /**

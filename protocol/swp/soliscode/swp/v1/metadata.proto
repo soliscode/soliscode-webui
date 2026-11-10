@@ -4,7 +4,7 @@ syntax = "proto3";
 
 package soliscode.swp.v1;
 
-option java_package = "com.soliscode.webui.protocol.v1";
+option java_package = "com.soliscode.webui.protocol.generated.v1";
 option java_multiple_files = true;
 
 // C→S: fetch an Application Definition (doc 07). version empty ⇒ the active version. An `etag`

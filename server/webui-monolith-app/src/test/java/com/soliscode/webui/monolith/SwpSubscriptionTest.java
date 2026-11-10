@@ -25,28 +25,28 @@ import org.springframework.test.context.ActiveProfiles;
 
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
-import com.soliscode.webui.protocol.v1.ColumnSchema;
-import com.soliscode.webui.protocol.v1.Delta;
-import com.soliscode.webui.protocol.v1.Hello;
-import com.soliscode.webui.protocol.v1.Hierarchy;
-import com.soliscode.webui.protocol.v1.Locate;
-import com.soliscode.webui.protocol.v1.Located;
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.ProtocolVersion;
-import com.soliscode.webui.protocol.v1.Range;
-import com.soliscode.webui.protocol.v1.Ranged;
-import com.soliscode.webui.protocol.v1.Row;
-import com.soliscode.webui.protocol.v1.RowRef;
-import com.soliscode.webui.protocol.v1.SortDir;
-import com.soliscode.webui.protocol.v1.SortKey;
-import com.soliscode.webui.protocol.v1.Subscribe;
-import com.soliscode.webui.protocol.v1.SubscribeReject;
-import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
-import com.soliscode.webui.protocol.v1.SubscribeUpdate;
-import com.soliscode.webui.protocol.v1.Subscribed;
-import com.soliscode.webui.protocol.v1.Unsubscribe;
-import com.soliscode.webui.protocol.v1.Viewport;
-import com.soliscode.webui.protocol.v1.ViewportUpdate;
+import com.soliscode.webui.protocol.generated.v1.ColumnSchema;
+import com.soliscode.webui.protocol.generated.v1.Delta;
+import com.soliscode.webui.protocol.generated.v1.Hello;
+import com.soliscode.webui.protocol.generated.v1.Hierarchy;
+import com.soliscode.webui.protocol.generated.v1.Locate;
+import com.soliscode.webui.protocol.generated.v1.Located;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.ProtocolVersion;
+import com.soliscode.webui.protocol.generated.v1.Range;
+import com.soliscode.webui.protocol.generated.v1.Ranged;
+import com.soliscode.webui.protocol.generated.v1.Row;
+import com.soliscode.webui.protocol.generated.v1.RowRef;
+import com.soliscode.webui.protocol.generated.v1.SortDir;
+import com.soliscode.webui.protocol.generated.v1.SortKey;
+import com.soliscode.webui.protocol.generated.v1.Subscribe;
+import com.soliscode.webui.protocol.generated.v1.SubscribeReject;
+import com.soliscode.webui.protocol.generated.v1.SubscribeRejectCode;
+import com.soliscode.webui.protocol.generated.v1.SubscribeUpdate;
+import com.soliscode.webui.protocol.generated.v1.Subscribed;
+import com.soliscode.webui.protocol.generated.v1.Unsubscribe;
+import com.soliscode.webui.protocol.generated.v1.Viewport;
+import com.soliscode.webui.protocol.generated.v1.ViewportUpdate;
 import com.soliscode.webui.view.TreeViewInstance;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -156,14 +156,14 @@ class SwpSubscriptionTest {
             final SwpFrame welcome = await(client, MsgType.MSG_TYPE_WELCOME, 0, 5_000);
             assertNotNull(welcome, "no WELCOME");
             // The server advertises the LOCATE capability so a client can enable off-window type-ahead.
-            assertTrue(((com.soliscode.webui.protocol.v1.Welcome) welcome.payload()).getCapabilitiesList()
+            assertTrue(((com.soliscode.webui.protocol.generated.v1.Welcome) welcome.payload()).getCapabilitiesList()
                     .contains("locate"), "WELCOME advertises the locate capability");
             // And DOES advertise `action-params` (ADR-0029 §7/§8, #148 slices 6–7). This assertion was
             // written inverted, with "this inverts when the ActionPlugin SPI binds one" on it: slice 6
             // shipped the frame pair with nothing to service it, and advertising a capability the
             // deployment does not have would stop a client falling back to the values its document
             // declares. Slice 7 binds a real servicer at startup, so the claim is now true.
-            assertTrue(((com.soliscode.webui.protocol.v1.Welcome) welcome.payload())
+            assertTrue(((com.soliscode.webui.protocol.generated.v1.Welcome) welcome.payload())
                     .getCapabilitiesList().contains("action-params"),
                     "WELCOME advertises action-params once the deployment binds a servicer");
 
@@ -217,7 +217,7 @@ class SwpSubscriptionTest {
                     .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
             final SwpFrame welcome = await(client, MsgType.MSG_TYPE_WELCOME, 0, 5_000);
             assertNotNull(welcome, "no WELCOME");
-            assertTrue(((com.soliscode.webui.protocol.v1.Welcome) welcome.payload()).getCapabilitiesList()
+            assertTrue(((com.soliscode.webui.protocol.generated.v1.Welcome) welcome.payload()).getCapabilitiesList()
                     .contains("range"), "WELCOME advertises the range capability");
 
             send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, SUB_ID, 0, Subscribe.newBuilder()

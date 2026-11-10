@@ -26,7 +26,7 @@ import org.springframework.stereotype.Component;
 
 import com.google.protobuf.Message;
 import com.soliscode.webui.common.field.FieldType;
-import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
 import com.soliscode.webui.transport.spi.TableScope;
 
 /**

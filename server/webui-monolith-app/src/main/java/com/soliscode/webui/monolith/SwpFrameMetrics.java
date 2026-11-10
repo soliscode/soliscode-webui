@@ -6,7 +6,7 @@ import java.util.Map;
 import org.springframework.stereotype.Component;
 
 import com.soliscode.webui.observability.Metrics;
-import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;

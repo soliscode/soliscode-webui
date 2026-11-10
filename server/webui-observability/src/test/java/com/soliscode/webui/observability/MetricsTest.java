@@ -2,7 +2,7 @@ package com.soliscode.webui.observability;
 
 import org.junit.jupiter.api.Test;
 
-import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 

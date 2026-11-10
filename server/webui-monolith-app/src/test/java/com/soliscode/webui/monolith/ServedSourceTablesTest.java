@@ -5,7 +5,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.metadata.AppDefinition;
-import com.soliscode.webui.protocol.v1.ColumnType;
+import com.soliscode.webui.protocol.generated.v1.ColumnType;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;

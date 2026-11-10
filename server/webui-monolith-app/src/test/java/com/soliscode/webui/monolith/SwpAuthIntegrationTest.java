@@ -41,21 +41,21 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
-import com.soliscode.webui.protocol.v1.ActionParams;
-import com.soliscode.webui.protocol.v1.ActionParamsGet;
-import com.soliscode.webui.protocol.v1.Error;
-import com.soliscode.webui.protocol.v1.ErrorCode;
-import com.soliscode.webui.protocol.v1.Hello;
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.Ping;
-import com.soliscode.webui.protocol.v1.ProtocolVersion;
-import com.soliscode.webui.protocol.v1.Resume;
-import com.soliscode.webui.protocol.v1.Subscribe;
-import com.soliscode.webui.protocol.v1.SubscribeReject;
-import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
-import com.soliscode.webui.protocol.v1.TokenRefresh;
-import com.soliscode.webui.protocol.v1.Viewport;
-import com.soliscode.webui.protocol.v1.Welcome;
+import com.soliscode.webui.protocol.generated.v1.ActionParams;
+import com.soliscode.webui.protocol.generated.v1.ActionParamsGet;
+import com.soliscode.webui.protocol.generated.v1.Error;
+import com.soliscode.webui.protocol.generated.v1.ErrorCode;
+import com.soliscode.webui.protocol.generated.v1.Hello;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.Ping;
+import com.soliscode.webui.protocol.generated.v1.ProtocolVersion;
+import com.soliscode.webui.protocol.generated.v1.Resume;
+import com.soliscode.webui.protocol.generated.v1.Subscribe;
+import com.soliscode.webui.protocol.generated.v1.SubscribeReject;
+import com.soliscode.webui.protocol.generated.v1.SubscribeRejectCode;
+import com.soliscode.webui.protocol.generated.v1.TokenRefresh;
+import com.soliscode.webui.protocol.generated.v1.Viewport;
+import com.soliscode.webui.protocol.generated.v1.Welcome;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -451,7 +451,7 @@ class SwpAuthIntegrationTest {
             hello(session, token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(5))));
             assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
             for (int i = 1; i <= SwpEndpoint.MALFORMED_FRAME_LIMIT + 1; i++) {
-                final byte[] unknown = com.soliscode.webui.protocol.v1.Frame.newBuilder()
+                final byte[] unknown = com.soliscode.webui.protocol.generated.v1.Frame.newBuilder()
                         .setSeq(i).setTypeValue(9_999).setCorrelation(100 + i).build().toByteArray();
                 session.getBasicRemote().sendBinary(ByteBuffer.wrap(unknown));
                 final SwpFrame err = await(client, MsgType.MSG_TYPE_ERROR, 5_000);

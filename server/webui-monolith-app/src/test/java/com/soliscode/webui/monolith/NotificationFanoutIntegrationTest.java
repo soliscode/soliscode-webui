@@ -28,10 +28,10 @@ import com.soliscode.webui.monolith.notification.NotificationEvent;
 import com.soliscode.webui.monolith.notification.Severity;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
-import com.soliscode.webui.protocol.v1.Hello;
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.Notification;
-import com.soliscode.webui.protocol.v1.ProtocolVersion;
+import com.soliscode.webui.protocol.generated.v1.Hello;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.Notification;
+import com.soliscode.webui.protocol.generated.v1.ProtocolVersion;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -107,7 +107,7 @@ class NotificationFanoutIntegrationTest {
             assertEquals("n-1", payload.getId());
             assertEquals("Risk limit breached", payload.getTitle());
             assertEquals("notification.risk", payload.getEventClass());
-            assertSame(com.soliscode.webui.protocol.v1.Severity.SEVERITY_WARNING, payload.getSeverity());
+            assertSame(com.soliscode.webui.protocol.generated.v1.Severity.SEVERITY_WARNING, payload.getSeverity());
             assertEquals(1, payload.getActionsCount());
             assertEquals("view.blotter", payload.getActions(0).getTarget());
         } finally {

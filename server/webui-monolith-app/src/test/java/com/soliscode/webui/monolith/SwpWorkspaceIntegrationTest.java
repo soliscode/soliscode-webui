@@ -9,9 +9,9 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 
 import com.soliscode.webui.protocol.codec.SwpFrame;
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.WsEntry;
-import com.soliscode.webui.protocol.v1.WsResult;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.WsEntry;
+import com.soliscode.webui.protocol.generated.v1.WsResult;
 
 import ch.qos.logback.classic.Level;
 

@@ -22,15 +22,15 @@ import org.springframework.test.context.ActiveProfiles;
 
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
-import com.soliscode.webui.protocol.v1.FieldValue;
-import com.soliscode.webui.protocol.v1.Hello;
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.ProtocolVersion;
-import com.soliscode.webui.protocol.v1.Subscribe;
-import com.soliscode.webui.protocol.v1.SubscribeReject;
-import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
-import com.soliscode.webui.protocol.v1.Viewport;
-import com.soliscode.webui.protocol.v1.Welcome;
+import com.soliscode.webui.protocol.generated.v1.FieldValue;
+import com.soliscode.webui.protocol.generated.v1.Hello;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.ProtocolVersion;
+import com.soliscode.webui.protocol.generated.v1.Subscribe;
+import com.soliscode.webui.protocol.generated.v1.SubscribeReject;
+import com.soliscode.webui.protocol.generated.v1.SubscribeRejectCode;
+import com.soliscode.webui.protocol.generated.v1.Viewport;
+import com.soliscode.webui.protocol.generated.v1.Welcome;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;

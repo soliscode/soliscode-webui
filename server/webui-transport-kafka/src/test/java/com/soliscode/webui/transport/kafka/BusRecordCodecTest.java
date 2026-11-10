@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 
 import org.junit.jupiter.api.Test;
 
-import com.soliscode.webui.bus.v1.BusRecord;
+import com.soliscode.webui.bus.generated.v1.BusRecord;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordDelta.Clear;
@@ -12,7 +12,7 @@ import com.soliscode.webui.common.record.RecordDelta.Delete;
 import com.soliscode.webui.common.record.RecordDelta.Patch;
 import com.soliscode.webui.common.record.RecordDelta.Upsert;
 import com.soliscode.webui.common.record.RecordKey;
-import com.soliscode.webui.protocol.v1.FieldValue;
+import com.soliscode.webui.protocol.generated.v1.FieldValue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -92,7 +92,7 @@ class BusRecordCodecTest {
         final byte[] deleteWithFields = BusRecord.newBuilder()
                 .setKind(BusRecord.Kind.KIND_DELETE)
                 .setKey("AAPL")
-                .putFields("x", com.soliscode.webui.protocol.v1.FieldValue.newBuilder()
+                .putFields("x", com.soliscode.webui.protocol.generated.v1.FieldValue.newBuilder()
                         .setInt64Value(1).build())
                 .build().toByteArray();
         assertThrows(IllegalArgumentException.class, () -> BusRecordCodec.decode(deleteWithFields));

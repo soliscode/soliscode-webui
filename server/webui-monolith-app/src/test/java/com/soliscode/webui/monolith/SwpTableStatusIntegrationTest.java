@@ -24,16 +24,16 @@ import org.springframework.test.context.ActiveProfiles;
 
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
-import com.soliscode.webui.protocol.v1.Hello;
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.ProtocolVersion;
-import com.soliscode.webui.protocol.v1.Resume;
-import com.soliscode.webui.protocol.v1.SortDir;
-import com.soliscode.webui.protocol.v1.SortKey;
-import com.soliscode.webui.protocol.v1.Subscribe;
-import com.soliscode.webui.protocol.v1.TableHealth;
-import com.soliscode.webui.protocol.v1.Viewport;
-import com.soliscode.webui.protocol.v1.Welcome;
+import com.soliscode.webui.protocol.generated.v1.Hello;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.ProtocolVersion;
+import com.soliscode.webui.protocol.generated.v1.Resume;
+import com.soliscode.webui.protocol.generated.v1.SortDir;
+import com.soliscode.webui.protocol.generated.v1.SortKey;
+import com.soliscode.webui.protocol.generated.v1.Subscribe;
+import com.soliscode.webui.protocol.generated.v1.TableHealth;
+import com.soliscode.webui.protocol.generated.v1.Viewport;
+import com.soliscode.webui.protocol.generated.v1.Welcome;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -109,7 +109,7 @@ class SwpTableStatusIntegrationTest {
      * about. Waiting for the health under test is the difference between asserting the transition and
      * asserting the greeting.
      */
-    private com.soliscode.webui.protocol.v1.TableStatus awaitHealth(final Client client,
+    private com.soliscode.webui.protocol.generated.v1.TableStatus awaitHealth(final Client client,
             final int subId, final TableHealth health, final long ms) throws InterruptedException {
         final long deadline = System.nanoTime() + ms * 1_000_000L;
         while (System.nanoTime() < deadline) {
@@ -119,8 +119,8 @@ class SwpTableStatusIntegrationTest {
             if (frame == null) {
                 return null;
             }
-            final com.soliscode.webui.protocol.v1.TableStatus payload =
-                    (com.soliscode.webui.protocol.v1.TableStatus) frame.payload();
+            final com.soliscode.webui.protocol.generated.v1.TableStatus payload =
+                    (com.soliscode.webui.protocol.generated.v1.TableStatus) frame.payload();
             if (payload.getHealth() == health) {
                 return payload;
             }
@@ -158,7 +158,7 @@ class SwpTableStatusIntegrationTest {
             MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
                     com.soliscode.webui.transport.spi.TableStatus.stale("the source is lagging"));
 
-            final com.soliscode.webui.protocol.v1.TableStatus payload =
+            final com.soliscode.webui.protocol.generated.v1.TableStatus payload =
                     awaitHealth(client, SUB_ID, TableHealth.TABLE_HEALTH_STALE, 10_000);
             assertNotNull(payload, "no STALE TABLE_STATUS — the sender is missing again");
             // The DETAIL does not travel. It is operator-facing, written by plugin code, and routinely
@@ -203,7 +203,7 @@ class SwpTableStatusIntegrationTest {
             final SwpFrame next = await(client, MsgType.MSG_TYPE_TABLE_STATUS, OTHER_SUB, 10_000);
             assertNotNull(next, "the subscription's own table's status must still arrive");
             assertEquals(TableHealth.TABLE_HEALTH_STALE,
-                    ((com.soliscode.webui.protocol.v1.TableStatus) next.payload()).getHealth(),
+                    ((com.soliscode.webui.protocol.generated.v1.TableStatus) next.payload()).getHealth(),
                     "a subscription on another table must not be told about this one");
         } finally {
             session.close();
@@ -237,7 +237,7 @@ class SwpTableStatusIntegrationTest {
             final SwpFrame status = await(client, MsgType.MSG_TYPE_TABLE_STATUS, 33, 10_000);
             assertNotNull(status, "a new subscription must be told the state, not just future changes");
             assertEquals(TableHealth.TABLE_HEALTH_ERROR,
-                    ((com.soliscode.webui.protocol.v1.TableStatus) status.payload()).getHealth());
+                    ((com.soliscode.webui.protocol.generated.v1.TableStatus) status.payload()).getHealth());
         } finally {
             session.close();
             MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
@@ -353,7 +353,7 @@ class SwpTableStatusIntegrationTest {
                 final SwpFrame status = second.await(MsgType.MSG_TYPE_TABLE_STATUS, 10_000);
                 assertNotNull(status, "the resumed session was told no health at all");
                 assertEquals(TableHealth.TABLE_HEALTH_LIVE,
-                        ((com.soliscode.webui.protocol.v1.TableStatus) status.payload()).getHealth(),
+                        ((com.soliscode.webui.protocol.generated.v1.TableStatus) status.payload()).getHealth(),
                         "a stale status was replayed from the resume buffer");
             } finally {
                 second.close();
@@ -374,7 +374,7 @@ class SwpTableStatusIntegrationTest {
             if (frame == null) {
                 return null;
             }
-            if (((com.soliscode.webui.protocol.v1.TableStatus) frame.payload()).getHealth() == health) {
+            if (((com.soliscode.webui.protocol.generated.v1.TableStatus) frame.payload()).getHealth() == health) {
                 return frame;
             }
         }
@@ -413,7 +413,7 @@ class SwpTableStatusIntegrationTest {
             final SwpFrame greeting = await(client, MsgType.MSG_TYPE_TABLE_STATUS, 35, 10_000);
             assertNotNull(greeting, "the greeting must have arrived before anything is published");
             assertEquals(TableHealth.TABLE_HEALTH_LIVE,
-                    ((com.soliscode.webui.protocol.v1.TableStatus) greeting.payload()).getHealth(),
+                    ((com.soliscode.webui.protocol.generated.v1.TableStatus) greeting.payload()).getHealth(),
                     "the greeting carries the status seeded before subscribing");
 
             MarketDataBackend.instance().publishStatusForTest(MarketDataBackend.TABLE_REF,
@@ -439,7 +439,7 @@ class SwpTableStatusIntegrationTest {
             final SwpFrame next = await(client, MsgType.MSG_TYPE_TABLE_STATUS, 35, 10_000);
             assertNotNull(next, "the state change after the repeat must still be sent");
             assertEquals(TableHealth.TABLE_HEALTH_STALE,
-                    ((com.soliscode.webui.protocol.v1.TableStatus) next.payload()).getHealth(),
+                    ((com.soliscode.webui.protocol.generated.v1.TableStatus) next.payload()).getHealth(),
                     "the transition after a suppressed repeat must reach the client");
         } finally {
             session.close();
@@ -501,7 +501,7 @@ class SwpTableStatusIntegrationTest {
             final SwpFrame next = await(client, MsgType.MSG_TYPE_TABLE_STATUS, 36, 10_000);
             assertNotNull(next, "the new table's later transition must still arrive");
             assertEquals(TableHealth.TABLE_HEALTH_STALE,
-                    ((com.soliscode.webui.protocol.v1.TableStatus) next.payload()).getHealth(),
+                    ((com.soliscode.webui.protocol.generated.v1.TableStatus) next.payload()).getHealth(),
                     "the OLD table's health reached a sub id that has moved to another table");
         } finally {
             session.close();

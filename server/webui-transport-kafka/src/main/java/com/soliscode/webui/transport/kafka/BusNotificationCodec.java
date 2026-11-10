@@ -7,7 +7,7 @@ import com.soliscode.webui.transport.spi.BusNotification;
 import com.soliscode.webui.transport.spi.BusNotificationAction;
 
 /**
- * Serializes a {@link BusNotification} to/from the {@code com.soliscode.webui.bus.v1.BusNotification}
+ * Serializes a {@link BusNotification} to/from the {@code com.soliscode.webui.bus.generated.v1.BusNotification}
  * Protobuf carried as the Kafka message value on {@code swp.notify.<group>} (notification-service.md;
  * issue #52). Distinct from the client SWP {@code Notification}: the bus schema carries the raising
  * {@code sourceId} and stays an internal transport carrier. Decode is defensive (bytes come from another
@@ -26,8 +26,8 @@ public final class BusNotificationCodec {
      * @return the serialized {@code bus.v1.BusNotification}
      */
     public static byte[] encode(final BusNotification notification) {
-        final com.soliscode.webui.bus.v1.BusNotification.Builder builder =
-                com.soliscode.webui.bus.v1.BusNotification.newBuilder()
+        final com.soliscode.webui.bus.generated.v1.BusNotification.Builder builder =
+                com.soliscode.webui.bus.generated.v1.BusNotification.newBuilder()
                         .setId(nz(notification.id()))
                         .setSourceId(nz(notification.sourceId()))
                         .setSeverity(nz(notification.severity()))
@@ -36,7 +36,7 @@ public final class BusNotificationCodec {
                         .setEventClass(nz(notification.eventClass()))
                         .setTsMicros(notification.tsMicros());
         for (final BusNotificationAction action : notification.actions()) {
-            builder.addActions(com.soliscode.webui.bus.v1.BusNotificationAction.newBuilder()
+            builder.addActions(com.soliscode.webui.bus.generated.v1.BusNotificationAction.newBuilder()
                     .setType(nz(action.type()))
                     .setLabel(nz(action.label()))
                     .setTarget(nz(action.target()))
@@ -54,8 +54,8 @@ public final class BusNotificationCodec {
      */
     public static BusNotification decode(final byte[] bytes) {
         try {
-            final com.soliscode.webui.bus.v1.BusNotification proto =
-                    com.soliscode.webui.bus.v1.BusNotification.parseFrom(bytes);
+            final com.soliscode.webui.bus.generated.v1.BusNotification proto =
+                    com.soliscode.webui.bus.generated.v1.BusNotification.parseFrom(bytes);
             // Reject a blank id: proto3 treats an empty message as valid (all defaults), and an empty-id
             // notification would defeat client dedupe. A well-formed publisher always stamps an id.
             if (proto.getId().isEmpty()) {

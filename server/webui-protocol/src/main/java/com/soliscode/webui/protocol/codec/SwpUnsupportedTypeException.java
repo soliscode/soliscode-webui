@@ -1,6 +1,6 @@
 package com.soliscode.webui.protocol.codec;
 
-import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
 
 /**
  * A well-formed envelope whose type this codec has no payload for — a frame from a newer minor, or one

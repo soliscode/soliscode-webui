@@ -2,9 +2,9 @@ package com.soliscode.webui.protocol.codec;
 
 import org.junit.jupiter.api.Test;
 
-import com.soliscode.webui.protocol.v1.Frame;
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.Ping;
+import com.soliscode.webui.protocol.generated.v1.Frame;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.Ping;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

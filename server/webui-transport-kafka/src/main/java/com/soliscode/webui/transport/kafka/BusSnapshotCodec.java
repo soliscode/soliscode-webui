@@ -5,8 +5,8 @@ import java.util.List;
 import java.util.Map;
 
 import com.google.protobuf.InvalidProtocolBufferException;
-import com.soliscode.webui.bus.v1.BusRecord;
-import com.soliscode.webui.bus.v1.BusSnapshotChunk;
+import com.soliscode.webui.bus.generated.v1.BusRecord;
+import com.soliscode.webui.bus.generated.v1.BusSnapshotChunk;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordDelta.Upsert;
 import com.soliscode.webui.common.record.TableRecord;

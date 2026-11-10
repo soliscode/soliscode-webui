@@ -16,8 +16,8 @@ import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.metadata.AppDefinition;
-import com.soliscode.webui.protocol.v1.ColumnSchema;
-import com.soliscode.webui.protocol.v1.ColumnType;
+import com.soliscode.webui.protocol.generated.v1.ColumnSchema;
+import com.soliscode.webui.protocol.generated.v1.ColumnType;
 import com.soliscode.webui.view.vtable.OperatorPipeline;
 import com.soliscode.webui.view.vtable.VirtualTablePipelineFactory;
 

@@ -7,11 +7,11 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.webui.protocol.ActionId;
-import com.soliscode.webui.protocol.v1.ActionParams;
-import com.soliscode.webui.protocol.v1.ActionParamsError;
-import com.soliscode.webui.protocol.v1.ActionParamsGet;
-import com.soliscode.webui.protocol.v1.FieldValue;
-import com.soliscode.webui.protocol.v1.ListValue;
+import com.soliscode.webui.protocol.generated.v1.ActionParams;
+import com.soliscode.webui.protocol.generated.v1.ActionParamsError;
+import com.soliscode.webui.protocol.generated.v1.ActionParamsGet;
+import com.soliscode.webui.protocol.generated.v1.FieldValue;
+import com.soliscode.webui.protocol.generated.v1.ListValue;
 
 /**
  * Whether an {@code ACTION_PARAMS_GET} can be serviced, and how a servicer's answer is encoded.

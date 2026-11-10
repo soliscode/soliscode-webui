@@ -24,13 +24,13 @@ import org.springframework.test.context.ActiveProfiles;
 
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
-import com.soliscode.webui.protocol.v1.Command;
-import com.soliscode.webui.protocol.v1.CommandReject;
-import com.soliscode.webui.protocol.v1.FieldValue;
-import com.soliscode.webui.protocol.v1.Hello;
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.Notification;
-import com.soliscode.webui.protocol.v1.ProtocolVersion;
+import com.soliscode.webui.protocol.generated.v1.Command;
+import com.soliscode.webui.protocol.generated.v1.CommandReject;
+import com.soliscode.webui.protocol.generated.v1.FieldValue;
+import com.soliscode.webui.protocol.generated.v1.Hello;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.Notification;
+import com.soliscode.webui.protocol.generated.v1.ProtocolVersion;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
