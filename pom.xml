@@ -4,6 +4,19 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
+  <!-- ADR-0051 D1: the shared SolisCode build. It sets Java 25, the plugin versions, seven managed libraries
+       and the gates (Checkstyle on main and test code, ErrorProne and NullAway, Javadoc, line coverage, the
+       enforcer, the licence check), each fixed so that no child setting turns one off or narrows it; its gate
+       guard (enforcer executions soliscode-guard*) fails the build at validate when a child tries. This POM adds
+       only what webui checks beyond those gates (D2, in executions whose ids do not start with soliscode-) and
+       its own dependencyManagement (D3). webui-bom and tools/plugin-template have no parent, by design. -->
+  <parent>
+    <groupId>com.soliscode</groupId>
+    <artifactId>soliscode-parent</artifactId>
+    <version>0.1.7</version>
+    <relativePath/>
+  </parent>
+
   <groupId>com.soliscode.webui</groupId>
   <artifactId>webui-parent</artifactId>
   <version>${revision}</version>
@@ -57,17 +70,14 @@
          tools/release/release.sh sets -Drevision=0.1.N. webui-bom (no parent) declares the same default,
          and `release_lib.py revision-check` (tools/release) fails if the two ever differ. -->
     <revision>0.1.0-SNAPSHOT</revision>
-    <java.version>25</java.version>
-    <maven.compiler.release>${java.version}</maven.compiler.release>
-    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+    <!-- Java 25, the source encoding, and every gate plugin's version come from soliscode-parent. A property of
+         the same name here would override the parent's, and the gate guard refuses a changed gate version. -->
 
     <!-- Managed third-party versions (doc 12 §Maven structure) -->
     <spring-boot.version>4.1.0</spring-boot.version>
     <!-- Keep in lockstep with the pinned buf protocolbuffers/java plugin (buf.gen.yaml). -->
     <protobuf.version>4.35.1</protobuf.version>
     <jackson.version>2.19.0</jackson.version>
-    <mockito.version>5.20.0</mockito.version>
     <testcontainers.version>1.21.3</testcontainers.version>
     <jqwik.version>1.9.3</jqwik.version>
     <archunit.version>1.4.1</archunit.version>
@@ -78,37 +88,22 @@
     <!-- OIDC JWT validation (M2). Not managed by spring-boot-dependencies, so pinned here. -->
     <nimbus-jose-jwt.version>10.9.1</nimbus-jose-jwt.version>
 
-    <!-- Static analysis (doc 12 §Maven structure) -->
-    <checkstyle.version>13.4.2</checkstyle.version>
-    <error-prone.version>2.52.0</error-prone.version>
-    <!-- ADR-0051 D8.1: the parent's Checkstyle rules (soliscode/checkstyle.xml) are read from this jar,
-         the version soliscode-parent 0.1.6 names. The switch to the parent drops it. -->
-    <soliscode-build-tools.version>0.1.6</soliscode-build-tools.version>
-    <!-- ADR-0051 D8.2: soliscode-parent 0.1.7's NullAway and JSpecify, until the switch inherits them. -->
-    <nullaway.version>0.14.3</nullaway.version>
-    <jspecify.version>1.0.1</jspecify.version>
-
-    <!-- Plugin versions -->
-    <maven-compiler-plugin.version>3.14.0</maven-compiler-plugin.version>
-    <maven-surefire-plugin.version>3.5.4</maven-surefire-plugin.version>
+    <!-- Plugin versions the parent does not manage -->
     <!-- #215, deliberately named after surefire's own user property: the flag's value has to come
          from here, not be hard-coded in the <configuration> below, or `-DfailIfNoTests=false` —
          the remedy surefire PRINTS when it fires — is inert, and that breaks the reactor-wide
          `-Dtest=X -Dsurefire.failIfNoSpecifiedTests=false` idiom with an error message that lies. -->
     <failIfNoTests>true</failIfNoTests>
-    <maven-failsafe-plugin.version>3.5.4</maven-failsafe-plugin.version>
-    <maven-enforcer-plugin.version>3.6.1</maven-enforcer-plugin.version>
-    <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
     <!-- Attached by the `consumer-artifacts` profile only (see below): a project outside this repo
          reads the SPI's contracts from its javadoc, not from prose docs. -->
     <maven-source-plugin.version>3.3.1</maven-source-plugin.version>
-    <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
 
     <!-- Packages each data-source plugin as a self-contained, discoverable jar (#46). -->
     <maven-shade-plugin.version>3.6.0</maven-shade-plugin.version>
-    <license-maven-plugin.version>2.6.0</license-maven-plugin.version>
+    <!-- The dependency-audit profile's scanner, kept at the version its workaround below was written for. The
+         parent manages dependency-check-maven too (its advisory dependency-check profile); webui's audit names
+         its own version, so the parent's does not reach it. -->
     <dependency-check-maven.version>12.1.3</dependency-check-maven.version>
-    <jacoco-maven-plugin.version>0.8.13</jacoco-maven-plugin.version>
     <!-- CEL (Apache 2.0) — safe expression language for virtual-table filter/derive (doc 06; ADR-0009).
          projectnessie's pure-Java impl bundles its own protobuf/antlr, so no extra version diamonds. -->
     <cel.version>0.6.1</cel.version>
@@ -127,10 +122,11 @@
          JUnit to its consumers, and having exactly one named place for that is the point of the rule. -->
     <ban-test-frameworks.skip>false</ban-test-frameworks.skip>
 
-    <!-- Coverage gates (Q2, doc 03): ≥ 80% line everywhere; critical-path modules
-         (view engine, conflation, protocol) override jacoco.branch.min to 0.90 in
-         their own pom <properties>. -->
-    <jacoco.line.min>0.80</jacoco.line.min>
+    <!-- Coverage (Q2, doc 03). The LINE rule is the parent's soliscode-coverage-check, at the
+         jacoco.minimum.coverage each module with main code sets (0.80 unless a measured floor is recorded
+         there); the parent has no default, and its guard refuses a module without one. The BRANCH rule is
+         webui's own (webui-branch-coverage, below): 0.90 in the critical-path modules (protocol, conflation,
+         expr, view-engine), which override this in their own <properties>. -->
     <jacoco.branch.min>0.00</jacoco.branch.min>
   </properties>
 
@@ -203,16 +199,12 @@
         <artifactId>jackson-databind</artifactId>
         <version>${jackson.version}</version>
       </dependency>
-      <!-- Converges the protobuf-java-util → {gson, direct} diamond (enforcer). -->
+      <!-- Converges the protobuf-java-util → {gson, direct} diamond (enforcer), at the parent's ErrorProne
+           version. JSpecify is the parent's (one of its seven managed libraries). -->
       <dependency>
         <groupId>com.google.errorprone</groupId>
         <artifactId>error_prone_annotations</artifactId>
         <version>${error-prone.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>org.jspecify</groupId>
-        <artifactId>jspecify</artifactId>
-        <version>${jspecify.version}</version>
       </dependency>
       <dependency>
         <groupId>com.ibm.icu</groupId>
@@ -232,43 +224,28 @@
   <build>
     <pluginManagement>
       <plugins>
+        <!-- ADR-0051 D2: ErrorProne on TEST code. Main code (default-compile) gets the parent's ErrorProne and
+             NullAway gate, in each module with an empty .errorprone (the parent's error-prone profile; every
+             module with main code has one). The parent leaves default-testCompile alone, so webui runs
+             ErrorProne there itself, at its default severities, with no failOnWarning and no NullAway, as it
+             did before the switch. Execution-level, not plugin-level, on purpose: plugin-level
+             annotationProcessorPaths or compilerArgs would merge into default-compile too, where the parent's
+             guard holds them to the parent's (exactly one -Xplugin, its processor paths). The JDK module
+             exports ErrorProne needs are in .mvn/jvm.config. -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-compiler-plugin</artifactId>
-          <version>${maven-compiler-plugin.version}</version>
-          <!-- ErrorProne as a javac plugin; JDK module exports it needs live in
-               .mvn/jvm.config (required on JDK 16+).
-
-               ADR-0051 D8: main code (default-compile) gets soliscode-parent's ErrorProne gate as the
-               parent configures it: every warning fails the compile, with the parent's arguments
-               (generated sources left out, InvalidBlockTag off). NullAway is still to come, module by
-               module. Test code (default-testCompile) keeps ErrorProne at its default severities, as
-               before; the parent leaves test code alone, and webui keeps it. -->
-          <configuration>
-            <annotationProcessorPaths>
-              <path>
-                <groupId>com.google.errorprone</groupId>
-                <artifactId>error_prone_core</artifactId>
-                <version>${error-prone.version}</version>
-              </path>
-            </annotationProcessorPaths>
-          </configuration>
           <executions>
-            <execution>
-              <id>default-compile</id>
-              <configuration>
-                <failOnWarning>true</failOnWarning>
-                <showWarnings>true</showWarnings>
-                <compilerArgs>
-                  <arg>-XDcompilePolicy=simple</arg>
-                  <arg>--should-stop=ifError=FLOW</arg>
-                  <arg>-Xplugin:ErrorProne -XepDisableWarningsInGeneratedCode -XepExcludedPaths:.*/target/generated-sources/.* -Xep:InvalidBlockTag:OFF</arg>
-                </compilerArgs>
-              </configuration>
-            </execution>
             <execution>
               <id>default-testCompile</id>
               <configuration>
+                <annotationProcessorPaths>
+                  <path>
+                    <groupId>com.google.errorprone</groupId>
+                    <artifactId>error_prone_core</artifactId>
+                    <version>${error-prone.version}</version>
+                  </path>
+                </annotationProcessorPaths>
                 <compilerArgs>
                   <arg>-XDcompilePolicy=simple</arg>
                   <arg>--should-stop=ifError=FLOW</arg>
@@ -336,7 +313,6 @@
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-surefire-plugin</artifactId>
-          <version>${maven-surefire-plugin.version}</version>
           <configuration>
             <failIfNoTests>${failIfNoTests}</failIfNoTests>
           </configuration>
@@ -344,11 +320,13 @@
         <!-- Failsafe runs only where a module declares it, which is the six plugin/data-source
              modules that package a shaded jar, and each has at least one *IT class; so the same
              flag means the same thing here and fails nothing (#215). The plugin-level
-             <configuration> merges into the execution, so it covers integration-test and verify. -->
+             <configuration> merges into the execution, so it covers integration-test and verify.
+             The parent manages Surefire, not Failsafe, so Failsafe runs at the parent's Surefire version,
+             its twin (as market does). -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-failsafe-plugin</artifactId>
-          <version>${maven-failsafe-plugin.version}</version>
+          <version>${maven-surefire-plugin.version}</version>
           <configuration>
             <failIfNoTests>${failIfNoTests}</failIfNoTests>
           </configuration>
@@ -440,180 +418,87 @@
           </executions>
         </plugin>
 
+        <!-- The javadoc JAR for consumers (the consumer-artifacts profile). The CONTRACTS live in this
+             javadoc — Plugin.stop()'s prompt-vs-synchronous rule, ScheduledHandle.cancel()'s
+             non-interrupting note, refuseScope's don't-discriminate rule. A consumer reads them in an IDE,
+             so they must ship. The version, the custom tags and the Javadoc gate itself (soliscode-javadoc,
+             doclint all, every module, at verify) are the parent's. The jar's execution is in the
+             consumer-artifacts profile, not here: the parent declares this plugin in every module's build, so
+             an execution in pluginManagement would run in every build. -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-javadoc-plugin</artifactId>
-          <version>${maven-javadoc-plugin.version}</version>
           <configuration>
-            <!-- The CONTRACTS live in this javadoc — Plugin.stop()'s prompt-vs-synchronous rule,
-                 ScheduledHandle.cancel()'s non-interrupting note, refuseScope's don't-discriminate
-                 rule. A consumer reads them in an IDE, so they must ship. `none` doclint because the
-                 goal is delivering that prose, not enforcing tag completeness across 26 jar modules. -->
-            <doclint>none</doclint>
-            <quiet>true</quiet>
             <notimestamp>true</notimestamp>
-            <!-- ADR-0051 D8.3: soliscode-parent's custom tags, so the javadoc-gate profile reads them as it does -->
-            <tags>
-              <tag>
-                <name>apiNote</name>
-                <placement>a</placement>
-                <head>API Note:</head>
-              </tag>
-              <tag>
-                <name>implSpec</name>
-                <placement>a</placement>
-                <head>Implementation Requirements:</head>
-              </tag>
-              <tag>
-                <name>implNote</name>
-                <placement>a</placement>
-                <head>Implementation Note:</head>
-              </tag>
-              <tag>
-                <name>complexity</name>
-                <placement>m</placement>
-                <head>Complexity:</head>
-              </tag>
-            </tags>
           </configuration>
-          <executions>
-            <execution>
-              <id>attach-javadocs</id>
-              <goals><goal>jar</goal></goals>
-            </execution>
-          </executions>
-        </plugin>
-
-        <!-- License allowlist (Q1/A2): enforced in the CI quality stage via the
-             license-check profile below; allowlist lives in tools/license-check. -->
-        <plugin>
-          <groupId>org.codehaus.mojo</groupId>
-          <artifactId>license-maven-plugin</artifactId>
-          <version>${license-maven-plugin.version}</version>
         </plugin>
       </plugins>
     </pluginManagement>
 
     <plugins>
-      <!-- ADR-0043 D2: resolve ${revision} in the installed/deployed poms, so a consumer of a release
-           sees 0.1.N rather than an expression. resolveCiFriendliesOnly leaves everything else as
-           written (property declarations included), which is why D7 checks resolved models, not text. -->
-      <plugin>
-        <groupId>org.codehaus.mojo</groupId>
-        <artifactId>flatten-maven-plugin</artifactId>
-        <version>1.7.3</version>
-        <configuration>
-          <updatePomFile>true</updatePomFile>
-          <flattenMode>resolveCiFriendliesOnly</flattenMode>
-        </configuration>
-        <executions>
-          <execution>
-            <id>flatten</id>
-            <phase>process-resources</phase>
-            <goals>
-              <goal>flatten</goal>
-            </goals>
-          </execution>
-          <execution>
-            <id>flatten-clean</id>
-            <phase>clean</phase>
-            <goals>
-              <goal>clean</goal>
-            </goals>
-          </execution>
-        </executions>
-      </plugin>
+      <!-- ADR-0043 D2's flatten (resolveCiFriendliesOnly, so a consumer of a release sees 0.1.N rather than
+           ${revision}) is the parent's, with the same settings. -->
+
+      <!-- ADR-0051 D2: webui's own Checkstyle rules (config/checkstyle/checkstyle.xml: import order,
+           HiddenField, DeclarationOrder, no Thread.sleep in tests, ...), beside the parent's soliscode-checkstyle
+           gate and run by the parent's Checkstyle and its plugin dependencies. Everything is in the execution,
+           none at plugin level, where it would merge into the parent's gate. The source directories are named,
+           not the compile source roots, so generated sources stay out whatever phase adds them; skip,
+           failOnViolation and the like are literals so that no -D turns this off. Its own cache and report, so
+           the two executions don't reset each other's cache. -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-checkstyle-plugin</artifactId>
-        <version>${maven-checkstyle-plugin.version}</version>
-        <dependencies>
-          <dependency>
-            <groupId>com.puppycrawl.tools</groupId>
-            <artifactId>checkstyle</artifactId>
-            <version>${checkstyle.version}</version>
-          </dependency>
-          <dependency>
-            <groupId>com.soliscode</groupId>
-            <artifactId>soliscode-build-tools</artifactId>
-            <version>${soliscode-build-tools.version}</version>
-          </dependency>
-        </dependencies>
-        <configuration>
-          <includeTestSourceDirectory>true</includeTestSourceDirectory>
-          <consoleOutput>true</consoleOutput>
-          <failOnViolation>true</failOnViolation>
-          <!-- Named, not the compile source roots: generated sources stay out whatever phase adds them. -->
-          <sourceDirectories>${project.build.sourceDirectory}</sourceDirectories>
-          <testSourceDirectories>${project.build.testSourceDirectory}</testSourceDirectories>
-        </configuration>
         <executions>
-          <!-- webui's own rules (config/checkstyle/checkstyle.xml) -->
           <execution>
-            <id>checkstyle</id>
+            <id>webui-checkstyle</id>
             <phase>validate</phase>
             <goals>
               <goal>check</goal>
             </goals>
             <configuration>
               <configLocation>${maven.multiModuleProjectDirectory}/config/checkstyle/checkstyle.xml</configLocation>
-              <cacheFile>${project.build.directory}/checkstyle-cachefile</cacheFile>
-              <outputFile>${project.build.directory}/checkstyle-result.xml</outputFile>
-            </configuration>
-          </execution>
-          <!-- ADR-0051 D8.1: soliscode-parent's rules beside them, as the parent's soliscode-checkstyle gate
-               runs them: main and test sources, every violation fails. -->
-          <execution>
-            <id>soliscode-rules</id>
-            <phase>validate</phase>
-            <goals>
-              <goal>check</goal>
-            </goals>
-            <configuration>
-              <configLocation>soliscode/checkstyle.xml</configLocation>
-              <failsOnError>true</failsOnError>
+              <includeTestSourceDirectory>true</includeTestSourceDirectory>
+              <sourceDirectories>${project.build.sourceDirectory}</sourceDirectories>
+              <testSourceDirectories>${project.build.testSourceDirectory}</testSourceDirectories>
+              <skip>false</skip>
+              <skipExec>false</skipExec>
+              <failOnViolation>true</failOnViolation>
               <maxAllowedViolations>0</maxAllowedViolations>
-              <!-- Its own cache and report, so the two executions don't reset each other's cache. -->
-              <cacheFile>${project.build.directory}/checkstyle-soliscode-cachefile</cacheFile>
-              <outputFile>${project.build.directory}/checkstyle-soliscode-result.xml</outputFile>
+              <cacheFile>${project.build.directory}/checkstyle-webui-cachefile</cacheFile>
+              <outputFile>${project.build.directory}/checkstyle-webui-result.xml</outputFile>
             </configuration>
           </execution>
         </executions>
       </plugin>
+      <!-- ADR-0051 D2: webui's BRANCH rule, beside the parent's LINE rule (soliscode-coverage-check). It reads the
+           parent's execution data (soliscode-prepare-agent's jacoco.exec) and leaves out the parent's three
+           generated-package patterns, the same list the line rule leaves out: without them webui-protocol's 55
+           hand-written branches sit beside about 7,900 generated ones. jacoco.check.skip skips it with the
+           parent's check, for a build that runs no tests. -->
       <plugin>
         <groupId>org.jacoco</groupId>
         <artifactId>jacoco-maven-plugin</artifactId>
-        <version>${jacoco-maven-plugin.version}</version>
         <executions>
           <execution>
-            <id>jacoco-agent</id>
-            <goals>
-              <goal>prepare-agent</goal>
-            </goals>
-          </execution>
-          <execution>
-            <id>jacoco-report</id>
-            <phase>verify</phase>
-            <goals>
-              <goal>report</goal>
-            </goals>
-          </execution>
-          <execution>
-            <id>jacoco-check</id>
+            <id>webui-branch-coverage</id>
             <phase>verify</phase>
             <goals>
               <goal>check</goal>
             </goals>
             <configuration>
+              <skip>${jacoco.check.skip}</skip>
+              <haltOnFailure>true</haltOnFailure>
+              <dataFile>${project.build.directory}/jacoco.exec</dataFile>
+              <excludes>
+                <exclude>**/generated/**</exclude>
+                <exclude>**/artiogen/**</exclude>
+                <exclude>**/jmh_generated/**</exclude>
+              </excludes>
               <rules>
                 <rule>
                   <element>BUNDLE</element>
                   <limits>
-                    <limit>
-                      <counter>LINE</counter>
-                      <value>COVEREDRATIO</value>
-                      <minimum>${jacoco.line.min}</minimum>
-                    </limit>
                     <limit>
                       <counter>BRANCH</counter>
                       <value>COVEREDRATIO</value>
@@ -626,25 +511,20 @@
           </execution>
         </executions>
       </plugin>
+      <!-- ADR-0051 D2: webui's enforcer rules, beside the parent's soliscode-enforcer (Java 25, Maven 3.9,
+           dependency convergence, no system scope, no duplicate classes). -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-enforcer-plugin</artifactId>
-        <version>${maven-enforcer-plugin.version}</version>
         <executions>
           <execution>
-            <id>enforce</id>
+            <id>webui-enforcer</id>
+            <phase>validate</phase>
             <goals>
               <goal>enforce</goal>
             </goals>
             <configuration>
               <rules>
-                <requireJavaVersion>
-                  <version>[25,)</version>
-                </requireJavaVersion>
-                <requireMavenVersion>
-                  <version>[3.9,)</version>
-                </requireMavenVersion>
-                <dependencyConvergence/>
                 <banDuplicatePomDependencyVersions/>
                 <!-- #144: dependencyConvergence is per-ARTIFACT, so it cannot see a whole library
                      resolving at two different majors at once — org.testcontainers:kafka at 1.21.3
@@ -708,7 +588,7 @@
           <!-- OSHI/JNA containment (ADR-0024): native-code deps are banned repo-wide, in their own
                execution so the two exempt modules (webui-datasource-system, which declares OSHI, and
                webui-monolith-app, which hits the ban only transitively through it) skip JUST this rule
-               via ban-native-deps.skip and keep the base enforce execution intact. -->
+               via ban-native-deps.skip and keep webui-enforcer and the parent's soliscode-enforcer intact. -->
           <execution>
             <id>ban-native-deps</id>
             <goals>
@@ -753,104 +633,6 @@
   <profiles>
 
     <!--
-      ADR-0051 D8.3: soliscode-parent's Javadoc gate (its soliscode-javadoc execution, settings copied
-      exactly) in each module with an empty .javadoc file in its root, until every module has one. Any
-      doclint finding fails verify. The switch removes this profile and the marker files: the parent's
-      gate runs in every module.
-    -->
-    <profile>
-      <id>javadoc-gate</id>
-      <activation>
-        <file>
-          <exists>${basedir}/.javadoc</exists>
-        </file>
-      </activation>
-      <build>
-        <plugins>
-          <plugin>
-            <groupId>org.apache.maven.plugins</groupId>
-            <artifactId>maven-javadoc-plugin</artifactId>
-            <executions>
-              <execution>
-                <id>webui-javadoc</id>
-                <phase>verify</phase>
-                <goals>
-                  <goal>javadoc-no-fork</goal>
-                </goals>
-                <configuration>
-                  <skip>false</skip>
-                  <show>protected</show>
-                  <doclint>all</doclint>
-                  <failOnWarnings>true</failOnWarnings>
-                  <failOnError>true</failOnError>
-                  <useStandardDocletOptions>true</useStandardDocletOptions>
-                  <nodeprecated>false</nodeprecated>
-                  <sourceFileExcludes>
-                    <sourceFileExclude>**/jmh_generated/**</sourceFileExclude>
-                  </sourceFileExcludes>
-                  <additionalOptions>
-                    <additionalOption>-Xmaxwarns</additionalOption>
-                    <additionalOption>10000</additionalOption>
-                    <additionalOption>-Xmaxerrs</additionalOption>
-                    <additionalOption>10000</additionalOption>
-                  </additionalOptions>
-                </configuration>
-              </execution>
-            </executions>
-          </plugin>
-        </plugins>
-      </build>
-    </profile>
-
-    <!--
-      ADR-0051 D8.2: NullAway, as soliscode-parent's error-prone profile runs it, in each module with an
-      empty .errorprone file in its root (the parent's trigger, so the switch keeps every module that has
-      one). default-compile gets the parent's argument string and processor paths exactly; test code is
-      left alone, as in the parent. A module that turns it on depends on org.jspecify:jspecify for
-      @Nullable. The switch removes this profile: the parent's takes over.
-    -->
-    <profile>
-      <id>nullaway</id>
-      <activation>
-        <file>
-          <exists>${basedir}/.errorprone</exists>
-        </file>
-      </activation>
-      <build>
-        <plugins>
-          <plugin>
-            <groupId>org.apache.maven.plugins</groupId>
-            <artifactId>maven-compiler-plugin</artifactId>
-            <executions>
-              <execution>
-                <id>default-compile</id>
-                <configuration>
-                  <compilerArgs combine.self="override">
-                    <arg>-XDcompilePolicy=simple</arg>
-                    <arg>--should-stop=ifError=FLOW</arg>
-                    <arg>-Xplugin:ErrorProne -XepDisableWarningsInGeneratedCode -XepExcludedPaths:.*/target/generated-sources/.* -Xep:InvalidBlockTag:OFF -Xep:NullAway:ERROR -XepOpt:NullAway:AnnotatedPackages=com.soliscode,org.soliscode</arg>
-                  </compilerArgs>
-                  <annotationProcessorPaths combine.self="override">
-                    <path>
-                      <groupId>com.google.errorprone</groupId>
-                      <artifactId>error_prone_core</artifactId>
-                      <version>${error-prone.version}</version>
-                    </path>
-                    <path>
-                      <groupId>com.uber.nullaway</groupId>
-                      <artifactId>nullaway</artifactId>
-                      <version>${nullaway.version}</version>
-                    </path>
-                  </annotationProcessorPaths>
-                </configuration>
-              </execution>
-            </executions>
-          </plugin>
-        </plugins>
-      </build>
-    </profile>
-
-    <!--
       Consumer artifacts: sources + javadoc jars.
 
       A PROFILE rather than the default build, because every module would otherwise pay a javadoc run
@@ -875,12 +657,23 @@
           <plugin>
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-javadoc-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>attach-javadocs</id>
+                <goals><goal>jar</goal></goals>
+              </execution>
+            </executions>
           </plugin>
         </plugins>
       </build>
     </profile>
 
-    <!-- CI quality stage: fail the build on licenses outside the OSI allowlist (doc 12). -->
+    <!-- CI quality stage: fail the build on licenses outside webui's allowlist (doc 12). ADR-0051 D2: the
+         parent's soliscode-license gate runs in every build and allows every OSI licence, GPL and AGPL
+         included; webui ships no strong copyleft (tools/license-check/README.md), so this list is stricter,
+         over the shipped scopes. force and a THIRD-PARTY file of its own are what make it check: without
+         them it finds the THIRD-PARTY.txt soliscode-license wrote at validate up to date, logs "All files
+         are up to date, skip goal execution" and checks nothing. -->
     <profile>
       <id>license-check</id>
       <build>
@@ -890,12 +683,14 @@
             <artifactId>license-maven-plugin</artifactId>
             <executions>
               <execution>
-                <id>license-allowlist</id>
+                <id>webui-license-allowlist</id>
                 <phase>verify</phase>
                 <goals>
                   <goal>add-third-party</goal>
                 </goals>
                 <configuration>
+                  <force>true</force>
+                  <thirdPartyFilename>THIRD-PARTY-webui-allowlist.txt</thirdPartyFilename>
                   <failOnBlacklist>true</failOnBlacklist>
                   <includedLicenses>file:///${maven.multiModuleProjectDirectory}/tools/license-check/allowlist.txt</includedLicenses>
                   <excludedScopes>test,provided</excludedScopes>

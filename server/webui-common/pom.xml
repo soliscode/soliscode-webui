@@ -18,6 +18,11 @@
     errors, hot-path util (modules/server-core-modules.md §webui-common).
     Dependencies: JDK + jakarta.annotation + jspecify only — this is the SPI-rule root.</description>
 
+  <properties>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>jakarta.annotation</groupId>

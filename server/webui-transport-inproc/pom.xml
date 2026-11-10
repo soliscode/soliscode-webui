@@ -17,6 +17,11 @@
   <description>Monolith/test transport over in-process registries with semantics identical to
     Kafka (transport-spi.md). Runs the shared transport contract suite.</description>
 
+  <properties>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>org.jspecify</groupId>

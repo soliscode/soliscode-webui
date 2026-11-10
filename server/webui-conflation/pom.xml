@@ -20,6 +20,8 @@
     (Protocol DELTA-frame encoding lands with M1.7.)</description>
 
   <properties>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
     <!-- Q2 critical-path module: tighten branch coverage to 0.90 (doc 03). -->
     <jacoco.branch.min>0.90</jacoco.branch.min>
   </properties>

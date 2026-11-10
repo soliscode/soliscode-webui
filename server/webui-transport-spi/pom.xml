@@ -18,6 +18,11 @@
     demand signaling — identical semantics across implementations (transport-spi.md). Depends only
     on webui-common (SPI rule, doc 12). Ships the behavioral contract suite as a test-jar.</description>
 
+  <properties>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.soliscode.webui</groupId>

@@ -20,6 +20,8 @@
     source. Runs the plugin TCK.</description>
 
   <properties>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
     <!-- Must equal SystemInfoPlugin's PluginDescriptor.spiVersion() — the host cross-checks the
          manifest header against the descriptor (#46). -->
     <solis.spi.version>0.3.0</solis.spi.version>

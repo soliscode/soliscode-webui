@@ -196,6 +196,8 @@
   </dependencies>
 
   <properties>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
     <!-- The M1 freshness spike is a manual load measurement, not a build gate; excluded by default.
          Run it with: mvn test -pl server/webui-monolith-app -Dspike.excludedGroups= -Dtest=M1SpikeFreshnessTest -->
     <spike.excludedGroups>spike</spike.excludedGroups>
