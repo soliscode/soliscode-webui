@@ -19,9 +19,17 @@ import java.util.List;
  */
 public interface AuditSink {
 
-    /** Durably write a batch (async path). May throw if the underlying sink is unavailable. */
+    /**
+     * Durably write a batch (async path). May throw if the underlying sink is unavailable.
+     *
+     * @param batch the events to write, in the order they occurred
+     */
     void write(List<AuditEvent> batch);
 
-    /** Durably write one security-critical event before returning. Throws on write failure. */
+    /**
+     * Durably write one security-critical event before returning. Throws on write failure.
+     *
+     * @param event the security-critical event, durable once this returns normally
+     */
     void writeSync(AuditEvent event);
 }

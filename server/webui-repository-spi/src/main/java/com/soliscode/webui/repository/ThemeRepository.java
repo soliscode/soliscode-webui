@@ -18,10 +18,23 @@ import java.util.Optional;
  */
 public interface ThemeRepository {
 
-    /** The owner's themes for this app, full documents included. Empty when none. */
+    /**
+     * The owner's themes for this app, full documents included. Empty when none.
+     *
+     * @param userId the owner whose themes are read
+     * @param appId the app the themes belong to
+     * @return the owner's themes in that app
+     */
     List<ThemeDoc> list(String userId, String appId);
 
-    /** One theme by id within the {@code (userId, appId)} tenancy; empty when none. */
+    /**
+     * One theme by id within the {@code (userId, appId)} tenancy; empty when none.
+     *
+     * @param userId the owner whose theme is read
+     * @param appId the app the theme belongs to
+     * @param themeId the theme's id
+     * @return the theme, or empty when the tenancy has none with that id
+     */
     Optional<ThemeDoc> get(String userId, String appId, String themeId);
 
     /**
@@ -31,10 +44,21 @@ public interface ThemeRepository {
      * guard (per-tenant theme cap, or an over-size name/document) — never a partial write. The count cap
      * is best-effort under concurrency (two simultaneous first-saves of distinct ids can briefly
      * overshoot it by the racing count); it bounds storage abuse, not an exact quota.
+     *
+     * @param userId the owner the theme is stored for
+     * @param appId the app the theme belongs to
+     * @param theme the theme to store, keyed by its id
+     * @return the stored theme with its new {@code revision}, or empty when a resource guard refused it
      */
     Optional<ThemeDoc> put(String userId, String appId, ThemeDoc theme);
 
-    /** Removes a theme by id within the {@code (userId, appId)} tenancy; idempotent (no-op if absent). */
+    /**
+     * Removes a theme by id within the {@code (userId, appId)} tenancy; idempotent (no-op if absent).
+     *
+     * @param userId the owner whose theme is removed
+     * @param appId the app the theme belongs to
+     * @param themeId the theme's id
+     */
     void delete(String userId, String appId, String themeId);
 
     /**
