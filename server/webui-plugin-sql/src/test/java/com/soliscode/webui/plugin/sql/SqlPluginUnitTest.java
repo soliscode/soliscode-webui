@@ -38,6 +38,14 @@ class SqlPluginUnitTest {
     }
 
     @Test
+    void aQueryBeforeInitIsRefusedByName() {
+        final SqlPlugin plugin = new SqlPlugin();
+        final IllegalStateException refused = assertThrows(IllegalStateException.class,
+                () -> plugin.query(new QuerySpec("q", FieldMap.empty(), 10)));
+        assertEquals("sql plugin used before init()", refused.getMessage());
+    }
+
+    @Test
     void executeRejectsAnUnknownCommand() {
         try (VirtualThreadScheduler scheduler = new VirtualThreadScheduler()) {
             final SqlPlugin plugin = started(scheduler);

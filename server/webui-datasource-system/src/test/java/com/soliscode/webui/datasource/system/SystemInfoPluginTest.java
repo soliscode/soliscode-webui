@@ -75,6 +75,16 @@ class SystemInfoPluginTest {
         assertEquals(List.of("42:1", "42:2"), rows.stream().map(r -> r.getKey().value()).toList());
     }
 
+    @Test
+    void aThreadsSnapshotAfterStopIsRefusedNotAnNpe() {
+        final SystemInfoPlugin plugin = plugin(new ScriptedSampler(), Map.of());
+        plugin.stop();
+
+        final IllegalStateException e =
+                assertThrows(IllegalStateException.class, () -> snapshotThreads(plugin, 42));
+        assertEquals("system plugin is not started", e.getMessage());
+    }
+
     /**
      * Rows carry `pid`, and the key is the PAIR.
      *

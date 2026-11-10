@@ -6,6 +6,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
@@ -38,7 +40,7 @@ public final class ThrottlingListener implements SubscriptionListener, AutoClose
 
     private final SubscriptionListener downstream;
     private final ThrottleConfig config;
-    private final TokenBucket sourceBucket;     // null when no absolute per-source cap is set
+    private final @Nullable TokenBucket sourceBucket;     // null when no absolute per-source cap is set
     private final ThrottleMetrics metrics;
     private final Clock clock;
     private final long perKeyIntervalNanos;     // 0 when no per-key rate is set
@@ -48,11 +50,21 @@ public final class ThrottlingListener implements SubscriptionListener, AutoClose
     // Last publish time (nanos) per key, tracked only when a per-key rate applies; pruned in the drain.
     private final Map<RecordKey, Long> lastPublishNanos = new LinkedHashMap<>();
 
-    private volatile ScheduledHandle drain;
+    private volatile @Nullable ScheduledHandle drain;   // null until a coalescing start()
     private boolean closed;
 
+    /**
+     * Throttles what reaches {@code downstreamListener}, by the table's config and the source's bucket.
+     *
+     * @param downstreamListener where the throttled deltas go
+     * @param throttleConfig     the per-table throttle settings
+     * @param bucket             the per-source token bucket, or null when no absolute per-source cap is
+     *                           configured
+     * @param throttleMetrics    where drops and coalescing are counted
+     * @param wallClock          the clock the per-key intervals are measured on
+     */
     public ThrottlingListener(final SubscriptionListener downstreamListener, final ThrottleConfig throttleConfig,
-            final TokenBucket bucket, final ThrottleMetrics throttleMetrics, final Clock wallClock) {
+            final @Nullable TokenBucket bucket, final ThrottleMetrics throttleMetrics, final Clock wallClock) {
         this.downstream = Objects.requireNonNull(downstreamListener, "downstream");
         this.config = Objects.requireNonNull(throttleConfig, "config");
         this.sourceBucket = bucket;

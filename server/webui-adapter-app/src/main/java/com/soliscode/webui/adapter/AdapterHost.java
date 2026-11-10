@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import jakarta.annotation.PreDestroy;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -44,9 +45,10 @@ public final class AdapterHost {
 
     // Built on application-ready when autostart is on; both closed on shutdown. The transport is owned
     // here (not the host) because the host treats an injected transport as the caller's to close.
-    private volatile Transport transport;
-    private volatile DefaultPluginHost host;
-    private volatile NotificationPublisher notificationPublisher;
+    // All three null until start() builds them (and for good when autostart is off).
+    private volatile @Nullable Transport transport;
+    private volatile @Nullable DefaultPluginHost host;
+    private volatile @Nullable NotificationPublisher notificationPublisher;
     private volatile boolean started;
 
     AdapterHost(final AdapterProperties properties) {
@@ -59,14 +61,17 @@ public final class AdapterHost {
             LOG.info("adapter autostart disabled — host idle (group={})", props.adapter().group());
             return;
         }
-        transport = buildTransport();
-        host = buildHost(transport);
+        final Transport bus = buildTransport();
+        transport = bus;
+        final DefaultPluginHost built = buildHost(bus);
+        host = built;
         // Publish the host's rate-capped plugin notifications to the UI tier over the bus (issue #52).
-        notificationPublisher = transport.notificationPublisher(props.adapter().group());
-        host.setNotificationSink(new AdapterNotificationSink(notificationPublisher));
+        final NotificationPublisher publisher = bus.notificationPublisher(props.adapter().group());
+        notificationPublisher = publisher;
+        built.setNotificationSink(new AdapterNotificationSink(publisher));
         final List<Source> sources = props.adapter().sources();
         for (final Source source : sources) {
-            host.startSource(source.toDefinition());
+            built.startSource(source.toDefinition());
             LOG.info("started source {} (plugin {})", source.id(), source.pluginId());
         }
         started = true;

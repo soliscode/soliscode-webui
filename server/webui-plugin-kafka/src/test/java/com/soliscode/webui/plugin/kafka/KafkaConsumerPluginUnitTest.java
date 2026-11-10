@@ -60,6 +60,17 @@ class KafkaConsumerPluginUnitTest {
     }
 
     @Test
+    void subscribeBeforeInitIsRefusedByName() {
+        final KafkaConsumerPlugin plugin = new KafkaConsumerPlugin();
+        plugin.start();   // out of order: the host always inits first
+        final TableSpec table = new TableSpec("t", List.of("id"),
+                TableSchema.of(TableSchema.column("id", FieldType.STRING)), Map.of("topic", "none"));
+        final IllegalStateException refused = assertThrows(IllegalStateException.class,
+                () -> plugin.subscribe(table, new NoopListener()));
+        assertEquals("kafka-consumer plugin used before init()", refused.getMessage());
+    }
+
+    @Test
     void snapshotOfAnUnsubscribedTopicIsEmpty() {
         try (VirtualThreadScheduler scheduler = new VirtualThreadScheduler()) {
             final KafkaConsumerPlugin plugin = started(scheduler);

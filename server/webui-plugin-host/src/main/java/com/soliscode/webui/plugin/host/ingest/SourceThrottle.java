@@ -3,6 +3,8 @@ package com.soliscode.webui.plugin.host.ingest;
 import java.time.Clock;
 import java.util.Objects;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.datasource.spi.SubscriptionListener;
 import com.soliscode.webui.plugin.host.ThrottleConfig;
 
@@ -23,7 +25,7 @@ public final class SourceThrottle {
 
     private final ThrottleConfig config;
     private final Clock clock;
-    private final TokenBucket sourceBucket;     // null when no absolute per-source cap is configured
+    private final @Nullable TokenBucket sourceBucket;     // null when no absolute per-source cap is configured
     private final ThrottleMetrics metrics = new ThrottleMetrics();
 
     public SourceThrottle(final ThrottleConfig throttleConfig, final Clock wallClock) {

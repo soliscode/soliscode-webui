@@ -107,10 +107,11 @@ final class UrlTemplate {
         int last = 0;
         while (matcher.find()) {
             final String param = matcher.group(1);
-            if (!values.has(param) || values.get(param) == null) {
+            final Object value = values.get(param);   // null when absent: a FieldMap holds no null values
+            if (value == null) {
                 throw new Missing(param);
             }
-            out.append(template, last, matcher.start()).append(segment(param, values.get(param)));
+            out.append(template, last, matcher.start()).append(segment(param, value));
             last = matcher.end();
         }
         return out.append(template, last, template.length()).toString();

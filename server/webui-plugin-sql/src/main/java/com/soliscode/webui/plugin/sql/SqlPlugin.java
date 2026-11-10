@@ -17,11 +17,13 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.FieldType;
@@ -60,15 +62,19 @@ public final class SqlPlugin implements DataSourcePlugin {
 
     private static final System.Logger LOG = System.getLogger(SqlPlugin.class.getName());
 
-    private final AtomicReference<HealthStatus> health = new AtomicReference<>(HealthStatus.down("not started"));
+    /** What {@link #init} read: one object, so a use before init is one check rather than five nulls. */
+    private record Settings(PluginContext ctx, String jdbcUrl, String username, String password, long pollIntervalMs) {
+        @Override
+        public String toString() {
+            return "Settings[jdbcUrl=" + jdbcUrl + ", username=" + username + ", password=<redacted>]";
+        }
+    }
+
+    private volatile HealthStatus health = HealthStatus.down("not started");
     private final Set<ScheduledHandle> active = ConcurrentHashMap.newKeySet();
     private final Set<SqlQueryCursor> openCursors = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean stopped = new AtomicBoolean(true);
-    private PluginContext ctx;
-    private String jdbcUrl;
-    private String username;
-    private String password;
-    private long pollIntervalMs;
+    private @Nullable Settings settings;   // null until init()
 
     @Override
     public PluginDescriptor descriptor() {
@@ -78,12 +84,12 @@ public final class SqlPlugin implements DataSourcePlugin {
 
     @Override
     public void init(final PluginContext context) {
-        this.ctx = context;
-        this.jdbcUrl = context.config().getString("jdbcUrl").orElseThrow(
-                () -> new IllegalStateException("sql plugin requires 'jdbcUrl'"));
-        this.username = context.config().getString("username", "");
-        this.password = context.config().getString("password", "");
-        this.pollIntervalMs = context.config().getLong("pollIntervalMs", 500);
+        this.settings = new Settings(context,
+                context.config().getString("jdbcUrl").orElseThrow(
+                        () -> new IllegalStateException("sql plugin requires 'jdbcUrl'")),
+                context.config().getString("username", ""),
+                context.config().getString("password", ""),
+                context.config().getLong("pollIntervalMs", 500));
         // Load the bundled JDBC driver via THIS (plugin) classloader, AFTER config validation so a bad
         // config fails before any side effect. Loading the class triggers the driver's own one-time
         // self-registration with DriverManager — idempotent (the class loads once per classloader, no matter
@@ -91,6 +97,14 @@ public final class SqlPlugin implements DataSourcePlugin {
         // (#46) the plugin runs under the host's child-first isolation, where DriverManager's ServiceLoader
         // auto-discovery scans the app classpath, not the isolated plugin jar.
         ensureJdbcDriverLoaded();
+    }
+
+    private Settings settings() {
+        final Settings initialised = settings;
+        if (initialised == null) {
+            throw new IllegalStateException("sql plugin used before init()");
+        }
+        return initialised;
     }
 
     private static void ensureJdbcDriverLoaded() {
@@ -104,7 +118,7 @@ public final class SqlPlugin implements DataSourcePlugin {
     @Override
     public void start() {
         stopped.set(false);
-        health.set(HealthStatus.up());
+        health = HealthStatus.up();
     }
 
     @Override
@@ -114,16 +128,17 @@ public final class SqlPlugin implements DataSourcePlugin {
         active.clear();
         openCursors.forEach(SqlQueryCursor::close);
         openCursors.clear();
-        health.set(HealthStatus.down("stopped"));
+        health = HealthStatus.down("stopped");
     }
 
     @Override
     public HealthStatus health() {
-        return health.get();
+        return health;
     }
 
     private Connection connect() throws SQLException {
-        return DriverManager.getConnection(jdbcUrl, username, password);
+        final Settings config = settings();
+        return DriverManager.getConnection(config.jdbcUrl(), config.username(), config.password());
     }
 
     private static String requireQuery(final TableSpec table) {
@@ -141,20 +156,21 @@ public final class SqlPlugin implements DataSourcePlugin {
         final AtomicBoolean polling = new AtomicBoolean();
         final AtomicBoolean subClosed = new AtomicBoolean();
         final BooleanSupplier live = () -> !subClosed.get() && !stopped.get();
-        final ScheduledHandle handle = ctx.scheduler().scheduleAtFixedRate(() -> {
+        final Settings config = settings();
+        final ScheduledHandle handle = config.ctx().scheduler().scheduleAtFixedRate(() -> {
             if (!live.getAsBoolean() || !polling.compareAndSet(false, true)) {
                 return;   // closed/stopped, or the previous poll is still running (preserves per-key order)
             }
             try {
                 pollAndDiff(query, table.keyColumns(), listener, lastRows, live);
-                health.set(HealthStatus.up());
+                health = HealthStatus.up();
             } catch (final SQLException e) {
-                health.set(HealthStatus.degraded("sql poll failed: " + e.getMessage()));
+                health = HealthStatus.degraded("sql poll failed: " + e.getMessage());
                 LOG.log(Level.WARNING, () -> "sql poll failed for table " + table.tableId() + ": " + e.getMessage());
             } finally {
                 polling.set(false);
             }
-        }, Duration.ZERO, Duration.ofMillis(pollIntervalMs));
+        }, Duration.ZERO, Duration.ofMillis(config.pollIntervalMs()));
         active.add(handle);
         return () -> {
             subClosed.set(true);   // gate out a poll that is mid-flight on the scheduler thread
@@ -179,7 +195,7 @@ public final class SqlPlugin implements DataSourcePlugin {
             if (!live.getAsBoolean()) {
                 return;   // unsubscribed/stopped mid-poll: do not emit, do not advance the baseline
             }
-            if (!entry.getValue().equals(lastRows.get(entry.getKey()))) {
+            if (!Objects.equals(entry.getValue(), lastRows.get(entry.getKey()))) {
                 listener.onRecord(entry.getKey(), entry.getValue());   // new or changed
             }
         }
@@ -238,7 +254,7 @@ public final class SqlPlugin implements DataSourcePlugin {
 
     @Override
     public QueryCursor query(final QuerySpec spec) {
-        final String configured = ctx.config().getString("query." + spec.queryRef()).orElseThrow(
+        final String configured = settings().ctx().config().getString("query." + spec.queryRef()).orElseThrow(
                 () -> new IllegalStateException("no configured query 'query." + spec.queryRef() + "'"));
         final BoundSql bound = bindNames(configured);
         Connection connection = null;
@@ -263,7 +279,8 @@ public final class SqlPlugin implements DataSourcePlugin {
 
     @Override
     public void execute(final CommandRequest command, final CommandCallback callback) {
-        final String configured = ctx.config().getString("command." + command.commandId()).orElse(null);
+        final Settings config = settings();
+        final String configured = config.ctx().config().getString("command." + command.commandId()).orElse(null);
         if (configured == null) {
             callback.reject("NO_SUCH_COMMAND", "no configured command", List.of());
             return;
@@ -274,7 +291,7 @@ public final class SqlPlugin implements DataSourcePlugin {
                 PreparedStatement statement = connection.prepareStatement(bound.sql())) {
             applyParams(statement, bound.params(), command.params());
             // enforce the deadline: cancel the statement if it outruns the timeout, then drop the timer
-            final ScheduledHandle deadline = ctx.scheduler().schedule(() -> cancelQuietly(statement),
+            final ScheduledHandle deadline = config.ctx().scheduler().schedule(() -> cancelQuietly(statement),
                     command.timeout());
             try {
                 final int affected = statement.executeUpdate();
@@ -288,7 +305,7 @@ public final class SqlPlugin implements DataSourcePlugin {
         }
     }
 
-    private static void closeQuietly(final AutoCloseable closeable) {
+    private static void closeQuietly(final @Nullable AutoCloseable closeable) {
         if (closeable != null) {
             try {
                 closeable.close();

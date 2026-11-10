@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Config;
@@ -80,6 +82,33 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
 
     private static final System.Logger LOG = System.getLogger(SourceRuntime.class.getName());
 
+    /**
+     * The scheduler of a runtime built without one: every task is refused with an
+     * {@link IllegalStateException}, which each use site contains and logs as a scheduler that would
+     * not take the task.
+     */
+    private static final Scheduler NO_SCHEDULER = new Scheduler() {
+        @Override
+        public void execute(final Runnable task) {
+            throw refused();
+        }
+
+        @Override
+        public ScheduledHandle schedule(final Runnable task, final Duration delay) {
+            throw refused();
+        }
+
+        @Override
+        public ScheduledHandle scheduleAtFixedRate(final Runnable task, final Duration initialDelay,
+                final Duration period) {
+            throw refused();
+        }
+
+        private IllegalStateException refused() {
+            return new IllegalStateException("this source runtime was built without a scheduler");
+        }
+    };
+
     private final String sourceId;
     private final boolean subscribeCapable;
     // Whether the plugin CLASS overrides scopeReleased, decided once at start (ADR-0035 slice 9).
@@ -89,8 +118,12 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     private volatile boolean signalsRelease;
     private final Map<String, Table> tables;
     /** Per-source inbound throttle (token bucket + coalescing), or null when no policy is configured. */
-    private final SourceThrottle throttle;
-    /** Scheduler for throttle drain ticks; required when {@link #throttle} is non-null. */
+    private final @Nullable SourceThrottle throttle;
+    /**
+     * Scheduler for throttle drain ticks and pull-table reads. A runtime built without one (the
+     * test-only {@link #create(Transport, SourceDefinition, boolean)}) holds {@link #NO_SCHEDULER},
+     * which refuses every task: each use site already contains a scheduler that will not take one.
+     */
     private final Scheduler scheduler;
 
     /** Demanded SCOPES this source serves (already intersected with {@link #tables}). */
@@ -125,7 +158,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     private volatile ScopeStateSink scopeStateSink = scope -> { };
     // VOLATILE for the lock-free {@link #currentPlugin()} read only; every write is still under this
     // monitor and every other read still takes it. See the class javadoc for why the exception exists.
-    private volatile Plugin active;
+    private volatile @Nullable Plugin active;
     private boolean started;
     private boolean closed;
     // The active singleton tenure's lease epoch (issue #44), captured from the held SourceLease at
@@ -134,12 +167,12 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     private long leaseEpoch;
 
     private SourceRuntime(final String source, final boolean canSubscribe, final Map<String, Table> served,
-            final SourceThrottle sourceThrottle, final Scheduler drainScheduler) {
+            final @Nullable SourceThrottle sourceThrottle, final @Nullable Scheduler drainScheduler) {
         this.sourceId = source;
         this.subscribeCapable = canSubscribe;
         this.tables = served;
         this.throttle = sourceThrottle;
-        this.scheduler = drainScheduler;
+        this.scheduler = drainScheduler != null ? drainScheduler : NO_SCHEDULER;
     }
 
     /**
@@ -159,16 +192,20 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * {@code scheduler} the inbound throttle needs (the token bucket reads the clock; coalescing drains on
      * the scheduler). A scheduler is required when {@code definition.throttle().enabled()}; the no-clock
      * overload is for tests of unthrottled sources.
+     *
+     * @param scheduler the source's scheduler, or null for an unthrottled source; a runtime given null
+     *                  refuses the work it would schedule (a pull table's reads), contained and logged
      */
     static SourceRuntime create(final Transport transport, final SourceDefinition definition,
-            final boolean subscribeCapable, final Clock clock, final Scheduler scheduler) {
+            final boolean subscribeCapable, final Clock clock, final @Nullable Scheduler scheduler) {
         Objects.requireNonNull(transport, "transport");
         Objects.requireNonNull(clock, "clock");
         final ThrottleConfig throttleConfig = definition.throttle();
         if (throttleConfig.enabled() && scheduler == null) {
             throw new IllegalArgumentException("a throttled source needs a scheduler: " + definition.sourceId());
         }
-        final SourceThrottle throttle = throttleConfig.enabled() ? new SourceThrottle(throttleConfig, clock) : null;
+        final @Nullable SourceThrottle throttle =
+                throttleConfig.enabled() ? new SourceThrottle(throttleConfig, clock) : null;
         final Map<String, Table> served = new LinkedHashMap<>();
         try {
             for (final TableSpec spec : definition.tables()) {
@@ -287,7 +324,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     }
 
     /** The live materialisation for {@code scope}, or null — the owner recorded with its state. */
-    private Materialisation driverFor(final TableScope scope) {
+    private @Nullable Materialisation driverFor(final TableScope scope) {
         final Owned owned = scopeStates.get(scope);
         return owned == null ? null : owned.owner();
     }
@@ -553,22 +590,23 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                 continue;
             }
             final String tableId = scope.tableId();
-            final Table served = tables.get(tableId);
+            final Table table = Objects.requireNonNull(tables.get(tableId),
+                    "demanded holds only served tables: applyDemanded, the only path that adds to it, skips the rest");
             // A PULL table is driven rather than subscribed (ADR-0035 §4): the framework materialises
             // it and diffs, so the plugin holds no timer, no prior state and no diff of its own.
-            if (served != null && served.spec.feed().isPull()) {
-                openMaterialisation(scope, served, dataSource);
+            if (table.spec.feed().isPull()) {
+                openMaterialisation(scope, table, dataSource);
                 continue;
             }
             if (!subscribeCapable) {
                 continue;   // the descriptor does not claim SUBSCRIBE; a push table cannot be opened
             }
-            final Table table = tables.get(tableId);
             final SourceIngestBridge bridge = table.newBridge(leaseEpoch, byColumn(table.spec, scope.params()));
             // When throttling, the plugin feeds a throttle stage that forwards to the bridge; otherwise it
             // feeds the bridge directly. The drain must run before subscribe so updates arriving during
             // subscribe are handled; a failed open closes it (cancels the drain) below.
-            final ThrottlingListener throttleListener = throttle == null ? null : throttle.newListener(bridge);
+            final @Nullable ThrottlingListener throttleListener =
+                    throttle == null ? null : throttle.newListener(bridge);
             if (throttleListener != null) {
                 throttleListener.start(scheduler);
             }
@@ -760,7 +798,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         private boolean running;                                  // guarded by readLock
         private boolean fenced;                                   // guarded by readLock
         /** When a MANUAL read of this scope last started (nanoTime), or null. Guarded by readLock. */
-        private Long lastManualStart;
+        private @Nullable Long lastManualStart;
         /**
          * When an INVALIDATION-driven read of this scope last started (nanoTime), or null.
          *
@@ -771,11 +809,11 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
          * click or a cadence tick spend the invalidation floor, making a burst's read count turn on an
          * unrelated timer. Guarded by readLock.
          */
-        private Long lastInvalidationStart;
+        private @Nullable Long lastInvalidationStart;
         /** A trailing read owed to a burst, or null. Guarded by readLock. */
-        private ScheduledHandle trailing;
-        private CompletableFuture<RefreshOutcome> manual;         // the running read's waiter, if any
-        private CompletableFuture<RefreshOutcome> queued;         // the next read's waiters
+        private @Nullable ScheduledHandle trailing;
+        private @Nullable CompletableFuture<RefreshOutcome> manual;   // the running read's waiter, if any
+        private @Nullable CompletableFuture<RefreshOutcome> queued;   // the next read's waiters
 
         private Materialisation(final TableScope forScope, final Table served,
                 final DataSourcePlugin dataSource, final SourceIngestBridge ingestBridge) {
@@ -828,19 +866,24 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                 if (fenced) {
                     return false;   // the scope is gone; requestRead would answer CANCELLED anyway
                 }
-                readNow = lastInvalidationStart == null || now - lastInvalidationStart >= floorNanos;
-                if (readNow) {
-                    lastInvalidationStart = now;
-                } else if (trailing == null) {
-                    final long delay = floorNanos - (now - lastInvalidationStart);
-                    // Contained for the reason `dispatchRead` already learned: a scheduler that rejects
-                    // must not leave the scope latched with a pending flag nothing will ever clear.
-                    try {
-                        trailing = scheduler.schedule(this::trailingRead, Duration.ofNanos(delay));
-                    } catch (final Throwable t) {
-                        LOG.log(Level.WARNING, () -> "source " + sourceId
-                                + " could not schedule a trailing read for " + ScopeText.forLog(scope), t);
+                // Read into a local, so the null test is one NullAway can carry into the arithmetic.
+                final Long last = lastInvalidationStart;
+                if (last != null && now - last < floorNanos) {
+                    readNow = false;
+                    if (trailing == null) {
+                        final long delay = floorNanos - (now - last);
+                        // Contained for the reason `dispatchRead` already learned: a scheduler that rejects
+                        // must not leave the scope latched with a pending flag nothing will ever clear.
+                        try {
+                            trailing = scheduler.schedule(this::trailingRead, Duration.ofNanos(delay));
+                        } catch (final Throwable t) {
+                            LOG.log(Level.WARNING, () -> "source " + sourceId
+                                    + " could not schedule a trailing read for " + ScopeText.forLog(scope), t);
+                        }
                     }
+                } else {
+                    readNow = true;
+                    lastInvalidationStart = now;
                 }
             }
             if (readNow) {
@@ -1070,7 +1113,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         }
 
         /** Returns {@code truncated}, or {@code null} when the source failed (already logged). */
-        private Boolean readSnapshotInto(final Map<RecordKey, FieldMap> fresh) {
+        private @Nullable Boolean readSnapshotInto(final Map<RecordKey, FieldMap> fresh) {
             try (SnapshotResult result = plugin.snapshot(table.spec,
                     new SnapshotRequest(scope.params(), Optional.empty(), SubscriptionRequest.UNBOUNDED))) {
                 if (result == null) {
@@ -1185,7 +1228,8 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                     break;
                 }
             }
-            out.put(column, params.get(name));
+            out.put(column, Objects.requireNonNull(params.get(name),
+                    "a FieldMap holds no null values, and name is one of its columns"));
         }
         return out.build();
     }
@@ -1209,7 +1253,8 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     }
 
     /** Fence a never-stored bridge + its throttle stage after a failed/null subscribe (no subscription to close). */
-    private static void fenceOpen(final SourceIngestBridge bridge, final ThrottlingListener throttleListener) {
+    private static void fenceOpen(final SourceIngestBridge bridge,
+            final @Nullable ThrottlingListener throttleListener) {
         bridge.detach();
         if (throttleListener != null) {
             throttleListener.close();
@@ -1220,7 +1265,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     private final class OpenStream {
 
         private final SourceIngestBridge bridge;
-        private final ThrottlingListener throttleListener;   // null when the source is unthrottled
+        private final @Nullable ThrottlingListener throttleListener;   // null when the source is unthrottled
         private final Subscription subscription;
         /**
          * Whether the handle is the HOST's rather than the plugin instance's.
@@ -1233,12 +1278,12 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
          */
         private final boolean hostOwned;
 
-        private OpenStream(final SourceIngestBridge ingestBridge, final ThrottlingListener throttleStage,
+        private OpenStream(final SourceIngestBridge ingestBridge, final @Nullable ThrottlingListener throttleStage,
                 final Subscription sub) {
             this(ingestBridge, throttleStage, sub, false);
         }
 
-        private OpenStream(final SourceIngestBridge ingestBridge, final ThrottlingListener throttleStage,
+        private OpenStream(final SourceIngestBridge ingestBridge, final @Nullable ThrottlingListener throttleStage,
                 final Subscription sub, final boolean ownedByHost) {
             this.bridge = ingestBridge;
             this.throttleListener = throttleStage;
@@ -1325,7 +1370,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         // Shared by every per-activation bridge of this table so cache writes are serialized table-wide
         // and a fenced bridge can never write concurrently with the fresh instance's bridge.
         private final Object writeLock = new Object();
-        private SnapshotServer snapshotServer;
+        private @Nullable SnapshotServer snapshotServer;   // null while no provider is registered
 
         private Table(final TableSpec tableSpec, final LastValueCache lastValueCache,
                 final RecordPublisher recordPublisher, final Transport bus) {

@@ -11,8 +11,11 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
@@ -64,7 +67,7 @@ public final class FilesystemPlugin implements DataSourcePlugin {
     private static final String COL_DIRECTORY = "directory";
     private static final String COL_MODIFIED = "modified";
 
-    private volatile Path root;
+    private volatile @Nullable Path root;   // null until init() binds it
 
     @Override
     public PluginDescriptor descriptor() {
@@ -149,8 +152,9 @@ public final class FilesystemPlugin implements DataSourcePlugin {
         // those two different spellings of one thing, and the ingest bridge then drops every row —
         // silently, before the cache. `dir="."` is the sharpest case: it relativises to the EMPTY
         // path, so the one spelling that names the root matched nothing at all.
-        final String requested = request.params().getString(PARAM_DIR);
-        final Path directory = confine(requested);
+        final @Nullable String param = request.params().getString(PARAM_DIR);
+        final Path directory = confine(param);
+        final String requested = Objects.requireNonNull(param, "confine refuses an absent dir");
         final int maxRows = request.maxRows();
         final Map<RecordKey, FieldMap> rows = new LinkedHashMap<>();
         boolean cut = false;
@@ -215,7 +219,7 @@ public final class FilesystemPlugin implements DataSourcePlugin {
             // say nothing and let the host's fail-open ruling stand.
             return Optional.empty();
         }
-        final String dir;
+        final @Nullable String dir;
         try {
             dir = params.getString(PARAM_DIR);
         } catch (final RuntimeException notAString) {
@@ -254,8 +258,10 @@ public final class FilesystemPlugin implements DataSourcePlugin {
      * only {@code toRealPath}, which normalises AND follows symlinks, answers where the read would
      * actually land. An absolute {@code dir} is refused rather than resolved, because
      * {@code Path.resolve} would silently discard the root entirely.
+     *
+     * @param dir the scope's {@code dir}, or null when the scope does not carry one (refused)
      */
-    private Path confine(final String dir) {
+    private Path confine(final @Nullable String dir) {
         final Path bound = root;
         if (bound == null) {
             throw new IllegalStateException("filesystem source has no root: init did not run");

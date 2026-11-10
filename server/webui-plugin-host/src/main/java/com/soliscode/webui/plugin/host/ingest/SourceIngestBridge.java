@@ -321,6 +321,8 @@ public final class SourceIngestBridge implements SubscriptionListener {
                 continue;
             }
             final Object got = fields.get(column);
+            final Object want = Objects.requireNonNull(scope.get(column),
+                    "a FieldMap holds no null values, and column is one of the scope's columns");
             // ABSENT counts as out of scope, not as "no opinion". A row that does not carry the
             // column this stream is scoped by cannot be shown to belong to it, and admitting it is
             // the fail-OPEN direction — it is also exactly what a mis-keyed scope (ids where columns
@@ -329,12 +331,12 @@ public final class SourceIngestBridge implements SubscriptionListener {
             // ScopeValues, not equals (#186): the scope's decimal is canonical and the row's carries
             // the source's scale. This is the FIRST of the comparisons and the one that drops the row
             // outright, so leaving it on equals would empty the panel however lenient the ones below.
-            if (!ScopeValues.matches(got, scope.get(column))) {
+            if (!ScopeValues.matches(got, want)) {
                 if (!warnedOutOfScope) {
                     warnedOutOfScope = true;
                     LOG.log(System.Logger.Level.WARNING, () -> "table " + tableId
                             + " returned a row whose " + column + " is " + got
-                            + " on a stream opened for " + scope.get(column)
+                            + " on a stream opened for " + want
                             + " — a source must answer with the scope it was asked for; dropped."
                             + " Key: " + key);
                 }

@@ -111,6 +111,30 @@ class SourceSupervisorTest {
     }
 
     @Test
+    void aNullHealthIsContainedAsAFailure() {
+        // A plugin's health() is plugin code: null is a broken answer, handled as a failure. Before, every
+        // poll threw (contained per run by the scheduler) and the source stayed RUNNING, never restarted.
+        final SourceSupervisor supervisor = supervisor();
+        supervisor.start();
+
+        plugin.setHealth(null);
+        scheduler.firePoll();
+        assertEquals(SupervisionState.RESTARTING, supervisor.state());
+        assertEquals(TableStatus.State.STALE, sink.last.state());
+        assertEquals(1, plugin.stops.get());
+    }
+
+    @Test
+    void aNullHealthOnStartIsContainedAsAFailure() {
+        plugin.setHealth(null);
+        final SourceSupervisor supervisor = supervisor();
+        supervisor.start();
+        assertEquals(SupervisionState.RESTARTING, supervisor.state());
+        assertEquals(1, plugin.stops.get());
+        assertFalse(scheduler.polling(), "no periodic poll for an instance that never answered");
+    }
+
+    @Test
     void aFailedStartIsStoppedAndRetried() {
         final SourceSupervisor supervisor = supervisor();
         plugin.failStartOnce();

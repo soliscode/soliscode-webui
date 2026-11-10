@@ -21,6 +21,10 @@
     /health/ready (M4.15 task #15).</description>
 
   <dependencies>
+    <dependency>
+      <groupId>org.jspecify</groupId>
+      <artifactId>jspecify</artifactId>
+    </dependency>
     <!-- Adapter-role libraries (no domain logic in the assembly; wiring + config only). -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
