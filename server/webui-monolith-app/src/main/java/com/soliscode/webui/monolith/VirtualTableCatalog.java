@@ -33,13 +33,20 @@ public record VirtualTableCatalog(
         Map<String, VirtualTableCatalog.Compiled> virtualTables,
         Map<String, String> refusals) {
 
-    /** A catalog with nothing refused — the shape every caller had before #188. */
+    /**
+     * A catalog with nothing refused — the shape every caller had before #188.
+     *
+     * @param schemas  physical table id → its {@code column → type} schema
+     * @param feeds    physical table id → how its rows arrive
+     * @param compiled virtual table id → its compiled form, in dependency order
+     */
     public VirtualTableCatalog(final Map<String, Map<String, FieldType>> schemas,
             final Map<String, DeclaredFeed> feeds,
             final Map<String, VirtualTableCatalog.Compiled> compiled) {
         this(schemas, feeds, compiled, Map.of());
     }
 
+    /** Copies every map immutably, keeping the declaration and dependency order of all but {@code sourceFeeds}. */
     public VirtualTableCatalog {
         // Ordered for the same reason as the others: an author reading a publish refusal should see
         // the tables in document order, not hash order.
@@ -93,6 +100,7 @@ public record VirtualTableCatalog(
             VirtualScopes.ScopedVirtualTable scopes,
             Set<String> scopedInputs) {
 
+        /** Copies every collection immutably, keeping the order of {@code outputSchema}. */
         public Compiled {
             params = List.copyOf(params);
             scopedInputs = Set.copyOf(scopedInputs);

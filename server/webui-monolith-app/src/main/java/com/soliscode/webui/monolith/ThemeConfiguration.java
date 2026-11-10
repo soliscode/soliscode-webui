@@ -19,6 +19,11 @@ import com.soliscode.webui.repository.sql.SqlThemeRepository;
 @Configuration
 public class ThemeConfiguration {
 
+    /** Creates the configuration; Spring calls it once and then its {@code @Bean} methods. */
+    public ThemeConfiguration() {
+        // Spring instantiates (and proxies) this configuration class; it holds no state.
+    }
+
     @Bean
     ThemeRepository themeRepository(final DataSource dataSource) {
         return new SqlThemeRepository(dataSource);

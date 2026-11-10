@@ -20,20 +20,46 @@ import com.soliscode.webui.protocol.ActionId;
  */
 public interface ActionParamsService {
 
-    /** What the servicer answers with. A null {@link #error()} means the other two fields are the answer. */
+    /**
+     * What the servicer answers with. A null {@link #error()} means the other two fields are the answer.
+     *
+     * @param defaults each parameter's default value, by parameter name
+     * @param options each parameter's offered choices, by parameter name
+     * @param error why the request could not be serviced, or {@code null} when it was; when it is set,
+     *     the frame handler ignores {@code defaults} and {@code options}
+     */
     record Answer(Map<String, Object> defaults, Map<String, List<String>> options, @Nullable Failure error) {
 
+        /**
+         * A successful answer.
+         *
+         * @param defaults each parameter's default value, by parameter name
+         * @param options each parameter's offered choices, by parameter name
+         * @return an answer with no {@link #error()}
+         */
         public static Answer of(final Map<String, Object> defaults,
                 final Map<String, List<String>> options) {
             return new Answer(defaults, options, null);
         }
 
+        /**
+         * A failed answer, with no defaults and no options.
+         *
+         * @param code the stable failure code, such as {@code ACTION_PARAMS_FAILED}
+         * @param message the human-readable reason
+         * @return an answer whose {@link #error()} carries the code and message
+         */
         public static Answer failed(final String code, final String message) {
             return new Answer(Map.of(), Map.of(), new Failure(code, message));
         }
     }
 
-    /** A stable code plus a human message — the same shape a command rejection already uses. */
+    /**
+     * A stable code plus a human message — the same shape a command rejection already uses.
+     *
+     * @param code the stable failure code, such as {@code ACTION_PARAMS_FAILED}
+     * @param message the human-readable reason
+     */
     record Failure(String code, String message) { }
 
     /**
@@ -55,6 +81,11 @@ public interface ActionParamsService {
     record Request(ActionId.Parsed action, String actionId, String commandId, String sourceId,
             String tableRef, List<String> selectionKeys) { }
 
-    /** Resolve defaults and options for one action over one selection. */
+    /**
+     * Resolve defaults and options for one action over one selection.
+     *
+     * @param request the action and selection, already validated by the frame handler
+     * @return the defaults and options, or a failed answer carrying the reason
+     */
     Answer resolve(Request request);
 }

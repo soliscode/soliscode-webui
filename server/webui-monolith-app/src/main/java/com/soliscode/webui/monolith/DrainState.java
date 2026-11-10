@@ -19,7 +19,16 @@ public final class DrainState {
 
     private final AtomicBoolean draining = new AtomicBoolean(false);
 
-    /** True once a drain has begun; readiness should report DOWN. */
+    /** Creates the flag off: a freshly started instance is eligible for new sessions. */
+    public DrainState() {
+        // The flag starts false; beginDraining() is the only way to set it.
+    }
+
+    /**
+     * True once a drain has begun; readiness should report DOWN.
+     *
+     * @return whether {@link #beginDraining()} has been called; it never resets
+     */
     public boolean draining() {
         return draining.get();
     }

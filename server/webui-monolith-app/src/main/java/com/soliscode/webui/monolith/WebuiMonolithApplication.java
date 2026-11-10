@@ -5,8 +5,9 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 
 /**
- * Monolith assembly entry point (ADR-0002): both roles in one process. M0 walking skeleton —
- * terminates a WebSocket and completes the SWP session handshake (auth stubbed).
+ * Monolith assembly entry point (ADR-0002): both roles in one process. It terminates the SWP WebSocket
+ * ({@link SwpEndpoint}) and authenticates each session's token through {@link AuthService}, which is
+ * fail-closed unless configured.
  */
 @SpringBootApplication
 // Named explicitly rather than @ConfigurationPropertiesScan: this module has exactly one bound record
@@ -21,6 +22,11 @@ public final class WebuiMonolithApplication {
         // Spring Boot entry point; not instantiated (it has no @Bean methods to proxy).
     }
 
+    /**
+     * Starts the monolith's Spring Boot application.
+     *
+     * @param args command-line arguments, passed to Spring Boot (e.g. {@code --spring.profiles.active=dev})
+     */
     public static void main(final String[] args) {
         SpringApplication.run(WebuiMonolithApplication.class, args);
     }

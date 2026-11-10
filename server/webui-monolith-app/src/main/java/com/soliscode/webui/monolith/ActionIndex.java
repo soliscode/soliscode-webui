@@ -51,9 +51,11 @@ public final class ActionIndex {
     public enum TargetKind {
         /** {@code target.command}: the only kind with server-side parameters. */
         COMMAND,
-        /** {@code target.openPanel}, {@code target.builtin}, {@code target.intent}. */
+        /** {@code target.openPanel}. */
         OPEN_PANEL,
+        /** {@code target.builtin}. */
         BUILTIN,
+        /** {@code target.intent}. */
         INTENT,
         /** A target the schema does not know, or an action with none. */
         NONE
@@ -88,12 +90,21 @@ public final class ActionIndex {
      *
      * <p>Behind one call, the mutation has to happen inside a function whose own test uses a
      * role-gated document.
+     *
+     * @param definitionJson the Application Definition as JSON, unfiltered
+     * @param roles the principal's roles, which decide what {@link MetadataFilter} prunes
+     * @return an index of the actions those roles see; {@link #empty()} if the filtered document
+     *     cannot be parsed
      */
     public static ActionIndex forRoles(final String definitionJson, final Set<String> roles) {
         return of(MetadataFilter.filter(definitionJson, roles));
     }
 
-    /** An index over no actions — the answer for a document that could not be parsed. */
+    /**
+     * An index over no actions — the answer for a document that could not be parsed.
+     *
+     * @return an index that contains nothing
+     */
     public static ActionIndex empty() {
         return new ActionIndex(Map.of());
     }
@@ -105,6 +116,11 @@ public final class ActionIndex {
      * refuses it, so it never enters the index and can never be resolved. That is the transitional
      * half of the identifier rule — until action names are identifiers by schema (1.9), one carrying a
      * delimiter cannot use a feature that has to name it.
+     *
+     * @param definitionJson the Application Definition as JSON, indexed as given (callers pass the
+     *     filtered document; see {@link #forRoles})
+     * @return an index of every action whose id can be formatted; {@link #empty()} if the JSON cannot
+     *     be parsed
      */
     public static ActionIndex of(final String definitionJson) {
         final Map<String, Entry> ids = new HashMap<>();
@@ -141,22 +157,40 @@ public final class ActionIndex {
         return new ActionIndex(Map.copyOf(ids));
     }
 
-    /** Whether this definition declares the action a wire id names. */
+    /**
+     * Whether this definition declares the action a wire id names.
+     *
+     * @param scopedActionId the scope-qualified action id as it arrives on the wire ({@link ActionId})
+     * @return {@code true} if the id is indexed
+     */
     public boolean contains(final String scopedActionId) {
         return entries.containsKey(scopedActionId);
     }
 
-    /** What the action a wire id names targets, or {@code null} if this definition declares no such action. */
+    /**
+     * What the action a wire id names targets, or {@code null} if this definition declares no such action.
+     *
+     * @param scopedActionId the scope-qualified action id as it arrives on the wire ({@link ActionId})
+     * @return the action's entry, or {@code null} if the id is not indexed
+     */
     public @Nullable Entry entry(final String scopedActionId) {
         return entries.get(scopedActionId);
     }
 
-    /** How many actions are indexed — for tests and diagnostics, not for behaviour. */
+    /**
+     * How many actions are indexed — for tests and diagnostics, not for behaviour.
+     *
+     * @return the number of indexed action ids
+     */
     public int size() {
         return entries.size();
     }
 
-    /** The indexed ids — for tests and diagnostics, not for behaviour. */
+    /**
+     * The indexed ids — for tests and diagnostics, not for behaviour.
+     *
+     * @return the scope-qualified ids, as an unmodifiable view
+     */
     public Set<String> ids() {
         return entries.keySet();
     }

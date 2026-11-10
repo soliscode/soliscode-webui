@@ -39,6 +39,11 @@ public record ScopeParam(String id, String column, String type, boolean required
     public static final String PROVENANCE_LITERAL = "literal";
 
 
+    /**
+     * Copies {@code values} immutably.
+     *
+     * @throws NullPointerException if {@code id}, {@code column} or {@code values} is null
+     */
     public ScopeParam {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(column, "column");
@@ -122,6 +127,8 @@ public record ScopeParam(String id, String column, String type, boolean required
      * states and the server did not enforce, so fencing the refusal would preserve that for every
      * ≤1.20 document indefinitely. What breaks is a document that relied on {@code literal} behaving
      * as {@code client}, which is the bug.
+     *
+     * @return false for a {@code principal} or {@code literal} param, true for any other provenance
      */
     public boolean clientSuppliable() {
         return !PROVENANCE_PRINCIPAL.equals(provenance) && !PROVENANCE_LITERAL.equals(provenance);
@@ -135,6 +142,9 @@ public record ScopeParam(String id, String column, String type, boolean required
      * takes the coercion without the JSON-kind check — a client sends a pid as the text `4821` for an
      * int64 param, so every value arrives as a string and a kind check here would refuse the ordinary
      * case. A null {@code raw} (a claim the session does not carry) coerces to null.
+     *
+     * @param raw the incoming value, usually the text the client sent; may be null
+     * @return the value as {@link #type}'s carrier, or null if it is null or does not coerce
      */
     public @Nullable Object coerce(final @Nullable Object raw) {
         return ParamValues.coerce(type, raw);
@@ -153,6 +163,10 @@ public record ScopeParam(String id, String column, String type, boolean required
      * <p>Checked against the value that ARRIVED, not against the declaration — which is the whole
      * point. A `values` enumeration or a `pattern` that publish merely confirmed to be well-formed
      * constrains nothing until something compares a real value to it.
+     *
+     * @param value the value already coerced to {@link #type}
+     * @return true if it is one of {@link #values} (when any are declared) and matches {@link #pattern}
+     *         (when one is declared)
      */
     public boolean permitsValue(final Object value) {
         if (!values.isEmpty() && values.stream().noneMatch(entry -> admits(entry, value))) {

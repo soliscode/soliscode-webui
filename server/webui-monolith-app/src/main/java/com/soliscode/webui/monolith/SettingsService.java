@@ -42,23 +42,54 @@ public final class SettingsService {
         LOG.info("settings service ready (SQL-backed, owner-scoped)");
     }
 
-    /** The running service, or null before startup (container-instantiated endpoints use this). */
+    /**
+     * The running service, or null before startup (container-instantiated endpoints use this).
+     *
+     * @return the registered service, or null before it registers
+     */
     public static @Nullable SettingsService instance() {
         return instance;
     }
 
+    /**
+     * All of the subject's settings documents, every scope path, bodies included.
+     *
+     * @param subject the authenticated session's subject, whose resources alone are reached
+     * @return the subject's settings documents; empty when none
+     */
     public List<SettingDoc> list(final String subject) {
         return repository.list(subject);
     }
 
+    /**
+     * One of the subject's settings documents.
+     *
+     * @param subject the authenticated session's subject, whose resources alone are reached
+     * @param id      the scope-path id, e.g. {@code global} or {@code app:<appId>}
+     * @return the document, or empty if the subject has none at that id
+     */
     public Optional<SettingDoc> get(final String subject, final String id) {
         return repository.get(subject, id);
     }
 
+    /**
+     * Upserts one of the subject's settings documents (last write wins).
+     *
+     * @param subject  the authenticated session's subject, whose resources alone are reached
+     * @param document the document to store, at its own scope-path id
+     * @return the stored document with its bumped revision, or empty when a resource guard refuses it
+     *         (the per-user document cap, or an oversized id, name or document)
+     */
     public Optional<SettingDoc> put(final String subject, final SettingDoc document) {
         return repository.put(subject, document);
     }
 
+    /**
+     * Removes one of the subject's settings documents (idempotent).
+     *
+     * @param subject the authenticated session's subject, whose resources alone are reached
+     * @param id      the scope-path id
+     */
     public void delete(final String subject, final String id) {
         repository.delete(subject, id);
     }

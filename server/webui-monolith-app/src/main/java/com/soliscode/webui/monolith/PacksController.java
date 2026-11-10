@@ -40,10 +40,22 @@ public final class PacksController {
 
     private final OperatorPacks operatorPacks;
 
+    /**
+     * Serves the packs installed in {@code webui.packs.dir}.
+     *
+     * @param installed the installed packs, read once at boot
+     */
     public PacksController(final OperatorPacks installed) {
         this.operatorPacks = installed;
     }
 
+    /**
+     * {@code GET /packs/index.json}: every operator pack's declaration, bundle URL and problem.
+     *
+     * @return 200 with {@code {"operator": [{"declaration", "bundle", "problem"}, …]}}, {@code no-cache}
+     *         and {@code nosniff}; {@code bundle} is null when the pack has none to serve
+     * @throws JsonProcessingException if the body cannot be serialized
+     */
     @GetMapping("/packs/index.json")
     public ResponseEntity<String> index() throws JsonProcessingException {
         final Map<String, OperatorPacks.Pack> operator = operatorPacks.packs();
@@ -66,6 +78,16 @@ public final class PacksController {
                 .body(MAPPER.writeValueAsString(body));
     }
 
+    /**
+     * {@code GET /packs/<id>/<file>}: one file of an operator pack.
+     *
+     * @param id   the pack id
+     * @param file the file name: one path segment, no leading dot, ending {@code .js}, {@code .mjs},
+     *             {@code .json} or {@code .map}
+     * @return 200 with the file, its type, {@code no-cache} and {@code nosniff}; 404 for an unknown pack, a
+     *         refused name or type, a missing file, or a real path outside the pack's directory
+     * @throws IOException if the file cannot be resolved or read
+     */
     @GetMapping("/packs/{id}/{file}")
     public ResponseEntity<byte[]> file(@PathVariable("id") final String id, @PathVariable("file") final String file)
             throws IOException {

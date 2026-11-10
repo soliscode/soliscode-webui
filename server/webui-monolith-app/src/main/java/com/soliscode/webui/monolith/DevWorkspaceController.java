@@ -22,7 +22,16 @@ import org.springframework.web.bind.annotation.RestController;
 @Profile("dev & !demo")
 public final class DevWorkspaceController {
 
-    /** Clears every subject's workspaces, user themes, and settings — the app's first-run state. */
+    /** Creates the controller; it reaches the three stores through their {@code instance()} holders. */
+    public DevWorkspaceController() {
+        // Stateless: each reset looks the services up afresh.
+    }
+
+    /**
+     * Clears every subject's workspaces, user themes, and settings — the app's first-run state.
+     *
+     * @return 200 with {@code {"status": "cleared"}}, or 503 if any of the three services is not up
+     */
     @PostMapping("/dev/workspace/reset")
     public ResponseEntity<Map<String, String>> reset() {
         final WorkspaceService workspaces = WorkspaceService.instance();

@@ -60,6 +60,9 @@ public final class VirtualTableSpecParser {
      * an ordinary pull table stops being told its rows are a prefix because an unrelated pipeline is
      * broken. That is the same walk {@link #parse} does, made reachable on its own rather than
      * duplicated: reading a declared mode cannot fail, and there is nothing here to keep in step.
+     *
+     * @param root the Application Definition's JSON
+     * @return each {@code type: source} table's id → what it declares about its feed, in document order
      */
     public static Map<String, DeclaredFeed> sourceFeeds(final JsonNode root) {
         final Map<String, DeclaredFeed> feeds = new LinkedHashMap<>();
@@ -126,7 +129,13 @@ public final class VirtualTableSpecParser {
         return message.startsWith(id + ":") ? message : id + ": " + message;
     }
 
-    /** Compile every {@code type: virtual} table under {@code root.tables[]} into a resolved catalog. */
+    /**
+     * Compile every {@code type: virtual} table under {@code root.tables[]} into a resolved catalog.
+     *
+     * @param root the Application Definition's JSON
+     * @return the catalog: the source schemas and feeds, every virtual table that compiled (in dependency
+     *         order), and a refusal for each that did not
+     */
     public static VirtualTableCatalog parse(final JsonNode root) {
         final Map<String, Map<String, FieldType>> sourceSchemas = new LinkedHashMap<>();
         final Map<String, List<String>> sourceKeys = new LinkedHashMap<>();

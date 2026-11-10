@@ -31,6 +31,11 @@ public final class SecurityHeadersFilter implements Filter {
     /** One year, the usual floor for preload eligibility. */
     private static final long HSTS_MAX_AGE_SECONDS = 31_536_000L;
 
+    /** Creates the filter; it is stateless, so one instance serves every request. */
+    public SecurityHeadersFilter() {
+        // Nothing to configure: the headers are fixed.
+    }
+
     @Override
     public void doFilter(final ServletRequest request, final ServletResponse response, final FilterChain chain)
             throws IOException, ServletException {

@@ -19,6 +19,11 @@ import com.soliscode.webui.repository.sql.SqlSettingsRepository;
 @Configuration
 public class SettingsConfiguration {
 
+    /** Creates the configuration; Spring calls it once and then its {@code @Bean} methods. */
+    public SettingsConfiguration() {
+        // Spring instantiates (and proxies) this configuration class; it holds no state.
+    }
+
     @Bean
     SettingsRepository settingsRepository(final DataSource dataSource) {
         return new SqlSettingsRepository(dataSource);

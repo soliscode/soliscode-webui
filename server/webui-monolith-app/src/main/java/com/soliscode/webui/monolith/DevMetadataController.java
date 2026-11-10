@@ -29,6 +29,17 @@ public final class DevMetadataController {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /** Creates the controller; it reaches the metadata service through {@link MetadataService#instance()}. */
+    public DevMetadataController() {
+        // Stateless: each request looks the service up afresh.
+    }
+
+    /**
+     * Publishes the baseline plus the two additive deltas, and pushes METADATA_UPDATE.
+     *
+     * @return 200 with the published {@code appId}, {@code version} and {@code etag}, or 503 if the
+     *         metadata service is not up
+     */
     @PostMapping("/dev/metadata/republish")
     public ResponseEntity<Map<String, String>> republish() {
         return run(MetadataService::publishBundledUpdate);
@@ -37,6 +48,10 @@ public final class DevMetadataController {
     /**
      * Publishes the baseline plus the given panels (#275): {@code {"panels": [...]}}. A refused document is
      * a 422 carrying the validation errors, so the spec that sent it reads why, not a bare 500.
+     *
+     * @param body the request body, a JSON object whose {@code panels} array holds the panels to add
+     * @return 200 with the published {@code appId} and {@code version}; 400 if the body is not JSON or its
+     *         {@code panels} is not an array; 422 with the validation errors; 503 if the service is not up
      */
     @PostMapping("/dev/metadata/extend")
     public ResponseEntity<Map<String, Object>> extend(@RequestBody final String body) {
@@ -61,7 +76,12 @@ public final class DevMetadataController {
         }
     }
 
-    /** Re-publishes the baseline (dropping the added column and panel) — lets the e2e reset between runs. */
+    /**
+     * Re-publishes the baseline (dropping the added column and panel) — lets the e2e reset between runs.
+     *
+     * @return 200 with the published {@code appId}, {@code version} and {@code etag}, or 503 if the
+     *         metadata service is not up
+     */
     @PostMapping("/dev/metadata/reset")
     public ResponseEntity<Map<String, String>> reset() {
         return run(MetadataService::publishBundledBaseline);

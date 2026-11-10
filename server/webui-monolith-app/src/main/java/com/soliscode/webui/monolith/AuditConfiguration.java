@@ -21,6 +21,11 @@ import io.micrometer.core.instrument.MeterRegistry;
 @Configuration
 public class AuditConfiguration {
 
+    /** Creates the configuration; Spring calls it once and then its {@code @Bean} methods. */
+    public AuditConfiguration() {
+        // Spring instantiates (and proxies) this configuration class; it holds no state.
+    }
+
     @Bean(destroyMethod = "close")
     AuditSink auditSink(final DataSource dataSource, final MeterRegistry registry) {
         return new AsyncAuditSink(new SqlAuditSink(dataSource), registry);
