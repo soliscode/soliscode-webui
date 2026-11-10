@@ -20,9 +20,9 @@ import com.soliscode.webui.common.record.RecordDelta;
  * <p>The wiring is built once, back to front: each stage's emit target is the next stage's input, so a
  * delta threads the whole chain synchronously (fan-out from one operator is fine — each emitted delta
  * runs the rest of the chain in turn). A table that feeds several ports (e.g. it is both the left source
- * and a join's right, or two joins share a right table) is delivered to each port, left source first then
- * joins in pipeline order. Not thread-safe — the View Engine evaluates one virtual table on a single
- * thread.
+ * and a join's right, or two joins share a right table) is delivered to each port, left source first,
+ * then the later stages' ports before the earlier ones (the wiring runs back to front and appends). Not
+ * thread-safe — the View Engine evaluates one virtual table on a single thread.
  */
 public final class OperatorPipeline {
 

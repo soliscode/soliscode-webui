@@ -17,8 +17,8 @@ import com.soliscode.webui.common.field.FieldMap;
  * @param correlation the client's per-session correlation; the router's idempotency key within a session
  * @param commandId the id of the metadata command the client asks to run (the router rejects an unknown one)
  * @param params the bound parameters, keyed by parameter id
- * @param groupId the bulk fan-out id, or blank when ungrouped; a null becomes blank, and an id longer than
- *     64 {@code char}s is cut to its first 64
+ * @param groupId the bulk fan-out id, or blank when ungrouped; a null (from code outside NullAway) becomes
+ *     blank, and an id longer than 64 {@code char}s is cut to its first 64
  */
 public record CommandFrame(int subId, long correlation, String commandId, FieldMap params, String groupId) {
 

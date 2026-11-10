@@ -281,7 +281,8 @@ public final class ExprParser {
      * @param source the raw expression text
      * @param root the free root identifier whose members are collected
      * @return the member names in natural string order (an empty set when {@code root} is never read, or the
-     *     source will not tokenize), or empty when some use of {@code root} is not {@code root.<ident>}
+     *     source will not tokenize), or {@link Optional#empty()} when some use of {@code root} is not
+     *     {@code root.<ident>}
      */
     public static Optional<Set<String>> membersOf(final String source, final String root) {
         final List<Token> toks = tokensOrEmpty(source);

@@ -21,7 +21,7 @@ public sealed interface StageSpec
      * @param expr the CEL predicate, which must type-check as boolean
      */
     record Filter(String expr) implements StageSpec {
-        /** Validates the component. */
+        /** Rejects a null expression. */
         public Filter {
             Objects.requireNonNull(expr, "expr");
         }

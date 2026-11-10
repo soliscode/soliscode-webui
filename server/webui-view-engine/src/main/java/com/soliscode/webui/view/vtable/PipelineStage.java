@@ -16,7 +16,7 @@ public sealed interface PipelineStage permits PipelineStage.Single, PipelineStag
      * @param operator the operator the previous stage's output feeds
      */
     record Single(Operator operator) implements PipelineStage {
-        /** Validates the component. */
+        /** Rejects a null operator. */
         public Single {
             Objects.requireNonNull(operator, "operator");
         }

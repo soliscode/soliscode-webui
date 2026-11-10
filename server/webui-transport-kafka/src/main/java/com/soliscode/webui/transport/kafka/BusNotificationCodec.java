@@ -50,7 +50,7 @@ public final class BusNotificationCodec {
      *
      * @param bytes a Kafka message value from {@code swp.notify.<group>}
      * @return the decoded notification; its absent string fields are empty, never null
-     * @throws IllegalArgumentException if {@code bytes} is not a {@code BusNotification}, or its id is blank
+     * @throws IllegalArgumentException if {@code bytes} is not a {@code BusNotification}, or its id is empty
      */
     public static BusNotification decode(final byte[] bytes) {
         try {

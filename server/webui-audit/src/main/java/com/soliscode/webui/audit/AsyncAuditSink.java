@@ -73,8 +73,10 @@ public final class AsyncAuditSink implements AuditSink, AutoCloseable {
      * @param durableDelegate the durable sink each drained batch and every {@link #writeSync} event goes to
      * @param registry where the drop counters, latency timers and buffer-depth gauge are registered
      * @param capacity the bounded buffer's size in events; an event offered while it is full is dropped
-     * @param batchSize the most events the drainer hands the delegate in one write
-     * @param waitMs how long, in milliseconds, the drainer waits to fill a partial batch before flushing it
+     * @param batchSize the most events the drainer hands the delegate in one write (except the final drain
+     *     after an interrupt, which takes everything left)
+     * @param waitMs how long, in milliseconds, the drainer blocks on an empty buffer before re-checking for
+     *     close; a batch is flushed as soon as an event arrives, with whatever else is already buffered
      * @throws IllegalArgumentException if {@code capacity} or {@code batchSize} is not positive, or
      *     {@code waitMs} is negative
      */
