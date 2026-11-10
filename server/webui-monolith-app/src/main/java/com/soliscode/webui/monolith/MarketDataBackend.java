@@ -194,7 +194,10 @@ public final class MarketDataBackend {
      * table of the active Application Definition, the virtual tables, the plugin host and the command
      * service; then publish this backend through {@link #instance()}.
      *
-     * @throws IllegalStateException if no Application Definition is active
+     * @throws IllegalStateException if no Application Definition is active, or the active one is broken in a
+     *     way that deriving its served source tables refuses
+     * @throws com.soliscode.webui.plugin.host.discovery.PluginLoadException if a discovered plugin's id clashes
+     *     with a bundled plugin's
      */
     @PostConstruct
     public void start() {

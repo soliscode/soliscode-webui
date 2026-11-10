@@ -60,8 +60,17 @@ public final class AdapterHost {
      * application-ready event. With {@code webui.adapter.autostart=false} it logs and returns, leaving the
      * host idle and unbuilt.
      *
+     * <p>A source that fails to start ends the loop: the sources started before it keep running, the rest
+     * are never started, and {@link #started()} stays false.
+     *
      * @throws IllegalStateException if {@code webui.transport} is anything but {@code kafka}, the only bus
-     *                               the adapter supports
+     *                               the adapter supports, or two configured sources share an id
+     * @throws com.soliscode.webui.plugin.host.discovery.PluginLoadException if {@code webui.plugins.dir} is
+     *                               not a readable directory or holds a bad plugin jar
+     * @throws IllegalArgumentException if a source names a plugin that is not loaded (every source, when
+     *                               no plugins dir is set and the dev simulator is off), declares tables on
+     *                               a plugin that serves no data, or declares params its plugin or the
+     *                               transport cannot serve
      */
     @EventListener(ApplicationReadyEvent.class)
     public void start() {

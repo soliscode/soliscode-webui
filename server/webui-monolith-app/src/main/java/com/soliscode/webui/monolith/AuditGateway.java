@@ -35,8 +35,10 @@ import io.micrometer.core.instrument.MeterRegistry;
  * <ul>
  *   <li><b>{@link CommandAudit} bridge</b> — command submissions go through the SYNC (durable) path;
  *       the disposition the router gates ACK on is preserved: {@code DURABLE} on a durable write,
- *       {@code DEGRADED} when the sync path fails but the event is accepted into the async buffer (with
- *       an alarm), {@code DROPPED} only if even that fails. The router already redacts sensitive params.
+ *       {@code DEGRADED} when the sync path fails and the async {@code write} then returns (with an
+ *       alarm) — not a promise the event is kept: the async sink can still drop it on a full buffer or at
+ *       shutdown, as a counted {@code audit.dropped} — and {@code DROPPED} only if that {@code write} throws
+ *       too. The router already redacts sensitive params.
  *   <li><b>ACTION_LOG ingest</b> — client user-action batches, enriched server-side (user/session/app +
  *       server receive time) and written async; window/panel ids fold into the detail JSON.
  *   <li><b>CLIENT_METRICS ingest</b> — client telemetry samples recorded into Micrometer under their

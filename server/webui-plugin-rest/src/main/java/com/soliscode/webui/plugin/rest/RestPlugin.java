@@ -108,8 +108,8 @@ public final class RestPlugin implements DataSourcePlugin {
     private @Nullable HttpClient http;              // null until start()
 
     /**
-     * The no-arg constructor {@link java.util.ServiceLoader} instantiates this plugin with. It holds no
-     * configuration until the host calls {@link #init}.
+     * The public no-arg constructor the host instantiates this plugin with, at discovery and on each
+     * (re)start. It holds no configuration until the host calls {@link #init}.
      */
     public RestPlugin() {
         // Nothing to set up: init() reads the configuration.

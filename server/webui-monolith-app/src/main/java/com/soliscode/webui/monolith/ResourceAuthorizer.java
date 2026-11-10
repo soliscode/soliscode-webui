@@ -33,8 +33,9 @@ import com.soliscode.webui.metadata.AppDefinition;
  *
  * <p>It now indexes the active definition on every activation, which is what the MVP comment always
  * said would happen "without changing the enforcement points". Three of the four enforcement points
- * still ask exactly what they asked before; the subscribe gate, the role-downgrade sweep and the
- * {@code ACTION_PARAMS_GET} table check now ask {@link #canRead} instead of {@link #canSubscribe} —
+ * still ask exactly what they asked before; the subscribe gate, the role-downgrade sweep (through
+ * {@link #canKeep}, against the current and the committed contract) and the {@code ACTION_PARAMS_GET}
+ * table check now ask {@link #canRead} instead of {@link #canSubscribe} —
  * the same question, plus the same question about every table the named one READS. The fourth, the
  * metadata filter, is untouched: it never applied a role test to a table at all.
  *
@@ -263,7 +264,8 @@ public final class ResourceAuthorizer {
      * gate exists to withhold, and checking the named table alone is the bypass — reachable by an
      * author simply forgetting a line. This is the composite every reader of a table asks, and it
      * lives here, in one implementation, because three callers ask it: the subscribe gate, the
-     * role-downgrade sweep and the {@code ACTION_PARAMS_GET} table check. A gate applied at admission
+     * role-downgrade sweep (through {@link #canKeep}, against the current and the committed contract) and
+     * the {@code ACTION_PARAMS_GET} table check. A gate applied at admission
      * and not on downgrade holds only until someone's roles change, which is the one moment it exists
      * for; a gate applied at subscribe and not where a client-supplied {@code table_ref} reaches a
      * servicer that will read rows under it is the same hole with a different door.

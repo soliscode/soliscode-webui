@@ -77,8 +77,8 @@ public final class SqlPlugin implements DataSourcePlugin {
     private @Nullable Settings settings;   // null until init()
 
     /**
-     * The no-arg constructor {@link java.util.ServiceLoader} instantiates this plugin with. It holds no
-     * configuration until the host calls {@link #init}.
+     * The public no-arg constructor the host instantiates this plugin with, at discovery and on each
+     * (re)start. It holds no configuration until the host calls {@link #init}.
      */
     public SqlPlugin() {
         // Nothing to set up: init() reads the configuration.

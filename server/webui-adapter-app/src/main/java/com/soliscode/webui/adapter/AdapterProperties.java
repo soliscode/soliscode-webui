@@ -46,7 +46,7 @@ public record AdapterProperties(
      * Where the adapter loads plugins from.
      *
      * @param dir directory of shaded plugin jars (blank ⇒ none: no plugins are loaded and configured
- *            sources fail to start, unless {@code devSimulator} opts in to the compiled-in simulator)
+     *            sources fail to start, unless {@code devSimulator} opts in to the compiled-in simulator)
      */
     public record Plugins(@DefaultValue("") String dir) {
 

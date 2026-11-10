@@ -15,7 +15,8 @@ import java.util.Set;
  *
  * @param subject  the token's {@code sub}: the stable identity sessions, audiences and settings key on
  * @param username a display name: {@code preferred_username} when the token carries one, else the subject
- * @param roles    the realm roles ({@code realm_access.roles}); copied, so it must not be null
+ * @param roles    the session's roles (its token's realm roles, {@code realm_access.roles}, or DEV mode's
+ *                 configured {@code webui.oidc.dev-roles}); copied, so it must not be null
  * @param claims   the declared claims this token supplies, as scalars of their declared type
  */
 public record AuthPrincipal(String subject, String username, Set<String> roles,

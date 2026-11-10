@@ -85,8 +85,9 @@ public interface ActionParamsService {
      * Resolve defaults and options for one action over one selection.
      *
      * @param request the action and selection, as the session admitted it: the action is in the caller's
-     *                action index and, when a table is named, the caller may read it and it belongs to the
-     *                action; the session's classification checks both before calling
+     *                action index and, when a table is named, the caller may read it ({@code canRead}) and,
+     *                for a view- or row-scoped action, it is that view's table; a global or panel action's
+     *                table is checked for RBAC only. The session's classification checks this before calling
      * @return the defaults and options, or a failed answer carrying the reason
      */
     Answer resolve(Request request);

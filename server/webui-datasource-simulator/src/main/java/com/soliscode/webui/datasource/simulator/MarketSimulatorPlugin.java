@@ -286,9 +286,9 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private final Set<String> symbolKeyedTables = ConcurrentHashMap.newKeySet();
 
     /**
-     * The no-arg constructor {@link java.util.ServiceLoader} instantiates this plugin with. Its
-     * {@link #descriptor()} can be read at once; it holds no configuration until the host calls
-     * {@link #init}.
+     * The public no-arg constructor the host instantiates this plugin with, at discovery and on each
+     * (re)start. Its {@link #descriptor()} can be read at once; it holds no configuration until the host
+     * calls {@link #init}.
      */
     public MarketSimulatorPlugin() {
         // Nothing to set up: init() reads the configuration.

@@ -89,7 +89,7 @@ public final class ThemeService {
      * @param appId   the connected app the theme belongs to
      * @param theme   the theme to store
      * @return the stored theme with its bumped revision, or empty if the token rule refuses its document or
-     *         a resource guard refuses it (the per-tenant theme cap, or an oversized name or document)
+     *         a resource guard refuses it (the per-tenant theme cap, or an oversized id, name or document)
      */
     public Optional<ThemeDoc> put(final String subject, final String appId, final ThemeDoc theme) {
         final String error = documentError(theme.documentJson());
