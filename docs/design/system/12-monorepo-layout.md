@@ -133,10 +133,10 @@ Merge requests must pass build+integration+quality; perf runs nightly and on rel
 (doc 13).
 
 The Maven jobs can start from an empty `maven.repo.local` (a cache miss, or `integration:monolith`,
-which caches none), and the server's parent,
-`com.soliscode:soliscode-parent` (ADR-0051), is released locally only until 1.0.0. So each one first
-runs `tools/ci/install-soliscode-parent.sh`, which builds the parent release the root POM names, with
-its `soliscode-build-tools` jar, from soliscode-parent's repository (#332).
+which caches none), and the server's parent, `com.soliscode:soliscode-parent` (ADR-0051), is released
+locally only until 1.0.0. So each one first runs `tools/ci/install-soliscode-parent.sh`, which builds
+the parent release the root POM names, with its `soliscode-build-tools` jar, from soliscode-parent's
+repository (#332).
 
 ## Versioning and releases
 
