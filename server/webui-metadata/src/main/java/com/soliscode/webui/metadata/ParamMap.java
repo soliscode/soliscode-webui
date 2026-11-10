@@ -56,6 +56,10 @@ public final class ParamMap {
      *
      * <p>A union is only legal as the head, so {@code inputs[]} is read only there; a stage past the
      * head reads the PIPELINE, not a table, so its {@code input} names nothing it consumes.
+     *
+     * @param stage the pipeline stage node
+     * @param index its position in the pipeline; only the head (0) reads {@code input}/{@code inputs[]}
+     * @return the table ids the stage reads, in declaration order, without blanks or duplicates
      */
     public static Set<String> inputsOf(final JsonNode stage, final int index) {
         final Set<String> inputs = new LinkedHashSet<>();

@@ -106,12 +106,20 @@ public final class ParamValues {
      * for a document's `type`, and #197's claim configuration asks it for a claim's declared type —
      * the two are compared against each other at publish, so they cannot be allowed to spell the set
      * differently.
+     *
+     * @param type a declared param type name, as written in the document
+     * @return true for {@code string}, {@code int64}, {@code float64}, {@code decimal}, {@code bool} or
+     *     {@code timestamp}
      */
     public static boolean isKnownType(final String type) {
         return TYPES.contains(type);
     }
 
-    /** The known types, for an error message that tells the author what the options were. */
+    /**
+     * The known types, for an error message that tells the author what the options were.
+     *
+     * @return the immutable set of type names {@link #isKnownType} accepts
+     */
     public static Set<String> knownTypes() {
         return TYPES;
     }
@@ -145,6 +153,10 @@ public final class ParamValues {
      * </ul>
      *
      * <p>A null {@code raw} (the token does not carry the claim) supplies nothing: null.
+     *
+     * @param type the claim's declared param type
+     * @param raw  the claim as the token carries it, or null when the token lacks it
+     * @return the canonical value, as {@link #coerce} returns it, or null when the claim supplies none
      */
     public static @Nullable Object scalarClaimValue(final String type, final @Nullable Object raw) {
         if (raw == null || raw instanceof Iterable || raw instanceof Map || raw.getClass().isArray()) {
@@ -164,6 +176,10 @@ public final class ParamValues {
      * the one kind whose looser reading is wrong rather than merely absent. {@code float64} additionally
      * requires finiteness — {@code 1e400} is a JSON number whose double is Infinity, which coerces
      * non-null and would otherwise become a scope nobody can name (#188). A null literal matches no type.
+     *
+     * @param type    the declared param type; an unknown type is treated as {@code string}
+     * @param literal the literal as written, or null
+     * @return whether the literal's JSON kind can express {@code type}
      */
     public static boolean kindMatches(final String type, final @Nullable JsonNode literal) {
         if (literal == null) {
@@ -185,6 +201,14 @@ public final class ParamValues {
      * throughout: a float64 {@code 1.9} for an int64 param is not a narrower scope, it is a different
      * value, and {@code Boolean.valueOf} would map every non-"true" string to false so that
      * {@code "lol-nope"} resolved to a real scope of {@code false}. A null {@code raw} coerces to null.
+     *
+     * @param type the declared param type; an unknown type is treated as {@code string}
+     * @param raw  the value to coerce, whatever its carrier (a {@code String}, {@code Number} or
+     *             {@code Boolean}), or null
+     * @return a {@code Long} for {@code int64}/{@code timestamp}, a finite {@code Double} for {@code float64},
+     *     a canonical {@code BigDecimal} for {@code decimal}, a {@code Boolean} for {@code bool}, and
+     *     {@code String.valueOf(raw)} otherwise; or null when {@code raw} is null or is not a value of
+     *     {@code type} within the length bounds
      */
     public static @Nullable Object coerce(final String type, final @Nullable Object raw) {
         if (raw == null) {
@@ -232,6 +256,10 @@ public final class ParamValues {
      * <p>So the rule lives in the module BOTH callers can reach, and neither has a copy. A pattern on
      * a numeric param therefore constrains the canonical form rather than the digits anyone typed; an
      * author who needs to constrain the spelling wants a {@code string} param.
+     *
+     * @param value a coerced value, as {@link #coerce} returns it
+     * @return a {@code BigDecimal}'s plain string ({@code 0.0000001}, never {@code 1E-7}), or
+     *     {@code String.valueOf(value)} for any other value
      */
     public static String constraintText(final Object value) {
         return value instanceof final java.math.BigDecimal decimal
@@ -256,6 +284,11 @@ public final class ParamValues {
      * document a publish refusal is not an error, it is a server that will not boot.
      *
      * <p>A null entry is not admissible: false.
+     *
+     * @param type  the declared param type
+     * @param entry one {@code values[]} entry, or null
+     * @return false for a Java null, an array, an object or a missing node, and for a non-string entry on a
+     *     {@code decimal} param; true otherwise (including a JSON {@code null} on a non-decimal param)
      */
     public static boolean entryKindMatches(final String type, final @Nullable JsonNode entry) {
         if (entry == null || !entry.isValueNode()) {
@@ -272,6 +305,10 @@ public final class ParamValues {
     /**
      * Kind check and coercion together, for a declared literal or enumeration entry: the value, or
      * null when the literal's kind cannot express {@code type} or it does not coerce.
+     *
+     * @param type    the declared param type
+     * @param literal the literal or entry as written
+     * @return the coerced value, as {@link #coerce} returns it, or null
      */
     public static @Nullable Object fromLiteral(final String type, final JsonNode literal) {
         if (!kindMatches(type, literal)) {
@@ -363,7 +400,14 @@ public final class ParamValues {
         return null;
     }
 
-    /** An enumeration entry's value, by its own (narrower) kind rule and the shared coercion, or null. */
+    /**
+     * An enumeration entry's value, by its own (narrower) kind rule and the shared coercion, or null.
+     *
+     * @param type  the declared param type
+     * @param entry one {@code values[]} entry
+     * @return the coerced value, as {@link #coerce} returns it, or null when the entry is not admissible
+     *     ({@link #entryKindMatches}) or does not coerce
+     */
     public static @Nullable Object fromEntry(final String type, final JsonNode entry) {
         if (!entryKindMatches(type, entry)) {
             return null;

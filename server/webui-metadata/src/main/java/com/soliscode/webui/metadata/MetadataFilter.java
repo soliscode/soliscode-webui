@@ -56,6 +56,11 @@ public final class MetadataFilter {
     /**
      * Return {@code json} pruned to what {@code roles} entitle. On any parse failure the input is returned
      * unchanged (the definition was already validated at publish; filtering must never break delivery).
+     *
+     * @param json  a published Application Definition, as JSON text
+     * @param roles the session's roles
+     * @return the pruned document as JSON text, with server-only fields removed; {@code json} itself when it
+     *     does not parse to a JSON object
      */
     public static String filter(final String json, final Set<String> roles) {
         final JsonNode parsed;
@@ -160,8 +165,14 @@ public final class MetadataFilter {
         }
     }
 
-    /** A weak ETag over the FILTERED content plus the normalized role set (an explicit per-role cache
-     *  partition; doc 08 §Metadata ETag). Different roles ⇒ different filtered content ⇒ different tag. */
+    /**
+     * A weak ETag over the FILTERED content plus the normalized role set (an explicit per-role cache
+     * partition; doc 08 §Metadata ETag). Different roles ⇒ different filtered content ⇒ different tag.
+     *
+     * @param filteredJson the output of {@link #filter} for these roles
+     * @param roles        the session's roles; their order does not affect the tag
+     * @return a weak ETag, {@code W/"…"}
+     */
     public static String etag(final String filteredJson, final Set<String> roles) {
         final String normalizedRoles = String.join(",", new TreeSet<>(roles));
         try {
