@@ -7,8 +7,8 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
-import com.soliscode.webui.protocol.v1.Delta;
-import com.soliscode.webui.protocol.v1.Row;
+import com.soliscode.webui.protocol.generated.v1.Delta;
+import com.soliscode.webui.protocol.generated.v1.Row;
 import com.soliscode.webui.view.ViewDelta;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;

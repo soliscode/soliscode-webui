@@ -1,7 +1,7 @@
 package com.soliscode.webui.protocol.codec;
 
 import com.google.protobuf.Message;
-import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
 
 /**
  * A decoded SWP frame: envelope fields plus the typed payload message

@@ -24,12 +24,12 @@ import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
-import com.soliscode.webui.protocol.v1.Command;
-import com.soliscode.webui.protocol.v1.CommandReject;
-import com.soliscode.webui.protocol.v1.CommandResult;
-import com.soliscode.webui.protocol.v1.Hello;
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.ProtocolVersion;
+import com.soliscode.webui.protocol.generated.v1.Command;
+import com.soliscode.webui.protocol.generated.v1.CommandReject;
+import com.soliscode.webui.protocol.generated.v1.CommandResult;
+import com.soliscode.webui.protocol.generated.v1.Hello;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.ProtocolVersion;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;

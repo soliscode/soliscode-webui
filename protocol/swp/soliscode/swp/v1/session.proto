@@ -8,7 +8,7 @@ package soliscode.swp.v1;
 import "soliscode/swp/v1/frame.proto";
 import "soliscode/swp/v1/types.proto";
 
-option java_package = "com.soliscode.webui.protocol.v1";
+option java_package = "com.soliscode.webui.protocol.generated.v1";
 option java_multiple_files = true;
 
 // First frame C→S: protocol version, access token, client info (doc 08). On a reconnect within a

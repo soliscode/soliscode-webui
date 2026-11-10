@@ -1,6 +1,6 @@
 package com.soliscode.webui.observability;
 
-import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
 
 /**
  * Canonical Micrometer metric names, tag keys, and tag values for the SolisCode WebUI server

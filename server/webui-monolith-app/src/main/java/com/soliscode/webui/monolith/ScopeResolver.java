@@ -13,7 +13,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.plugin.host.DefaultPluginHost;
-import com.soliscode.webui.protocol.v1.FieldValue;
+import com.soliscode.webui.protocol.generated.v1.FieldValue;
 import com.soliscode.webui.transport.spi.TableScope;
 
 /**

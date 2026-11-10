@@ -19,7 +19,11 @@
     into target/generated-sources/protobuf; never committed (doc 12).</description>
 
   <properties>
-    <!-- Q2: protocol is a named critical path — 90% branch gate. -->
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
+    <!-- Q2: protocol is a named critical path — 90% branch gate. buf's Java goes under packages named
+         generated (com.soliscode.webui.{protocol,bus}.generated.v1, ADR-0051 D4), which both coverage
+         rules leave out, so the floors are the hand-written codec's. -->
     <jacoco.branch.min>0.90</jacoco.branch.min>
     <!-- CI runs buf in the codegen stage and passes artifacts (doc 12 §CI);
          set -Dbuf.generate.skip=true there. Local builds need buf on PATH. -->
@@ -93,18 +97,6 @@
             </configuration>
           </execution>
         </executions>
-      </plugin>
-      <!-- Generated code is exempt from style and coverage; the handwritten codec is not. -->
-      <plugin>
-        <groupId>org.jacoco</groupId>
-        <artifactId>jacoco-maven-plugin</artifactId>
-        <configuration>
-          <excludes>
-            <exclude>com/soliscode/webui/protocol/v1/**</exclude>
-            <!-- buf-generated bus record types (soliscode.bus.v1); exercised by webui-transport-kafka. -->
-            <exclude>com/soliscode/webui/bus/v1/**</exclude>
-          </excludes>
-        </configuration>
       </plugin>
     </plugins>
   </build>

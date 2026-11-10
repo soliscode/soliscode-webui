@@ -19,21 +19,21 @@ import jakarta.websocket.Session;
 
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
-import com.soliscode.webui.protocol.v1.Bye;
-import com.soliscode.webui.protocol.v1.ClientInfo;
-import com.soliscode.webui.protocol.v1.Hello;
-import com.soliscode.webui.protocol.v1.MetadataGet;
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.ProtocolVersion;
-import com.soliscode.webui.protocol.v1.Resume;
-import com.soliscode.webui.protocol.v1.SortDir;
-import com.soliscode.webui.protocol.v1.SortKey;
-import com.soliscode.webui.protocol.v1.Subscribe;
-import com.soliscode.webui.protocol.v1.Viewport;
-import com.soliscode.webui.protocol.v1.WsDelete;
-import com.soliscode.webui.protocol.v1.WsGet;
-import com.soliscode.webui.protocol.v1.WsList;
-import com.soliscode.webui.protocol.v1.WsPut;
+import com.soliscode.webui.protocol.generated.v1.Bye;
+import com.soliscode.webui.protocol.generated.v1.ClientInfo;
+import com.soliscode.webui.protocol.generated.v1.Hello;
+import com.soliscode.webui.protocol.generated.v1.MetadataGet;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.ProtocolVersion;
+import com.soliscode.webui.protocol.generated.v1.Resume;
+import com.soliscode.webui.protocol.generated.v1.SortDir;
+import com.soliscode.webui.protocol.generated.v1.SortKey;
+import com.soliscode.webui.protocol.generated.v1.Subscribe;
+import com.soliscode.webui.protocol.generated.v1.Viewport;
+import com.soliscode.webui.protocol.generated.v1.WsDelete;
+import com.soliscode.webui.protocol.generated.v1.WsGet;
+import com.soliscode.webui.protocol.generated.v1.WsList;
+import com.soliscode.webui.protocol.generated.v1.WsPut;
 
 /**
  * Minimal SWP WebSocket client for the resume integration tests: decodes inbound frames, tracks the

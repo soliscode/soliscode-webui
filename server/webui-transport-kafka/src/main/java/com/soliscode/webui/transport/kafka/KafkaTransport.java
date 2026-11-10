@@ -55,7 +55,7 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.jspecify.annotations.Nullable;
 
-import com.soliscode.webui.bus.v1.BusSnapshotChunk;
+import com.soliscode.webui.bus.generated.v1.BusSnapshotChunk;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordDelta.Clear;
 import com.soliscode.webui.common.record.RecordDelta.Delete;
@@ -86,7 +86,7 @@ import com.soliscode.webui.transport.spi.Transport;
  * maps to one partition via {@code floorMod(key.hashCode(), N)} — the same scheme as the in-proc
  * transport, so per-key ordering and the per-(table, partition) {@code seq} are identical across both
  * implementations. The {@code seq} and source timestamp travel as Kafka headers, never in the record
- * value (which is the {@link com.soliscode.webui.bus.v1.BusRecord} carrier — see {@link BusRecordCodec}).
+ * value (which is the {@link com.soliscode.webui.bus.generated.v1.BusRecord} carrier — see {@link BusRecordCodec}).
  *
  * <p>Unlike the lossless in-proc transport, the bus can drop or replay records (retention, rebalance,
  * a misbehaving producer). The consumer tracks the per-partition {@code seq} and reports any

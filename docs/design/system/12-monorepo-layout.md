@@ -81,9 +81,23 @@ soliscode-webui/
 
 ## Maven structure
 
-- Parent POM: Java 25, Spring Boot 4 BOM import, enforcer (dependency convergence, license
-  allowlist via `license-maven-plugin` + `tools/license-check`), Surefire/Failsafe split,
-  Checkstyle, ErrorProne. JUnit 5 + Mockito + Testcontainers managed versions.
+- Parent POM (`webui-parent`, the root `pom.xml`) inherits `com.soliscode:soliscode-parent`
+  (ADR-0051), the shared SolisCode build. The parent sets Java 25 and the plugin versions, and
+  runs the gates, each fixed so no child setting turns one off or narrows it: Checkstyle
+  (`soliscode/checkstyle.xml`, main and test code), ErrorProne + NullAway on main code (modules
+  with an empty `.errorprone`, which is every module with main code), Javadoc (doclint `all`,
+  every module), JaCoCo line coverage at each module's `jacoco.minimum.coverage`, the enforcer
+  (convergence, duplicate classes, no `system` scope) and a licence check over every scope. Its
+  gate guard (`soliscode-guard*`) fails `validate` if a child changes a gate.
+- What `webui-parent` adds, in executions whose ids don't start with `soliscode-`:
+  `webui-checkstyle` (`config/checkstyle/checkstyle.xml`), `webui-branch-coverage` (branch ≥
+  `jacoco.branch.min`: 0.90 in protocol, conflation, expr and view-engine), ErrorProne on test
+  code (`default-testCompile`), `webui-enforcer` (`requireSameVersions` on Testcontainers,
+  `banDuplicatePomDependencyVersions`), `ban-native-deps`, `ban-test-frameworks-outside-test-scope`,
+  and `webui-license-allowlist` (the `license-check` profile: `tools/license-check/allowlist.txt`,
+  stricter than the parent's OSI list). It keeps its own `dependencyManagement` (the
+  `testcontainers-bom` import before Spring Boot 4's BOM, #144), Surefire's `failIfNoTests`, and
+  Failsafe and shade. `webui-bom` and `tools/plugin-template` have no parent.
 - Module dependency rule (enforced by ArchUnit + Maven): `*-spi` modules depend only on
   `webui-common`; assemblies (`*-app`) are the only modules that depend on Spring Boot
   starters — library modules use plain Spring/`jakarta` APIs so they stay framework-light.

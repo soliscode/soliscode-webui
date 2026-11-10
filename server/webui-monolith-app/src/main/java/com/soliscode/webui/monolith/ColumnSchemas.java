@@ -5,8 +5,8 @@ import java.util.List;
 import java.util.Map;
 
 import com.soliscode.webui.common.field.FieldType;
-import com.soliscode.webui.protocol.v1.ColumnSchema;
-import com.soliscode.webui.protocol.v1.ColumnType;
+import com.soliscode.webui.protocol.generated.v1.ColumnSchema;
+import com.soliscode.webui.protocol.generated.v1.ColumnType;
 
 /**
  * Pure functions over a served table's wire schema.

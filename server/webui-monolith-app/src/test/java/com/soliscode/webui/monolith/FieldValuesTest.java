@@ -6,7 +6,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.common.field.FieldMap;
-import com.soliscode.webui.protocol.v1.FieldValue;
+import com.soliscode.webui.protocol.generated.v1.FieldValue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -80,7 +80,7 @@ class FieldValuesTest {
         // A list carrying an unset element decodes to null at that position (not compacted), so the command
         // validator can reject the hole ("item N is required") — parity with the client field contract.
         final FieldValue list = FieldValue.newBuilder()
-                .setListValue(com.soliscode.webui.protocol.v1.ListValue.newBuilder()
+                .setListValue(com.soliscode.webui.protocol.generated.v1.ListValue.newBuilder()
                         .addValues(FieldValue.newBuilder().setStringValue("A"))
                         .addValues(FieldValue.getDefaultInstance()) // unset
                         .addValues(FieldValue.newBuilder().setStringValue("B")))

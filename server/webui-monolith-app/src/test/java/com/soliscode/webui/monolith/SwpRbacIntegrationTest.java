@@ -12,9 +12,9 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import com.soliscode.webui.protocol.codec.SwpFrame;
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.SubscribeReject;
-import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.SubscribeReject;
+import com.soliscode.webui.protocol.generated.v1.SubscribeRejectCode;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;

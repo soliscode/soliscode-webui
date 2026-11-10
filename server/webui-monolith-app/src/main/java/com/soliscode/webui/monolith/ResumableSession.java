@@ -30,28 +30,28 @@ import com.soliscode.webui.conflation.ConflationScheduler;
 import com.soliscode.webui.monolith.ResumeBuffer.SentFrame;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
-import com.soliscode.webui.protocol.v1.ActionParams;
-import com.soliscode.webui.protocol.v1.ActionParamsError;
-import com.soliscode.webui.protocol.v1.ActionParamsGet;
-import com.soliscode.webui.protocol.v1.Locate;
-import com.soliscode.webui.protocol.v1.Located;
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.Range;
-import com.soliscode.webui.protocol.v1.Ranged;
-import com.soliscode.webui.protocol.v1.RefreshOutcome;
-import com.soliscode.webui.protocol.v1.Refreshed;
-import com.soliscode.webui.protocol.v1.ResumeVerdict;
-import com.soliscode.webui.protocol.v1.Resumed;
-import com.soliscode.webui.protocol.v1.SubResume;
-import com.soliscode.webui.protocol.v1.SubState;
-import com.soliscode.webui.protocol.v1.Subscribe;
-import com.soliscode.webui.protocol.v1.SubscribeReject;
-import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
-import com.soliscode.webui.protocol.v1.SubscribeUpdate;
-import com.soliscode.webui.protocol.v1.Subscribed;
-import com.soliscode.webui.protocol.v1.TableHealth;
-import com.soliscode.webui.protocol.v1.ViewportUpdate;
-import com.soliscode.webui.protocol.v1.Welcome;
+import com.soliscode.webui.protocol.generated.v1.ActionParams;
+import com.soliscode.webui.protocol.generated.v1.ActionParamsError;
+import com.soliscode.webui.protocol.generated.v1.ActionParamsGet;
+import com.soliscode.webui.protocol.generated.v1.Locate;
+import com.soliscode.webui.protocol.generated.v1.Located;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.Range;
+import com.soliscode.webui.protocol.generated.v1.Ranged;
+import com.soliscode.webui.protocol.generated.v1.RefreshOutcome;
+import com.soliscode.webui.protocol.generated.v1.Refreshed;
+import com.soliscode.webui.protocol.generated.v1.ResumeVerdict;
+import com.soliscode.webui.protocol.generated.v1.Resumed;
+import com.soliscode.webui.protocol.generated.v1.SubResume;
+import com.soliscode.webui.protocol.generated.v1.SubState;
+import com.soliscode.webui.protocol.generated.v1.Subscribe;
+import com.soliscode.webui.protocol.generated.v1.SubscribeReject;
+import com.soliscode.webui.protocol.generated.v1.SubscribeRejectCode;
+import com.soliscode.webui.protocol.generated.v1.SubscribeUpdate;
+import com.soliscode.webui.protocol.generated.v1.Subscribed;
+import com.soliscode.webui.protocol.generated.v1.TableHealth;
+import com.soliscode.webui.protocol.generated.v1.ViewportUpdate;
+import com.soliscode.webui.protocol.generated.v1.Welcome;
 import com.soliscode.webui.transport.spi.TableScope;
 import com.soliscode.webui.view.FilterCompileException;
 import com.soliscode.webui.view.LocateResult;
@@ -882,14 +882,14 @@ final class ResumableSession {
      * path, and this frame goes to every entitled client. The state is what a panel renders; the
      * reason belongs in the server log, where it already is.
      */
-    private static com.soliscode.webui.protocol.v1.TableStatus statusFrame(
+    private static com.soliscode.webui.protocol.generated.v1.TableStatus statusFrame(
             final com.soliscode.webui.transport.spi.TableStatus status) {
         final TableHealth health = switch (status.state()) {
             case LIVE -> TableHealth.TABLE_HEALTH_LIVE;
             case STALE -> TableHealth.TABLE_HEALTH_STALE;
             case ERROR -> TableHealth.TABLE_HEALTH_ERROR;
         };
-        return com.soliscode.webui.protocol.v1.TableStatus.newBuilder().setHealth(health).build();
+        return com.soliscode.webui.protocol.generated.v1.TableStatus.newBuilder().setHealth(health).build();
     }
 
     /** Register the listener told when this session's scope set changes (ADR-0035). */

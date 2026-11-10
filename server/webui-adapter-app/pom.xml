@@ -20,6 +20,11 @@
     their records/status onto the bus, and serves snapshots; exposes per-source readiness for
     /health/ready (M4.15 task #15).</description>
 
+  <properties>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>org.jspecify</groupId>
@@ -115,15 +120,6 @@
             </goals>
           </execution>
         </executions>
-      </plugin>
-      <plugin>
-        <groupId>org.jacoco</groupId>
-        <artifactId>jacoco-maven-plugin</artifactId>
-        <configuration>
-          <excludes>
-            <exclude>**/WebuiAdapterApplication.class</exclude>
-          </excludes>
-        </configuration>
       </plugin>
     </plugins>
   </build>

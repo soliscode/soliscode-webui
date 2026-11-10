@@ -19,6 +19,11 @@
     Framework-light — depends only on webui-common — so callers (e.g. the command-audit bridge) depend
     on the contract without dragging the SQL implementation.</description>
 
+  <properties>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.soliscode.webui</groupId>

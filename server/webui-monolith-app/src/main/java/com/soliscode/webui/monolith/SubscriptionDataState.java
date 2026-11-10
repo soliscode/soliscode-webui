@@ -7,7 +7,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.soliscode.webui.metadata.DeclaredFeed;
 import com.soliscode.webui.plugin.host.ScopeState;
-import com.soliscode.webui.protocol.v1.SubState;
+import com.soliscode.webui.protocol.generated.v1.SubState;
 import com.soliscode.webui.transport.spi.TableScope;
 
 /**

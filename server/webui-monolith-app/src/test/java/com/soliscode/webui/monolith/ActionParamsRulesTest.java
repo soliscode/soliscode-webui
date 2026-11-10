@@ -2,7 +2,7 @@ package com.soliscode.webui.monolith;
 
 import org.junit.jupiter.api.Test;
 
-import com.soliscode.webui.protocol.v1.ActionParamsGet;
+import com.soliscode.webui.protocol.generated.v1.ActionParamsGet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;

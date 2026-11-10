@@ -40,7 +40,8 @@
          module clears the floor today at LINE 0.8252 (288/349), 2.5 points of margin. Switching the gate
          off on day one would mean never hearing about the exact regression that theory worries about — a
          capability added to the kit with no reference double declaring it. If it ever bites, lower
-         jacoco.line.min HERE with the measured number recorded, rather than turning the check off. -->
+         jacoco.minimum.coverage HERE with the measured number recorded, rather than turning the check off. -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
   </properties>
 
   <dependencies>

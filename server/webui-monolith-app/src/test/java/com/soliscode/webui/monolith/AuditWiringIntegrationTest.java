@@ -13,7 +13,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 import com.soliscode.webui.command.CommandAudit;
 import com.soliscode.webui.common.field.FieldMap;
-import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;

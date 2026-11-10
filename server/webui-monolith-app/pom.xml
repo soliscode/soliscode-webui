@@ -196,6 +196,8 @@
   </dependencies>
 
   <properties>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
     <!-- The M1 freshness spike is a manual load measurement, not a build gate; excluded by default.
          Run it with: mvn test -pl server/webui-monolith-app -Dspike.excludedGroups= -Dtest=M1SpikeFreshnessTest -->
     <spike.excludedGroups>spike</spike.excludedGroups>
@@ -243,18 +245,6 @@
                compiled classes, as spring-boot-starter-parent would, so an IT that loads a main class
                gets one (this module does not inherit that parent). -->
           <classesDirectory>${project.build.outputDirectory}</classesDirectory>
-        </configuration>
-      </plugin>
-      <!-- Generated protobuf carries no jacoco/coverage obligation here; the app's own
-           skeleton code is small. Keep the default gate (line >= 0.80) lenient via the
-           module's own threshold until M1 adds substantive logic. -->
-      <plugin>
-        <groupId>org.jacoco</groupId>
-        <artifactId>jacoco-maven-plugin</artifactId>
-        <configuration>
-          <excludes>
-            <exclude>**/WebuiMonolithApplication.class</exclude>
-          </excludes>
         </configuration>
       </plugin>
     </plugins>

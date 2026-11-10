@@ -45,7 +45,7 @@ import com.soliscode.webui.plugin.host.ScopeState;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginDiscovery;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
-import com.soliscode.webui.protocol.v1.ColumnSchema;
+import com.soliscode.webui.protocol.generated.v1.ColumnSchema;
 import com.soliscode.webui.transport.inproc.InProcTransport;
 import com.soliscode.webui.transport.spi.DemandPublisher;
 import com.soliscode.webui.transport.spi.TableScope;

@@ -20,6 +20,11 @@
     (webui-repository-sql) and the SPI (webui-repository-spi); Micrometer metrics use webui-observability
     names. Framework-light — no Spring Boot (doc 12); the assembly wires it.</description>
 
+  <properties>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.soliscode.webui</groupId>

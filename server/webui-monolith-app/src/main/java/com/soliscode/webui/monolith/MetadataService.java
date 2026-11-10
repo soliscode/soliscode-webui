@@ -37,8 +37,8 @@ import com.soliscode.webui.metadata.MetadataRepository;
 import com.soliscode.webui.metadata.MetadataValidationException;
 import com.soliscode.webui.metadata.ValidationInputs;
 import com.soliscode.webui.metadata.ViewTypeCatalog;
-import com.soliscode.webui.protocol.v1.MetadataUpdate;
-import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.MetadataUpdate;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
 
 /**
  * Hosts the Metadata Service (doc 07) for the monolith: validates + publishes the bundled

@@ -19,6 +19,11 @@
     (the dual-run portability gate). The audit sink and the future workspace/settings/theme SQL
     repositories build on this; those will add Spring JDBC (a library, NO Spring Boot per doc 12).</description>
 
+  <properties>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.soliscode.webui</groupId>

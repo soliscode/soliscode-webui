@@ -24,10 +24,10 @@ import com.soliscode.webui.monolith.notification.SessionRegistry;
 import com.soliscode.webui.monolith.notification.SessionView;
 import com.soliscode.webui.monolith.notification.Severity;
 import com.soliscode.webui.plugin.host.PluginNotifications;
-import com.soliscode.webui.protocol.v1.MsgType;
-import com.soliscode.webui.protocol.v1.Notification;
-import com.soliscode.webui.protocol.v1.NotificationGap;
-import com.soliscode.webui.protocol.v1.Notifications;
+import com.soliscode.webui.protocol.generated.v1.MsgType;
+import com.soliscode.webui.protocol.generated.v1.Notification;
+import com.soliscode.webui.protocol.generated.v1.NotificationGap;
+import com.soliscode.webui.protocol.generated.v1.Notifications;
 import com.soliscode.webui.transport.spi.BusNotification;
 
 /**
@@ -269,7 +269,7 @@ public final class NotificationGateway {
                 .setEventClass(nz(event.eventClass()))
                 .setTsMicros(event.tsMicros());
         for (final NotificationAction action : event.actions()) {
-            builder.addActions(com.soliscode.webui.protocol.v1.NotificationAction.newBuilder()
+            builder.addActions(com.soliscode.webui.protocol.generated.v1.NotificationAction.newBuilder()
                     .setType(nz(action.type()))
                     .setLabel(nz(action.label()))
                     .setTarget(nz(action.target()))
@@ -278,13 +278,13 @@ public final class NotificationGateway {
         return builder.build();
     }
 
-    private static com.soliscode.webui.protocol.v1.Severity toProtoSeverity(final Severity severity) {
+    private static com.soliscode.webui.protocol.generated.v1.Severity toProtoSeverity(final Severity severity) {
         return switch (severity) {
-            case INFO -> com.soliscode.webui.protocol.v1.Severity.SEVERITY_INFO;
-            case SUCCESS -> com.soliscode.webui.protocol.v1.Severity.SEVERITY_SUCCESS;
-            case WARNING -> com.soliscode.webui.protocol.v1.Severity.SEVERITY_WARNING;
-            case ERROR -> com.soliscode.webui.protocol.v1.Severity.SEVERITY_ERROR;
-            case CRITICAL -> com.soliscode.webui.protocol.v1.Severity.SEVERITY_CRITICAL;
+            case INFO -> com.soliscode.webui.protocol.generated.v1.Severity.SEVERITY_INFO;
+            case SUCCESS -> com.soliscode.webui.protocol.generated.v1.Severity.SEVERITY_SUCCESS;
+            case WARNING -> com.soliscode.webui.protocol.generated.v1.Severity.SEVERITY_WARNING;
+            case ERROR -> com.soliscode.webui.protocol.generated.v1.Severity.SEVERITY_ERROR;
+            case CRITICAL -> com.soliscode.webui.protocol.generated.v1.Severity.SEVERITY_CRITICAL;
         };
     }
 

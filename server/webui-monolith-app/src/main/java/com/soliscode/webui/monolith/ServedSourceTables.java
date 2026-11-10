@@ -12,8 +12,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.metadata.AppDefinition;
-import com.soliscode.webui.protocol.v1.ColumnSchema;
-import com.soliscode.webui.protocol.v1.ColumnType;
+import com.soliscode.webui.protocol.generated.v1.ColumnSchema;
+import com.soliscode.webui.protocol.generated.v1.ColumnType;
 
 /**
  * The monolith's bus-fed served set, derived from the active Application Definition at startup

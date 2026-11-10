@@ -9,7 +9,7 @@ syntax = "proto3";
 
 package soliscode.swp.v1;
 
-option java_package = "com.soliscode.webui.protocol.v1";
+option java_package = "com.soliscode.webui.protocol.generated.v1";
 option java_multiple_files = true;
 
 // C→S: locate a row in the subscription's sorted order. Rides the Frame envelope's `sub_id` (which view)

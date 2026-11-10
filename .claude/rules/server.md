@@ -12,7 +12,35 @@ paths:
 
 Use the system `mvn`, not a wrapper. `mvn verify` runs every gate below, per module.
 
-## Checkstyle (`config/checkstyle/checkstyle.xml`)
+## The parent build (ADR-0051)
+
+The root POM inherits `com.soliscode:soliscode-parent:0.1.7` (`~/aidev/soliscode-parent`, installed in
+`~/.m2`; its guide is `docs/design/reference/build-and-test.md` there). The parent sets Java 25 and every
+gate plugin's version, and runs the gates: Checkstyle `soliscode/checkstyle.xml` on main and test code,
+ErrorProne + NullAway on main code, Javadoc (doclint `all`, warnings fail), JaCoCo line coverage, the
+enforcer and a licence check. Its **gate guard** (`soliscode-guard*`, at `validate`) fails the build
+when a child changes a gate, so:
+
+- Never set a gate plugin's version, its dependencies, or a property of the same name
+  (`maven-checkstyle-plugin.version`, `error-prone.version`, …) in a webui POM.
+- No JaCoCo `includes`/`excludes` anywhere at plugin level, and none in the parent's executions. Generated
+  code is left out by package name (`generated`, `artiogen`, `jmh_generated`), which is why buf's Java is
+  under `com.soliscode.webui.{protocol,bus}.generated.v1`.
+- What webui checks beyond the parent lives in executions whose ids don't start with `soliscode-`:
+  `webui-checkstyle`, `webui-branch-coverage`, `webui-enforcer`, `ban-native-deps`,
+  `ban-test-frameworks-outside-test-scope`, `webui-license-allowlist`, and ErrorProne on test code in
+  `default-testCompile`. Keep their configuration at execution level: plugin-level configuration merges
+  into the parent's gate executions too.
+- `.errorprone` (an empty file in a module's root) is the parent's trigger for ErrorProne + NullAway on
+  main code. Every module with main code has one; a new module needs one (the `webui-require-errorprone`
+  execution fails `validate` without it), and JSpecify `@Nullable` where null really flows.
+- Every module with main code sets `jacoco.minimum.coverage` (0.80, or a measured floor recorded in its
+  POM). There is no default; the guard refuses a module without one.
+
+## Checkstyle (`config/checkstyle/checkstyle.xml`, the `webui-checkstyle` execution)
+
+The parent's `soliscode/checkstyle.xml` runs too (`soliscode-checkstyle`): among others `FinalParameters`,
+`ConstantName`, and camelCase test method names (no underscores). webui's own rules:
 
 - `ImportOrder`: `java` → `javax` → `jakarta` → `net` → `org` → `com`; within `com`, `com.fasterxml`
   before `com.soliscode`.
@@ -23,9 +51,10 @@ Use the system `mvn`, not a wrapper. `mvn verify` runs every gate below, per mod
 
 ## Coverage and test-count guards
 
-- JaCoCo: line ≥ 0.80 everywhere; branch ≥ 0.90 in `webui-protocol`, `webui-conflation`,
-  `webui-view-engine`. The check only sees tests that ran, so a single-class run can trip it: run the
-  whole module (`mvn verify -pl <module>`).
+- JaCoCo: line ≥ `jacoco.minimum.coverage` (the parent's `soliscode-coverage-check`; 0.80 in every
+  module); branch ≥ 0.90 in `webui-protocol`, `webui-conflation`, `webui-expr` and `webui-view-engine`
+  (webui's `webui-branch-coverage`, `jacoco.branch.min`). The check only sees tests that ran, so a
+  single-class run can trip it: run the whole module (`mvn verify -pl <module>`).
 - `failIfNoTests` (#215, ADR-0037): a module where no test *executed* fails rather than reporting
   `Tests run: 0`. A module with no tests yet builds with `-DskipTests` or sets
   `<failIfNoTests>false</failIfNoTests>`.
@@ -35,10 +64,10 @@ Use the system `mvn`, not a wrapper. `mvn verify` runs every gate below, per mod
 
 ## Enforcer
 
-Dependency convergence runs in `mvn verify`. The `ban-native-deps` execution keeps OSHI/JNA out of
-every scope but `test` (ADR-0024). After touching that rule, run `tools/enforcer-selftest/selftest.sh`
-(after one `mvn verify`; it resolves offline). The license policy is separate:
-`mvn -P license-check verify`.
+Dependency convergence (the parent's `soliscode-enforcer`) runs in `mvn verify`. The `ban-native-deps`
+execution keeps OSHI/JNA out of every scope but `test` (ADR-0024). After touching that rule, run
+`tools/enforcer-selftest/selftest.sh` (after one `mvn verify`; it resolves offline). The license policy
+is separate: `mvn -P license-check verify`.
 
 ## Plugin template gate: `tools/plugin-template/verify.sh`
 
@@ -66,6 +95,9 @@ template is in no reactor and has no parent by design (it is shaped like an out-
 - Every pom's version is `${revision}` (ADR-0043). Sibling dependencies are `${project.version}`,
   never a literal, or a release ships depending on a SNAPSHOT.
 - After changing a module a downstream module or test depends on, reinstall it:
-  `mvn -o install -pl <module> -DskipTests` (add `-Djacoco.skip=true` if no tests run).
+  `mvn -o install -pl <module> -DskipTests` (add `-Djacoco.check.skip=true` if no tests run: the coverage
+  checks set their own `skip`, so `-Djacoco.skip=true` skips only the agent and the report, and a stale
+  `target/jacoco.exec` would still be checked).
 - A non-clean package can jar classes an IDE compiled into `target/`; use `clean` when building
-  something you will ship or test as an artifact.
+  something you will ship or test as an artifact. The same rewrite mid-build shows as JaCoCo "execution
+  data … does not match" for every class of a module, failing its line check; rebuild with `clean`.

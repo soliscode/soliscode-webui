@@ -18,6 +18,11 @@
     immutable catalog, validates and routes COMMAND submissions over the Transport SPI, and tracks the
     ACK→RESULT/REJECT/TIMEOUT lifecycle with idempotency and audit (M5.18).</description>
 
+  <properties>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>org.jspecify</groupId>

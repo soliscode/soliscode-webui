@@ -6,7 +6,7 @@ import java.util.concurrent.ExecutionException;
 
 import org.junit.jupiter.api.Test;
 
-import com.soliscode.webui.bus.v1.BusSnapshotChunk;
+import com.soliscode.webui.bus.generated.v1.BusSnapshotChunk;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;

@@ -18,6 +18,11 @@
     repository (doc 07; modules/server-core-modules.md §webui-metadata). The Metadata Service rejects
     invalid definitions at publish time with precise errors.</description>
 
+  <properties>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>org.jspecify</groupId>

@@ -21,6 +21,8 @@
     server virtual-table CEL language. Dependencies: JDK only.</description>
 
   <properties>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
     <!-- A hand-written tokenizer/parser is dense branching whose whole contract is which sources it
          accepts: hold it to the same branch bar as the protocol/conflation/view-engine modules. -->
     <jacoco.branch.min>0.90</jacoco.branch.min>
