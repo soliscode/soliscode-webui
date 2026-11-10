@@ -14,10 +14,14 @@ so it can be selftested (`release_lib.py selftest`) instead of living in shell o
     npm-consumer DIR V OUT        D7.4: write the scratch npm consumer (overrides -> file:)
     npm-check-installed OUT V     D7.4: each package resolved at V with every exports target present
     tsc-check OUTPUT              D7.4: tsc errors in OUR packages fail; third-party .d.ts errors are listed
-    maven-publish STAGING REPO V  D6: copy */V only, MERGE maven-metadata.xml (+ checksums)
+    maven-publish STAGING REPO V  D6: copy */V only, and the parent POM the root names; MERGE maven-metadata.xml
+    parent-gav                    ADR-0051 D6: the root pom.xml's <parent>, as G:A:V
+    parent-pom M2                 ADR-0051 D6: the installed parent POM's path in the local repo M2; refuse if missing
+    check-parent REPO_URL M2      ADR-0051 D6: REPO holds the parent POM, byte-identical to M2's installed one
     pack-zip PACKDIR OUT          ADR-0046 D3: zip a built pack's dist/ as <id>/..., reproducibly
     pack-pom ID V OUT             ADR-0046 D3: render tools/release/pack-pom.xml; refuse anything uninterpolated
-    resolved-from M2 V REPO_ID    #292: every com.soliscode.webui:*:V in the local repo M2 came from REPO_ID
+    resolved-from M2 V REPO_ID [G:A:V]  #292: every com.soliscode.webui:*:V in the local repo M2 came from
+                                  REPO_ID; and so did G:A:V, when given (the parent, ADR-0051 D6)
     issues FROM TO                D8: the issues merged in FROM..TO, from first-parent merge subjects
     selftest
 """
@@ -623,6 +627,75 @@ def cmd_tsc_check(output_path):
     return 0
 
 
+# ---------------------------------------------------------------------------- ADR-0051 D6: the parent
+def parent_gav(root_pom):
+    """(groupId, artifactId, version) of the root pom's <parent>: every released webui POM reaches it
+    through webui-parent (flatten's resolveCiFriendliesOnly keeps it), so a release must carry its POM.
+    Read from the POM, never hard-coded, so a parent bump needs no tooling change. Refuses a root with no
+    parent, or one whose coordinates are incomplete, a SNAPSHOT or a property: the release could not
+    carry a fixed file for it."""
+    el = pom(root_pom).find("m:parent", NS)
+    if el is None:
+        die(f"parent-gav: {root_pom} names no <parent>; ADR-0051 D6 expects com.soliscode:soliscode-parent")
+    gav = tuple(text(el, f"m:{t}") for t in ("groupId", "artifactId", "version"))
+    if not all(gav) or any("$" in c or "SNAPSHOT" in c for c in gav):
+        die(f"parent-gav: the <parent> of {root_pom} is {gav}: not a fixed release coordinate")
+    return gav
+
+
+def parent_dir(repo, gav):
+    g, a, v = gav
+    return os.path.join(repo, *g.split("."), a, v)
+
+
+def installed_parent_pom(m2, gav):
+    path = os.path.join(parent_dir(m2, gav), f"{gav[1]}-{gav[2]}.pom")
+    if not os.path.isfile(path):
+        die(f"parent-pom: {':'.join(gav)} is not installed in {m2} ({path} is missing); install the parent "
+            f"(its own release) before releasing webui")
+    return path
+
+
+def parent_repo_problems(repo, m2, gav):
+    """What is wrong with the parent POM in the repository REPO (a directory): it must be there, and every
+    *.pom in its version directory must be byte-identical to the installed file the build used."""
+    want = installed_parent_pom(m2, gav)
+    d = parent_dir(repo, gav)
+    name = f"{gav[1]}-{gav[2]}.pom"
+    poms = sorted(f for f in os.listdir(d) if f.endswith(".pom")) if os.path.isdir(d) else []
+    if name not in poms:
+        return [f"{':'.join(gav)}: {os.path.join(d, name)} is not in the repository"]
+    return [f"{':'.join(gav)}: {os.path.join(d, f)} differs from the installed {want}"
+            for f in poms if not filecmp.cmp(want, os.path.join(d, f), shallow=False)]
+
+
+def file_repo(url):
+    if not url.startswith("file://"):
+        die(f"{url} is not a file:// repository; the GitLab path (ADR-0043 D10) is not built")
+    return url[len("file://"):]
+
+
+def cmd_parent_gav():
+    print(":".join(parent_gav(os.path.join(ROOT, "pom.xml"))))
+    return 0
+
+
+def cmd_parent_pom(m2):
+    print(installed_parent_pom(m2, parent_gav(os.path.join(ROOT, "pom.xml"))))
+    return 0
+
+
+def cmd_check_parent(repo_url, m2):
+    gav = parent_gav(os.path.join(ROOT, "pom.xml"))
+    problems = parent_repo_problems(file_repo(repo_url), m2, gav)
+    for p in problems:
+        print(f"  - {p}")
+    if problems:
+        die(f"check-parent: {repo_url} does not carry the parent POM the build used (ADR-0051 D6)")
+    print(f"check-parent: {repo_url} holds {':'.join(gav)}, byte-identical to the installed POM")
+    return 0
+
+
 # ---------------------------------------------------------------------------------------------- D6
 def write_atomic(path, data):
     """Write via a temp file and rename, so an interrupt leaves the old file or the new one, never half."""
@@ -667,50 +740,67 @@ def merge_metadata(existing_xml, staged_xml, version):
     return ET.tostring(base, encoding="unicode", xml_declaration=True) + "\n"
 
 
-def maven_publish(staging, repo, version):
+def publish_artifact(src_art, dst_art, version, label, repo):
+    """Copy SRC_ART/VERSION into DST_ART/VERSION and merge DST_ART's maven-metadata.xml.
+
+    Idempotent, so a publish interrupted part-way can be RESUMED: a version already present is accepted
+    only if every file is byte-identical to staging (this release, copied before the interrupt; or, for
+    the parent, an earlier release on the same parent version). Anything else already there is a
+    different artifact, and immutability refuses it. A partial copy is completed file by file under the
+    same rule."""
+    src, dst = os.path.join(src_art, version), os.path.join(dst_art, version)
+    if os.path.exists(dst):
+        # A `.part` file is only ever ours: a copy interrupted mid-file. Drop it and copy again.
+        for f in os.listdir(dst):
+            if f.startswith(".") and f.endswith(".part"):
+                os.remove(os.path.join(dst, f))
+        extra = sorted(set(os.listdir(dst)) - set(os.listdir(src)))
+        differ = [f for f in os.listdir(dst) if f in os.listdir(src)
+                  and not filecmp.cmp(os.path.join(src, f), os.path.join(dst, f), shallow=False)]
+        if extra or differ:
+            die(f"maven-publish: {label}:{version} already exists in {repo} and is NOT this release "
+                f"(extra {extra}, different {differ}); a release is immutable")
+    os.makedirs(dst, exist_ok=True)
+    for f in sorted(os.listdir(src)):
+        if not os.path.exists(os.path.join(dst, f)):
+            tmp = os.path.join(dst, f".{f}.part")
+            shutil.copyfile(os.path.join(src, f), tmp)
+            with open(tmp, "rb") as fh:
+                os.fsync(fh.fileno())   # durable BEFORE the rename, so a renamed file is never short
+            os.replace(tmp, os.path.join(dst, f))
+    meta_dst = os.path.join(dst_art, "maven-metadata.xml")
+    existing = open(meta_dst, encoding="utf-8").read() if os.path.exists(meta_dst) else None
+    staged = open(os.path.join(src_art, "maven-metadata.xml"), encoding="utf-8").read()
+    write_atomic(meta_dst, merge_metadata(existing, staged, version).encode("utf-8"))
+    checksums(meta_dst)
+
+
+def maven_publish(staging, repo, version, parent):
+    """Publish every com.soliscode.webui:*:VERSION in STAGING, and the parent POM PARENT (G, A, V) that
+    every released webui POM names (ADR-0051 D6): without it no consumer resolves any module."""
     src_group = os.path.join(staging, *GROUP.split("."))
     dst_group = os.path.join(repo, *GROUP.split("."))
     artifacts = sorted(a for a in os.listdir(src_group) if os.path.isdir(os.path.join(src_group, a, version)))
     if not artifacts:
         die(f"maven-publish: staging holds no {version}")
-    # Idempotent, so a publish interrupted part-way can be RESUMED: an artifact already present is
-    # accepted only if every file is byte-identical to staging (it is this release, copied before the
-    # interrupt). Anything else already there is a different release, and immutability refuses it.
-    # A partial copy of ONE artifact is completed file by file under the same rule.
+    pg, pa, pv = parent
+    if not os.path.isdir(parent_dir(staging, parent)):
+        die(f"maven-publish: staging holds no {pg}:{pa}:{pv}, the parent every webui POM names (ADR-0051 D6)")
+    # The parent FIRST: same copy, same immutability rule, so a later release on the same parent version
+    # accepts the byte-identical files and refuses different ones, and a refusal comes before any module
+    # is copied (no module is ever published without the parent it names).
+    publish_artifact(os.path.dirname(parent_dir(staging, parent)), os.path.dirname(parent_dir(repo, parent)),
+                     pv, f"{pg}:{pa}", repo)
     for a in artifacts:
-        src, dst = os.path.join(src_group, a, version), os.path.join(dst_group, a, version)
-        if os.path.exists(dst):
-            # A `.part` file is only ever ours: a copy interrupted mid-file. Drop it and copy again.
-            for f in os.listdir(dst):
-                if f.startswith(".") and f.endswith(".part"):
-                    os.remove(os.path.join(dst, f))
-            extra = sorted(set(os.listdir(dst)) - set(os.listdir(src)))
-            differ = [f for f in os.listdir(dst) if f in os.listdir(src)
-                      and not filecmp.cmp(os.path.join(src, f), os.path.join(dst, f), shallow=False)]
-            if extra or differ:
-                die(f"maven-publish: {a}:{version} already exists in {repo} and is NOT this release "
-                    f"(extra {extra}, different {differ}); a release is immutable")
-        os.makedirs(dst, exist_ok=True)
-        for f in sorted(os.listdir(src)):
-            if not os.path.exists(os.path.join(dst, f)):
-                tmp = os.path.join(dst, f".{f}.part")
-                shutil.copyfile(os.path.join(src, f), tmp)
-                with open(tmp, "rb") as fh:
-                    os.fsync(fh.fileno())   # durable BEFORE the rename, so a renamed file is never short
-                os.replace(tmp, os.path.join(dst, f))
-        meta_dst = os.path.join(dst_group, a, "maven-metadata.xml")
-        existing = open(meta_dst, encoding="utf-8").read() if os.path.exists(meta_dst) else None
-        staged = open(os.path.join(src_group, a, "maven-metadata.xml"), encoding="utf-8").read()
-        write_atomic(meta_dst, merge_metadata(existing, staged, version).encode("utf-8"))
-        checksums(meta_dst)
+        publish_artifact(os.path.join(src_group, a), os.path.join(dst_group, a), version, a, repo)
     return artifacts
 
 
 def cmd_maven_publish(staging, repo_url, version):
-    if not repo_url.startswith("file://"):
-        die(f"maven-publish: {repo_url} is not a file:// repository; the GitLab path (ADR-0043 D10) is not built")
-    artifacts = maven_publish(staging, repo_url[len("file://"):], version)
-    print(f"maven-publish: {len(artifacts)} artifacts at {version} into {repo_url}; metadata merged")
+    parent = parent_gav(os.path.join(ROOT, "pom.xml"))
+    artifacts = maven_publish(staging, file_repo(repo_url), version, parent)
+    print(f"maven-publish: {len(artifacts)} artifacts at {version}, and the parent {':'.join(parent)}, "
+          f"into {repo_url}; metadata merged")
     return 0
 
 
@@ -728,14 +818,17 @@ def issues(log):
     return out
 
 
-def resolved_from_problems(m2, version, repo_id):
-    """(count, problems): the com.soliscode.webui:*:V directories in the local repository M2, and every file
-    in them that Maven's `_remote.repositories` records as fetched from a repository other than REPO_ID.
+def resolved_from_problems(m2, version, repo_id, extra=()):
+    """(count, problems): the com.soliscode.webui:*:V directories in the local repository M2, plus each
+    (G, A, V) in EXTRA, and every file in them that Maven's `_remote.repositories` records as fetched from
+    a repository other than REPO_ID.
 
     A check that resolves from a repository it was GIVEN must prove that repository was asked. A
     ~/.m2/settings.xml repository with the same id REPLACES a POM's (#292), and a settings repository or
     mirror is asked first, so "it built" proves nothing about where the artifacts came from. Nothing
-    resolved is a problem too: a check that resolved nothing proved nothing.
+    resolved is a problem too: a check that resolved nothing proved nothing, and an EXTRA coordinate
+    (the parent POM, ADR-0051 D6) that is absent was not resolved at all. A locally INSTALLED file (a
+    record with an empty id, as `install` writes) is served for any repository id, so it fails too.
     """
     base = os.path.join(m2, *GROUP.split("."))
     artifacts = os.listdir(base) if os.path.isdir(base) else []
@@ -743,6 +836,12 @@ def resolved_from_problems(m2, version, repo_id):
     if not dirs:
         return 0, [f"no {GROUP}:*:{version} in {m2}: nothing was resolved"]
     problems = []
+    for g, a, v in extra:
+        d = os.path.join(m2, *g.split("."), a, v)
+        if os.path.isdir(d):
+            dirs.append(d)
+        else:
+            problems.append(f"no {g}:{a}:{v} in {m2}: it was not resolved")
     for d in dirs:
         artifact = os.path.basename(os.path.dirname(d))
         try:
@@ -758,8 +857,11 @@ def resolved_from_problems(m2, version, repo_id):
     return len(dirs), problems
 
 
-def cmd_resolved_from(m2, version, repo_id):
-    count, problems = resolved_from_problems(m2, version, repo_id)
+def cmd_resolved_from(m2, version, repo_id, gav=None):
+    extra = [tuple(gav.split(":"))] if gav else []
+    if any(len(c) != 3 or not all(c) for c in extra):
+        die(f"resolved-from: {gav!r} is not G:A:V")
+    count, problems = resolved_from_problems(m2, version, repo_id, extra)
     for p in problems:
         print(f"    {p}")
     print(f"    {count} artifact(s) checked; each must record the repository {repo_id}")
@@ -886,9 +988,46 @@ def selftest():
     check("a third-party .d.ts error does not count", len(theirs), 1)
     check("an error with no location counts", tsc_ours("error TS2688: Cannot find type definition file for 'react'.\n")[0] != [], True)
     check("src/gen is matched as a segment", ignored_offender("client/packages/x/src/genre/a.ts") is not None, True)
+    def refuses(fn, *args):
+        try:
+            fn(*args)
+            return False
+        except SystemExit:
+            return True
+
+    # ADR-0051 D6: the parent's coordinates come from the root pom's <parent>.
+    parent = ("com.soliscode", "soliscode-parent", "0.1.7")
+    with tempfile.TemporaryDirectory() as tmp:
+        def root_pom(body):
+            path = os.path.join(tmp, "pom.xml")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(f'<project xmlns="{NS["m"]}"><modelVersion>4.0.0</modelVersion>{body}'
+                        f'<artifactId>webui-parent</artifactId></project>')
+            return path
+        check("the parent is read from the root pom's <parent>",
+              parent_gav(root_pom("<parent><groupId>com.soliscode</groupId><artifactId>soliscode-parent"
+                                  "</artifactId><version>0.1.7</version><relativePath/></parent>")), parent)
+        check("a root with no <parent> is refused", refuses(parent_gav, root_pom("")), True)
+        check("a parent version that is a property is refused",
+              refuses(parent_gav, root_pom("<parent><groupId>g</groupId><artifactId>p</artifactId>"
+                                           "<version>${x}</version></parent>")), True)
+
+    def stage_parent(staging, body, stamp="2"):
+        d = os.path.join(staging, "com", "soliscode", "soliscode-parent")
+        os.makedirs(os.path.join(d, "0.1.7"), exist_ok=True)
+        for name, data in (("soliscode-parent-0.1.7.pom", body),
+                           ("soliscode-parent-0.1.7.pom.sha1", hashlib.sha1(body.encode()).hexdigest())):
+            with open(os.path.join(d, "0.1.7", name), "w") as f:
+                f.write(data)
+        with open(os.path.join(d, "maven-metadata.xml"), "w") as f:
+            f.write("<metadata><groupId>com.soliscode</groupId><artifactId>soliscode-parent</artifactId>"
+                    f"<versioning><release>0.1.7</release><versions><version>0.1.7</version></versions>"
+                    f"<lastUpdated>{stamp}</lastUpdated></versioning></metadata>")
+
     # D6: two prior versions survive a publish, and an existing version is refused.
     with tempfile.TemporaryDirectory() as tmp:
         staging, repo = os.path.join(tmp, "s"), os.path.join(tmp, "r")
+        stage_parent(staging, "<project>parent</project>")
         art = os.path.join(*GROUP.split("."), "webui-x")
         for v in ("0.1.1", "0.1.2"):
             os.makedirs(os.path.join(repo, art, v))
@@ -902,35 +1041,81 @@ def selftest():
             f.write("<metadata><groupId>g</groupId><artifactId>webui-x</artifactId><versioning><release>0.1.3"
                     "</release><versions><version>0.1.3</version></versions><lastUpdated>2</lastUpdated>"
                     "</versioning></metadata>")
-        maven_publish(staging, repo, "0.1.3")
+        maven_publish(staging, repo, "0.1.3", parent)
         merged = ET.parse(os.path.join(repo, art, "maven-metadata.xml")).getroot()
         check("metadata keeps prior versions", [v.text for v in merged.iter("version")], ["0.1.1", "0.1.2", "0.1.3"])
         check("metadata release is the new version", merged.findtext("versioning/release"), "0.1.3")
         sha1 = open(os.path.join(repo, art, "maven-metadata.xml.sha1")).read()
         check("metadata checksum is regenerated",
               sha1, hashlib.sha1(open(os.path.join(repo, art, "maven-metadata.xml"), "rb").read()).hexdigest())
-        check("re-publishing the SAME release is accepted (resume)", maven_publish(staging, repo, "0.1.3"), ["webui-x"])
+        check("re-publishing the SAME release is accepted (resume)", maven_publish(staging, repo, "0.1.3", parent), ["webui-x"])
         # an interrupt part-way: the version dir exists with only some files
         os.remove(os.path.join(repo, art, "0.1.3", "webui-x-0.1.3.jar"))
         open(os.path.join(staging, art, "0.1.3", "webui-x-0.1.3.pom"), "w").write("<project/>")
-        maven_publish(staging, repo, "0.1.3")
+        maven_publish(staging, repo, "0.1.3", parent)
         check("a partial copy is completed on resume", sorted(os.listdir(os.path.join(repo, art, "0.1.3"))),
               ["webui-x-0.1.3.jar", "webui-x-0.1.3.pom"])
         # an interrupt MID-FILE: a leftover .part and no final file
         os.remove(os.path.join(repo, art, "0.1.3", "webui-x-0.1.3.pom"))
         open(os.path.join(repo, art, "0.1.3", ".webui-x-0.1.3.pom.part"), "w").write("<proj")
-        maven_publish(staging, repo, "0.1.3")
+        maven_publish(staging, repo, "0.1.3", parent)
         check("an interrupted copy (.part left behind) is resumed", sorted(os.listdir(os.path.join(repo, art, "0.1.3"))),
               ["webui-x-0.1.3.jar", "webui-x-0.1.3.pom"])
         check("a publish leaves no temp file behind in the artifact dir",
               [f for f in os.listdir(os.path.join(repo, art)) if f.endswith(".part")], [])
         open(os.path.join(repo, art, "0.1.3", "webui-x-0.1.3.jar"), "w").write("different bytes")
-        try:
-            maven_publish(staging, repo, "0.1.3")
-            refused = False
-        except SystemExit:
-            refused = True
-        check("a DIFFERENT artifact at the same version is refused", refused, True)
+        check("a DIFFERENT artifact at the same version is refused",
+              refuses(maven_publish, staging, repo, "0.1.3", parent), True)
+
+    # ADR-0051 D6: the parent POM is published beside the modules, under the same immutability rule, and
+    # the consumer check's helper (check-parent) proves the repository holds the bytes the build used.
+    with tempfile.TemporaryDirectory() as tmp:
+        m2, repo = os.path.join(tmp, "m2"), os.path.join(tmp, "r")
+        stage_parent(m2, "<project>parent</project>")          # the installed parent, in ~/.m2's layout
+        pdir = os.path.join(repo, "com", "soliscode", "soliscode-parent")
+
+        def release(v, parent_body, stamp):
+            staging = os.path.join(tmp, f"s-{v}")
+            os.makedirs(os.path.join(staging, art, v))
+            open(os.path.join(staging, art, v, f"webui-x-{v}.pom"), "w").write("<project/>")
+            with open(os.path.join(staging, art, "maven-metadata.xml"), "w") as f:
+                f.write(f"<metadata><groupId>g</groupId><artifactId>webui-x</artifactId><versioning>"
+                        f"<versions><version>{v}</version></versions><lastUpdated>{stamp}</lastUpdated>"
+                        f"</versioning></metadata>")
+            if parent_body is not None:
+                stage_parent(staging, parent_body, stamp)
+            return staging
+
+        check("the consumer check fails on a repository without the parent (D6's mutation: parent left out)",
+              len(parent_repo_problems(repo, m2, parent)), 1)
+        maven_publish(release("0.1.3", "<project>parent</project>", "3"), repo, "0.1.3", parent)
+        check("the parent's version directory is published",
+              sorted(os.listdir(os.path.join(pdir, "0.1.7"))) if os.path.isdir(os.path.join(pdir, "0.1.7")) else [],
+              ["soliscode-parent-0.1.7.pom", "soliscode-parent-0.1.7.pom.sha1"])
+        meta = os.path.join(pdir, "maven-metadata.xml")
+        check("the parent's metadata is published",
+              ET.parse(meta).getroot().findtext("versioning/release") if os.path.isfile(meta) else None, "0.1.7")
+        check("the consumer check passes on the published repository", parent_repo_problems(repo, m2, parent), [])
+        maven_publish(release("0.1.4", "<project>parent</project>", "4"), repo, "0.1.4", parent)
+        check("a later release on the same parent version, byte-identical, is accepted",
+              [v.text for v in ET.parse(meta).getroot().iter("version")] if os.path.isfile(meta) else None,
+              ["0.1.7"])
+        check("a later release on the same parent version with DIFFERENT bytes is refused",
+              refuses(maven_publish, release("0.1.5", "<project>other</project>", "5"), repo, "0.1.5", parent),
+              True)
+        check("the 0.1.5 refused for its parent published no module", os.path.exists(os.path.join(repo, art, "0.1.5")),
+              False)
+        check("a staging without the parent is refused",
+              refuses(maven_publish, release("0.1.6", None, "6"), repo, "0.1.6", parent), True)
+        check("the 0.1.6 refused for its parent published nothing", os.path.exists(os.path.join(repo, art, "0.1.6")),
+              False)
+        os.makedirs(os.path.join(pdir, "0.1.7"), exist_ok=True)
+        with open(os.path.join(pdir, "0.1.7", "soliscode-parent-0.1.7.pom"), "w") as f:
+            f.write("<project>tampered</project>")
+        check("the consumer check fails on a parent that differs from the installed one",
+              len(parent_repo_problems(repo, m2, parent)), 1)
+        check("the consumer check refuses when the parent is not installed",
+              refuses(parent_repo_problems, repo, os.path.join(tmp, "empty"), parent), True)
     # #292
     with tempfile.TemporaryDirectory() as m2:
         check("nothing resolved is a problem", len(resolved_from_problems(m2, "0.1.3", "r")[1]), 1)
@@ -950,6 +1135,18 @@ def selftest():
         resolved("webui-d")
         check("an artifact with no record (installed, not resolved) fails",
               len(resolved_from_problems(m2, "0.1.3", "r")[1]), 2)
+    with tempfile.TemporaryDirectory() as m2:
+        os.makedirs(os.path.join(m2, "com", "soliscode", "webui", "webui-a", "0.1.3"))
+        open(os.path.join(m2, "com", "soliscode", "webui", "webui-a", "0.1.3", "_remote.repositories"),
+             "w").write("webui-a-0.1.3.pom>r=\n")
+        check("a parent that was not resolved at all fails", len(resolved_from_problems(m2, "0.1.3", "r", [parent])[1]), 1)
+        pd = os.path.join(m2, "com", "soliscode", "soliscode-parent", "0.1.7")
+        os.makedirs(pd)
+        open(os.path.join(pd, "_remote.repositories"), "w").write("soliscode-parent-0.1.7.pom>=\n")
+        check("a locally INSTALLED parent (served for any id) fails",
+              resolved_from_problems(m2, "0.1.3", "r", [parent])[1], ["soliscode-parent-0.1.7.pom>="])
+        open(os.path.join(pd, "_remote.repositories"), "w").write("soliscode-parent-0.1.7.pom>r=\n")
+        check("a parent resolved from the repository passes", resolved_from_problems(m2, "0.1.3", "r", [parent]), (2, []))
     # D8
     log = ("Merge branch 'feat/m5.249-knip-redundant-entries' into 'main'\nM5.249 (2/2): x\n"
            "Merge branch 'feat/m5.247-sast-timeout' into 'main'\n")
@@ -972,9 +1169,11 @@ def main(argv):
         "npm-check-staging": (cmd_npm_check_staging, 3), "npm-consumer": (cmd_npm_consumer, 3),
         "npm-check-installed": (cmd_npm_check_installed, 2), "maven-publish": (cmd_maven_publish, 3),
         "issues": (cmd_issues, 2), "tsc-check": (cmd_tsc_check, 1), "selftest": (selftest, 0),
-        "pack-zip": (cmd_pack_zip, 2), "pack-pom": (cmd_pack_pom, 3), "resolved-from": (cmd_resolved_from, 3),
+        "pack-zip": (cmd_pack_zip, 2), "pack-pom": (cmd_pack_pom, 3), "resolved-from": (cmd_resolved_from, (3, 4)),
+        "parent-gav": (cmd_parent_gav, 0), "parent-pom": (cmd_parent_pom, 1), "check-parent": (cmd_check_parent, 2),
     }
-    if not argv or argv[0] not in commands or len(argv) - 1 != commands[argv[0]][1]:
+    arity = commands[argv[0]][1] if argv and argv[0] in commands else None
+    if arity is None or len(argv) - 1 not in (arity if isinstance(arity, tuple) else (arity,)):
         print(__doc__, file=sys.stderr)
         return 2
     fn, _ = commands[argv[0]]
