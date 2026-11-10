@@ -228,10 +228,11 @@ The switch MR removes the prep executions the parent supersedes.
   `integration:monolith`, which builds the server for its e2e, in `.gitlab-ci.yml`) run with a CI-local
   `maven.repo.local`, and no repository they can reach holds SolisCode's artifacts. From prep 1 on they
   can't resolve `soliscode-build-tools` (a Checkstyle plugin dependency), and from the switch on
-  `soliscode-parent` too. **Resolved (#332)** without a remote repository, since SolisCode's releases
+  `soliscode-parent` too. **Addressed (#332)** without a remote repository, since SolisCode's releases
   stay local until webui's 1.0.0: each of those jobs first runs `tools/ci/install-soliscode-parent.sh`,
   which reads the parent version from the root POM, finds that release's commit in soliscode-parent's
   `RELEASES.md`, and builds the parent and build-tools at that commit into the job's `maven.repo.local`
   (the same POMs and jar contents as the local release). CI therefore needs the release's entry on
-  soliscode-parent's `main` on GitLab, and soliscode-parent's CI job token allowlist to include webui.
+  soliscode-parent's `main` on GitLab, and soliscode-parent's CI job token allowlist to include webui. Not yet run in GitLab CI, whose jobs fail
+  with `ci_quota_exceeded`; it was run in the jobs' image (`maven:3.9-eclipse-temurin-25`).
 - Java code that imports the generated protobuf classes changes its imports (D4).

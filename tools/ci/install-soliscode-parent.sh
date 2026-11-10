@@ -27,6 +27,9 @@ version=$(sed -n '/<parent>/,/<\/parent>/{s:.*<version>\(.*\)</version>.*:\1:p;}
 # Where mvn installs: MAVEN_OPTS's -Dmaven.repo.local, else Maven's default.
 repo_local=$(sed -n 's/.*-Dmaven\.repo\.local=\([^ ]*\).*/\1/p' <<< "${MAVEN_OPTS:-}")
 repo_local=${repo_local:-$HOME/.m2/repository}
+# Absolute, since the build runs in the clone, and passed to mvn explicitly: a relative path would install into
+# the clone, which is deleted on exit.
+[[ "$repo_local" == /* ]] || repo_local="$PWD/$repo_local"
 pom="$repo_local/com/soliscode/soliscode-parent/$version/soliscode-parent-$version.pom"
 jar="$repo_local/com/soliscode/soliscode-build-tools/$version/soliscode-build-tools-$version.jar"
 if [[ -s "$pom" && -s "$jar" ]]; then
@@ -54,18 +57,27 @@ short=$(awk -v v="$version" '
 ' RELEASES.md)
 [[ -n "$short" ]] || die "soliscode-parent's RELEASES.md has no entry with a commit for $version"
 commit=$(git rev-parse --verify --quiet "$short^{commit}") \
-    || die "RELEASES.md gives $version's commit as $short, which is not in soliscode-parent's history"
-git merge-base --is-ancestor "$commit" origin/main \
-    || die "$version's commit $short is not on soliscode-parent's main"
+    || die "RELEASES.md gives $version's commit as $short, which names no single commit in soliscode-parent's history"
+# release.sh builds at HEAD, then commits "Release 0.1.N" (RELEASES.md only) on top: the recorded commit is
+# that commit's parent. Checked here, so a hand-edited entry cannot build other gates under the version.
+# awk reads to the end: an early exit would SIGPIPE git log, and pipefail would end the script without a message.
+release=$(git log --format='%H %P %s' origin/main \
+    | awk -v v="$version" '!found && $3 == "Release" && $4 == v && NF == 4 { print $1; found = 1 }')
+[[ -n "$release" ]] || die "soliscode-parent's main has no 'Release $version' commit"
+[[ "$(git rev-parse "$release^")" == "$commit" ]] \
+    || die "RELEASES.md gives $version's commit as $short, but the parent of 'Release $version' is $(git rev-parse --short "$release^")"
+[[ "$(git diff --name-only "$commit" "$release")" == "RELEASES.md" ]] \
+    || die "the 'Release $version' commit changes more than RELEASES.md"
 
 git checkout --quiet --detach "$commit"
 echo "install-soliscode-parent.sh: building soliscode-parent $version from $short into $repo_local"
 # The parent POM and the build-tools jar only: the child projects in soliscode-parent-it are its own tests,
 # and release.sh ran them, green, for this commit.
-mvn -B --no-transfer-progress -Drevision="$version" -DskipTests -pl .,soliscode-build-tools install
+mvn -B --no-transfer-progress -Dmaven.repo.local="$repo_local" -Drevision="$version" -DskipTests \
+    -pl .,soliscode-build-tools install
+[[ -s "$pom" && -s "$jar" ]] || die "the build did not install $pom and $jar"
 # As release.sh: the installed POM holds the gate guard's versions as literals.
-if grep -qE '\\Q\\E\\Q\$\{[A-Za-z]' .flattened-pom.xml; then
+if grep -qE '\\Q\\E\\Q\$\{[A-Za-z]' "$pom"; then
     die "the installed POM still holds a gate guard marker; the literal step did not run"
 fi
-[[ -s "$pom" && -s "$jar" ]] || die "the build did not install $pom and $jar"
 echo "install-soliscode-parent.sh: installed soliscode-parent and soliscode-build-tools $version"
