@@ -36,6 +36,9 @@ STALE=""      # the stale lock this run moved aside, until it is removed
 M2="${MAVEN_REPO_LOCAL:-$HOME/.m2/repository}"
 # Guarded HERE as well as at parse time: this runs from the EXIT trap, so it must never see a string
 # that failed validation (`--resume ../../x` would otherwise reach outside ~/.m2).
+# Only webui's own V: the parent POM (ADR-0051 D6) is NOT purged. Its ~/.m2 copy is the installed file
+# the build used and staging is deployed from; no check resolves it into ~/.m2 (the consumer check uses
+# its own empty local repository), and removing it would break every later build.
 purge_m2() { [[ "$VERSION" =~ ^0\.1\.[1-9][0-9]*$ ]] && rm -rf "$M2"/com/soliscode/webui/*/"$VERSION" || true; }
 published() { [[ -n "$DIR" && -f "$DIR/state" ]] && grep -qx 'step=publishing' "$DIR/state"; }
 on_exit() {
@@ -248,6 +251,13 @@ if ! done_step built; then
     mvn -B -Drevision="$VERSION" -P consumer-artifacts -DskipTests -Djacoco.skip=true deploy \
       -DaltDeploymentRepository="webui-release-staging-$VERSION::file://$DIR/maven" > "$DIR/build-maven.log" 2>&1 \
       || { grep -E '^\[ERROR\]' "$DIR/build-maven.log" | head -20; exit 1; }
+    # ADR-0051 D6: every released POM reaches the parent the root names (flatten keeps it), so staging
+    # carries that parent's POM, deployed as it is from ~/.m2. Its coordinates come from C's root
+    # <parent>; parent-pom refuses when it is not installed.
+    parent_pom="$(python3 -I tools/release/release_lib.py parent-pom "$M2")" || exit 1
+    mvn -B -q deploy:deploy-file -Dfile="$parent_pom" -DpomFile="$parent_pom" -Dpackaging=pom -DgeneratePom=false \
+      -DrepositoryId="webui-release-staging-$VERSION" -Durl="file://$DIR/maven" >> "$DIR/build-maven.log" 2>&1 \
+      || { grep -E '^\[ERROR\]' "$DIR/build-maven.log" | head -20; exit 1; }
     # Each panel pack's install directory, as a zip (ADR-0046 D3): from THIS build's dist/, deployed beside
     # the modules. Not a reactor module, so `mvn verify` never needs the client build. deploy-file does
     # not interpolate a pom, so pack-pom renders it first and refuses anything left unrendered.
@@ -272,13 +282,22 @@ STAGING_URL="file://$DIR/maven"
 src_lib=(python3 -I "$DIR/src/tools/release/release_lib.py")
 
 # ---- D7: prove it from staging, as each consumer will see it -----------------------------------------
+# An EMPTY local repository of its own ($out/m2), so nothing comes from ~/.m2: there the parent POM is a
+# local install (`>=`), which Maven serves for any repository id, and the check would pass with the
+# parent missing from $url (ADR-0051 D6). Then resolved-from proves every webui V artifact AND the parent
+# came through the consumer pom's id, and check-parent that $url's parent POM is the installed one.
 maven_consumer_check() {
-  local url="$1" out="$2"
+  local url="$1" out="$2" parent
   rm -rf "$out"
+  parent="$("${src_lib[@]}" parent-gav)"
   "${src_lib[@]}" consumer-pom "$VERSION" "$url" "$out"
-  mvn -B -q -f "$out/pom.xml" dependency:list -DoutputFile="$out/deps.txt" > "$out/list.log" 2>&1 \
+  mvn -B -q -f "$out/pom.xml" -Dmaven.repo.local="$out/m2" dependency:list -DoutputFile="$out/deps.txt" \
+    > "$out/list.log" 2>&1 \
     || { tail -30 "$out/list.log"; die "$VERSION does not resolve from $url as a consumer's dependency graph"; }
   "${src_lib[@]}" check-deps "$out/deps.txt" "$VERSION"
+  "${src_lib[@]}" resolved-from "$out/m2" "$VERSION" "webui-release-staging-$VERSION" "$parent" \
+    || die "the consumer check resolved a webui $VERSION artifact or $parent from somewhere other than $url (above)"
+  "${src_lib[@]}" check-parent "$url" "$M2"
 }
 
 if ! done_step checked; then
@@ -288,14 +307,17 @@ if ! done_step checked; then
   mc="$DIR/check-maven"
   maven_consumer_check "$STAGING_URL" "$mc"
   for a in "webui-plugin-kafka:$VERSION:jar:plugin" "webui-monolith-app:$VERSION:jar"; do
-    mvn -B -q -f "$mc/pom.xml" dependency:copy -Dartifact="com.soliscode.webui:$a" -DoutputDirectory="$mc/files" \
+    mvn -B -q -f "$mc/pom.xml" -Dmaven.repo.local="$mc/m2" dependency:copy -Dartifact="com.soliscode.webui:$a" \
+      -DoutputDirectory="$mc/files" \
       >> "$mc/copy.log" 2>&1 || { tail -20 "$mc/copy.log"; die "could not fetch com.soliscode.webui:$a from staging"; }
   done
   "${src_lib[@]}" check-files "$mc/files" "$VERSION"
   # The panel packs install by the documented recipe and the staged UI server serves them (ADR-0046 D9).
-  # Purged FIRST: the consumer check above resolved V into ~/.m2 through ITS repository id, and
-  # pack-install-check refuses a ~/.m2 holding V and asserts every V artifact came through its own (#292).
-  # The jar it runs was already copied to $mc/files.
+  # Purged FIRST: pack-install-check refuses a ~/.m2 holding V and asserts every V artifact came through
+  # its own id (#292). The consumer check above resolves into its own local repository now, so this is
+  # belt and braces. The jar it runs was already copied to $mc/files. Both template checks below resolve
+  # the parent POM from ~/.m2's local install, so they do not prove the release carries it; the consumer
+  # check does (ADR-0051 D6).
   purge_m2
   bash "$DIR/src/tools/release/pack-install-check.sh" "$VERSION" "$STAGING_URL" \
     "$mc/files/webui-monolith-app-$VERSION.jar" || die "the staged panel packs do not install and serve"
