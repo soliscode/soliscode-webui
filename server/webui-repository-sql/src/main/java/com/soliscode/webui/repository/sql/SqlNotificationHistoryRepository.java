@@ -56,10 +56,21 @@ public final class SqlNotificationHistoryRepository implements NotificationHisto
     private final JdbcTemplate jdbc;
     private final int perPrincipalCap;
 
+    /**
+     * Creates a repository that keeps the newest {@link #DEFAULT_PER_PRINCIPAL_CAP} rows per principal.
+     *
+     * @param dataSource the database holding the {@code notification_history} table
+     */
     public SqlNotificationHistoryRepository(final DataSource dataSource) {
         this(dataSource, DEFAULT_PER_PRINCIPAL_CAP);
     }
 
+    /**
+     * Creates a repository with a given per-principal row cap.
+     *
+     * @param dataSource the database holding the {@code notification_history} table
+     * @param cap how many of a principal's newest rows each {@link #append} keeps; older ones are deleted
+     */
     public SqlNotificationHistoryRepository(final DataSource dataSource, final int cap) {
         this.jdbc = new JdbcTemplate(dataSource);
         this.perPrincipalCap = cap;
