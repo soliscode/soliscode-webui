@@ -53,6 +53,16 @@ public final class ThrottlingListener implements SubscriptionListener, AutoClose
     private volatile @Nullable ScheduledHandle drain;   // null until a coalescing start()
     private boolean closed;
 
+    /**
+     * Throttles what reaches {@code downstreamListener}, by the table's config and the source's bucket.
+     *
+     * @param downstreamListener where the throttled deltas go
+     * @param throttleConfig     the per-table throttle settings
+     * @param bucket             the per-source token bucket, or null when no absolute per-source cap is
+     *                           configured
+     * @param throttleMetrics    where drops and coalescing are counted
+     * @param wallClock          the clock the per-key intervals are measured on
+     */
     public ThrottlingListener(final SubscriptionListener downstreamListener, final ThrottleConfig throttleConfig,
             final @Nullable TokenBucket bucket, final ThrottleMetrics throttleMetrics, final Clock wallClock) {
         this.downstream = Objects.requireNonNull(downstreamListener, "downstream");

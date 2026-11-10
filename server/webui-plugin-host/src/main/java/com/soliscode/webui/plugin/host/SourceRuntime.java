@@ -591,7 +591,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             }
             final String tableId = scope.tableId();
             final Table table = Objects.requireNonNull(tables.get(tableId),
-                    "demanded holds only served tables: applyDemanded, its only writer, skips the rest");
+                    "demanded holds only served tables: applyDemanded, the only path that adds to it, skips the rest");
             // A PULL table is driven rather than subscribed (ADR-0035 §4): the framework materialises
             // it and diffs, so the plugin holds no timer, no prior state and no diff of its own.
             if (table.spec.feed().isPull()) {

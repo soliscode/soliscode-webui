@@ -112,8 +112,8 @@ class SourceSupervisorTest {
 
     @Test
     void aNullHealthIsContainedAsAFailure() {
-        // A plugin's health() is plugin code: null is a broken answer, not an NPE for the host's poll
-        // thread (which would end the periodic poll and leave the source RUNNING, never checked again).
+        // A plugin's health() is plugin code: null is a broken answer, handled as a failure. Before, every
+        // poll threw (contained per run by the scheduler) and the source stayed RUNNING, never restarted.
         final SourceSupervisor supervisor = supervisor();
         supervisor.start();
 

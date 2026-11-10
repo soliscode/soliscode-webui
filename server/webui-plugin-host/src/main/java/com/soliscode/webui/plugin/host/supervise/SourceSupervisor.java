@@ -190,7 +190,9 @@ public final class SourceSupervisor {
         }
         if (health == null) {
             // Plugin code returning what its contract forbids: a failure like a throw, not an NPE out of
-            // the host's own state machine (which would end the periodic poll with the source unchecked).
+            // the host's own state machine. The scheduler contains a throw per run, so before this every
+            // poll threw with the source left RUNNING and never restarted, a restart was left STARTING
+            // with no poll, and the first start threw into its caller.
             handleFailure("health() returned null");
             return;
         }

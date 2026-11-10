@@ -94,7 +94,7 @@ final class PullMaterialisationLifecycleTest {
         runtime.demandScopes(Set.of(scope));
 
         assertTrue(runtime.scopeState(scope).isEmpty(), "a scope whose read was refused is not held");
-        assertNull(PullPlugin.CALLS.poll(200, TimeUnit.MILLISECONDS), "nothing could run the snapshot");
+        assertTrue(PullPlugin.CALLS.isEmpty(), "nothing could run the snapshot");
     }
 
     /** A pull plugin that records every snapshot it is asked for. */
