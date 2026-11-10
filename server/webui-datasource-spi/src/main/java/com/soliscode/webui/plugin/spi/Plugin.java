@@ -35,6 +35,8 @@ public interface Plugin {
     /**
      * What this plugin is, and which SPI versions it implements. One descriptor per plugin, not per
      * interface — the versions inside it are per interface.
+     *
+     * @return this plugin's descriptor
      */
     PluginDescriptor descriptor();
 
@@ -42,6 +44,8 @@ public interface Plugin {
      * Called once before {@link #start()} with host services. The context is valid from this call until
      * {@link #stop()} is invoked; the plugin must not use it from a callback that could still run after
      * stop() (an in-flight run delivers to its listener, not the context).
+     *
+     * @param ctx the host services for this source instance
      */
     void init(PluginContext ctx);
 
@@ -58,7 +62,11 @@ public interface Plugin {
      */
     void stop();
 
-    /** Cheap, non-blocking health for host polling; safe to call concurrently with anything. */
+    /**
+     * Cheap, non-blocking health for host polling; safe to call concurrently with anything.
+     *
+     * @return the plugin's current health
+     */
     HealthStatus health();
 
     /**
@@ -76,6 +84,10 @@ public interface Plugin {
      * role-specific: a {@code DataSourcePlugin} must declare {@link Capability#COMMAND}, while
      * implementing {@link ActionPlugin} IS the declaration and needs no capability. The default throws,
      * so a plugin that is routed a command it never claimed fails loudly rather than silently.
+     *
+     * @param command  the command to run, with its parameters and deadline
+     * @param callback where the plugin reports the outcome
+     * @throws UnsupportedOperationException by default, for a plugin that does not execute commands
      */
     default void execute(final CommandRequest command, final CommandCallback callback) {
         throw new UnsupportedOperationException(
@@ -86,6 +98,8 @@ public interface Plugin {
      * Adopt a live config change without a restart (ADR-0021 / O7). The host calls this — while the
      * plugin is running — only when a source's config changes and every changed key is in
      * {@code PluginDescriptor.patchableConfigKeys()}. Must be non-blocking, like {@link #health()}.
+     *
+     * @param newConfig the source's whole config after the change
      */
     default void reconfigure(final Config newConfig) {
         // No-op: plugins declaring patchable keys override this to apply them live.

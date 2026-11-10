@@ -42,12 +42,22 @@ public interface ActionPlugin extends Plugin {
      *
      * <p>The default answers nothing, which is the honest answer for a plugin that implements this SPI
      * only to own command execution.
+     *
+     * @param request the action, its table and the selected row keys
+     * @return the defaults and option lists, or a {@link ActionParams#failed} answer
      */
     default ActionParams params(final ActionParamsRequest request) {
         return ActionParams.of(Map.of(), Map.of());
     }
 
-    /** What the host asks about. Selection KEYS, not rows — the plugin holds the rows. */
+    /**
+     * What the host asks about. Selection KEYS, not rows — the plugin holds the rows.
+     *
+     * @param actionId      the action's id, as it arrived on the wire
+     * @param tableRef      the table the selection belongs to, empty for a scope that has none;
+     *                      client-supplied, and only entitlement-checked, so not proof of the table's shape
+     * @param selectionKeys the keys of the selected rows; empty when nothing is selected
+     */
     record ActionParamsRequest(String actionId, String tableRef, List<String> selectionKeys) { }
 
     /**
@@ -59,6 +69,11 @@ public interface ActionPlugin extends Plugin {
      *
      * <p>{@code errorCode} and {@code errorMessage} are null on a successful answer ({@link #of}) and
      * set by {@link #failed}; {@link #isFailure()} is whether {@code errorCode} is set.
+     *
+     * @param defaults     the default value for each parameter, by parameter id; {@code null} means none
+     * @param options      the permitted choices for each parameter, by parameter id; {@code null} means none
+     * @param errorCode    a stable code the client can act on, or null for a successful answer
+     * @param errorMessage a human-readable reason for the failure, or null for a successful answer
      */
     record ActionParams(Map<String, Object> defaults, Map<String, List<String>> options,
             @Nullable String errorCode, @Nullable String errorMessage) {
@@ -71,6 +86,8 @@ public interface ActionPlugin extends Plugin {
          * would make that validation a snapshot of something else — so the copy is here, in the one
          * constructor every path goes through, rather than a rule the TCK asks plugin authors to obey.
          * A null map means "none", which is what a plugin means by it.
+         *
+         * @throws NullPointerException if a map holds a null key or value, or an option list a null element
          */
         public ActionParams {
             defaults = defaults == null ? Map.of() : Map.copyOf(defaults);
@@ -84,16 +101,35 @@ public interface ActionPlugin extends Plugin {
             return Map.copyOf(copy);
         }
 
+        /**
+         * A successful answer.
+         *
+         * @param defaults the default value for each parameter, by parameter id; {@code null} means none
+         * @param options  the permitted choices for each parameter, by parameter id; {@code null} means none
+         * @return an answer with no error
+         */
         public static ActionParams of(final Map<String, Object> defaults,
                 final Map<String, List<String>> options) {
             return new ActionParams(defaults, options, null, null);
         }
 
-        /** Refuse this one surface, with a stable code the client can act on. */
+        /**
+         * Refuse this one surface, with a stable code the client can act on.
+         *
+         * @param code    a stable, machine-readable reason
+         * @param message a human-readable explanation
+         * @return an answer with no defaults or options, for which {@link #isFailure()} is {@code true}
+         *         unless {@code code} is null
+         */
         public static ActionParams failed(final String code, final String message) {
             return new ActionParams(Map.of(), Map.of(), code, message);
         }
 
+        /**
+         * Whether this answer is a refusal.
+         *
+         * @return {@code true} if {@code errorCode} is set
+         */
         public boolean isFailure() {
             return errorCode != null;
         }
