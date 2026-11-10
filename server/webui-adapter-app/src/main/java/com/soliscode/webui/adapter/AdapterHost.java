@@ -55,6 +55,14 @@ public final class AdapterHost {
         this.props = properties;
     }
 
+    /**
+     * Builds the bus transport and the plugin host and starts every configured source, on Spring's
+     * application-ready event. With {@code webui.adapter.autostart=false} it logs and returns, leaving the
+     * host idle and unbuilt.
+     *
+     * @throws IllegalStateException if {@code webui.transport} is anything but {@code kafka}, the only bus
+     *                               the adapter supports
+     */
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
         if (!props.adapter().autostart()) {
@@ -117,6 +125,10 @@ public final class AdapterHost {
         return h;
     }
 
+    /**
+     * Marks the adapter not started, then closes the plugin host (which stops every source), the
+     * notification publisher and the transport, in that order; whichever was never built is skipped.
+     */
     @PreDestroy
     public void stop() {
         started = false;
@@ -131,33 +143,58 @@ public final class AdapterHost {
         }
     }
 
-    /** Whether the configured sources have been started (false when autostart is off, or pre-ready). */
+    /**
+     * Whether the configured sources have been started.
+     *
+     * @return true once {@link #start()} has started every configured source; false when autostart is
+     *         off, before application-ready, and after {@link #stop()}
+     */
     public boolean started() {
         return started;
     }
 
-    /** Whether autostart is enabled (an idle, autostart-off adapter is intentionally not "serving"). */
+    /**
+     * Whether autostart is enabled (an idle, autostart-off adapter is intentionally not "serving").
+     *
+     * @return the {@code webui.adapter.autostart} setting
+     */
     public boolean autostartEnabled() {
         return props.adapter().autostart();
     }
 
-    /** The adapter-group identity, for readiness/metrics detail. */
+    /**
+     * The adapter-group identity, for readiness/metrics detail.
+     *
+     * @return the {@code webui.adapter.group} setting ({@code default} when unset)
+     */
     public String group() {
         return props.adapter().group();
     }
 
-    /** Whether the bus is currently reachable (a bounded probe); false before start. */
+    /**
+     * Whether the bus is currently reachable (a bounded probe); false before start.
+     *
+     * @return the transport's {@code isConnected()} probe, or false while no transport has been built
+     */
     public boolean busConnected() {
         final Transport t = transport;
         return t != null && t.isConnected();
     }
 
-    /** How many sources the adapter is configured to run. */
+    /**
+     * How many sources the adapter is configured to run.
+     *
+     * @return the size of {@code webui.adapter.sources}, whether or not they have been started
+     */
     public int configuredSourceCount() {
         return props.adapter().sources().size();
     }
 
-    /** A snapshot of every running source's id and supervision state (empty before start). */
+    /**
+     * A snapshot of every running source's id and supervision state (empty before start).
+     *
+     * @return the host's per-source status, or an empty list while no host has been built
+     */
     public Collection<SourceStatus> sourceStatus() {
         final DefaultPluginHost h = host;
         return h == null ? List.of() : h.status();

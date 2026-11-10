@@ -19,7 +19,8 @@ import com.soliscode.webui.plugin.host.ThrottleConfig;
  * @param transport bus implementation; only {@code kafka} is supported by the adapter (the monolith
  *                  uses {@code inproc}). Defaults to {@code kafka}.
  * @param kafka     Kafka bootstrap + topic namespace
- * @param plugins   plugin discovery directory (empty ⇒ run the compiled-in simulator for dev)
+ * @param plugins   plugin discovery directory (empty ⇒ no plugins are loaded, unless
+ *                  {@code webui.adapter.dev-simulator} opts in to the compiled-in simulator)
  * @param adapter   adapter-group identity, autostart switch, and the sources to run
  */
 @ConfigurationProperties(prefix = "webui")
@@ -44,7 +45,8 @@ public record AdapterProperties(
     /**
      * Where the adapter loads plugins from.
      *
-     * @param dir directory of shaded plugin jars (blank ⇒ none; the compiled-in simulator is used)
+     * @param dir directory of shaded plugin jars (blank ⇒ none: no plugins are loaded and configured
+ *            sources fail to start, unless {@code devSimulator} opts in to the compiled-in simulator)
      */
     public record Plugins(@DefaultValue("") String dir) {
 
@@ -75,6 +77,12 @@ public record AdapterProperties(
      * A configured source. {@code config} values are strings (the plugin parses them); {@code tables}
      * lists the tables this source serves with their key columns.
      *
+     * @param id              the source instance's id, unique within the adapter (becomes
+     *                        {@link SourceDefinition#sourceId()})
+     * @param pluginId        the plugin to run, resolved against the loaded plugin registry
+     * @param config          the plugin's config, as strings the plugin parses
+     * @param tables          the tables this source serves
+     * @param inboundThrottle the source's inbound-throttle policy (unset fields ⇒ no throttle)
      * @param singleton whether this is a singleton-by-nature source — the host runs at most one active
      *                  instance across the adapter group, electing it via the transport lease
      *                  (plugin-host.md §adapterGroup). Default {@code false} (naturally-partitioned: runs

@@ -18,6 +18,11 @@ public final class WebuiAdapterApplication {
         // Spring Boot entry point; not instantiated (it has no @Bean methods to proxy).
     }
 
+    /**
+     * Starts the adapter's Spring Boot application.
+     *
+     * @param args command-line arguments, passed to Spring Boot (e.g. {@code --webui.transport=kafka})
+     */
     public static void main(final String[] args) {
         SpringApplication.run(WebuiAdapterApplication.class, args);
     }
