@@ -67,6 +67,14 @@ public final class KafkaConsumerPlugin implements DataSourcePlugin {
     private final AtomicBoolean stopped = new AtomicBoolean(true);
     private @Nullable Settings settings;   // null until init()
 
+    /**
+     * The no-arg constructor {@link java.util.ServiceLoader} instantiates this plugin with. It holds no
+     * configuration until the host calls {@link #init}.
+     */
+    public KafkaConsumerPlugin() {
+        // Nothing to set up: init() reads the configuration.
+    }
+
     @Override
     public PluginDescriptor descriptor() {
         return new PluginDescriptor("soliscode.kafka-consumer", Version.of(0, 1, 0), Version.of(0, 1, 0),

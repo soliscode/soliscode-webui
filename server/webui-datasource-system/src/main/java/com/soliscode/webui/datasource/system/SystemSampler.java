@@ -20,6 +20,7 @@ public interface SystemSampler {
      *     them at all</b>: redacting them afterwards would still have materialised argv, which is
      *     what the deployment asked not to happen (demo-system-app.md §Exposure). The plugin blanks
      *     them again on the way in, because a sampler is a seam and a seam is not a guarantee.
+     * @return one sample per process in the host's process table
      */
     List<ProcessSample> processes(boolean includeIdentifying);
 
@@ -32,12 +33,21 @@ public interface SystemSampler {
      * an error — a process can exit between the click and the sweep, and that is not a fault.
      *
      * @param pid the process whose threads to read
+     * @return one sample per thread of that process; empty if the process no longer exists
      */
     List<ThreadSample> threads(long pid);
 
-    /** Cumulative per-core tick counters plus the {@code total} aggregate. */
+    /**
+     * Cumulative per-core tick counters plus the {@code total} aggregate.
+     *
+     * @return one sample per logical core ({@code cpu0}…{@code cpuN}) and one for {@code total}
+     */
     List<CpuSample> cpu();
 
-    /** The {@code physical} and {@code swap} pools. */
+    /**
+     * The {@code physical} and {@code swap} pools.
+     *
+     * @return one sample per pool
+     */
     List<MemorySample> memory();
 }

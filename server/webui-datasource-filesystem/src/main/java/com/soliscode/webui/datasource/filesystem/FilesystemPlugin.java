@@ -69,6 +69,14 @@ public final class FilesystemPlugin implements DataSourcePlugin {
 
     private volatile @Nullable Path root;   // null until init() binds it
 
+    /**
+     * The no-arg constructor {@link java.util.ServiceLoader} instantiates this plugin with. It holds no
+     * configuration until the host calls {@link #init}.
+     */
+    public FilesystemPlugin() {
+        // Nothing to set up: init() reads the configuration.
+    }
+
     @Override
     public PluginDescriptor descriptor() {
         // SNAPSHOT alone: a directory listing is read on demand, not streamed. `supportedParams`
