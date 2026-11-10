@@ -35,15 +35,36 @@ public final class DefaultNotificationService implements NotificationService {
     private final Map<String, SessionMailbox> mailboxes = new ConcurrentHashMap<>();
     private final AtomicLong dropped = new AtomicLong();
 
+    /**
+     * A service with the default mailbox depth and no history.
+     *
+     * @param sessionRegistry  the connected sessions audiences are resolved against
+     * @param deliveryExecutor runs each session's mailbox and the out-of-band gap signals
+     */
     public DefaultNotificationService(final SessionRegistry sessionRegistry, final Executor deliveryExecutor) {
         this(sessionRegistry, deliveryExecutor, DEFAULT_MAILBOX_CAPACITY, NotificationHistory.NOOP);
     }
 
+    /**
+     * A service with no history.
+     *
+     * @param sessionRegistry  the connected sessions audiences are resolved against
+     * @param deliveryExecutor runs each session's mailbox and the out-of-band gap signals
+     * @param capacity         per-session mailbox depth; a delivery past it is dropped and counted
+     */
     public DefaultNotificationService(final SessionRegistry sessionRegistry, final Executor deliveryExecutor,
             final int capacity) {
         this(sessionRegistry, deliveryExecutor, capacity, NotificationHistory.NOOP);
     }
 
+    /**
+     * A service archiving non-session-audience events to {@code historyPort}.
+     *
+     * @param sessionRegistry  the connected sessions audiences are resolved against
+     * @param deliveryExecutor runs each session's mailbox and the out-of-band gap signals
+     * @param capacity         per-session mailbox depth; a delivery past it is dropped and counted
+     * @param historyPort      where non-session-audience events are archived, and {@link #recent} reads
+     */
     public DefaultNotificationService(final SessionRegistry sessionRegistry, final Executor deliveryExecutor,
             final int capacity, final NotificationHistory historyPort) {
         this.registry = sessionRegistry;
@@ -93,7 +114,11 @@ public final class DefaultNotificationService implements NotificationService {
         return mailboxes.size();
     }
 
-    /** Notifications dropped due to a full per-session mailbox (observable loss). */
+    /**
+     * Notifications dropped due to a full per-session mailbox (observable loss).
+     *
+     * @return the drops across all sessions since this service was built
+     */
     public long droppedCount() {
         return dropped.get();
     }
