@@ -14,6 +14,12 @@ import com.soliscode.webui.common.field.FieldMap;
  */
 public record QuerySpec(String queryRef, FieldMap params, int pageSize) {
 
+    /**
+     * Validates the spec.
+     *
+     * @throws NullPointerException     if {@code queryRef} or {@code params} is null
+     * @throws IllegalArgumentException if {@code queryRef} is blank or {@code pageSize} is not positive
+     */
     public QuerySpec {
         Objects.requireNonNull(queryRef, "queryRef");
         Objects.requireNonNull(params, "params");

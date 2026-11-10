@@ -21,14 +21,50 @@ import com.soliscode.webui.common.field.FieldMap;
  */
 public sealed interface FilterExpr permits FilterExpr.Compare, FilterExpr.And, FilterExpr.Or {
 
-    /** Evaluate this predicate against {@code row}; a null operand (absent column or null literal) is false. */
+    /**
+     * Evaluate this predicate against {@code row}; a null operand (absent column or null literal) is false.
+     *
+     * @param row the row to test, keyed by column id
+     * @return whether {@code row} matches
+     * @throws IllegalArgumentException if an ordered operator ({@code LT}, {@code LTE}, {@code GT},
+     *                                  {@code GTE}) meets operands that are not both strings or both numbers
+     */
     boolean evaluate(FieldMap row);
 
     /** Comparison operators. */
-    enum Op { EQ, NE, LT, LTE, GT, GTE }
+    enum Op {
+        /** Equal. */
+        EQ,
+        /** Not equal. */
+        NE,
+        /** Less than. */
+        LT,
+        /** Less than or equal. */
+        LTE,
+        /** Greater than. */
+        GT,
+        /** Greater than or equal. */
+        GTE
+    }
 
-    /** {@code column op literal} — the literal's type should match the column's declared type. */
+    /**
+     * {@code column op literal} — the literal's type should match the column's declared type.
+     *
+     * <p>{@code EQ} and {@code NE} compare with {@code equals} ({@code byte[]} by content). The ordered
+     * operators compare two strings lexicographically, and otherwise compare numerically, accepting
+     * {@code Long}, {@code Integer}, {@code Double} and {@code BigDecimal}.
+     *
+     * @param column  the id of the column whose value is compared
+     * @param op      the comparison
+     * @param literal the value to compare against; {@code null} makes the comparison match nothing
+     */
     record Compare(String column, Op op, Object literal) implements FilterExpr {
+        /**
+         * Validates the comparison.
+         *
+         * @throws NullPointerException     if {@code column} or {@code op} is null
+         * @throws IllegalArgumentException if {@code column} is blank
+         */
         public Compare {
             Objects.requireNonNull(column, "column");
             Objects.requireNonNull(op, "op");
@@ -61,8 +97,17 @@ public sealed interface FilterExpr permits FilterExpr.Compare, FilterExpr.And, F
         }
     }
 
-    /** Conjunction — true iff every term is true (an empty conjunction is true). */
+    /**
+     * Conjunction — true iff every term is true (an empty conjunction is true).
+     *
+     * @param terms the predicates that must all match
+     */
     record And(List<FilterExpr> terms) implements FilterExpr {
+        /**
+         * Takes an unmodifiable copy of {@code terms}.
+         *
+         * @throws NullPointerException if {@code terms} or any term is null
+         */
         public And {
             terms = List.copyOf(Objects.requireNonNull(terms, "terms"));
         }
@@ -73,8 +118,17 @@ public sealed interface FilterExpr permits FilterExpr.Compare, FilterExpr.And, F
         }
     }
 
-    /** Disjunction — true iff any term is true (an empty disjunction is false). */
+    /**
+     * Disjunction — true iff any term is true (an empty disjunction is false).
+     *
+     * @param terms the predicates of which at least one must match
+     */
     record Or(List<FilterExpr> terms) implements FilterExpr {
+        /**
+         * Takes an unmodifiable copy of {@code terms}.
+         *
+         * @throws NullPointerException if {@code terms} or any term is null
+         */
         public Or {
             terms = List.copyOf(Objects.requireNonNull(terms, "terms"));
         }

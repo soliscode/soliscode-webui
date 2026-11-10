@@ -10,10 +10,20 @@ import com.soliscode.webui.common.record.RecordKey;
  */
 public interface SubscriptionListener {
 
-    /** A full row at {@code key} (insert or replace). */
+    /**
+     * A full row at {@code key} (insert or replace).
+     *
+     * @param key    the row's key
+     * @param fields every field of the row
+     */
     void onRecord(RecordKey key, FieldMap fields);
 
-    /** Only the changed fields at {@code key}; the view engine maintains the whole row. */
+    /**
+     * Only the changed fields at {@code key}; the view engine maintains the whole row.
+     *
+     * @param key     the row's key
+     * @param changed the fields that changed, with their new values
+     */
     void onPatch(RecordKey key, FieldMap changed);
 
     /**
@@ -23,6 +33,8 @@ public interface SubscriptionListener {
      * scope of a table shares one server-side store, so a delete for a key another scope holds is
      * dropped rather than obeyed. A delete for a key the server does not hold is still delivered —
      * a client may be holding it.
+     *
+     * @param key the key of the row to remove
      */
     void onDelete(RecordKey key);
 

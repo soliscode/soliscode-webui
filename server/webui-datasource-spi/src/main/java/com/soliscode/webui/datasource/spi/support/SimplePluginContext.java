@@ -38,19 +38,53 @@ public final class SimplePluginContext implements PluginContext {
      */
     @FunctionalInterface
     public interface Invalidator {
+        /**
+         * Delivers one invalidation.
+         *
+         * @param sourceId the calling source's id, which the host routes on
+         * @param tableId  the table whose scope is stale
+         * @param params   the scope's params, as the source handed them over
+         */
         void invalidate(String sourceId, String tableId, FieldMap params);
     }
 
+    /**
+     * A context whose notifications and invalidations are dropped.
+     *
+     * @param id            the source id; also names the logger {@code plugin.<id>}
+     * @param configValues  the source's config, as raw strings
+     * @param taskScheduler the scheduler the plugin runs its work on
+     * @throws NullPointerException if any argument, or any config key or value, is null
+     */
     public SimplePluginContext(final String id, final Map<String, String> configValues,
             final Scheduler taskScheduler) {
         this(id, configValues, taskScheduler, (source, spec) -> { });
     }
 
+    /**
+     * A context whose notifications go to {@code notificationRaiser} and whose invalidations are dropped.
+     *
+     * @param id                 the source id; also names the logger {@code plugin.<id>}
+     * @param configValues       the source's config, as raw strings
+     * @param taskScheduler      the scheduler the plugin runs its work on
+     * @param notificationRaiser receives {@code (sourceId, spec)} for each raised notification
+     * @throws NullPointerException if any argument, or any config key or value, is null
+     */
     public SimplePluginContext(final String id, final Map<String, String> configValues,
             final Scheduler taskScheduler, final BiConsumer<String, NotificationSpec> notificationRaiser) {
         this(id, configValues, taskScheduler, notificationRaiser, (source, table, params) -> { });
     }
 
+    /**
+     * A context with both sinks wired.
+     *
+     * @param id                 the source id; also names the logger {@code plugin.<id>}
+     * @param configValues       the source's config, as raw strings
+     * @param taskScheduler      the scheduler the plugin runs its work on
+     * @param notificationRaiser receives {@code (sourceId, spec)} for each raised notification
+     * @param scopeInvalidator   receives {@code (sourceId, tableId, params)} for each invalidation
+     * @throws NullPointerException if any argument, or any config key or value, is null
+     */
     public SimplePluginContext(final String id, final Map<String, String> configValues,
             final Scheduler taskScheduler, final BiConsumer<String, NotificationSpec> notificationRaiser,
             final Invalidator scopeInvalidator) {
@@ -82,6 +116,9 @@ public final class SimplePluginContext implements PluginContext {
      * Replace the config this context reports (host use only, ADR-0021 / O7): after a source is hot-patched,
      * a later supervisor restart re-inits the plugin from the current (patched) config, not the values it
      * was first started with. Not called by plugins.
+     *
+     * @param configValues the source's current config, as raw strings
+     * @throws NullPointerException if {@code configValues}, or any key or value in it, is null
      */
     public void updateConfig(final Map<String, String> configValues) {
         this.config = new MapConfig(Map.copyOf(Objects.requireNonNull(configValues, "configValues")));
