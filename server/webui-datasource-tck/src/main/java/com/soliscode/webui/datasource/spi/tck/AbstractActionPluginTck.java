@@ -45,10 +45,23 @@ public abstract class AbstractActionPluginTck {
 
     private PluginContext context;
 
-    /** A fresh, un-initialized plugin instance. */
+    /** Creates the suite; a subclass supplies the plugin and its fixtures through the methods below. */
+    public AbstractActionPluginTck() {
+        // State is created per test in initPlugin().
+    }
+
+    /**
+     * A fresh, un-initialized plugin instance.
+     *
+     * @return a new plugin, called once before every test; the suite calls {@code init} and {@code stop}
+     */
     protected abstract ActionPlugin createPlugin();
 
-    /** Config for the source instance under test. */
+    /**
+     * Config for the source instance under test.
+     *
+     * @return the config handed to the plugin's {@link PluginContext}; empty by default
+     */
     protected Map<String, String> config() {
         return Map.of();
     }
@@ -56,10 +69,16 @@ public abstract class AbstractActionPluginTck {
     /**
      * A request the plugin is expected to answer — the id of a real action it services, with whatever
      * table and selection that action would carry.
+     *
+     * @return the request the {@code params} cases ask with
      */
     protected abstract ActionPlugin.ActionParamsRequest paramsRequest();
 
-    /** A runnable command for the execution suite; return {@code null} (default) to skip it. */
+    /**
+     * A runnable command for the execution suite; return {@code null} (default) to skip it.
+     *
+     * @return a command the plugin executes, or {@code null} to skip {@code executeMakesExactlyOneTerminalCall}
+     */
     protected @Nullable CommandRequest commandRequest() {
         return null;
     }
