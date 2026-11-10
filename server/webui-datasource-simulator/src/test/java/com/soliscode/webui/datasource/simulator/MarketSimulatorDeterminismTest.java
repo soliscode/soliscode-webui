@@ -52,6 +52,10 @@ class MarketSimulatorDeterminismTest {
             final BigDecimal p1 = first.get(key).getDecimal(MarketSimulatorPlugin.COL_PRICE);
             final BigDecimal p2 = second.get(key).getDecimal(MarketSimulatorPlugin.COL_PRICE);
             assertEquals(0, p1.compareTo(p2), "seed price differs at " + key);
+            assertEquals(first.get(key).getLong(MarketSimulatorPlugin.COL_BID_SIZE),
+                    second.get(key).getLong(MarketSimulatorPlugin.COL_BID_SIZE), "seed bid size differs at " + key);
+            assertEquals(first.get(key).getLong(MarketSimulatorPlugin.COL_ASK_SIZE),
+                    second.get(key).getLong(MarketSimulatorPlugin.COL_ASK_SIZE), "seed ask size differs at " + key);
         }
         final FieldMap sample = first.get(RecordKey.of("SIM00000"));
         assertNotNull(sample, "expected stable symbol formatting SIM00000");
@@ -78,7 +82,11 @@ class MarketSimulatorDeterminismTest {
         }
     }
 
-    /** Collects full rows and merges patches, signalling once the initial universe is delivered. */
+    /**
+     * Keeps only the seeded rows ({@code onRecord}), signalling once all of them are delivered. Patches are
+     * ignored: ticks start one period after the seed, so merging them would mix a timing-dependent number of
+     * ticks into the universe being compared (#333).
+     */
     private static final class CapturingListener implements SubscriptionListener {
 
         private final Map<RecordKey, FieldMap> rows = new ConcurrentHashMap<>();
@@ -96,17 +104,17 @@ class MarketSimulatorDeterminismTest {
 
         @Override
         public void onPatch(final RecordKey key, final FieldMap changed) {
-            rows.merge(key, changed, FieldMap::merge);
+            // Ticks are not part of the seeded universe.
         }
 
         @Override
         public void onDelete(final RecordKey key) {
-            rows.remove(key);
+            // The prices table never deletes.
         }
 
         @Override
         public void onClear() {
-            rows.clear();
+            // The prices table never clears.
         }
     }
 }
