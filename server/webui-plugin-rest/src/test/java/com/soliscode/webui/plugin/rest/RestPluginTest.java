@@ -82,6 +82,19 @@ class RestPluginTest {
     }
 
     @Test
+    void aPluginUsedOutOfOrderIsRefusedByName() {
+        final RestPlugin fresh = new RestPlugin();
+        final QuerySpec spec = new QuerySpec("data", FieldMap.empty(), 10);
+        assertEquals("rest plugin used before init()",
+                assertThrows(IllegalStateException.class, () -> fresh.query(spec)).getMessage());
+        try (VirtualThreadScheduler scheduler = new VirtualThreadScheduler()) {
+            fresh.init(new SimplePluginContext("r", Map.of("query.data.url", "http://localhost:1/data"), scheduler));
+            assertEquals("rest plugin used before start()",
+                    assertThrows(IllegalStateException.class, () -> fresh.query(spec)).getMessage());
+        }
+    }
+
+    @Test
     void queryParsesEachJsonType() {
         wireMock.stubFor(get(urlPathEqualTo("/data")).willReturn(okJson(
                 "[{\"s\":\"hi\",\"i\":7,\"d\":1.5,\"b\":true,\"nested\":{\"x\":1},\"nil\":null}]")));

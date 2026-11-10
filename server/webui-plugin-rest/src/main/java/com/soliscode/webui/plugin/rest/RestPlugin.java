@@ -25,8 +25,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
+
+import org.jspecify.annotations.Nullable;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -37,6 +38,7 @@ import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.CommandCallback;
 import com.soliscode.webui.datasource.spi.CommandRequest;
+import com.soliscode.webui.datasource.spi.Config;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.FieldError;
 import com.soliscode.webui.datasource.spi.HealthStatus;
@@ -97,12 +99,13 @@ public final class RestPlugin implements DataSourcePlugin {
     /** A status {@code table.<id>.emptyOn} may list: 300–599, the non-2xx answers a read can get. */
     private static final Pattern EMPTY_ON_STATUS = Pattern.compile("[345][0-9]{2}");
 
-    private final AtomicReference<HealthStatus> health = new AtomicReference<>(HealthStatus.down("not started"));
-    private volatile PluginContext ctx;
-    private HttpClient http;
-    private String baseUrl;
-    private Duration httpTimeout;
-    private long maxResponseBytes;
+    /** What {@link #init} read, published to {@code refuseScope} by the one volatile write of it. */
+    private record Settings(PluginContext ctx, String baseUrl, Duration httpTimeout, long maxResponseBytes) {
+    }
+
+    private volatile HealthStatus health = HealthStatus.down("not started");
+    private volatile @Nullable Settings settings;   // null until init()
+    private @Nullable HttpClient http;              // null until start()
 
     @Override
     public PluginDescriptor descriptor() {
@@ -115,34 +118,47 @@ public final class RestPlugin implements DataSourcePlugin {
 
     @Override
     public void init(final PluginContext context) {
-        this.baseUrl = context.config().getString("baseUrl", "");
-        this.httpTimeout = Duration.ofMillis(context.config().getLong("httpTimeoutMs", 10_000));
-        this.maxResponseBytes = context.config().getLong("maxResponseBytes", 10L * 1024 * 1024);
-        this.ctx = context;   // LAST: the volatile write publishes the fields above to refuseScope
+        this.settings = new Settings(context, context.config().getString("baseUrl", ""),
+                Duration.ofMillis(context.config().getLong("httpTimeoutMs", 10_000)),
+                context.config().getLong("maxResponseBytes", 10L * 1024 * 1024));
+    }
+
+    private Settings settings() {
+        final Settings initialised = settings;
+        if (initialised == null) {
+            throw new IllegalStateException("rest plugin used before init()");
+        }
+        return initialised;
+    }
+
+    private Config config() {
+        return settings().ctx().config();
     }
 
     @Override
     public void start() {
-        this.http = HttpClient.newBuilder().connectTimeout(httpTimeout).build();
-        health.set(HealthStatus.up());
+        this.http = HttpClient.newBuilder().connectTimeout(settings().httpTimeout()).build();
+        health = HealthStatus.up();
     }
 
     @Override
     public void stop() {
-        if (http != null) {
-            http.close();   // idempotent; shuts down the client's connection pool / threads
+        final HttpClient client = http;
+        if (client != null) {
+            client.close();   // idempotent; shuts down the client's connection pool / threads
         }
-        health.set(HealthStatus.down("stopped"));
+        health = HealthStatus.down("stopped");
     }
 
     @Override
     public HealthStatus health() {
-        return health.get();
+        return health;
     }
 
     @Override
     public QueryCursor query(final QuerySpec spec) {
-        final String path = ctx.config().getString("query." + spec.queryRef() + ".url").orElseThrow(
+        final Duration httpTimeout = settings().httpTimeout();
+        final String path = config().getString("query." + spec.queryRef() + ".url").orElseThrow(
                 () -> new IllegalStateException("no configured query 'query." + spec.queryRef() + ".url'"));
         final HttpRequest request = HttpRequest.newBuilder(resolve(path, queryString(spec.params())))
                 .timeout(httpTimeout).GET().build();
@@ -170,20 +186,21 @@ public final class RestPlugin implements DataSourcePlugin {
      */
     @Override
     public Optional<String> refuseScope(final TableSpec table, final FieldMap params) {
-        if (ctx == null) {
-            return Optional.empty();   // not initialised (or racing stop): nothing to say
+        if (settings == null) {
+            return Optional.empty();   // not initialised: nothing to say
         }
         try {
             prepare(table, params);
             return Optional.empty();
         } catch (final Refused refused) {
-            return Optional.of(refused.getMessage());
+            return Optional.of(refused.reason());
         }
     }
 
     @Override
     public SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
         final Prepared read = prepare(table, request.params());
+        final Duration httpTimeout = settings().httpTimeout();
         final HttpRequest httpRequest = HttpRequest.newBuilder(read.uri()).timeout(httpTimeout).GET().build();
         final HttpResponse<String> response;
         try {
@@ -243,7 +260,7 @@ public final class RestPlugin implements DataSourcePlugin {
      */
     private Prepared prepare(final TableSpec table, final FieldMap params) {
         final String id = table.tableId();
-        final String configured = ctx.config().getString("table." + id + ".url").orElse(null);
+        final String configured = config().getString("table." + id + ".url").orElse(null);
         if (configured == null || configured.isBlank()) {
             throw new Refused(NO_ENDPOINT);
         }
@@ -302,7 +319,8 @@ public final class RestPlugin implements DataSourcePlugin {
         // Only PATH placeholders address the resource, so only their params may be stamped (below).
         final FieldMap.Builder stamps = FieldMap.builder();
         for (final String param : template.pathParams()) {
-            stamps.put(columnOf(table, param), params.get(param));
+            stamps.put(columnOf(table, param), Objects.requireNonNull(params.get(param),
+                    "expand() refused a scope missing any placeholder's param, and a path param is a placeholder's"));
         }
         return new Prepared(uri, stamps.build(), emptyOn);
     }
@@ -317,7 +335,7 @@ public final class RestPlugin implements DataSourcePlugin {
     private Set<Integer> emptyOn(final String id) {
         final String key = "table." + id + ".emptyOn";
         final Set<Integer> statuses = new HashSet<>();
-        for (final String raw : ctx.config().getString(key, "").split(",", -1)) {
+        for (final String raw : config().getString(key, "").split(",", -1)) {
             final String entry = raw.trim();
             if (entry.isEmpty()) {
                 continue;
@@ -338,7 +356,7 @@ public final class RestPlugin implements DataSourcePlugin {
      */
     private void refuseUnentitled(final TableSpec table) {
         final String key = "table." + table.tableId() + ".principalParams";
-        final String listed = ctx.config().getString(key, "");
+        final String listed = config().getString(key, "");
         for (final String raw : listed.split(",", -1)) {
             final String param = raw.trim();
             if (param.isEmpty()) {
@@ -386,7 +404,8 @@ public final class RestPlugin implements DataSourcePlugin {
             boolean stamped = false;
             for (final String column : stamps.columns()) {
                 if (!row.has(column)) {
-                    missing.put(column, stamps.get(column));
+                    missing.put(column, Objects.requireNonNull(stamps.get(column),
+                            "a FieldMap holds no null values, and column is one of its columns"));
                     stamped = true;
                 }
             }
@@ -430,7 +449,7 @@ public final class RestPlugin implements DataSourcePlugin {
 
     @Override
     public void execute(final CommandRequest command, final CommandCallback callback) {
-        final String path = ctx.config().getString("command." + command.commandId() + ".url").orElse(null);
+        final String path = config().getString("command." + command.commandId() + ".url").orElse(null);
         if (path == null) {
             callback.reject("NO_SUCH_COMMAND", "no configured command", List.of());
             return;
@@ -468,7 +487,7 @@ public final class RestPlugin implements DataSourcePlugin {
             callback.reject(ENDPOINT_MISCONFIGURED, "the command's endpoint is misconfigured", List.of());
             return;
         }
-        final String method = ctx.config().getString("command." + command.commandId() + ".method", "POST");
+        final String method = config().getString("command." + command.commandId() + ".method", "POST");
         final HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(command.timeout())
                 .header("Content-Type", "application/json")
@@ -541,7 +560,7 @@ public final class RestPlugin implements DataSourcePlugin {
         return new Refusal(code, message, List.copyOf(errors));
     }
 
-    private static FieldError fieldError(final JsonNode entry) {
+    private static @Nullable FieldError fieldError(final JsonNode entry) {
         if (!entry.isObject()) {
             return null;
         }
@@ -570,7 +589,7 @@ public final class RestPlugin implements DataSourcePlugin {
         return out.toString();
     }
 
-    private static JsonNode parseQuietly(final String body) {
+    private static @Nullable JsonNode parseQuietly(final String body) {
         if (body == null || body.isBlank()) {
             return null;
         }
@@ -586,7 +605,11 @@ public final class RestPlugin implements DataSourcePlugin {
     /** Send, bounding the <em>whole</em> exchange (headers + body) by {@code timeout} and capping the body. */
     private HttpResponse<String> sendWithin(final HttpRequest request, final Duration timeout)
             throws IOException, InterruptedException {
-        final CompletableFuture<HttpResponse<String>> future = http.sendAsync(request, cappedString());
+        final HttpClient client = http;
+        if (client == null) {
+            throw new IllegalStateException("rest plugin used before start()");
+        }
+        final CompletableFuture<HttpResponse<String>> future = client.sendAsync(request, cappedString());
         try {
             return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (final TimeoutException e) {
@@ -602,6 +625,7 @@ public final class RestPlugin implements DataSourcePlugin {
     }
 
     private BodyHandler<String> cappedString() {
+        final long maxResponseBytes = settings().maxResponseBytes();
         return info -> BodySubscribers.limiting(BodySubscribers.ofString(StandardCharsets.UTF_8), maxResponseBytes);
     }
 
@@ -614,6 +638,7 @@ public final class RestPlugin implements DataSourcePlugin {
     /** Resolve {@code path + query} against {@code baseUrl}, rejecting anything that escapes its origin. */
     private URI resolve(final String path, final String query) {
         final String reference = path + query;
+        final String baseUrl = settings().baseUrl();
         if (baseUrl.isEmpty()) {
             return URI.create(reference);
         }
@@ -721,7 +746,8 @@ public final class RestPlugin implements DataSourcePlugin {
         final FieldMap first = rows.get(0);
         final List<TableSchema.Column> columns = new ArrayList<>();
         for (final String column : first.columns()) {
-            columns.add(TableSchema.column(column, carrierType(first.get(column))));
+            columns.add(TableSchema.column(column, carrierType(Objects.requireNonNull(first.get(column),
+                    "a FieldMap holds no null values, and column is one of its columns"))));
         }
         return new TableSchema(columns);
     }
@@ -730,8 +756,16 @@ public final class RestPlugin implements DataSourcePlugin {
     static final class Refused extends IllegalArgumentException {
         private static final long serialVersionUID = 1L;
 
-        Refused(final String reason) {
-            super(reason);
+        private final String reason;
+
+        Refused(final String why) {
+            super(why);
+            this.reason = why;
+        }
+
+        /** The client-visible reason: {@link #getMessage()}, typed as never null. */
+        String reason() {
+            return reason;
         }
     }
 }

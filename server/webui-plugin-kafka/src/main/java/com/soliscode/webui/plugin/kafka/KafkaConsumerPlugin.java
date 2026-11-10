@@ -12,7 +12,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -20,6 +19,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.errors.WakeupException;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.jspecify.annotations.Nullable;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -57,14 +57,15 @@ public final class KafkaConsumerPlugin implements DataSourcePlugin {
     private record ActiveConsumer(KafkaConsumer<String, String> consumer, AtomicBoolean closed) {
     }
 
-    private final AtomicReference<HealthStatus> health = new AtomicReference<>(HealthStatus.down("not started"));
+    /** What {@link #init} read: one object, so a use before init is one check rather than four nulls. */
+    private record Settings(PluginContext ctx, String bootstrapServers, String groupId, String autoOffsetReset) {
+    }
+
+    private volatile HealthStatus health = HealthStatus.down("not started");
     private final Set<ActiveConsumer> active = ConcurrentHashMap.newKeySet();
     private final Map<String, Map<RecordKey, FieldMap>> cachesByTopic = new ConcurrentHashMap<>();
     private final AtomicBoolean stopped = new AtomicBoolean(true);
-    private PluginContext ctx;
-    private String bootstrapServers;
-    private String groupId;
-    private String autoOffsetReset;
+    private @Nullable Settings settings;   // null until init()
 
     @Override
     public PluginDescriptor descriptor() {
@@ -74,17 +75,25 @@ public final class KafkaConsumerPlugin implements DataSourcePlugin {
 
     @Override
     public void init(final PluginContext context) {
-        this.ctx = context;
-        this.bootstrapServers = context.config().getString("bootstrapServers").orElseThrow(
-                () -> new IllegalStateException("kafka-consumer plugin requires 'bootstrapServers'"));
-        this.groupId = context.config().getString("groupId", "soliscode-kafka-consumer");
-        this.autoOffsetReset = context.config().getString("autoOffsetReset", "earliest");
+        this.settings = new Settings(context,
+                context.config().getString("bootstrapServers").orElseThrow(
+                        () -> new IllegalStateException("kafka-consumer plugin requires 'bootstrapServers'")),
+                context.config().getString("groupId", "soliscode-kafka-consumer"),
+                context.config().getString("autoOffsetReset", "earliest"));
+    }
+
+    private Settings settings() {
+        final Settings initialised = settings;
+        if (initialised == null) {
+            throw new IllegalStateException("kafka-consumer plugin used before init()");
+        }
+        return initialised;
     }
 
     @Override
     public void start() {
         stopped.set(false);
-        health.set(HealthStatus.up());
+        health = HealthStatus.up();
     }
 
     @Override
@@ -93,7 +102,7 @@ public final class KafkaConsumerPlugin implements DataSourcePlugin {
         active.forEach(this::tearDown);
         active.clear();
         cachesByTopic.clear();
-        health.set(HealthStatus.down("stopped"));
+        health = HealthStatus.down("stopped");
     }
 
     private void tearDown(final ActiveConsumer consumer) {
@@ -103,7 +112,7 @@ public final class KafkaConsumerPlugin implements DataSourcePlugin {
 
     @Override
     public HealthStatus health() {
-        return health.get();
+        return health;
     }
 
     private static String requireTopic(final TableSpec table) {
@@ -120,10 +129,11 @@ public final class KafkaConsumerPlugin implements DataSourcePlugin {
             throw new IllegalStateException("kafka-consumer plugin is not running");
         }
         final String topic = requireTopic(table);
+        final Settings config = settings();
         final Map<RecordKey, FieldMap> cache = cachesByTopic.computeIfAbsent(topic, t -> new ConcurrentHashMap<>());
         // a unique group per subscription so every subscriber sees the whole topic (no partition sharing)
-        final String consumerGroup = groupId + "-" + UUID.randomUUID();
-        final KafkaConsumer<String, String> consumer = new KafkaConsumer<>(consumerProps(consumerGroup));
+        final String consumerGroup = config.groupId() + "-" + UUID.randomUUID();
+        final KafkaConsumer<String, String> consumer = new KafkaConsumer<>(consumerProps(config, consumerGroup));
         consumer.subscribe(List.of(topic));
         final ActiveConsumer handle = new ActiveConsumer(consumer, new AtomicBoolean());
         active.add(handle);
@@ -132,7 +142,7 @@ public final class KafkaConsumerPlugin implements DataSourcePlugin {
             active.remove(handle);
             throw new IllegalStateException("kafka-consumer plugin stopped during subscribe");
         }
-        ctx.scheduler().execute(() -> pollLoop(handle, listener, cache));
+        config.ctx().scheduler().execute(() -> pollLoop(handle, listener, cache));
         return () -> {
             handle.closed().set(true);
             consumer.wakeup();
@@ -162,7 +172,7 @@ public final class KafkaConsumerPlugin implements DataSourcePlugin {
             // expected on close
         } catch (final RuntimeException e) {
             // a poll/commit failure ends this consumer; report DOWN so supervision restarts the source
-            health.set(HealthStatus.down("kafka consume failed: " + e.getMessage()));
+            health = HealthStatus.down("kafka consume failed: " + e.getMessage());
             LOG.log(Level.WARNING, () -> "kafka consume loop failed: " + e.getMessage());
         } finally {
             handle.consumer().close();
@@ -220,13 +230,13 @@ public final class KafkaConsumerPlugin implements DataSourcePlugin {
         };
     }
 
-    private Map<String, Object> consumerProps(final String consumerGroup) {
+    private static Map<String, Object> consumerProps(final Settings config, final String consumerGroup) {
         final Map<String, Object> props = new HashMap<>();
-        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, config.bootstrapServers());
         props.put(ConsumerConfig.GROUP_ID_CONFIG, consumerGroup);
         props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
         props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
-        props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, autoOffsetReset);
+        props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, config.autoOffsetReset());
         // manual commit: only offsets for fully-delivered batches are committed (no skip on close mid-batch)
         props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
         return props;
