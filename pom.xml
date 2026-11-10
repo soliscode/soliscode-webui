@@ -102,7 +102,7 @@
     <!-- Attached by the `consumer-artifacts` profile only (see below): a project outside this repo
          reads the SPI's contracts from its javadoc, not from prose docs. -->
     <maven-source-plugin.version>3.3.1</maven-source-plugin.version>
-    <maven-javadoc-plugin.version>3.11.2</maven-javadoc-plugin.version>
+    <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
 
     <!-- Packages each data-source plugin as a self-contained, discoverable jar (#46). -->
     <maven-shade-plugin.version>3.6.0</maven-shade-plugin.version>
@@ -452,6 +452,29 @@
             <doclint>none</doclint>
             <quiet>true</quiet>
             <notimestamp>true</notimestamp>
+            <!-- ADR-0051 D8.3: soliscode-parent's custom tags, so the javadoc-gate profile reads them as it does -->
+            <tags>
+              <tag>
+                <name>apiNote</name>
+                <placement>a</placement>
+                <head>API Note:</head>
+              </tag>
+              <tag>
+                <name>implSpec</name>
+                <placement>a</placement>
+                <head>Implementation Requirements:</head>
+              </tag>
+              <tag>
+                <name>implNote</name>
+                <placement>a</placement>
+                <head>Implementation Note:</head>
+              </tag>
+              <tag>
+                <name>complexity</name>
+                <placement>m</placement>
+                <head>Complexity:</head>
+              </tag>
+            </tags>
           </configuration>
           <executions>
             <execution>
@@ -728,6 +751,56 @@
   </build>
 
   <profiles>
+
+    <!--
+      ADR-0051 D8.3: soliscode-parent's Javadoc gate (its soliscode-javadoc execution, settings copied
+      exactly) in each module with an empty .javadoc file in its root, until every module has one. Any
+      doclint finding fails verify. The switch removes this profile and the marker files: the parent's
+      gate runs in every module.
+    -->
+    <profile>
+      <id>javadoc-gate</id>
+      <activation>
+        <file>
+          <exists>${basedir}/.javadoc</exists>
+        </file>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>webui-javadoc</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>javadoc-no-fork</goal>
+                </goals>
+                <configuration>
+                  <skip>false</skip>
+                  <show>protected</show>
+                  <doclint>all</doclint>
+                  <failOnWarnings>true</failOnWarnings>
+                  <failOnError>true</failOnError>
+                  <useStandardDocletOptions>true</useStandardDocletOptions>
+                  <nodeprecated>false</nodeprecated>
+                  <sourceFileExcludes>
+                    <sourceFileExclude>**/jmh_generated/**</sourceFileExclude>
+                  </sourceFileExcludes>
+                  <additionalOptions>
+                    <additionalOption>-Xmaxwarns</additionalOption>
+                    <additionalOption>10000</additionalOption>
+                    <additionalOption>-Xmaxerrs</additionalOption>
+                    <additionalOption>10000</additionalOption>
+                  </additionalOptions>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
 
     <!--
       ADR-0051 D8.2: NullAway, as soliscode-parent's error-prone profile runs it, in each module with an
