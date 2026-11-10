@@ -23,6 +23,12 @@ public final class DeriveOperator extends SingleInputOperator {
     private final List<DerivedColumn> derived;
     private final Set<String> derivedIds;
 
+    /**
+     * Creates the operator.
+     *
+     * @param derivedColumns the columns to compute and add to each row
+     * @throws IllegalArgumentException if the list is empty
+     */
     public DeriveOperator(final List<DerivedColumn> derivedColumns) {
         this.derived = List.copyOf(Objects.requireNonNull(derivedColumns, "derivedColumns"));
         if (derived.isEmpty()) {

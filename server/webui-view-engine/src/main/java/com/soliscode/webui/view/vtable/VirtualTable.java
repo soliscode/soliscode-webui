@@ -33,6 +33,13 @@ public final class VirtualTable implements AutoCloseable {
     /** Subscribes to a source table's delta stream, delivering each delta to {@code onDelta}. */
     @FunctionalInterface
     public interface SourceSubscriber {
+        /**
+         * Subscribe to one source table.
+         *
+         * @param tableId the source table to follow
+         * @param onDelta receives each of its deltas, possibly on a thread of the source's own
+         * @return closes the subscription
+         */
         AutoCloseable subscribe(String tableId, Consumer<RecordDelta> onDelta);
     }
 
@@ -50,6 +57,16 @@ public final class VirtualTable implements AutoCloseable {
     /**
      * Build the pipeline for {@code spec} (against {@code tableSchemas}), subscribe its input tables via
      * {@code subscriber}, and emit its deltas to {@code output}.
+     *
+     * @param spec         the virtual table definition
+     * @param tableSchemas column→type schema per input table
+     * @param subscriber   subscribes each of the pipeline's input tables
+     * @param output       receives the virtual table's deltas
+     * @return the running table; close it to drop its source subscriptions
+     * @throws IllegalArgumentException if the definition fails the pipeline's static checks (see
+     *         {@link VirtualTablePipelineFactory#compile})
+     * @throws RuntimeException whatever {@code subscriber} throws, rethrown after the subscriptions
+     *         already made are closed
      */
     public static VirtualTable instantiate(final VirtualTableSpec spec,
             final Map<String, Map<String, FieldType>> tableSchemas, final SourceSubscriber subscriber,
@@ -69,6 +86,11 @@ public final class VirtualTable implements AutoCloseable {
         return table;
     }
 
+    /**
+     * The virtual table's id, from its spec.
+     *
+     * @return {@link VirtualTableSpec#id()} of the spec it was instantiated from
+     */
     public String id() {
         return id;
     }

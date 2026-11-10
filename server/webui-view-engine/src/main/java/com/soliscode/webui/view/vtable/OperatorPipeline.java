@@ -29,6 +29,13 @@ public final class OperatorPipeline {
     private final Map<String, List<OperatorSink>> ports;
     private final Set<String> inputTables;
 
+    /**
+     * Wires the stages into the evaluation chain.
+     *
+     * @param sourceTable the left source table that feeds the chain head
+     * @param stages      the stages in pipeline order
+     * @param output      receives the virtual table's deltas from the last stage
+     */
     public OperatorPipeline(final String sourceTable, final List<PipelineStage> stages,
             final OperatorSink output) {
         Objects.requireNonNull(sourceTable, "sourceTable");
@@ -65,14 +72,24 @@ public final class OperatorPipeline {
         this.inputTables = Set.copyOf(inputPorts.keySet());
     }
 
-    /** Feed a delta from source table {@code tableId} into every port it feeds (a no-op for an unrelated table). */
+    /**
+     * Feed a delta from source table {@code tableId} into every port it feeds (a no-op for an unrelated table).
+     *
+     * @param tableId the source table the delta came from
+     * @param delta   the source-table change
+     */
     public void apply(final String tableId, final RecordDelta delta) {
         for (final OperatorSink port : ports.getOrDefault(tableId, List.of())) {
             port.emit(delta);
         }
     }
 
-    /** The source tables this pipeline reads (the left source plus every join's right table). */
+    /**
+     * The source tables this pipeline reads (the left source, every join's right table, and every union's
+     * additional inputs).
+     *
+     * @return the table ids, unmodifiable
+     */
     public Set<String> inputTables() {
         return inputTables;
     }

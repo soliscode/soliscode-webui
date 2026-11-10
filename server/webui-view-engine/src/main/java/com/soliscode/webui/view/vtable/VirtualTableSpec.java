@@ -15,6 +15,11 @@ import java.util.Objects;
  */
 public record VirtualTableSpec(String id, String sourceTable, List<StageSpec> pipeline) {
 
+    /**
+     * Validates the components and copies the pipeline.
+     *
+     * @throws IllegalArgumentException if the pipeline is empty
+     */
     public VirtualTableSpec {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(sourceTable, "sourceTable");
