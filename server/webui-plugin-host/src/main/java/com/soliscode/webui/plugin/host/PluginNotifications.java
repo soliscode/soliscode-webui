@@ -10,6 +10,8 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.datasource.spi.NotificationAction;
 import com.soliscode.webui.datasource.spi.NotificationSeverity;
 import com.soliscode.webui.datasource.spi.NotificationSpec;
@@ -47,8 +49,9 @@ public final class PluginNotifications implements AutoCloseable {
     private final int capacity;
     private final double tokensPerNano;
     private final LongSupplier clock;
-    private final ScheduledExecutorService flusher;
-    private final ScheduledFuture<?> flushTask;
+    // Both null when the periodic flush is disabled (flushIntervalMs <= 0).
+    private final @Nullable ScheduledExecutorService flusher;
+    private final @Nullable ScheduledFuture<?> flushTask;
     private final Map<String, Limiter> limiters = new ConcurrentHashMap<>();
 
     public PluginNotifications(final Sink notificationSink) {

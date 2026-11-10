@@ -1,5 +1,7 @@
 package com.soliscode.webui.plugin.host.discovery;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Thrown when plugin discovery fails in a way that must stop startup loudly rather than silently skip a
  * plugin (plugin-host.md §Discovery): an unreadable/duplicate jar, a missing or unparseable
@@ -15,7 +17,12 @@ public final class PluginLoadException extends RuntimeException {
         super(message);
     }
 
-    public PluginLoadException(final String message, final Throwable cause) {
+    /**
+     * @param message what failed
+     * @param cause the underlying failure, or null when there is none to report (a plugin constructor's
+     *              {@code InvocationTargetException} can carry a null target)
+     */
+    public PluginLoadException(final String message, final @Nullable Throwable cause) {
         super(message, cause);
     }
 }

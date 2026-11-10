@@ -27,6 +27,7 @@ import com.soliscode.webui.transport.spi.TableScope;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * A pull table's scheduled refresh is the HOST's, and must die with the instance it was started for.
@@ -76,6 +77,24 @@ final class PullMaterialisationLifecycleTest {
 
         assertNull(PullPlugin.CALLS.poll(400, TimeUnit.MILLISECONDS),
                 "a deactivated source must stop being asked for snapshots");
+    }
+
+    @Test
+    void aRuntimeBuiltWithoutASchedulerRefusesAPullTableContained() throws Exception {
+        // The test-only no-scheduler create: a pull scope's first read cannot be scheduled. That is a
+        // refusal the open path contains (logged, scope state undone), not an exception for the caller.
+        final TableSpec pulled = new TableSpec("files", List.of("dir"),
+                TableSpec.of("files", List.of("dir")).schema(), Map.of(),
+                List.of(TableSpec.Param.of("dir")), TableSpec.Feed.polled(Duration.ofMillis(30)));
+        runtime = SourceRuntime.create(transport,
+                new SourceDefinition("fs", PullPlugin.PLUGIN_ID, Map.of(), List.of(pulled)), false);
+        runtime.start();
+        runtime.onActivate(new PullPlugin());
+        final TableScope scope = new TableScope("files", FieldMap.builder().put("dir", "/home").build());
+        runtime.demandScopes(Set.of(scope));
+
+        assertTrue(runtime.scopeState(scope).isEmpty(), "a scope whose read was refused is not held");
+        assertNull(PullPlugin.CALLS.poll(200, TimeUnit.MILLISECONDS), "nothing could run the snapshot");
     }
 
     /** A pull plugin that records every snapshot it is asked for. */

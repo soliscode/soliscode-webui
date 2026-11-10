@@ -7,6 +7,8 @@ import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
@@ -55,9 +57,9 @@ public final class SourceSupervisor {
     private final String sourceId;
 
     private SupervisionState state = SupervisionState.NEW;
-    private Plugin instance;
+    private @Nullable Plugin instance;           // null until a (re)start, and once stopped
     private boolean instanceActivated;
-    private ScheduledHandle healthPoll;
+    private @Nullable ScheduledHandle healthPoll;   // null unless a started instance is being polled
     private boolean closed;
     // Checked after each (re)start's instance.start() returns: if the reconcile that started this source has
     // since abandoned it (a start that blocked past the deadline and only now returned), the instance is
@@ -132,10 +134,11 @@ public final class SourceSupervisor {
 
     private void attemptStart() {
         state = SupervisionState.STARTING;
+        final Plugin starting;
         try {
             // Track the instance before start() so a half-started instance is still stopped on failure.
-            instance = pluginFactory.get();
-            final Plugin starting = instance;
+            starting = pluginFactory.get();
+            instance = starting;
             PluginCall.run(starting, () -> {
                 starting.init(context);
                 starting.start();
@@ -158,10 +161,10 @@ public final class SourceSupervisor {
         // The instance is in service (capabilities may be invoked) before health is known, so ingest
         // subscriptions open now rather than waiting on the backend to report healthy.
         instanceActivated = true;
-        instanceListener.onActivate(instance);
+        instanceListener.onActivate(starting);
         // Started, but not yet known healthy: evaluate health now (tables stay STALE until UP). Schedule
         // the periodic poll only if that first evaluation did not already trip a restart.
-        evaluateHealth();
+        evaluateHealth(starting);
         if (state == SupervisionState.RUNNING || state == SupervisionState.DEGRADED) {
             healthPoll = scheduler.scheduleAtFixedRate(
                     this::poll, config.healthPollInterval(), config.healthPollInterval());
@@ -172,17 +175,23 @@ public final class SourceSupervisor {
         if (closed || (state != SupervisionState.RUNNING && state != SupervisionState.DEGRADED)) {
             return;
         }
-        evaluateHealth();
+        evaluateHealth(Objects.requireNonNull(instance, "a RUNNING or DEGRADED supervisor holds its instance:"
+                + " handleFailure leaves those states before stopInstance clears it, and stop() sets closed"));
     }
 
     /** Read {@code health()} once and apply the resulting transition. Caller holds the monitor. */
-    private void evaluateHealth() {
+    private void evaluateHealth(final Plugin asked) {
         final HealthStatus health;
-        final Plugin asked = instance;
         try {
             health = PluginCall.call(asked, asked::health);
         } catch (final Throwable t) {
             handleFailure("health() threw: " + t);
+            return;
+        }
+        if (health == null) {
+            // Plugin code returning what its contract forbids: a failure like a throw, not an NPE out of
+            // the host's own state machine (which would end the periodic poll with the source unchecked).
+            handleFailure("health() returned null");
             return;
         }
         switch (health.state()) {
@@ -264,7 +273,7 @@ public final class SourceSupervisor {
         }
     }
 
-    private static void cancel(final ScheduledHandle handle) {
+    private static void cancel(final @Nullable ScheduledHandle handle) {
         if (handle != null) {
             handle.cancel();
         }

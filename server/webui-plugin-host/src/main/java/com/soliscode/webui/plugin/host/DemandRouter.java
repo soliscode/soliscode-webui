@@ -4,8 +4,9 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.Scheduler;
@@ -42,11 +43,13 @@ final class DemandRouter implements AutoCloseable {
     private final Scheduler scheduler;
     private final Duration pollInterval;
     private final Supplier<Collection<DemandTarget>> targets;
-    private final AtomicReference<Set<TableScope>> latest = new AtomicReference<>(Set.of());
+    // Volatile rather than an AtomicReference (only get/set are used): it is never null — seeded here and
+    // only ever set to a polled union — which a plain field lets the nullness checker see.
+    private volatile Set<TableScope> latest = Set.of();
 
-    private volatile ScheduledHandle pollHandle;
+    private volatile @Nullable ScheduledHandle pollHandle;           // null before start and after close
     private volatile boolean closed;
-    private AutoCloseable demandSubscription; // guarded by this (set in start, closed in close)
+    private @Nullable AutoCloseable demandSubscription; // guarded by this (set in start, closed in close)
 
     DemandRouter(final DemandView view, final Scheduler hostScheduler, final Duration interval,
             final Supplier<Collection<DemandTarget>> sources) {
@@ -58,7 +61,7 @@ final class DemandRouter implements AutoCloseable {
 
     /** Seed {@link #latest} from current bus demand, then begin polling. Called once after construction. */
     void start() {
-        latest.set(liveDemand());
+        latest = liveDemand();
         // Push: adopt a demand change promptly (a republish's new demand takes effect at once, not on the next
         // poll) by re-running poll() when the transport hints a change — poll() still reads liveDemand() and
         // updates `latest`, so the "only polled values stick" invariant holds. The timer stays as a safety net
@@ -77,10 +80,10 @@ final class DemandRouter implements AutoCloseable {
             return; // a push hint racing teardown must not enqueue reconcile work on a closing host
         }
         final Set<TableScope> now = liveDemand();
-        if (now.equals(latest.get())) {
+        if (now.equals(latest)) {
             return;
         }
-        latest.set(now);
+        latest = now;
         for (final DemandTarget target : targets.get()) {
             // Isolated per source; the target reads `latest` under its own lock, so reordered/overlapping
             // tasks converge — and `latest` only holds polled values, so no missed-transient can stick.
@@ -90,7 +93,7 @@ final class DemandRouter implements AutoCloseable {
 
     /** The last-observed demand union — the single authority targets reconcile to, read under their lock. */
     Set<TableScope> currentDemand() {
-        return latest.get();
+        return latest;
     }
 
     private Set<TableScope> liveDemand() {

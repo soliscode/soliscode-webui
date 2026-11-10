@@ -29,6 +29,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
@@ -187,13 +189,13 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     // first raise so a host that never runs a notifying source stays side-effect-free.
     private volatile PluginNotifications.Sink notificationSink = notification -> { };
     private final Object notificationLock = new Object();
-    private volatile PluginNotifications pluginNotifications;
+    private volatile @Nullable PluginNotifications pluginNotifications;
 
     // Lazily created on the first startSource so construction is side-effect-free (no idle threads for a
     // host that never runs a source); both are closed by close(). Guarded by demandLock.
     private final Object demandLock = new Object();
-    private VirtualThreadScheduler hostScheduler;
-    private DemandRouter demandRouter;
+    private @Nullable VirtualThreadScheduler hostScheduler;
+    private @Nullable DemandRouter demandRouter;
     private boolean closed;
 
     private volatile PluginRegistry registry = PluginRegistry.of(List.of());
@@ -304,7 +306,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         final boolean subscribeCapable = discovered.descriptor().supports(Capability.SUBSCRIBE);
         // Contend for the lease FIRST for a singleton source: this fails fast on a transport without group
         // leadership (e.g. Kafka today) before any scheduler/runtime is allocated, so nothing leaks.
-        final SourceLease lease = definition.singleton()
+        final @Nullable SourceLease lease = definition.singleton()
                 ? transport.leaseManager().lease(definition.sourceId(), memberId) : null;
         final VirtualThreadScheduler sourceScheduler = new VirtualThreadScheduler();
         final SourceController controller;
@@ -1001,7 +1003,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     }
 
     /** The source serving {@code tableId} whose plugin actually answers refusals, or null. */
-    private SourceController refusingSourceOf(final String tableId) {
+    private @Nullable SourceController refusingSourceOf(final String tableId) {
         for (final SourceController controller : sources.values()) {
             if (controller.answersScopeRefusals() && controller.runtime().serves(tableId)) {
                 return controller;
@@ -1272,9 +1274,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         // Decided at start from the plugin CLASS: asking a plugin that does not override refuseScope
         // costs a thread hop and a deadline to be told the default answer (ADR-0035 slice 8).
         private final boolean answersScopeRefusals;
-        private final SourceLease lease;          // null when the source is not singleton
+        private final @Nullable SourceLease lease;          // null when the source is not singleton
         private final Object lock = new Object();
-        private ScheduledHandle leaseHeartbeat;
+        private @Nullable ScheduledHandle leaseHeartbeat;   // null until a singleton's begin()
         private boolean activatedOnce;
         private volatile boolean active;
         // Set when a reconcile abandons a hung (re)start of this source (its plugin lifecycle call blocked
@@ -1291,7 +1293,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         private SourceController(final SourceDefinition sourceDefinition, final SimplePluginContext pluginContext,
                 final SourceSupervisor sourceSupervisor, final SourceRuntime sourceRuntime,
                 final VirtualThreadScheduler sourceScheduler, final List<String> tables,
-                final SourceLease sourceLease, final boolean answersRefusals) {
+                final @Nullable SourceLease sourceLease, final boolean answersRefusals) {
             this.definition = sourceDefinition;
             this.context = pluginContext;
             this.supervisor = sourceSupervisor;
@@ -1316,7 +1318,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
          * not guarding a hazard that exists, and saying otherwise would have a later reader design
          * against a race there isn't.
          */
-        TableSpec tableSpec(final String tableId) {
+        @Nullable TableSpec tableSpec(final String tableId) {
             return definition.tables().stream()
                     .filter(spec -> spec.tableId().equals(tableId)).findFirst().orElse(null);
         }
@@ -1388,23 +1390,24 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
 
         /** Begin running: activate now (non-singleton) or start the lease heartbeat (singleton). */
         void begin(final DemandRouter router) {
-            if (lease == null) {
+            final SourceLease singletonLease = lease;
+            if (singletonLease == null) {
                 synchronized (lock) {
                     activate(router);
                 }
                 return;
             }
             // Heartbeat the lease at the demand-poll cadence; the first tick fires immediately.
-            leaseHeartbeat = scheduler.scheduleAtFixedRate(() -> heartbeat(router),
+            leaseHeartbeat = scheduler.scheduleAtFixedRate(() -> heartbeat(router, singletonLease),
                     Duration.ZERO, demandPollInterval);
         }
 
-        private void heartbeat(final DemandRouter router) {
+        private void heartbeat(final DemandRouter router, final SourceLease singletonLease) {
             synchronized (lock) {
                 if (closed) {
                     return;
                 }
-                final boolean held = lease.tryAcquireOrRenew();
+                final boolean held = singletonLease.tryAcquireOrRenew();
                 if (held && !active && !activatedOnce) {
                     activate(router);   // won the lease: take over
                 } else if (!held && active) {

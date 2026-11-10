@@ -18,6 +18,8 @@ import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 import java.util.stream.Stream;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.Version;
@@ -242,7 +244,7 @@ public final class PluginDiscovery {
      * different operator mistake, so each gets its own message.
      */
     private static void checkVersion(final Path jar, final Class<?> pluginClass, final String label,
-            final boolean implemented, final Version declared, final Version manifest) {
+            final boolean implemented, final @Nullable Version declared, final @Nullable Version manifest) {
         if (!implemented) {
             if (declared != null) {
                 throw new PluginLoadException(name(jar) + ": " + pluginClass.getName()
@@ -288,7 +290,7 @@ public final class PluginDiscovery {
      * @param servesData whether the jar ships a {@code DataSourcePlugin} service file
      * @param servesActions whether the jar ships an {@code ActionPlugin} service file
      */
-    private record JarGates(Version dataSpi, Version actionSpi, boolean servesData,
+    private record JarGates(@Nullable Version dataSpi, @Nullable Version actionSpi, boolean servesData,
             boolean servesActions) { }
 
     private static JarGates readGates(final Path jar) {
@@ -316,8 +318,10 @@ public final class PluginDiscovery {
      * Read one SPI header. The header and its service file are required TOGETHER: a service file with
      * no header would load an ungated plugin, and a header with no service file is a jar that will
      * never provide what it promises — both are packaging bugs the operator should hear about now.
+     *
+     * @return the declared version, or null when the jar declares none and ships no service file for it
      */
-    private static Version version(final Path jar, final Manifest manifest, final String attribute,
+    private static @Nullable Version version(final Path jar, final Manifest manifest, final String attribute,
             final boolean required) {
         final String raw = manifest.getMainAttributes().getValue(attribute);
         if (raw == null || raw.isBlank()) {

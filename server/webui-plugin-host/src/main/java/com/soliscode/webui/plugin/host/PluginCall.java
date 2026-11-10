@@ -2,6 +2,8 @@ package com.soliscode.webui.plugin.host;
 
 import java.util.function.Supplier;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.plugin.spi.Plugin;
 
 /**
@@ -98,8 +100,11 @@ public final class PluginCall {
      * admin client out of its bundled jar fails exactly the way {@code subscribe} did. That crossing was
      * missing from the enumeration this fix was written from, and {@code PluginContextLoaderTest} found
      * it on its first run, which is the whole argument for that test existing.
+     *
+     * @param pluginLoader the loader to install, or null for a class the bootstrap loader defined
+     *                     ({@code Class.getClassLoader()}'s null), which installs nothing
      */
-    public static Scope scope(final ClassLoader pluginLoader) {
+    public static Scope scope(final @Nullable ClassLoader pluginLoader) {
         final Thread current = Thread.currentThread();
         final ClassLoader caller = current.getContextClassLoader();
         // A bundled plugin's loader IS the host's, which is the common case and every unit test: skip the
@@ -127,9 +132,9 @@ public final class PluginCall {
     public static final class Scope implements AutoCloseable {
 
         private final boolean swapped;
-        private final ClassLoader restore;
+        private final @Nullable ClassLoader restore;
 
-        private Scope(final boolean didSwap, final ClassLoader toRestore) {
+        private Scope(final boolean didSwap, final @Nullable ClassLoader toRestore) {
             this.swapped = didSwap;
             this.restore = toRestore;
         }
