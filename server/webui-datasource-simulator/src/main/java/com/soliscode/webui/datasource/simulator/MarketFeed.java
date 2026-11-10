@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
@@ -63,7 +65,7 @@ final class MarketFeed {
     private final FieldMap[] bars;
     private final long barIntervalMicros;
     private final List<Tap> taps = new ArrayList<>();
-    private ScheduledHandle handle;
+    private @Nullable ScheduledHandle handle;   // null while no tick is scheduled
     private boolean stopped;
 
     MarketFeed(final OrderBookMarket orderBookMarket, final Scheduler tickScheduler, final Duration tickPeriod,
@@ -170,8 +172,9 @@ final class MarketFeed {
                 final int i = event.symbol();
                 final List<Delta> bookDeltas = diffBook(i);
                 // The projections update on every event, whoever is subscribed, so a later sync is current.
-                final FieldMap pricesPatch = diffPrices(i, event.trade());
-                final FieldMap barPatch = event.trade() == null ? null : nextBar(i, event.trade());
+                final @Nullable FieldMap trade = event.trade();
+                final @Nullable FieldMap pricesPatch = diffPrices(i, trade);
+                final @Nullable FieldMap barPatch = trade == null ? null : nextBar(i, trade);
                 final RecordKey symbolKey = RecordKey.of(market.symbol(i));
                 for (final Tap tap : List.copyOf(taps)) {
                     if (!tap.synced || tap.closed) {
@@ -188,8 +191,9 @@ final class MarketFeed {
                                 }
                             }
                             case TRADES -> {
-                                if (event.trade() != null) {
-                                    tap.listener.onRecord(RecordKey.of(event.tradeKey()), event.trade());
+                                if (trade != null) {
+                                    tap.listener.onRecord(RecordKey.of(Objects.requireNonNull(event.tradeKey(),
+                                            "a trade event carries its key: step() sets both")), trade);
                                 }
                             }
                             case PRICES -> {
@@ -273,9 +277,11 @@ final class MarketFeed {
     /**
      * Symbol {@code i}'s {@code prices} row after an event: the changed columns and {@code lastUpdate}, or
      * null when the price and best sizes did not change. A trade stamps it with the trade's own time.
+     *
+     * @param trade the event's trade, or null when the event was a book change
      */
-    private FieldMap diffPrices(final int i, final FieldMap trade) {
-        final long now = trade != null ? trade.getLong(OrderBookMarket.COL_TIME) : market.nowMicros();
+    private @Nullable FieldMap diffPrices(final int i, final @Nullable FieldMap trade) {
+        final long now = trade != null ? longOf(trade, OrderBookMarket.COL_TIME) : market.nowMicros();
         final FieldMap next = pricesRow(i, now);
         final FieldMap old = prices[i];
         if (sameQuote(old, next)) {
@@ -285,8 +291,8 @@ final class MarketFeed {
         // Always with lastUpdate: the clock is in whole milliseconds, so two changes in one millisecond
         // would otherwise send a patch without it.
         final FieldMap.Builder patch = FieldMap.builder();
-        changed(old, next).columns().forEach(column -> patch.put(column, next.get(column)));
-        patch.put(MarketSimulatorPlugin.COL_LAST_UPDATE, next.get(MarketSimulatorPlugin.COL_LAST_UPDATE));
+        changed(old, next).columns().forEach(column -> patch.put(column, valueOf(next, column)));
+        patch.put(MarketSimulatorPlugin.COL_LAST_UPDATE, valueOf(next, MarketSimulatorPlugin.COL_LAST_UPDATE));
         return patch.build();
     }
 
@@ -313,22 +319,37 @@ final class MarketFeed {
      */
     private FieldMap nextBar(final int i, final FieldMap trade) {
         final FieldMap bar = bars[i];
-        final BigDecimal price = trade.getDecimal(OrderBookMarket.COL_PRICE);
-        final long size = trade.getLong(OrderBookMarket.COL_SIZE);
-        final long bucket = bucket(trade.getLong(OrderBookMarket.COL_TIME));
+        final BigDecimal price = decimalOf(trade, OrderBookMarket.COL_PRICE);
+        final long size = longOf(trade, OrderBookMarket.COL_SIZE);
+        final long bucket = bucket(longOf(trade, OrderBookMarket.COL_TIME));
+        final boolean rolls = bucket != longOf(bar, MarketSimulatorPlugin.COL_OHLC_BAR_START);
         final FieldMap next;
-        if (bucket != bar.getLong(MarketSimulatorPlugin.COL_OHLC_BAR_START)) {
+        if (rolls) {
             next = barRow(market.symbol(i), bucket, price, price, price, price, size);
         } else {
-            next = barRow(market.symbol(i), bucket, bar.getDecimal(MarketSimulatorPlugin.COL_OHLC_OPEN),
-                    bar.getDecimal(MarketSimulatorPlugin.COL_OHLC_HIGH).max(price),
-                    bar.getDecimal(MarketSimulatorPlugin.COL_OHLC_LOW).min(price), price,
-                    bar.getLong(MarketSimulatorPlugin.COL_OHLC_VOLUME) + size);
+            next = barRow(market.symbol(i), bucket, decimalOf(bar, MarketSimulatorPlugin.COL_OHLC_OPEN),
+                    decimalOf(bar, MarketSimulatorPlugin.COL_OHLC_HIGH).max(price),
+                    decimalOf(bar, MarketSimulatorPlugin.COL_OHLC_LOW).min(price), price,
+                    longOf(bar, MarketSimulatorPlugin.COL_OHLC_VOLUME) + size);
         }
         bars[i] = next;
         // A roll sends the whole new bar, as the walk does: a client upserts candles by barStart, and a
         // column equal to the old bar's would otherwise be left out of the patch.
-        return bucket != bar.getLong(MarketSimulatorPlugin.COL_OHLC_BAR_START) ? next : changed(bar, next);
+        return rolls ? next : changed(bar, next);
+    }
+
+    // The feed reads only rows it built itself (pricesRow, barRow, OrderBookMarket's trade), and each of
+    // those sets every column it reads back; a FieldMap holds no null values.
+    private static Object valueOf(final FieldMap row, final String column) {
+        return Objects.requireNonNull(row.get(column), () -> "the feed's own rows always carry " + column);
+    }
+
+    private static long longOf(final FieldMap row, final String column) {
+        return Objects.requireNonNull(row.getLong(column), () -> "the feed's own rows always carry " + column);
+    }
+
+    private static BigDecimal decimalOf(final FieldMap row, final String column) {
+        return Objects.requireNonNull(row.getDecimal(column), () -> "the feed's own rows always carry " + column);
     }
 
     private long bucket(final long micros) {
@@ -387,8 +408,9 @@ final class MarketFeed {
     private static FieldMap changed(final FieldMap old, final FieldMap now) {
         final Map<String, Object> fields = new LinkedHashMap<>();
         for (final String column : now.columns()) {
-            if (!Objects.equals(old.get(column), now.get(column))) {
-                fields.put(column, now.get(column));
+            final Object value = valueOf(now, column);
+            if (!Objects.equals(old.get(column), value)) {
+                fields.put(column, value);
             }
         }
         final FieldMap.Builder builder = FieldMap.builder();
@@ -397,7 +419,7 @@ final class MarketFeed {
     }
 
     /** One row change: an insert ({@code row}), a patch ({@code patch}), or a delete (neither). */
-    private record Delta(String key, FieldMap row, FieldMap patch) {
+    private record Delta(String key, @Nullable FieldMap row, @Nullable FieldMap patch) {
 
         void deliver(final SubscriptionListener listener) {
             final RecordKey recordKey = RecordKey.of(key);

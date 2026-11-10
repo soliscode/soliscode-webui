@@ -11,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -19,6 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
@@ -226,10 +229,10 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     private final LongSupplier microsClock;
     private final Set<SweepSubscription> active = ConcurrentHashMap.newKeySet();
 
-    private PluginContext ctx;
+    private @Nullable PluginContext ctx;   // null until init()
     // VOLATILE because `start()` writes it and {@link #execute} reads it from the command thread —
     // subscriptions only ever touch it from the sweep thread, which is why it was not before.
-    private volatile SystemSampler sampler;
+    private volatile @Nullable SystemSampler sampler;   // null until start(), and after stop()
     /**
      * Held across a kill's check-and-signal, and by {@link #stop()} while it disarms.
      *
@@ -307,6 +310,23 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                     window, sampleIntervalMs);
         }
         this.processLimit = Math.max(0, context.config().getInt("processLimit", 0));
+    }
+
+    private PluginContext ctx() {
+        final PluginContext context = ctx;
+        if (context == null) {
+            throw new IllegalStateException("system plugin used before init()");
+        }
+        return context;
+    }
+
+    /** The live sampler; a read before start() or after stop() is refused rather than an NPE. */
+    private SystemSampler sampler() {
+        final SystemSampler current = sampler;
+        if (current == null) {
+            throw new IllegalStateException("system plugin is not started");
+        }
+        return current;
     }
 
     @Override
@@ -553,7 +573,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         // table, because its retention ledger only covers what THIS subscription wrote.
         subscription.onSubscribed();
         final Duration period = Duration.ofMillis(sampleIntervalMs);
-        subscription.bind(ctx.scheduler().scheduleAtFixedRate(subscription::sweep, Duration.ZERO, period));
+        subscription.bind(ctx().scheduler().scheduleAtFixedRate(subscription::sweep, Duration.ZERO, period));
         active.add(subscription);
         return subscription;
     }
@@ -616,7 +636,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         }
         final long pid = requiredPid(request.params());
         final List<Map.Entry<RecordKey, FieldMap>> rows = new ArrayList<>();
-        for (final ThreadSample sample : sampler.threads(pid)) {
+        for (final ThreadSample sample : sampler().threads(pid)) {
             rows.add(Map.entry(RecordKey.of(sample.pid() + ":" + sample.tid()), threadRow(sample)));
         }
         final Iterator<Map.Entry<RecordKey, FieldMap>> iterator = rows.iterator();
@@ -834,7 +854,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         }
 
         /** Runs one sampler call; a RuntimeException counts toward this subscription's streak. */
-        final <T> T guarded(final Supplier<T> samplerCall, final String what) {
+        final <T> @Nullable T guarded(final Supplier<T> samplerCall, final String what) {
             try {
                 final T result = samplerCall.get();
                 failures = 0;
@@ -844,7 +864,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                 if (failures >= DEGRADE_AFTER_FAILURES) {
                     local = HealthStatus.degraded(what + " sampling failing: " + e.getMessage());
                 }
-                ctx.logger().log(System.Logger.Level.WARNING, what + " sweep failed", e);
+                ctx().logger().log(System.Logger.Level.WARNING, what + " sweep failed", e);
                 return null;
             }
         }
@@ -855,11 +875,11 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             if (elapsedMs > sampleIntervalMs) {
                 local = HealthStatus.degraded(
                         what + " sweep took " + elapsedMs + "ms > " + sampleIntervalMs + "ms");
-                ctx.logger().log(System.Logger.Level.WARNING,
+                ctx().logger().log(System.Logger.Level.WARNING,
                         "{0} sweep overran its interval: {1}ms > {2}ms", what, elapsedMs, sampleIntervalMs);
             } else {
                 local = HealthStatus.up();
-                ctx.logger().log(System.Logger.Level.DEBUG,
+                ctx().logger().log(System.Logger.Level.DEBUG,
                         "{0} sweep took {1}ms ({2} items)", what, elapsedMs, items);
             }
         }
@@ -910,7 +930,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             // contract that lets a sweep fail without suspending the retention promise. Redacting
             // before checking it turned a handled failure into an NPE inside the scheduler.
             final List<ProcessSample> sampled =
-                    guarded(() -> sampler.processes(includeCommandLines), "process");
+                    guarded(() -> sampler().processes(includeCommandLines), "process");
             if (sampled == null) {
                 return;
             }
@@ -927,9 +947,8 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             final Map<Long, Double> cpu = new HashMap<>();
             for (final ProcessSample sample : current.values()) {
                 final Tracked prior = tracked.get(sample.pid());
-                final boolean sameIdentity = prior != null
-                        && prior.sample().startTimeMs() == sample.startTimeMs();
-                cpu.put(sample.pid(), sameIdentity ? processCpuPercent(prior.sample(), sample) : 0.0);
+                cpu.put(sample.pid(), prior != null && prior.sample().startTimeMs() == sample.startTimeMs()
+                        ? processCpuPercent(prior.sample(), sample) : 0.0);
             }
             final Map<Long, ProcessSample> kept = applyCap(current, cpu);
 
@@ -939,7 +958,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             tracked.keySet().removeIf(pid -> !current.containsKey(pid));
             for (final ProcessSample sample : current.values()) {
                 if (!kept.containsKey(sample.pid())) {
-                    tracked.put(sample.pid(), new Tracked(sample, cpu.get(sample.pid())));
+                    tracked.put(sample.pid(), new Tracked(sample, cpuOf(cpu, sample.pid())));
                 }
             }
 
@@ -958,7 +977,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                 if (isClosed()) {
                     return;
                 }
-                final double sampleCpu = cpu.get(sample.pid());
+                final double sampleCpu = cpuOf(cpu, sample.pid());
                 final Tracked prior = tracked.get(sample.pid());
                 if (!emitted.contains(sample.pid())) {
                     listener.onRecord(pidKey(sample.pid()), processRow(sample, sampleCpu));
@@ -988,13 +1007,18 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             }
             final List<ProcessSample> ranked = new ArrayList<>(current.values());
             ranked.sort(Comparator
-                    .comparingDouble((ProcessSample sample) -> cpu.get(sample.pid())).reversed()
+                    .comparingDouble((ProcessSample sample) -> cpuOf(cpu, sample.pid())).reversed()
                     .thenComparingLong(ProcessSample::pid));
             final Map<Long, ProcessSample> kept = new LinkedHashMap<>();
             for (final ProcessSample sample : ranked.subList(0, processLimit)) {
                 kept.put(sample.pid(), sample);
             }
             return kept;
+        }
+
+        /** A pid's CPU% this sweep: {@code apply} puts one for every current pid, and kept is a subset. */
+        private static double cpuOf(final Map<Long, Double> cpu, final long pid) {
+            return Objects.requireNonNull(cpu.get(pid), "apply() records a CPU% for every pid in the sweep");
         }
 
         private RecordKey pidKey(final long pid) {
@@ -1059,7 +1083,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         final void forgetUnseen(final Set<String> seen) {
             for (final String key : List.copyOf(history.keySet())) {
                 if (!seen.contains(key)) {
-                    drop(history.get(key), key);
+                    drop(ledger(key), key);
                 }
             }
         }
@@ -1074,8 +1098,14 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         private void expire(final long sampleTime) {
             final long cutoff = sampleTime - historyWindowMs * 1_000L;
             for (final String key : List.copyOf(history.keySet())) {
-                drop(history.get(key).headMap(cutoff, false), key);
+                drop(ledger(key).headMap(cutoff, false), key);
             }
+        }
+
+        /** The ledger of a key the caller copied from {@link #history}: drop() removes only its own key. */
+        private NavigableMap<Long, RecordKey> ledger(final String key) {
+            return Objects.requireNonNull(history.get(key),
+                    "a key copied from history is still filed: drop() removes only its own key");
         }
 
         /**
@@ -1107,7 +1137,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
 
         @Override
         void sample(final long startNanos, final long sampleTime) {
-            final List<CpuSample> samples = guarded(sampler::cpu, "cpu");
+            final List<CpuSample> samples = guarded(() -> sampler().cpu(), "cpu");
             if (samples == null) {
                 return;
             }
@@ -1144,7 +1174,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
 
         @Override
         void sample(final long startNanos, final long sampleTime) {
-            final List<MemorySample> samples = guarded(sampler::memory, "memory");
+            final List<MemorySample> samples = guarded(() -> sampler().memory(), "memory");
             if (samples == null) {
                 return;
             }

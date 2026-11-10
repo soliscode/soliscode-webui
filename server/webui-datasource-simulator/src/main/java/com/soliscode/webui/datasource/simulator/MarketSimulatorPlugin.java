@@ -5,18 +5,21 @@ import java.math.RoundingMode;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
@@ -212,8 +215,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private static final int PRICE_BASE = 50;
     private static final int PRICE_SPREAD = 450;
 
-    private final AtomicReference<HealthStatus> health =
-            new AtomicReference<>(HealthStatus.down("not started"));
+    private volatile HealthStatus health = HealthStatus.down("not started");
     private final Set<SimSubscription> active = ConcurrentHashMap.newKeySet();
 
     // Blotter book: orders (insertion-ordered) + the live blotter listeners, both guarded by the lock so
@@ -227,7 +229,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private final Set<SubscriptionListener> blotterListeners = ConcurrentHashMap.newKeySet();
     private final AtomicLong orderSeq = new AtomicLong();
 
-    private PluginContext ctx;
+    private @Nullable PluginContext ctx;   // null until init()
     private int instrumentCount;
     private int ticksPerSecond;
     // Volatile: the only hot-patchable key (O7) — the tick loop reads it each tick, so reconfigure() takes
@@ -245,12 +247,12 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private int bookEventsPerTick;
     private int bookInstruments;
     private int bookTicksPerSecond;
-    private BigDecimal tickSize;
+    private BigDecimal tickSize = DEFAULT_TICK_SIZE;   // init() replaces it with the configured tick
     // Built on the first book/trades subscription (or, with pricesFromBook, prices/ohlc-bars subscription
     // or model-priced fill), not at init: a load config of 10k instruments that
     // never reads the book should not hold one. Guarded by marketLock.
     private final Object marketLock = new Object();
-    private MarketFeed marketFeed;
+    private @Nullable MarketFeed marketFeed;
     /** Set by {@code stop()}: a fill scheduled before it must not build a new feed after it (#302). */
     private boolean marketStopped;
     // #302: prices, ohlc-bars and market-order fills for the modelled symbols come from the model.
@@ -402,6 +404,14 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         return Math.max(1, Math.min(max, value));
     }
 
+    private PluginContext ctx() {
+        final PluginContext context = ctx;
+        if (context == null) {
+            throw new IllegalStateException("market simulator plugin used before init()");
+        }
+        return context;
+    }
+
     /**
      * The book's tick: a decimal in (0, 1] that is a multiple of 0.01, the price scale. A malformed tick
      * has no sensible value to clamp to, so it refuses {@code init} (the source does not start).
@@ -409,8 +419,10 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
      * <p>The sign and bound checks come before the scale check, and each is cheap on any BigDecimal, so
      * a hostile value such as {@code 1E-2000000000} or {@code 1E+2000000000} is refused without
      * expanding it.
+     *
+     * @param configured the configured {@code tickSize}, or null when none is set (the default)
      */
-    static BigDecimal tickSize(final String configured) {
+    static BigDecimal tickSize(final @Nullable String configured) {
         if (configured == null) {
             return DEFAULT_TICK_SIZE;
         }
@@ -433,7 +445,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         synchronized (marketLock) {
             marketStopped = false;
         }
-        health.set(HealthStatus.up());
+        health = HealthStatus.up();
     }
 
     @Override
@@ -453,12 +465,12 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
             blotterListeners.clear();
             orders.clear();
         }
-        health.set(HealthStatus.down("stopped"));
+        health = HealthStatus.down("stopped");
     }
 
     @Override
     public HealthStatus health() {
-        return health.get();
+        return health;
     }
 
     /**
@@ -493,11 +505,11 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
                 // notification failure can never turn the POSITION_LIMIT reject into an internal error.
                 // (A plugin-raised event is system-wide — the plugin has no session context.)
                 try {
-                    ctx.raiseNotification(NotificationSpec.of(NotificationSeverity.WARNING,
+                    ctx().raiseNotification(NotificationSpec.of(NotificationSeverity.WARNING,
                             "An order was rejected: quantity exceeds the position limit",
                             "notification.order-reject"));
                 } catch (final RuntimeException e) {
-                    ctx.logger().log(System.Logger.Level.WARNING, "failed to raise notification", e);
+                    ctx().logger().log(System.Logger.Level.WARNING, "failed to raise notification", e);
                 }
                 return;
             }
@@ -508,7 +520,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
                 try {
                     placeOrder(request, qty);
                 } catch (final RuntimeException e) {
-                    ctx.logger().log(System.Logger.Level.WARNING, "failed to record blotter order", e);
+                    ctx().logger().log(System.Logger.Level.WARNING, "failed to record blotter order", e);
                 }
             }
             return;
@@ -556,8 +568,8 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
             if (marketFeed == null) {
                 final OrderBookMarket market = new OrderBookMarket(bookInstruments, bookDepth, tradeHistory,
                         tickSize, seed, MarketSimulatorPlugin::nowMicros);
-                marketFeed = new MarketFeed(market, ctx.scheduler(),
-                        Duration.ofNanos(1_000_000_000L / bookTicksPerSecond), bookEventsPerTick, ctx.logger(),
+                marketFeed = new MarketFeed(market, ctx().scheduler(),
+                        Duration.ofNanos(1_000_000_000L / bookTicksPerSecond), bookEventsPerTick, ctx().logger(),
                         (long) barIntervalMs * 1_000L);
             }
             return marketFeed;
@@ -565,7 +577,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     }
 
     /** The feed for pricing a fill, built if none is yet; null after {@code stop()}, so the fill is dropped. */
-    private MarketFeed feedForFill() {
+    private @Nullable MarketFeed feedForFill() {
         synchronized (marketLock) {
             return marketStopped ? null : marketFeed();
         }
@@ -620,7 +632,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         final SimSubscription subscription = new SimSubscription();
         final AtomicInteger seedCursor = new AtomicInteger(from);
         final Duration period = Duration.ofNanos(1_000_000_000L / ticksPerSecond);
-        final ScheduledHandle handle = ctx.scheduler().scheduleAtFixedRate(() -> {
+        final ScheduledHandle handle = ctx().scheduler().scheduleAtFixedRate(() -> {
             if (seedCursor.get() < instrumentCount) {
                 while (seedCursor.get() < instrumentCount) {
                     if (subscription.closed()) {
@@ -685,7 +697,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         final SimSubscription subscription = new SimSubscription();
         final AtomicInteger seedCursor = new AtomicInteger(from);
         final Duration period = Duration.ofNanos(1_000_000_000L / ticksPerSecond);
-        final ScheduledHandle handle = ctx.scheduler().scheduleAtFixedRate(() -> {
+        final ScheduledHandle handle = ctx().scheduler().scheduleAtFixedRate(() -> {
             if (seedCursor.get() < instrumentCount) {
                 while (seedCursor.get() < instrumentCount) {
                     if (subscription.closed()) {
@@ -802,12 +814,13 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         final MarketFeed feed = modelled == null ? null : feedForFill();
         if (modelled != null && feed == null) {
             // Stopped: the result was already sent, and there is no market to price the order from.
-            ctx.logger().log(System.Logger.Level.DEBUG, "order " + orderId + " not booked: the plugin is stopped");
+            ctx().logger().log(System.Logger.Level.DEBUG, "order " + orderId + " not booked: the plugin is stopped");
             return;
         }
         final boolean buy = !"SELL".equals(orderSide);
         final BigDecimal base = limit != null ? limit
-                : feed != null ? feed.fillPrice(modelled, buy) : basePrice(orderSymbol);
+                : feed != null ? feed.fillPrice(Objects.requireNonNull(modelled,
+                        "a feed is fetched only for a modelled symbol"), buy) : basePrice(orderSymbol);
         final long[] fillQtys = splitQty(qty, fillsPerOrder);
         final BigDecimal[] fillPrices = new BigDecimal[fillsPerOrder];
         if (feed == null) {
@@ -830,7 +843,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
         }
         for (int k = 1; k <= fillsPerOrder; k++) {
             final int index = k;
-            ctx.scheduler().schedule(() -> emitFill(state, index),
+            ctx().scheduler().schedule(() -> emitFill(state, index),
                     Duration.ofMillis((long) fillDelayMs * k));
         }
     }
@@ -845,8 +858,9 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
      */
     private void evictOldestOverCap() {
         while (orders.size() > maxBlotterOrders) {
-            final String eldestId = orders.keySet().iterator().next();
-            final OrderState evicted = orders.remove(eldestId);
+            final Iterator<OrderState> eldest = orders.values().iterator();
+            final OrderState evicted = eldest.next();
+            eldest.remove();
             for (final RecordedExec exec : evicted.execs) {
                 for (final SubscriptionListener listener : blotterListeners) {
                     listener.onDelete(RecordKey.of(exec.id));
@@ -901,11 +915,11 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
 
     private void raiseFillNotification(final OrderState state) {
         try {
-            ctx.raiseNotification(NotificationSpec.of(NotificationSeverity.SUCCESS,
+            ctx().raiseNotification(NotificationSpec.of(NotificationSeverity.SUCCESS,
                     state.symbol + " order " + state.id + " filled (" + state.qty + ")",
                     "notification.fill"));
         } catch (final RuntimeException e) {
-            ctx.logger().log(System.Logger.Level.WARNING, "failed to raise fill notification", e);
+            ctx().logger().log(System.Logger.Level.WARNING, "failed to raise fill notification", e);
         }
     }
 
@@ -1039,7 +1053,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private final class SimSubscription implements Subscription {
 
         private final AtomicBoolean closed = new AtomicBoolean();
-        private volatile ScheduledHandle handle;
+        private volatile @Nullable ScheduledHandle handle;   // null until bind()
 
         void bind(final ScheduledHandle scheduledHandle) {
             this.handle = scheduledHandle;

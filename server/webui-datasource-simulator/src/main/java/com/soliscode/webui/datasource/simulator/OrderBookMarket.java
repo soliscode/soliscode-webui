@@ -9,6 +9,8 @@ import java.util.Map;
 import java.util.Random;
 import java.util.function.LongSupplier;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 
 /**
@@ -81,8 +83,8 @@ final class OrderBookMarket {
     private long steps;
     private final Map<Long, Long>[] volume;
 
-    /** One event's outcome: the symbol it touched, and the trade it printed, if any. */
-    record Event(int symbol, String tradeKey, FieldMap trade) {
+    /** One event's outcome: the symbol it touched, and the trade it printed, if any (both null if none). */
+    record Event(int symbol, @Nullable String tradeKey, @Nullable FieldMap trade) {
     }
 
     @SuppressWarnings("unchecked")
@@ -136,8 +138,8 @@ final class OrderBookMarket {
     Event step() {
         steps++;
         final int i = rnd.nextInt(count);
-        String tradeKey = null;
-        FieldMap trade = null;
+        @Nullable String tradeKey = null;
+        @Nullable FieldMap trade = null;
         if (rnd.nextBoolean()) {
             // The deepest bid must stay at or above one tick, so near the floor the aggressor buys.
             final boolean buy = rnd.nextBoolean() || bestBid[i] - depth < 1;
