@@ -65,6 +65,15 @@ public final class AuthFailureLedger {
     /** The scheduled tick: null until {@link #start()} schedules it. */
     private @Nullable ScheduledFuture<?> ticking;
 
+    /**
+     * The Spring constructor: the window from {@code webui.audit.auth-failure-window-ms} (default one
+     * minute), the pre-auth log budget, a daemon scheduler thread and the wall clock.
+     *
+     * @param env           the environment the window length is read from
+     * @param auditGateway  where each window's auth-failure row is audited
+     * @param meterRegistry where the per-reason failure counters are registered
+     * @throws IllegalArgumentException if the configured window is not positive
+     */
     @Autowired
     public AuthFailureLedger(final Environment env, final AuditGateway auditGateway,
             final MeterRegistry meterRegistry) {

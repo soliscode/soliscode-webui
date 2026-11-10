@@ -48,7 +48,12 @@ public final class PluginCall {
     private PluginCall() {
     }
 
-    /** Run {@code body} under {@code plugin}'s loader. */
+    /**
+     * Run {@code body} under {@code plugin}'s loader.
+     *
+     * @param plugin the plugin whose class's loader is installed for the call
+     * @param body   the plugin code to run; what it throws propagates unchanged
+     */
     public static void run(final Plugin plugin, final Runnable body) {
         call(plugin, () -> {
             body.run();
@@ -62,6 +67,11 @@ public final class PluginCall {
      * <p>Wrap the whole region in which plugin code runs, not just the SPI call: a {@code SnapshotResult}
      * is the plugin's object, so iterating its rows and closing it is plugin code too, and the loader has
      * to still be installed when that happens.
+     *
+     * @param <T>    the body's result type
+     * @param plugin the plugin whose class's loader is installed for the call
+     * @param body   the plugin code to run; what it throws propagates unchanged
+     * @return what {@code body} returned
      */
     public static <T> T call(final Plugin plugin, final Supplier<T> body) {
         try (Scope scope = scope(plugin.getClass().getClassLoader())) {
@@ -86,6 +96,8 @@ public final class PluginCall {
      *
      * <p>The host's loader is this class's own — the one that loaded the plugin host, which is what any
      * host-side by-name lookup wants.
+     *
+     * @return a scope whose {@code close()} restores the caller's loader; use it in try-with-resources
      */
     public static Scope hostScope() {
         return scope(PluginCall.class.getClassLoader());
@@ -103,6 +115,8 @@ public final class PluginCall {
      *
      * @param pluginLoader the loader to install, or null for a class the bootstrap loader defined
      *                     ({@code Class.getClassLoader()}'s null), which installs nothing
+     * @return a scope whose {@code close()} restores the caller's loader (a no-op when nothing was swapped);
+     *         use it in try-with-resources
      */
     public static Scope scope(final @Nullable ClassLoader pluginLoader) {
         final Thread current = Thread.currentThread();

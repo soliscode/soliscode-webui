@@ -29,7 +29,12 @@ import com.soliscode.webui.metadata.ParamValues;
  */
 public interface SessionClaims {
 
-    /** The type this claim arrives as, or empty when the session cannot supply it at all. */
+    /**
+     * The type this claim arrives as, or empty when the session cannot supply it at all.
+     *
+     * @param claim the claim name, as a {@code principal} param's id names it
+     * @return the claim's declared param type (e.g. {@code string}), or empty if it is not supplied
+     */
     Optional<String> typeFor(String claim);
 
     /**
@@ -39,6 +44,8 @@ public interface SessionClaims {
      * per-token extraction needs: it must walk the declared claims and pull each from the token,
      * rather than wait to be asked about one. Keeping both on this interface is what stops the
      * extractor from growing its own idea of which claims exist.
+     *
+     * @return every suppliable claim, subject claim included, mapped to its declared type
      */
     Map<String, String> declared();
 
@@ -51,6 +58,8 @@ public interface SessionClaims {
      * claim `owner` has no `owner` claim in it at all. Conflating the two silently unsupplies the
      * subject, which would break every subject-named principal param that works today — the one
      * shape #197 was not about.
+     *
+     * @return the name the subject travels under ({@code webui.session.subject-claim})
      */
     String subjectClaim();
 
@@ -96,6 +105,8 @@ public interface SessionClaims {
          * bound to nothing and the escape hatch that exists so a deployment is not refused over a
          * spelling was silently absent. Every unit test passed, because they all constructed the
          * class directly. Callers that want the default pass {@link #DEFAULT_SUBJECT_CLAIM}.
+         *
+         * @param claim the name the subject travels under, supplied as {@code string}
          */
         public SubjectOnly(@Value("${webui.session.subject-claim:" + DEFAULT_SUBJECT_CLAIM + "}")
                 final String claim) {

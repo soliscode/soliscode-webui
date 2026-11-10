@@ -12,6 +12,16 @@ import org.springframework.web.socket.server.standard.ServerEndpointExporter;
 @Configuration
 public class WebSocketConfig {
 
+    /** Creates the configuration; Spring calls it once and then its {@code @Bean} methods. */
+    public WebSocketConfig() {
+        // Spring instantiates (and proxies) this configuration class; it holds no state.
+    }
+
+    /**
+     * The exporter that registers {@link SwpEndpoint} with the container at {@code /swp}.
+     *
+     * @return an exporter for the one annotated endpoint class
+     */
     @Bean
     public ServerEndpointExporter serverEndpointExporter() {
         final ServerEndpointExporter exporter = new ServerEndpointExporter();

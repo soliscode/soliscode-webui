@@ -27,12 +27,20 @@ public final class ActionParamsRegistry {
     private ActionParamsRegistry() {
     }
 
-    /** Bind the deployment's servicer. Idempotent; the last binding wins. */
+    /**
+     * Bind the deployment's servicer. Idempotent; the last binding wins.
+     *
+     * @param servicer the servicer every session's ACTION_PARAMS_GET is routed to
+     */
     public static void bind(final ActionParamsService servicer) {
         service = servicer;
     }
 
-    /** The bound servicer, or {@code null} when this deployment services no action parameters. */
+    /**
+     * The bound servicer, or {@code null} when this deployment services no action parameters.
+     *
+     * @return the last servicer bound, or {@code null} if none has been
+     */
     public static @Nullable ActionParamsService instance() {
         return service;
     }

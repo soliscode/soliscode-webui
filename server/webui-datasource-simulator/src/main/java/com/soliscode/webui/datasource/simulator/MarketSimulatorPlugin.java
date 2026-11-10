@@ -92,20 +92,35 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
 
     /** Column ids of the simulated prices table. */
     public static final String COL_SYMBOL = "symbol";
+    /**
+     * The price (decimal): an instrument's current price on {@code prices}; on the blotter, an order's
+     * base price or an execution's fill price; and the limit price {@code cmd.limitOrder} takes.
+     */
     public static final String COL_PRICE = "price";
+    /** {@code prices}: the bid size (int64), a multiple of 100. */
     public static final String COL_BID_SIZE = "bidSize";
+    /** {@code prices}: the ask size (int64), a multiple of 100. */
     public static final String COL_ASK_SIZE = "askSize";
+    /** {@code prices}: wall-clock ingest time of the row's last change (int64), epoch microseconds. */
     public static final String COL_LAST_UPDATE = "lastUpdate";
 
     /** The command-fed blotter table id, and its column ids (orders + executions share one schema). */
     public static final String BLOTTER_TABLE = "blotter";
+    /** Blotter: the row key (string), the order id ({@code ORD-<n>}) or an execution id under it. */
     public static final String COL_ID = "id";
+    /** Blotter: the parent row's id (string), empty for an order root, the order's id for an execution. */
     public static final String COL_PARENT = "parent";
+    /** Blotter: the row kind (string), {@code order} or {@code exec}. */
     public static final String COL_KIND = "kind";
+    /** Blotter: the order's side (string) as the command carried it, {@code BUY} when it carried none. */
     public static final String COL_SIDE = "side";
+    /** Blotter: the order's quantity, or an execution's fill quantity (int64). */
     public static final String COL_QTY = "qty";
+    /** Blotter: the quantity filled so far for an order, or the fill quantity for an execution (int64). */
     public static final String COL_FILLED = "filledQty";
+    /** Blotter: {@code NEW}, {@code PARTIAL} or {@code FILLED} for an order; {@code EXEC} for an execution. */
     public static final String COL_STATUS = "status";
+    /** Blotter: when the order was placed or the execution emitted (int64), epoch microseconds. */
     public static final String COL_TIME = "time";
 
     /**
@@ -115,15 +130,22 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
      * candlestick chart accumulates a candle time series by the {@code barStart} x-column.
      */
     public static final String OHLC_TABLE = "ohlc-bars";
+    /** The current bar's bucket start (int64), epoch microseconds, a multiple of {@code barIntervalMs}. */
     public static final String COL_OHLC_BAR_START = "barStart";
+    /** The current bar's first price (decimal). */
     public static final String COL_OHLC_OPEN = "open";
+    /** The current bar's highest price so far (decimal). */
     public static final String COL_OHLC_HIGH = "high";
+    /** The current bar's lowest price so far (decimal). */
     public static final String COL_OHLC_LOW = "low";
+    /** The current bar's latest price (decimal). */
     public static final String COL_OHLC_CLOSE = "close";
+    /** The current bar's traded volume so far (int64). */
     public static final String COL_OHLC_VOLUME = "volume";
 
     /** The order-book tables (#294): one row per price level, and the recent trades as a ring. */
     public static final String BOOK_TABLE = "book";
+    /** The recent-trades table id (#294): the last {@code tradeHistory} trades per instrument, as a ring. */
     public static final String TRADES_TABLE = "trades";
 
     private static final int DEFAULT_BAR_INTERVAL_MS = 60_000;
@@ -262,6 +284,15 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
 
     /** Table ids this instance serves that are keyed by {@link #COL_SYMBOL}; populated by subscribe. */
     private final Set<String> symbolKeyedTables = ConcurrentHashMap.newKeySet();
+
+    /**
+     * The public no-arg constructor the host instantiates this plugin with, at discovery and on each
+     * (re)start. Its {@link #descriptor()} can be read at once; it holds no configuration until the host
+     * calls {@link #init}.
+     */
+    public MarketSimulatorPlugin() {
+        // Nothing to set up: init() reads the configuration.
+    }
 
     @Override
     public PluginDescriptor descriptor() {

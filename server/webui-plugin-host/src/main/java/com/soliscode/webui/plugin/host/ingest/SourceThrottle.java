@@ -28,6 +28,13 @@ public final class SourceThrottle {
     private final @Nullable TokenBucket sourceBucket;     // null when no absolute per-source cap is configured
     private final ThrottleMetrics metrics = new ThrottleMetrics();
 
+    /**
+     * A throttle for one source; the absolute cap's bucket exists only when {@code maxUpdatesPerSec > 0},
+     * with a one-second burst allowance.
+     *
+     * @param throttleConfig the source's policy
+     * @param wallClock      the clock the buckets and per-key intervals read
+     */
     public SourceThrottle(final ThrottleConfig throttleConfig, final Clock wallClock) {
         this.config = Objects.requireNonNull(throttleConfig, "config");
         this.clock = Objects.requireNonNull(wallClock, "clock");
@@ -37,12 +44,22 @@ public final class SourceThrottle {
                 : null;
     }
 
-    /** A throttling listener wrapping {@code downstream} (the table's ingest bridge). Not yet started. */
+    /**
+     * A throttling listener wrapping {@code downstream} (the table's ingest bridge). Not yet started.
+     *
+     * @param downstream the listener admitted updates are passed to
+     * @return a listener sharing this source's absolute cap and metrics; call
+     *         {@link ThrottlingListener#start} to run its drain
+     */
     public ThrottlingListener newListener(final SubscriptionListener downstream) {
         return new ThrottlingListener(downstream, config, sourceBucket, metrics, clock);
     }
 
-    /** Running coalesced/dropped totals for this source (for metrics + tests). */
+    /**
+     * Running coalesced/dropped totals for this source (for metrics + tests).
+     *
+     * @return the counters shared by every listener this throttle minted
+     */
     public ThrottleMetrics metrics() {
         return metrics;
     }

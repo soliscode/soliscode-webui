@@ -27,6 +27,11 @@ import com.soliscode.webui.datasource.spi.TableSpec;
 public record SourceDefinition(String sourceId, String pluginId, Map<String, String> config,
         List<TableSpec> tables, ThrottleConfig throttle, boolean singleton) {
 
+    /**
+     * Copies {@code config} and {@code tables}, and defaults a null {@code throttle} to unlimited.
+     *
+     * @throws IllegalArgumentException when {@code sourceId} or {@code pluginId} is blank
+     */
     public SourceDefinition {
         Objects.requireNonNull(sourceId, "sourceId");
         Objects.requireNonNull(pluginId, "pluginId");
@@ -41,19 +46,41 @@ public record SourceDefinition(String sourceId, String pluginId, Map<String, Str
         }
     }
 
-    /** A throttled source that runs on every member (not singleton). */
+    /**
+     * A throttled source that runs on every member (not singleton).
+     *
+     * @param source         unique id for this source instance
+     * @param plugin         the plugin to run (resolved against the loaded registry)
+     * @param pluginConfig   plugin config (placeholders already resolved); defensively copied
+     * @param served         the tables this source serves; defensively copied
+     * @param throttleConfig the inbound-throttle policy; null ⇒ unlimited
+     * @throws IllegalArgumentException when {@code source} or {@code plugin} is blank
+     */
     public SourceDefinition(final String source, final String plugin, final Map<String, String> pluginConfig,
             final List<TableSpec> served, final ThrottleConfig throttleConfig) {
         this(source, plugin, pluginConfig, served, throttleConfig, false);
     }
 
-    /** A source with no inbound throttle, running on every member — the minimal default. */
+    /**
+     * A source with no inbound throttle, running on every member — the minimal default.
+     *
+     * @param source       unique id for this source instance
+     * @param plugin       the plugin to run (resolved against the loaded registry)
+     * @param pluginConfig plugin config (placeholders already resolved); defensively copied
+     * @param served       the tables this source serves; defensively copied
+     * @throws IllegalArgumentException when {@code source} or {@code plugin} is blank
+     */
     public SourceDefinition(final String source, final String plugin, final Map<String, String> pluginConfig,
             final List<TableSpec> served) {
         this(source, plugin, pluginConfig, served, ThrottleConfig.unlimited(), false);
     }
 
-    /** A copy with the config replaced — the host's hot-patch of a source's config (ADR-0021 / O7). */
+    /**
+     * A copy with the config replaced — the host's hot-patch of a source's config (ADR-0021 / O7).
+     *
+     * @param newConfig the replacement config; defensively copied
+     * @return a definition equal to this one except for its config
+     */
     public SourceDefinition withConfig(final Map<String, String> newConfig) {
         return new SourceDefinition(sourceId, pluginId, newConfig, tables, throttle, singleton);
     }

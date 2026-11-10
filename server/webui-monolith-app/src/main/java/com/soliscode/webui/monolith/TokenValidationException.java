@@ -40,19 +40,36 @@ public final class TokenValidationException extends Exception {
         /** A validly signed REFRESH token for a different subject than the session's. */
         IDENTITY_MISMATCH;
 
-        /** The metric-tag / audit-detail spelling: lowercase snake_case, like every other tag. */
+        /**
+         * The metric-tag / audit-detail spelling: lowercase snake_case, like every other tag.
+         *
+         * @return the constant's name in lower case, e.g. {@code key_not_found}
+         */
         public String tag() {
             return name().toLowerCase(Locale.ROOT);
         }
     }
 
+    /** Why the token was refused: the fixed value metrics and audit record. */
     private final Reason reason;
 
+    /**
+     * A refusal with its fixed reason.
+     *
+     * @param message for the log only; never counted or audited
+     * @param cause   the validator's exception, or null when the refusal is the framework's own
+     * @param why     the fixed reason that is counted and audited
+     */
     public TokenValidationException(final String message, final @Nullable Throwable cause, final Reason why) {
         super(message, cause);
         this.reason = why;
     }
 
+    /**
+     * Why the token was refused.
+     *
+     * @return the fixed reason, the value metrics and audit record
+     */
     public Reason reason() {
         return reason;
     }

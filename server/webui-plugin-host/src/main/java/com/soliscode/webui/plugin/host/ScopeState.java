@@ -46,12 +46,20 @@ public enum ScopeState {
     /** The rows held are a prefix of the scope. */
     TRUNCATED;
 
-    /** Whether the rows held are a PREFIX of the scope. Only a read that was cut says yes. */
+    /**
+     * Whether the rows held are a PREFIX of the scope. Only a read that was cut says yes.
+     *
+     * @return true only for {@link #TRUNCATED}; {@link #UNREAD} answers false
+     */
     public boolean incomplete() {
         return this == TRUNCATED;
     }
 
-    /** Whether a materialisation has actually answered for this scope. */
+    /**
+     * Whether a materialisation has actually answered for this scope.
+     *
+     * @return false only for {@link #UNREAD}
+     */
     public boolean known() {
         return this != UNREAD;
     }

@@ -13,6 +13,11 @@ import java.util.Objects;
  */
 public record SupervisionConfig(Duration healthPollInterval) {
 
+    /**
+     * Validates the cadence.
+     *
+     * @throws IllegalArgumentException when {@code healthPollInterval} is zero or negative
+     */
     public SupervisionConfig {
         Objects.requireNonNull(healthPollInterval, "healthPollInterval");
         if (healthPollInterval.isNegative() || healthPollInterval.isZero()) {
@@ -20,6 +25,11 @@ public record SupervisionConfig(Duration healthPollInterval) {
         }
     }
 
+    /**
+     * The production setting.
+     *
+     * @return a config polling {@code health()} every 10 s
+     */
     public static SupervisionConfig defaults() {
         return new SupervisionConfig(Duration.ofSeconds(10));
     }

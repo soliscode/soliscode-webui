@@ -24,6 +24,9 @@ public interface DemandTarget {
      *
      * <p>Since ADR-0035 the unit is a {@link TableScope} — a table id plus the params it was demanded
      * with — because a table can be demanded at two scopes at once and a bare id cannot say which.
+     *
+     * @param currentDemand supplies the full set of scopes demanded on the bus right now; called under the
+     *                      target's lock, so the freshest read wins
      */
     void reconcileDemand(Supplier<Set<TableScope>> currentDemand);
 }

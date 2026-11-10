@@ -47,15 +47,34 @@ public final class ThemeService {
         LOG.info("theme service ready (SQL-backed, owner+app-scoped)");
     }
 
-    /** The running service, or null before startup (container-instantiated endpoints use this). */
+    /**
+     * The running service, or null before startup (container-instantiated endpoints use this).
+     *
+     * @return the registered service, or null before it registers
+     */
     public static @Nullable ThemeService instance() {
         return instance;
     }
 
+    /**
+     * The subject's themes in one app, documents included.
+     *
+     * @param subject the authenticated session's subject, whose resources alone are reached
+     * @param appId   the connected app; themes made in another app are never returned
+     * @return the subject's themes for {@code appId}; empty when none
+     */
     public List<ThemeDoc> list(final String subject, final String appId) {
         return repository.list(subject, appId);
     }
 
+    /**
+     * One of the subject's themes in one app.
+     *
+     * @param subject the authenticated session's subject, whose resources alone are reached
+     * @param appId   the connected app
+     * @param id      the theme id
+     * @return the theme, or empty if the subject has none with that id in {@code appId}
+     */
     public Optional<ThemeDoc> get(final String subject, final String appId, final String id) {
         return repository.get(subject, appId, id);
     }
@@ -65,6 +84,12 @@ public final class ThemeService {
      * shared rule refuses (#310): empty, meaning not saved, as a resource-limit rejection already is. A
      * user theme reaches only its owner, and the client refuses it at registration anyway; this is a
      * second layer, so the rule still holds if themes are ever shared, exported or promoted.
+     *
+     * @param subject the authenticated session's subject, whose resources alone are reached
+     * @param appId   the connected app the theme belongs to
+     * @param theme   the theme to store
+     * @return the stored theme with its bumped revision, or empty if the token rule refuses its document or
+     *         a resource guard refuses it (the per-tenant theme cap, or an oversized id, name or document)
      */
     public Optional<ThemeDoc> put(final String subject, final String appId, final ThemeDoc theme) {
         final String error = documentError(theme.documentJson());
@@ -91,6 +116,13 @@ public final class ThemeService {
         }
     }
 
+    /**
+     * Removes one of the subject's themes in one app (idempotent).
+     *
+     * @param subject the authenticated session's subject, whose resources alone are reached
+     * @param appId   the connected app
+     * @param id      the theme id
+     */
     public void delete(final String subject, final String appId, final String id) {
         repository.delete(subject, appId, id);
     }

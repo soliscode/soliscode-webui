@@ -23,6 +23,7 @@ import java.util.Set;
 public record ReconcileResult(Set<String> started, Set<String> stopped, Set<String> patched,
         Set<String> restarted, Map<String, Throwable> failed) {
 
+    /** Copies each collection, so the result is unmodifiable and later changes to the inputs do not show. */
     public ReconcileResult {
         started = Set.copyOf(started);
         stopped = Set.copyOf(stopped);
@@ -31,7 +32,11 @@ public record ReconcileResult(Set<String> started, Set<String> stopped, Set<Stri
         failed = Map.copyOf(failed);
     }
 
-    /** True when every per-source action succeeded. */
+    /**
+     * True when every per-source action succeeded.
+     *
+     * @return true when {@link #failed()} is empty
+     */
     public boolean allSucceeded() {
         return failed.isEmpty();
     }

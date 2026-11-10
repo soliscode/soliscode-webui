@@ -29,10 +29,26 @@ public final class PluginNotifications implements AutoCloseable {
     /** Where rate-capped, source-stamped notifications are published. */
     @FunctionalInterface
     public interface Sink {
+        /**
+         * Publishes one admitted notification or one coalesced summary. Called synchronously from
+         * {@link PluginNotifications#raise}, {@link PluginNotifications#flush()} or the periodic flush
+         * thread, with that source's limiter held.
+         *
+         * @param notification the source-stamped notification
+         */
         void publish(RaisedNotification notification);
     }
 
-    /** A source-stamped notification ready for fan-out. */
+    /**
+     * A source-stamped notification ready for fan-out.
+     *
+     * @param sourceId   the source that raised it, stamped by the host (a plugin cannot choose it)
+     * @param severity   the plugin's severity; {@code WARNING} for a coalesced summary
+     * @param title      the plugin's title, or "N further events from {@code sourceId}" for a summary
+     * @param body       the plugin's body; empty for a summary
+     * @param eventClass the plugin's event class, or {@link PluginNotifications#COALESCED_EVENT_CLASS} for a summary
+     * @param actions    the plugin's actions; none for a summary
+     */
     public record RaisedNotification(String sourceId, NotificationSeverity severity, String title,
             String body, String eventClass, List<NotificationAction> actions) {
     }
@@ -54,11 +70,25 @@ public final class PluginNotifications implements AutoCloseable {
     private final @Nullable ScheduledFuture<?> flushTask;
     private final Map<String, Limiter> limiters = new ConcurrentHashMap<>();
 
+    /**
+     * The default budget: 10 notifications/second per source, burst 10, a trailing flush every
+     * {@link #DEFAULT_FLUSH_INTERVAL_MS} ms on a daemon thread.
+     *
+     * @param notificationSink where admitted notifications and summaries go
+     */
     public PluginNotifications(final Sink notificationSink) {
         this(notificationSink, 10, 10, System::nanoTime, DEFAULT_FLUSH_INTERVAL_MS);
     }
 
-    /** {@code flushIntervalMs <= 0} disables the periodic flush (then call {@link #flush()} directly). */
+    /**
+     * {@code flushIntervalMs <= 0} disables the periodic flush (then call {@link #flush()} directly).
+     *
+     * @param notificationSink where admitted notifications and summaries go
+     * @param perSecond        the per-source refill rate, notifications/second; values below 1 count as 1
+     * @param burst            the per-source bucket size; values below 1 count as 1
+     * @param nanoClock        the monotonic clock, in nanoseconds, the buckets refill against
+     * @param flushIntervalMs  the periodic flush delay in milliseconds, or {@code <= 0} for none
+     */
     public PluginNotifications(final Sink notificationSink, final int perSecond, final int burst,
             final LongSupplier nanoClock, final long flushIntervalMs) {
         this.sink = notificationSink;
@@ -79,7 +109,12 @@ public final class PluginNotifications implements AutoCloseable {
         }
     }
 
-    /** Stamp the source id, rate-cap, and forward (or coalesce) the plugin's notification. */
+    /**
+     * Stamp the source id, rate-cap, and forward (or coalesce) the plugin's notification.
+     *
+     * @param sourceId the source that raised it; each source has its own bucket
+     * @param spec     what the plugin raised
+     */
     public void raise(final String sourceId, final NotificationSpec spec) {
         limiters.computeIfAbsent(sourceId, Limiter::new).admit(spec);
     }

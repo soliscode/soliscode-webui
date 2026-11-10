@@ -54,6 +54,13 @@ public final class NotificationGateway {
     private final ExecutorService deliveryExecutor = Executors.newVirtualThreadPerTaskExecutor();
     private final NotificationService service;
 
+    /**
+     * Builds the fan-out over {@code sessionManager}'s live sessions, with the default mailbox depth.
+     *
+     * @param sessionManager  the sessions audiences are resolved against, and whose close releases a mailbox
+     * @param metadataService supplies the active app id, the audience scope
+     * @param history         where non-session-audience events are archived, and recent history is read
+     */
     public NotificationGateway(final SessionManager sessionManager, final MetadataService metadataService,
             final NotificationHistory history) {
         this.sessions = sessionManager;
@@ -80,12 +87,24 @@ public final class NotificationGateway {
         return instance;
     }
 
-    /** Raise a server-originated notification; resolves the audience and delivers it (ordered per session). */
+    /**
+     * Raise a server-originated notification; resolves the audience and delivers it (ordered per session).
+     *
+     * @param event the notification; delivered only to active sessions of its {@code appId}
+     */
     public void raise(final NotificationEvent event) {
         service.raise(event);
     }
 
-    /** The caller's recent notification history (panel backfill + gap healing, #51) — newest first. */
+    /**
+     * The caller's recent notification history (panel backfill + gap healing, #51) — newest first.
+     *
+     * @param userId the caller's subject
+     * @param roles  the caller's entitlements snapshot
+     * @param appId  the application the history is scoped to
+     * @param limit  the most events to return (not clamped here; {@code NOTIFICATIONS_GET} clamps it)
+     * @return the caller's recent events, newest first
+     */
     public List<NotificationEvent> recent(final String userId, final Set<String> roles, final String appId,
             final int limit) {
         return service.recent(userId, roles, appId, limit);
@@ -120,6 +139,9 @@ public final class NotificationGateway {
     /**
      * Sink for the plugin host's rate-capped notifications (plugin intake): maps the host's source-stamped
      * notification to a domain event addressed to all entitled sessions of the active app, and raises it.
+     * The event gets a fresh random id and the current time.
+     *
+     * @param raised the notification a source raised, as the plugin host's rate cap passed it on
      */
     public void raiseFromSource(final PluginNotifications.RaisedNotification raised) {
         final List<NotificationAction> actions = raised.actions().stream()
@@ -136,6 +158,8 @@ public final class NotificationGateway {
      * were stamped by the ADAPTER (carried on the bus) and are preserved here — never re-stamped — so an
      * at-least-once redelivery keeps the same id and the client dedupes. (The monolith's own plugins stay
      * on the direct in-process path; this is the seam a UI-tier server wires to a transport subscription.)
+     *
+     * @param bus the notification as the adapter published it; an unknown severity name degrades to INFO
      */
     public void raiseFromBus(final BusNotification bus) {
         raise(toEvent(bus, metadata.activeAppId()));

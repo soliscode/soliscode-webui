@@ -21,6 +21,11 @@ import io.micrometer.core.instrument.MeterRegistry;
 @Configuration
 public class NotificationHistoryConfiguration {
 
+    /** Creates the configuration; Spring calls it once and then its {@code @Bean} methods. */
+    public NotificationHistoryConfiguration() {
+        // Spring instantiates (and proxies) this configuration class; it holds no state.
+    }
+
     @Bean(destroyMethod = "close")
     // The adapter's startup retention sweep touches notification_history immediately, so the bean must
     // initialize AFTER Flyway has applied V4 — without this it races the migration in a fresh context.

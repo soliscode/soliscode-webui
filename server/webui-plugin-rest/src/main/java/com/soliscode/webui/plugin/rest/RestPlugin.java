@@ -107,6 +107,14 @@ public final class RestPlugin implements DataSourcePlugin {
     private volatile @Nullable Settings settings;   // null until init()
     private @Nullable HttpClient http;              // null until start()
 
+    /**
+     * The public no-arg constructor the host instantiates this plugin with, at discovery and on each
+     * (re)start. It holds no configuration until the host calls {@link #init}.
+     */
+    public RestPlugin() {
+        // Nothing to set up: init() reads the configuration.
+    }
+
     @Override
     public PluginDescriptor descriptor() {
         // Must equal the pom's solis.spi.version: discovery cross-checks the manifest (#46). 0.6 is the

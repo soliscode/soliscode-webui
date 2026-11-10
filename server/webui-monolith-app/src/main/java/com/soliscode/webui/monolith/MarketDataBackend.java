@@ -167,6 +167,19 @@ public final class MarketDataBackend {
      */
     private final PluginRegistry discoveredPlugins;
 
+    /**
+     * Create the backend and discover the plugins in {@code webui.plugins.dir}; nothing else starts
+     * until {@link #start()}.
+     *
+     * @param notificationGateway where the plugin host's notifications are delivered
+     * @param audit the command audit the command router records submissions and outcomes through
+     * @param metadata the metadata service, initialised first, whose active definition decides the
+     *     served tables
+     * @param env the Spring environment, read for {@code webui.plugins.dir} and
+     *     {@code webui.limits.refresh-floor-ms}
+     * @throws com.soliscode.webui.plugin.host.discovery.PluginLoadException if the configured plugin
+     *     directory cannot be loaded as a plugin set
+     */
     public MarketDataBackend(final NotificationGateway notificationGateway, final CommandAudit audit,
             final MetadataService metadata, final Environment env) {
         this.notifications = notificationGateway;
@@ -176,6 +189,16 @@ public final class MarketDataBackend {
         this.discoveredPlugins = discoverPlugins(env);
     }
 
+    /**
+     * Start the data path: the in-process transport, a feed and table handle for every in-group source
+     * table of the active Application Definition, the virtual tables, the plugin host and the command
+     * service; then publish this backend through {@link #instance()}.
+     *
+     * @throws IllegalStateException if no Application Definition is active, or the active one is broken in a
+     *     way that deriving its served source tables refuses
+     * @throws com.soliscode.webui.plugin.host.discovery.PluginLoadException if a discovered plugin's id clashes
+     *     with a bundled plugin's
+     */
     @PostConstruct
     public void start() {
         transport = new InProcTransport();
@@ -631,7 +654,11 @@ public final class MarketDataBackend {
                 .build());
     }
 
-    /** The monolith's command service (router + adapter bridge), or null before startup. */
+    /**
+     * The monolith's command service (router + adapter bridge), or null before startup.
+     *
+     * @return the command service {@link #start()} created, or {@code null} before it has run
+     */
     public CommandService commandService() {
         return commandService;
     }
@@ -645,11 +672,19 @@ public final class MarketDataBackend {
         return metadata.active(metadata.activeAppId()).map(CommandCatalog::compile).orElse(CommandCatalog.EMPTY);
     }
 
-    /** The running backend, or null before startup and after shutdown (used by container-instantiated endpoints). */
+    /**
+     * The running backend, or null before startup and after shutdown (used by container-instantiated endpoints).
+     *
+     * @return the started backend, or {@code null} outside its lifetime
+     */
     public static @Nullable MarketDataBackend instance() {
         return instance;
     }
 
+    /**
+     * Stop the data path: clear {@link #instance()}, then shut down the virtual tables, the command
+     * service, demand, the plugin host with its sources, the table feeds and the transport.
+     */
     @PreDestroy
     public void stop() {
         instance = null;
@@ -760,17 +795,37 @@ public final class MarketDataBackend {
         return statusFanOuts.get();
     }
 
-    /** Re-read {@code scope} from its source now (ADR-0035 slice 4d); empty when nothing holds it. */
+    /**
+     * Re-read {@code scope} from its source now (ADR-0035 slice 4d); empty when nothing holds it.
+     *
+     * @param scope the table and scope params to re-read
+     * @return the read's outcome when it completes; empty before {@link #start()}, for a push table, or
+     *     for a scope nothing holds
+     */
     public Optional<CompletionStage<RefreshOutcome>> refresh(final TableScope scope) {
         return host == null ? Optional.empty() : host.refresh(scope);
     }
 
-    /** True when {@code tableRef} is a table the framework re-materialises (slice 4d). */
+    /**
+     * True when {@code tableRef} is a table the framework re-materialises (slice 4d).
+     *
+     * @param tableRef the table id
+     * @return {@code true} for a pull table; {@code false} for a push table, an unknown one, or before
+     *     {@link #start()}
+     */
     public boolean isPullTable(final String tableRef) {
         return host != null && host.isPullTable(tableRef);
     }
 
-    /** False when {@code scope} was read manually too recently — the per-SOURCE floor (slice 4d). */
+    /**
+     * False when {@code scope} was read manually too recently — the per-SOURCE floor (slice 4d).
+     *
+     * <p>A {@code true} answer stamps the attempt, so it starts the floor for the next request.
+     *
+     * @param scope the table and scope params a manual refresh names
+     * @return {@code true} if a manual read may start now; {@code false} if the floor has not elapsed,
+     *     no source serves the table, or before {@link #start()}
+     */
     public boolean allowManualRefresh(final TableScope scope) {
         return host != null && host.allowManualRefresh(scope);
     }
@@ -781,6 +836,10 @@ public final class MarketDataBackend {
      * <p>The {@code host == null} guard is not defensive noise here, it is one of the slice's rulings:
      * before {@code start()} has run there is nothing to ask, and "no answer" must mean "serve it" —
      * the same answer as a source that is restarting, or one that lives in another process.
+     *
+     * @param scopes the physical scopes a subscription implies: one for a source table, several for a
+     *     virtual one
+     * @return the first refusal a source gave, or empty to serve the subscription
      */
     public Optional<DefaultPluginHost.ScopeRefusal> refuseScopes(final Collection<TableScope> scopes) {
         return host == null ? Optional.empty() : host.refuseScopes(scopes);
@@ -793,6 +852,10 @@ public final class MarketDataBackend {
      * one: a stream that is always live has no refresh to be in the middle of and no truncation to
      * report, and sending it {@code {false,false}} would invite a reader to render "not refreshing"
      * as a fact about a table that will never refresh.
+     *
+     * @param scope the table and scope params
+     * @return the scope's refresh and truncation state, or empty for a push table, a scope nothing
+     *     materialises, or before {@link #start()}
      */
     public Optional<ScopeState> scopeState(final TableScope scope) {
         return host == null ? Optional.empty() : host.scopeState(scope);
@@ -803,6 +866,9 @@ public final class MarketDataBackend {
      *
      * <p>Read at SEND time rather than captured when a transition happened, so an out-of-order
      * delivery cannot leave a client holding a status the source has moved past.
+     *
+     * @param tableRef the table id
+     * @return the latest status reported for the table, or empty if none has been
      */
     public Optional<TableStatus> tableStatus(final String tableRef) {
         return Optional.ofNullable(latestStatus.get(tableRef));
@@ -813,7 +879,12 @@ public final class MarketDataBackend {
         return demandCoordinator;
     }
 
-    /** The subscribable table + schema for {@code tableRef}, or empty if no such table exists. */
+    /**
+     * The subscribable table + schema for {@code tableRef}, or empty if no such table exists.
+     *
+     * @param tableRef the table id a SUBSCRIBE names
+     * @return the table's handle, or empty if this backend serves no such table
+     */
     public Optional<TableHandle> tableHandle(final String tableRef) {
         return Optional.ofNullable(tables.get(tableRef));
     }
@@ -821,6 +892,8 @@ public final class MarketDataBackend {
     /**
      * A subscribable table and the column schema announced in its SUBSCRIBED frame.
      *
+     * @param table   the materialized rows a subscription reads from
+     * @param schema  the column schema announced in the SUBSCRIBED frame
      * @param params  the table's declared SCOPE params (ADR-0035), empty for an unparameterised table.
      *                Carried on the handle because the session validates an incoming value against the
      *                declaration, and the session has a handle rather than the metadata.
@@ -836,12 +909,23 @@ public final class MarketDataBackend {
     public record TableHandle(MaterializedTable table, List<ColumnSchema> schema,
             List<ScopeParam> params, boolean derived) {
 
-        /** The pre-ADR-0035 shape: a table that declares no scope params. */
+        /**
+         * The pre-ADR-0035 shape: a table that declares no scope params.
+         *
+         * @param materialized the materialized rows a subscription reads from
+         * @param columns the column schema announced in the SUBSCRIBED frame
+         */
         public TableHandle(final MaterializedTable materialized, final List<ColumnSchema> columns) {
             this(materialized, columns, List.of());
         }
 
-        /** A SOURCE table — the default, because every source site predates the flag. */
+        /**
+         * A SOURCE table — the default, because every source site predates the flag.
+         *
+         * @param materialized the materialized rows a subscription reads from
+         * @param columns the column schema announced in the SUBSCRIBED frame
+         * @param scopeParams the table's declared scope params, empty for an unparameterised table
+         */
         public TableHandle(final MaterializedTable materialized, final List<ColumnSchema> columns,
                 final List<ScopeParam> scopeParams) {
             this(materialized, columns, scopeParams, false);

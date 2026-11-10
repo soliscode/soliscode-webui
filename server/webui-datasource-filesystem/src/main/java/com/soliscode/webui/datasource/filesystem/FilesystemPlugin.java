@@ -69,6 +69,14 @@ public final class FilesystemPlugin implements DataSourcePlugin {
 
     private volatile @Nullable Path root;   // null until init() binds it
 
+    /**
+     * The public no-arg constructor the host instantiates this plugin with, at discovery and on each
+     * (re)start. It holds no configuration until the host calls {@link #init}.
+     */
+    public FilesystemPlugin() {
+        // Nothing to set up: init() reads the configuration.
+    }
+
     @Override
     public PluginDescriptor descriptor() {
         // SNAPSHOT alone: a directory listing is read on demand, not streamed. `supportedParams`

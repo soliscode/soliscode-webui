@@ -16,6 +16,14 @@ package com.soliscode.webui.datasource.system;
  * @param rssBytes     resident set size, bytes
  * @param threadCount  current thread count
  * @param startTimeMs  process start time, epoch milliseconds (pid-reuse discriminator)
+ * @param commandLine  the full command line; IDENTIFYING, so empty unless the sweep was asked to read
+ *                     identifying fields (see {@link SystemSampler#processes(boolean)})
+ * @param path         the executable's path; IDENTIFYING, empty under the same rule
+ * @param workingDirectory the process's current working directory; IDENTIFYING, empty under the same rule
+ * @param parentPid    the parent process id
+ * @param priority     the platform's process priority
+ * @param virtualBytes virtual memory size, bytes
+ * @param openFiles    open file handles, or {@code -1} where the platform does not report it
  */
 public record ProcessSample(long pid, String name, String user, String state,
         long kernelTimeMs, long userTimeMs, long upTimeMs,

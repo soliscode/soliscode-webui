@@ -63,6 +63,16 @@ public final class SessionManager {
     private final SessionLimits limits;
     private final SwpFrameMetrics frameMetrics;
 
+    /**
+     * The Spring constructor, with its own daemon retention thread. Reads {@code webui.session.retention-ms}
+     * (how long a detached session is kept for resume; default 30 s), {@code resume-buffer-frames} (2048)
+     * and {@code resume-buffer-bytes} (8 MiB), the bounds on each session's replay buffer.
+     *
+     * @param env                the environment the session settings are read from
+     * @param resourceAuthorizer each session's resource-level RBAC
+     * @param sessionLimits      each session's rate and resource limits
+     * @param swpFrameMetrics    the frame metrics every session reports to
+     */
     @Autowired
     public SessionManager(final Environment env, final ResourceAuthorizer resourceAuthorizer,
             final SessionLimits sessionLimits, final SwpFrameMetrics swpFrameMetrics) {
@@ -101,7 +111,11 @@ public final class SessionManager {
         byToken.clear();
     }
 
-    /** The running session manager, or null before startup and after shutdown. */
+    /**
+     * The running session manager, or null before startup and after shutdown.
+     *
+     * @return the registered manager, or null outside the context's lifetime
+     */
     public static @Nullable SessionManager instance() {
         return instance;
     }
@@ -383,6 +397,10 @@ public final class SessionManager {
      * order for one session; a late B task would then STALE-reject a sub that already re-subscribed to C.
      * This is self-correcting — the client re-subscribes and converges on the current (C) schema; the only
      * cost is one extra re-subscribe blip — so per-session ordering is not enforced here.
+     *
+     * @param tableRef  the virtual table that was republished
+     * @param newSchema its new output schema, {@code column → type}; subscriptions captured under any other
+     *                  schema are invalidated
      */
     public void invalidateTableSchema(final String tableRef, final Map<String, FieldType> newSchema) {
         for (final ResumableSession session : byToken.values()) {

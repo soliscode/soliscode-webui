@@ -12,6 +12,11 @@ public final class ThrottleMetrics {
     private final AtomicLong coalesced = new AtomicLong();
     private final AtomicLong dropped = new AtomicLong();
 
+    /** Counters at zero. */
+    public ThrottleMetrics() {
+        // both counters start at zero
+    }
+
     void recordCoalesced() {
         coalesced.incrementAndGet();
     }
@@ -20,12 +25,20 @@ public final class ThrottleMetrics {
         dropped.incrementAndGet();
     }
 
-    /** Total over-rate updates merged into a pending entry instead of published immediately. */
+    /**
+     * Total over-rate updates merged into a pending entry instead of published immediately.
+     *
+     * @return the running total since this throttle was created
+     */
     public long coalesced() {
         return coalesced.get();
     }
 
-    /** Total over-rate updates discarded (a {@code coalesce=false} source). */
+    /**
+     * Total over-rate updates discarded (a {@code coalesce=false} source).
+     *
+     * @return the running total since this throttle was created
+     */
     public long dropped() {
         return dropped.get();
     }

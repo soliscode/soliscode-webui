@@ -130,7 +130,11 @@ public final class OperatorPacks {
         return new Pack(id, root, origin, declaration, bundle, problem);
     }
 
-    /** The installed packs by id, in directory order. */
+    /**
+     * The installed packs by id, in directory order.
+     *
+     * @return an unmodifiable map from pack id to pack, ordered by directory name; empty when none
+     */
     public Map<String, Pack> packs() {
         return packs;
     }

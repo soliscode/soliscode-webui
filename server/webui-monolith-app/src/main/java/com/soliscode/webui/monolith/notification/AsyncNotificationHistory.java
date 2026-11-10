@@ -78,11 +78,26 @@ public final class AsyncNotificationHistory implements NotificationHistory, Auto
     private final AtomicInteger inFlight = new AtomicInteger();
     private volatile boolean closed;
 
+    /**
+     * A history with the default buffer ({@link #DEFAULT_CAPACITY}) and retention
+     * ({@link #DEFAULT_RETENTION}); starts the drainer and the daily sweep at once.
+     *
+     * @param historyRepository where rows are written, read and swept
+     * @param registry          where the drop counters and the buffer-depth gauge are registered
+     */
     public AsyncNotificationHistory(final NotificationHistoryRepository historyRepository,
             final MeterRegistry registry) {
         this(historyRepository, registry, DEFAULT_CAPACITY, DEFAULT_RETENTION);
     }
 
+    /**
+     * A history with the given buffer and retention; starts the drainer and the daily sweep at once.
+     *
+     * @param historyRepository where rows are written, read and swept
+     * @param registry          where the drop counters and the buffer-depth gauge are registered
+     * @param capacity          the bounded buffer's size, in rows; a row offered past it is dropped and counted
+     * @param retention         how long a row is kept before the age sweep deletes it
+     */
     public AsyncNotificationHistory(final NotificationHistoryRepository historyRepository,
             final MeterRegistry registry, final int capacity, final Duration retention) {
         this.repository = historyRepository;

@@ -76,6 +76,14 @@ public final class SqlPlugin implements DataSourcePlugin {
     private final AtomicBoolean stopped = new AtomicBoolean(true);
     private @Nullable Settings settings;   // null until init()
 
+    /**
+     * The public no-arg constructor the host instantiates this plugin with, at discovery and on each
+     * (re)start. It holds no configuration until the host calls {@link #init}.
+     */
+    public SqlPlugin() {
+        // Nothing to set up: init() reads the configuration.
+    }
+
     @Override
     public PluginDescriptor descriptor() {
         return new PluginDescriptor("soliscode.sql", Version.of(0, 1, 0), Version.of(0, 1, 0),

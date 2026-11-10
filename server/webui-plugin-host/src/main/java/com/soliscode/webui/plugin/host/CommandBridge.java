@@ -42,6 +42,13 @@ public final class CommandBridge implements AutoCloseable {
     /** Resolves the currently-active plugin for a source id (e.g. {@code DefaultPluginHost::activePlugin}). */
     @FunctionalInterface
     public interface SourceResolver {
+        /**
+         * Looks up the plugin instance that should answer a command now.
+         *
+         * @param sourceId the configured source the command's envelope names
+         * @return the running, elected plugin for that source, or empty when there is none (unknown,
+         *         restarting, or not the leader), which the bridge answers with {@code SOURCE_UNAVAILABLE}
+         */
         Optional<Plugin> activePlugin(String sourceId);
     }
 
@@ -51,15 +58,37 @@ public final class CommandBridge implements AutoCloseable {
      */
     @FunctionalInterface
     public interface SuccessHook {
+        /**
+         * Called once after the bridge emitted a {@link CommandReply.Result} for a command. A throw is
+         * caught and logged by the bridge.
+         *
+         * @param envelope the command that succeeded, as routed to the bridge
+         */
         void succeeded(CommandEnvelope envelope);
     }
 
     private final AutoCloseable server;
 
+    /**
+     * Registers the bridge as the {@code commandServer} for {@code adapterGroup}, with no success hook.
+     *
+     * @param transport    the bus the routed commands arrive on and the replies go back over
+     * @param adapterGroup the adapter group whose commands this bridge serves
+     * @param resolver     finds the active plugin for each command's source
+     */
     public CommandBridge(final Transport transport, final String adapterGroup, final SourceResolver resolver) {
         this(transport, adapterGroup, resolver, envelope -> { });
     }
 
+    /**
+     * Registers the bridge as the {@code commandServer} for {@code adapterGroup}; the registration is
+     * held until {@link #close()}.
+     *
+     * @param transport    the bus the routed commands arrive on and the replies go back over
+     * @param adapterGroup the adapter group whose commands this bridge serves
+     * @param resolver     finds the active plugin for each command's source
+     * @param onResult     run after each emitted {@link CommandReply.Result}; must not be null
+     */
     public CommandBridge(final Transport transport, final String adapterGroup, final SourceResolver resolver,
             final SuccessHook onResult) {
         Objects.requireNonNull(onResult, "onResult");

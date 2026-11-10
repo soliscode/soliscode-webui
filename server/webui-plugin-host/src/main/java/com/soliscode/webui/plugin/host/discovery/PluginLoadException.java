@@ -13,11 +13,18 @@ public final class PluginLoadException extends RuntimeException {
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * A failure with no underlying cause.
+     *
+     * @param message what failed, naming the plugin or jar
+     */
     public PluginLoadException(final String message) {
         super(message);
     }
 
     /**
+     * A failure caused by another.
+     *
      * @param message what failed
      * @param cause the underlying failure, or null when there is none to report (a plugin constructor's
      *              {@code InvocationTargetException} can carry a null target)

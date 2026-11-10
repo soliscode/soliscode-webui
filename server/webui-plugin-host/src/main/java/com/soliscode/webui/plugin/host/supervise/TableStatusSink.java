@@ -11,5 +11,11 @@ import com.soliscode.webui.transport.spi.TableStatus;
 @FunctionalInterface
 public interface TableStatusSink {
 
+    /**
+     * Publishes one table's new status.
+     *
+     * @param tableId a table the supervised source serves
+     * @param status  the status the transition maps to
+     */
     void publish(String tableId, TableStatus status);
 }

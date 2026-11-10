@@ -26,16 +26,29 @@ import com.soliscode.webui.plugin.spi.Plugin;
  */
 public record DiscoveredPlugin(PluginDescriptor descriptor, Class<? extends Plugin> pluginClass) {
 
+    /**
+     * The plugin's id, as source definitions name it.
+     *
+     * @return the descriptor's {@code pluginId}
+     */
     public String pluginId() {
         return descriptor.pluginId();
     }
 
-    /** Whether {@link #pluginClass()} implements the data-source SPI. */
+    /**
+     * Whether {@link #pluginClass()} implements the data-source SPI.
+     *
+     * @return true when the class is a {@link DataSourcePlugin}
+     */
     public boolean servesData() {
         return DataSourcePlugin.class.isAssignableFrom(pluginClass);
     }
 
-    /** Whether {@link #pluginClass()} implements the action SPI. */
+    /**
+     * Whether {@link #pluginClass()} implements the action SPI.
+     *
+     * @return true when the class is an {@link ActionPlugin}
+     */
     public boolean servesActions() {
         return ActionPlugin.class.isAssignableFrom(pluginClass);
     }
@@ -46,12 +59,21 @@ public record DiscoveredPlugin(PluginDescriptor descriptor, Class<? extends Plug
      * <p>Typed to {@link Plugin} because that is what every discovered class is; a caller that needs a
      * role narrows with {@link #asDataSource()} or {@link #asAction()}, which fail at the mismatch
      * rather than throwing a {@code ClassCastException} somewhere further from the cause.
+     *
+     * @return a new instance, built by the public no-arg constructor under the plugin's own loader
+     * @throws PluginLoadException when the class has no accessible no-arg constructor or the constructor
+     *                             throws
      */
     public Plugin newInstance() {
         return construct(pluginClass, pluginId());
     }
 
-    /** A new instance as a data source, or a loud failure if this plugin is not one. */
+    /**
+     * A new instance as a data source, or a loud failure if this plugin is not one.
+     *
+     * @return a new, uninitialized instance
+     * @throws PluginLoadException when the plugin is not a {@link DataSourcePlugin}, or construction fails
+     */
     public DataSourcePlugin asDataSource() {
         if (!servesData()) {
             throw new PluginLoadException(
@@ -61,7 +83,12 @@ public record DiscoveredPlugin(PluginDescriptor descriptor, Class<? extends Plug
         return (DataSourcePlugin) newInstance();
     }
 
-    /** A new instance as an action servicer, or a loud failure if this plugin is not one. */
+    /**
+     * A new instance as an action servicer, or a loud failure if this plugin is not one.
+     *
+     * @return a new, uninitialized instance
+     * @throws PluginLoadException when the plugin is not an {@link ActionPlugin}, or construction fails
+     */
     public ActionPlugin asAction() {
         if (!servesActions()) {
             throw new PluginLoadException(

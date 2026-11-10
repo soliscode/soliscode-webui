@@ -146,6 +146,14 @@ public final class SwpEndpoint {
     private boolean refreshRejected;
 
     /**
+     * The no-arg constructor the WebSocket container calls, once per connection. The shared services are
+     * looked up in {@link #onOpen}, not here.
+     */
+    public SwpEndpoint() {
+        // Per-connection state starts empty; onOpen and the HELLO handshake fill it.
+    }
+
+    /**
      * A refusal before the handshake: its close code, its WIRE reason (byte-identical to the strings
      * these closes always sent) and its metric tag (ADR-0044 D2). Post-handshake closes keep strings —
      * they are not refusals of a stranger.
@@ -172,6 +180,13 @@ public final class SwpEndpoint {
     /** The services a connection cannot handshake without, all present: see {@link #services}. */
     private record Services(MarketDataBackend backend, AuthService auth, SessionManager sessions) { }
 
+    /**
+     * A socket opened: looks up the shared services and caps the container's binary buffer at
+     * {@link SessionLimits#maxFrameBytes()}. If the backend, auth service, session manager or limits are not
+     * up (the startup and shutdown windows), the socket is refused and closed (4400, service unavailable).
+     *
+     * @param newSocket the new connection's socket
+     */
     @OnOpen
     public void onOpen(final Session newSocket) {
         final MarketDataBackend backend = MarketDataBackend.instance();
@@ -195,6 +210,16 @@ public final class SwpEndpoint {
         LOG.debug("SWP socket open");
     }
 
+    /**
+     * One inbound binary frame. Before the handshake only a HELLO is accepted, and anything else is refused
+     * and the socket closed (4400).
+     * After it, an unknown message type is answered with {@code ERROR{UNSUPPORTED_TYPE}}, a malformed frame
+     * with {@code ERROR{MALFORMED}} until the limit closes the socket (4400), and every other frame from the
+     * session's current socket is dispatched to the session; a rebound session's older socket is ignored.
+     *
+     * @param data the frame's bytes
+     * @param src  the socket it arrived on
+     */
     @OnMessage
     public void onMessage(final byte[] data, final Session src) {
         // @OnMessage is single-threaded per session (Jakarta WebSocket contract). The frame-size
@@ -202,8 +227,8 @@ public final class SwpEndpoint {
         // which rejects an oversized frame (close 1009) before it is fully buffered or reaches here.
         if (!handshaken) {
             // Before the handshake a frame that does not decode is refused like any other non-HELLO,
-            // rather than thrown into onError's WARN and stack trace — once per frame, with the socket
-            // left open for the next one (#264).
+            // rather than thrown into onError, which logged a WARN and stack trace per frame and left the
+            // socket open for the next (#264).
             final SwpFrame frame;
             try {
                 frame = codec.decodeProto(data);
@@ -929,6 +954,13 @@ public final class SwpEndpoint {
         close(src, CLOSE_NORMAL, "bye");
     }
 
+    /**
+     * The socket closed: the session, if the handshake made one, is detached and kept for the retention
+     * window so a reconnect can resume it (a no-op if a reconnect already rebound it); a close alone never
+     * ends the session at once, as a {@code BYE} does.
+     *
+     * @param src the socket that closed
+     */
     @OnClose
     public void onClose(final Session src) {
         final ResumableSession current = session;
@@ -938,6 +970,14 @@ public final class SwpEndpoint {
         LOG.debug("SWP socket closed");
     }
 
+    /**
+     * A container-reported error, logged only. Before the handshake it is one line from the pre-auth log
+     * budget, with a stack only for a server fault; after it, a socket I/O failure is INFO without a stack,
+     * and anything else is WARN with one.
+     *
+     * @param src the socket the error belongs to
+     * @param t   the error
+     */
     @OnError
     public void onError(final Session src, final Throwable t) {
         if (!handshaken) {

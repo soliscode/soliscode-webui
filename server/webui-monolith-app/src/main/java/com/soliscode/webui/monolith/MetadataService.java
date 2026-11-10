@@ -106,7 +106,11 @@ public final class MetadataService {
                 published.appId(), published.version(), published.etag());
     }
 
-    /** The active application's id (single-app monolith); the audience scope for notifications. */
+    /**
+     * The active application's id (single-app monolith); the audience scope for notifications.
+     *
+     * @return the app id of the most recently published definition
+     */
     public String activeAppId() {
         return activeAppId;
     }
@@ -115,6 +119,9 @@ public final class MetadataService {
      * Register a change listener notified on every activation, and immediately reconciled against the
      * currently active version (if any) so it need not race the initial publish. Used to make metadata
      * activation drive the Plugin Host's data sources (ADR-0021 / O7).
+     *
+     * @param listener the listener; a RuntimeException it throws is logged and does not stop the other
+     *     listeners or the publish
      */
     public synchronized void subscribe(final MetadataChangeListener listener) {
         listeners.add(listener);
@@ -155,12 +162,21 @@ public final class MetadataService {
         }
     }
 
-    /** The running service, or null before startup (container-instantiated endpoints use this). */
+    /**
+     * The running service, or null before startup (container-instantiated endpoints use this).
+     *
+     * @return the service once the bundled definition is published, or {@code null} before
+     */
     public static @Nullable MetadataService instance() {
         return instance;
     }
 
-    /** The active Application Definition for an app, if published. */
+    /**
+     * The active Application Definition for an app, if published.
+     *
+     * @param appId the application id, as declared in the definition's {@code app.id}
+     * @return the app's active version, or empty if none has been published
+     */
     public Optional<AppDefinition> active(final String appId) {
         return repository.active(appId);
     }
@@ -169,6 +185,12 @@ public final class MetadataService {
      * Publishes a new active version and pushes METADATA_UPDATE to every connected session so clients
      * adopt it live (doc 05). The update carries the new version + etag; clients re-fetch via
      * METADATA_GET (publishing the same version twice is idempotent — versions are immutable).
+     *
+     * @param json the Application Definition as JSON
+     * @return the definition now active: the one just stored, or the identical one already published
+     *     under that version
+     * @throws MetadataValidationException if the definition is invalid, or its version is already
+     *     published with different content; the previously active version stays in force
      */
     public synchronized AppDefinition publishAndNotify(final String json) {
         // synchronized (with subscribe/publishBundled) so concurrent republishes activate + notify listeners
@@ -201,7 +223,12 @@ public final class MetadataService {
         return published;
     }
 
-    /** Dev/diagnostic: republish the derived "v2" definition (see {@link #bundledUpdateJson}). */
+    /**
+     * Dev/diagnostic: republish the derived "v2" definition (see {@link #bundledUpdateJson}).
+     *
+     * @return the definition now active
+     * @throws MetadataValidationException if the derived definition is refused at publish
+     */
     public AppDefinition publishBundledUpdate() {
         return publishAndNotify(bundledUpdateJson(read(bundledPath)));
     }
@@ -210,12 +237,22 @@ public final class MetadataService {
      * Dev/diagnostic: publish the baseline plus {@code extraPanels} (#275: the probe panel pack's panels,
      * which the bundled document must never name, since a boot without that pack installed would refuse
      * it). Validated like any publish; {@link #publishBundledBaseline} restores the baseline.
+     *
+     * @param extraPanels a JSON array of panel definitions appended to the baseline's panels
+     * @return the definition now active
+     * @throws IllegalArgumentException if {@code extraPanels} is not an array
+     * @throws MetadataValidationException if the extended definition is refused at publish
      */
     public AppDefinition publishBundledExtended(final JsonNode extraPanels) {
         return publishAndNotify(extendedJson(read(bundledPath), extraPanels));
     }
 
-    /** Dev/diagnostic: re-publish + re-activate the configured baseline definition (push METADATA_UPDATE). */
+    /**
+     * Dev/diagnostic: re-publish + re-activate the configured baseline definition (push METADATA_UPDATE).
+     *
+     * @return the definition now active
+     * @throws MetadataValidationException if the baseline is refused at publish
+     */
     public AppDefinition publishBundledBaseline() {
         return publishAndNotify(read(bundledPath));
     }

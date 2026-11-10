@@ -122,25 +122,52 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
      * single cheap read, which is exactly the distinction §1 draws between a param and a filter.
      */
     public static final String THREADS_TABLE = "threads";
+    /** {@link #THREADS_TABLE}: the OS thread id (int64), the second half of the {@code (pid, tid)} key. */
     public static final String COL_TID = "tid";
+    /** {@link #THREADS_TABLE}: cumulative kernel-mode CPU time (int64), milliseconds. */
     public static final String COL_KERNEL_TIME_MS = "kernelTimeMs";
+    /** {@link #THREADS_TABLE}: cumulative user-mode CPU time (int64), milliseconds. */
     public static final String COL_USER_TIME_MS = "userTimeMs";
+    /** {@link #THREADS_TABLE}: time since the thread started (int64), milliseconds. */
     public static final String COL_UP_TIME_MS = "upTimeMs";
+    /**
+     * The OS process id (int64): the {@link #PROCESSES_TABLE} key, and the first half of the
+     * {@link #THREADS_TABLE} key.
+     */
     public static final String COL_PID = "pid";
+    /** The process or thread name (string); may be empty without privileges, and for threads on macOS. */
     public static final String COL_NAME = "name";
+    /** {@link #PROCESSES_TABLE}: the owning user (string); may be empty without privileges. */
     public static final String COL_USER = "user";
+    /** The scheduler state name (string), e.g. {@code RUNNING} or {@code SLEEPING}. */
     public static final String COL_STATE = "state";
+    /** {@link #PROCESSES_TABLE}: CPU% since the previous sweep (float64); {@code 0} on first sight. */
     public static final String COL_CPU_PERCENT = "cpuPercent";
+    /** {@link #PROCESSES_TABLE}: resident set size (int64), bytes. */
     public static final String COL_RSS_BYTES = "rssBytes";
+    /** {@link #PROCESSES_TABLE}: current thread count (int64). */
     public static final String COL_THREAD_COUNT = "threadCount";
+    /**
+     * The start time (int64). On {@link #PROCESSES_TABLE} it is epoch MICROseconds (the metadata
+     * {@code timestamp} carrier); on {@link #THREADS_TABLE} it is epoch milliseconds, as sampled.
+     */
     public static final String COL_START_TIME = "startTime";
-    /** The DETAIL columns (#180 slice 3) — shown by the record view, not by the list. */
+    /**
+     * The DETAIL columns (#180 slice 3) — shown by the record view, not by the list. This one is the
+     * full command line (string), empty unless identifying fields are enabled.
+     */
     public static final String COL_COMMAND_LINE = "commandLine";
+    /** DETAIL: the executable's path (string), empty unless identifying fields are enabled. */
     public static final String COL_PATH = "path";
+    /** DETAIL: the process's working directory (string), empty unless identifying fields are enabled. */
     public static final String COL_WORKING_DIR = "workingDirectory";
+    /** DETAIL: the parent process id (int64). */
     public static final String COL_PARENT_PID = "parentPid";
+    /** The platform's process or thread priority (int64): a DETAIL column on processes, a list column on threads. */
     public static final String COL_PRIORITY = "priority";
+    /** DETAIL: virtual memory size (int64), bytes. */
     public static final String COL_VIRTUAL_BYTES = "virtualBytes";
+    /** DETAIL: open file handles (int64), {@code -1} where the platform does not report it. */
     public static final String COL_OPEN_FILES = "openFiles";
 
     /** SIGTERM a process (POSIX); see {@link #execute} on what this means on Windows. */
@@ -174,7 +201,9 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
 
     /** The per-core cpu history ({@code total} + {@code cpu0}…{@code cpuN}), one row per sweep. */
     public static final String CPU_HISTORY_TABLE = "cpu-history";
+    /** {@link #CPU_HISTORY_TABLE}: the series key (string), {@code total} or {@code cpu0}…{@code cpuN}. */
     public static final String COL_CORE = "core";
+    /** {@link #CPU_HISTORY_TABLE}: the core's busy share since the previous sweep (float64), 0–100. */
     public static final String COL_PERCENT = "percent";
     /** Shared by both history tables: monotonic micros at the sweep — the time x-axis. */
     public static final String COL_SAMPLE_TIME = "sampleTime";
@@ -187,9 +216,13 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
 
     /** The memory history ({@code physical} and {@code swap} pools), one row per pool per sweep. */
     public static final String MEMORY_HISTORY_TABLE = "memory-history";
+    /** {@link #MEMORY_HISTORY_TABLE}: the pool name (string), {@code physical} or {@code swap}. */
     public static final String COL_ID = "id";
+    /** {@link #MEMORY_HISTORY_TABLE}: the pool's capacity (int64), bytes. */
     public static final String COL_TOTAL_BYTES = "totalBytes";
+    /** {@link #MEMORY_HISTORY_TABLE}: {@code totalBytes − availableBytes} (int64), bytes. */
     public static final String COL_USED_BYTES = "usedBytes";
+    /** {@link #MEMORY_HISTORY_TABLE}: bytes not in use (int64). */
     public static final String COL_AVAILABLE_BYTES = "availableBytes";
     /** used/total × 100 (float64), {@code 0} when {@code totalBytes ≤ 0} — the gauge feed (#123). */
     public static final String COL_USED_PERCENT = "usedPercent";

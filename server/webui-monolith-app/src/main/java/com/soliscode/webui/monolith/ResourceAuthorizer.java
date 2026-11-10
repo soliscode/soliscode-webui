@@ -33,8 +33,9 @@ import com.soliscode.webui.metadata.AppDefinition;
  *
  * <p>It now indexes the active definition on every activation, which is what the MVP comment always
  * said would happen "without changing the enforcement points". Three of the four enforcement points
- * still ask exactly what they asked before; the subscribe gate, the role-downgrade sweep and the
- * {@code ACTION_PARAMS_GET} table check now ask {@link #canRead} instead of {@link #canSubscribe} —
+ * still ask exactly what they asked before; the subscribe gate, the role-downgrade sweep (through
+ * {@link #canKeep}, against the current and the committed contract) and the {@code ACTION_PARAMS_GET}
+ * table check now ask {@link #canRead} instead of {@link #canSubscribe} —
  * the same question, plus the same question about every table the named one READS. The fourth, the
  * metadata filter, is untouched: it never applied a role test to a table at all.
  *
@@ -66,7 +67,7 @@ import com.soliscode.webui.metadata.AppDefinition;
  *
  * <p>So each source is its own gate and all of them must pass:
  * <pre>
- *   satisfies(app roles) && satisfies(table's document roles) && satisfies(table's config roles)
+ *   satisfies(app roles) &amp;&amp; satisfies(table's document roles) &amp;&amp; satisfies(table's config roles)
  *   satisfies(S) = S is empty || S intersects the session's roles
  * </pre>
  * Every conjunct can only ever remove sessions, so the deprecated config override can only ADD a
@@ -101,6 +102,13 @@ public final class ResourceAuthorizer {
 
     private volatile Policy policy = NOT_INDEXED;
 
+    /**
+     * Create the authorizer, DENYING every table until the first activation is indexed, and publish it
+     * through {@link #instance()}.
+     *
+     * @param environment where the deprecated {@code webui.rbac.tables.<tableRef>} overrides are read
+     * @param metadataService the metadata service, initialised first, whose activations are indexed
+     */
     public ResourceAuthorizer(final Environment environment, final MetadataService metadataService) {
         this.env = environment;
         this.metadata = metadataService;
@@ -117,7 +125,11 @@ public final class ResourceAuthorizer {
         metadata.subscribe(this::onActivated);
     }
 
-    /** The running authorizer, or null before startup (container-instantiated endpoints use this). */
+    /**
+     * The running authorizer, or null before startup (container-instantiated endpoints use this).
+     *
+     * @return the authorizer once constructed, or {@code null} before
+     */
     public static @Nullable ResourceAuthorizer instance() {
         return instance;
     }
@@ -211,6 +223,9 @@ public final class ResourceAuthorizer {
      *     survives so a deployment that set it is not silently loosened on upgrade, and it can only
      *     ever ADD a requirement — see the class javadoc on why that needs a conjunction. Move the
      *     requirement into the table's declaration.
+     * @param tableRef the table id, as named in {@code webui.rbac.tables.<tableRef>}
+     * @return the roles in the table's comma-separated property, trimmed and without blanks, or empty
+     *     if none are configured
      */
     @Deprecated(since = "#203")
     public Set<String> requiredRoles(final String tableRef) {
@@ -221,7 +236,14 @@ public final class ResourceAuthorizer {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
-    /** True iff {@code roles} satisfy every gate over {@code tableRef} — see the class javadoc. */
+    /**
+     * True iff {@code roles} satisfy every gate over {@code tableRef} — see the class javadoc.
+     *
+     * @param roles the session's roles (its token's realm roles, or DEV mode's configured ones)
+     * @param tableRef the table a subscription names
+     * @return {@code true} if the app gate, the table's document gate and its configured gate all pass;
+     *     always {@code false} before an activation has been indexed, or after one for a different app
+     */
     public boolean canSubscribe(final Set<String> roles, final String tableRef) {
         final Policy current = policy;
         if (!current.indexed()) {
@@ -242,7 +264,8 @@ public final class ResourceAuthorizer {
      * gate exists to withhold, and checking the named table alone is the bypass — reachable by an
      * author simply forgetting a line. This is the composite every reader of a table asks, and it
      * lives here, in one implementation, because three callers ask it: the subscribe gate, the
-     * role-downgrade sweep and the {@code ACTION_PARAMS_GET} table check. A gate applied at admission
+     * role-downgrade sweep (through {@link #canKeep}, against the current and the committed contract) and
+     * the {@code ACTION_PARAMS_GET} table check. A gate applied at admission
      * and not on downgrade holds only until someone's roles change, which is the one moment it exists
      * for; a gate applied at subscribe and not where a client-supplied {@code table_ref} reaches a
      * servicer that will read rows under it is the same hole with a different door.
@@ -260,7 +283,11 @@ public final class ResourceAuthorizer {
      * re-points a virtual table at a differently-gated source with an identical output schema fences
      * nobody. Within doc 09 (which asks for the sweep on a ROLE change), and a gap — see #233.
      *
+     * @param roles the session's roles (its token's realm roles, or DEV mode's configured ones)
+     * @param tableRef the table a subscription names
      * @param contract the subscription's contract for {@code tableRef}, or null when it has none
+     * @return {@code true} if {@link #canSubscribe} admits {@code tableRef} and every one of the
+     *     contract's inputs
      */
     public boolean canRead(final Set<String> roles, final String tableRef,
             final VirtualScopeContract.Table contract) {
@@ -294,8 +321,11 @@ public final class ResourceAuthorizer {
      * something it may read, is dropped where {@code current} alone would allow it. Its re-subscribe is
      * accepted against the current contract alone, so the floor binds only the live subscription.
      *
+     * @param roles     the session's roles (its token's realm roles, or DEV mode's configured ones)
+     * @param tableRef  the table the live subscription reads
      * @param current   what {@code tableRef} reads now, from the active contract
      * @param committed what it read when this subscription was admitted, or null when it remembered none
+     * @return {@code true} if {@link #canRead} passes against both {@code current} and {@code committed}
      */
     public boolean canKeep(final Set<String> roles, final String tableRef,
             final VirtualScopeContract.Table current, final VirtualScopeContract.Table committed) {
