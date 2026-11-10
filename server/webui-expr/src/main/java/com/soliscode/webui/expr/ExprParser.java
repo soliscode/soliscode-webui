@@ -96,6 +96,9 @@ public final class ExprParser {
     /**
      * Whether {@code source} parses. Convenience for callers that only branch on validity; prefer
      * {@link #check} where the position/message is wanted for a diagnostic.
+     *
+     * @param source the raw expression text, exactly as authored in the metadata
+     * @return {@code true} if {@link #check} would return normally, {@code false} if it would throw
      */
     public static boolean isValid(final String source) {
         try {
@@ -128,6 +131,9 @@ public final class ExprParser {
      * enforces the source-length cap BEFORE tokenizing, so leading/trailing padding counts against it.
      * A caller mirroring a client "trim then compile" path must therefore trim first, or it will reject
      * padded sources the client accepts.
+     *
+     * @param source the expression text to trim
+     * @return {@code source} without its leading and trailing ECMAScript whitespace and line terminators
      */
     public static String trim(final String source) {
         int start = 0;
@@ -155,6 +161,10 @@ public final class ExprParser {
      *
      * <p>A source that will not tokenize answers {@code false}: the caller has already reported the
      * parse error, and a second complaint about a string nobody can read helps no one.
+     *
+     * @param source the raw expression text
+     * @param root the identifier to look for as a free root, e.g. {@code selection}
+     * @return {@code true} if some IDENT token equal to {@code root} is not preceded by a DOT
      */
     public static boolean readsRoot(final String source, final String root) {
         final List<Token> toks = tokensOrEmpty(source);
@@ -166,7 +176,18 @@ public final class ExprParser {
         return false;
     }
 
-    /** Whether {@code source} reads {@code root.member} specifically (e.g. {@code selection.rows}). */
+    /**
+     * Whether {@code source} reads {@code root.member} specifically (e.g. {@code selection.rows}).
+     *
+     * <p>Token-level like {@link #readsRoot}: it matches the three tokens {@code root . member}, so a member
+     * reached as {@code root["member"]} or through parentheses is not found. A source that will not tokenize
+     * answers {@code false}.
+     *
+     * @param source the raw expression text
+     * @param root the free root identifier, e.g. {@code selection}
+     * @param member the property name read off it, e.g. {@code rows}
+     * @return {@code true} if {@code root.member} appears with {@code root} as a free root
+     */
     public static boolean readsMember(final String source, final String root, final String member) {
         final List<Token> toks = tokensOrEmpty(source);
         for (int i = 0; i < toks.size(); i++) {
@@ -189,6 +210,14 @@ public final class ExprParser {
      * <p>The fail-closed half: a caller that must prove an expression does NOT read some member cannot
      * do so when the member is computed at runtime, so it needs to know that it cannot. Mirrors the TS
      * {@code memberPathsOf} returning {@code undefined} for exactly these two shapes.
+     *
+     * <p>A source that never uses {@code root}, and one that will not tokenize, answer {@code true}: there
+     * is no use of it to fail on.
+     *
+     * @param source the raw expression text
+     * @param root the free root identifier whose uses are checked
+     * @return {@code true} if every free use of {@code root} is followed by a DOT, {@code false} if any is
+     *     bare, indexed, or used as a value
      */
     public static boolean resolvesMembers(final String source, final String root) {
         final List<Token> toks = tokensOrEmpty(source);
@@ -216,6 +245,9 @@ public final class ExprParser {
      * builtin callee (an IDENT followed by {@code (}). The TS twin is {@code rootsOf} in
      * {@code expr/src/roots.ts}; the pair is pinned by {@code metadata/vectors/expr-roots/roots.json}
      * (#299). A source that will not tokenize answers the empty set, as {@link #readsRoot} does.
+     *
+     * @param source the raw expression text
+     * @return the free root identifiers, in natural string order; empty if there are none
      */
     public static Set<String> rootsOf(final String source) {
         final List<Token> toks = tokensOrEmpty(source);
@@ -242,6 +274,14 @@ public final class ExprParser {
      * when any use of {@code root} is not {@code root.<ident>}: a bare {@code root}, or {@code root[expr]}.
      * Unlike {@link #readsMember}, it finds a member nobody named, which is how a publish check catches
      * {@code intent.typo} (#299). The TS twin is {@code memberPathsOf}, pinned by the same fixture.
+     *
+     * <p>Parentheses that only group the root are stepped through, so {@code (intent).price} reads
+     * {@code price}; a call's parentheses are not, so {@code has(intent)} is a whole-root use.
+     *
+     * @param source the raw expression text
+     * @param root the free root identifier whose members are collected
+     * @return the member names in natural string order (an empty set when {@code root} is never read, or the
+     *     source will not tokenize), or empty when some use of {@code root} is not {@code root.<ident>}
      */
     public static Optional<Set<String>> membersOf(final String source, final String root) {
         final List<Token> toks = tokensOrEmpty(source);
