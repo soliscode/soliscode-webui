@@ -161,7 +161,10 @@ public final class AuthService {
         instance = null;
     }
 
-    /** The running auth service, or null before startup (container-instantiated endpoints use this). */
+    /**
+     * The running auth service, or null before startup and after shutdown (container-instantiated
+     * endpoints use this).
+     */
     public static @Nullable AuthService instance() {
         return instance;
     }

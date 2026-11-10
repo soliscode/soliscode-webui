@@ -75,7 +75,7 @@ public final class NotificationGateway {
         deliveryExecutor.shutdownNow();
     }
 
-    /** The running gateway, for the (non-Spring) SwpEndpoint; null until the context is up. */
+    /** The running gateway, for the (non-Spring) SwpEndpoint; null until the context is up and after shutdown. */
     static @Nullable NotificationGateway instance() {
         return instance;
     }

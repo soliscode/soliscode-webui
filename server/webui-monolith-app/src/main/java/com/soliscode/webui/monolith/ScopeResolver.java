@@ -56,7 +56,7 @@ final class ScopeResolver {
 
         ScopeResult {
             if ((scope == null) == (rejection == null)) {
-                throw new IllegalArgumentException("a scope result carries a scope or a rejection, not both");
+                throw new IllegalArgumentException("a scope result carries exactly one of a scope and a rejection");
             }
             injectedClaims = Set.copyOf(injectedClaims);
         }

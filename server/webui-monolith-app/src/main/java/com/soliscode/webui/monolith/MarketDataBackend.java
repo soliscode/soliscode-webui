@@ -645,7 +645,7 @@ public final class MarketDataBackend {
         return metadata.active(metadata.activeAppId()).map(CommandCatalog::compile).orElse(CommandCatalog.EMPTY);
     }
 
-    /** The running backend, or null before startup (used by container-instantiated endpoints). */
+    /** The running backend, or null before startup and after shutdown (used by container-instantiated endpoints). */
     public static @Nullable MarketDataBackend instance() {
         return instance;
     }
