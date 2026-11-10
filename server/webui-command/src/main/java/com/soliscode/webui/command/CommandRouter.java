@@ -66,12 +66,38 @@ public final class CommandRouter implements AutoCloseable {
     private final Map<String, AtomicInteger> inFlightBySession = new ConcurrentHashMap<>();
     private final AutoCloseable replyRegistration;
 
+    /**
+     * A router with a limit of 256 in-flight commands per session, auditing on its own virtual-thread
+     * executor (shut down by {@link #close}).
+     *
+     * @param initialCatalog the catalog to route against until the first {@link #activate}
+     * @param commandClient the transport to the adapter groups; the router registers for its replies here,
+     *     and {@link #close} unregisters
+     * @param commandAdmission the per-session admission gate
+     * @param commandAudit the audit sink, whose submission disposition gates the ACK
+     * @param deadlineScheduler the timer for command deadlines and idempotency-cache eviction
+     * @throws NullPointerException if any argument is null
+     */
     public CommandRouter(final CommandCatalog initialCatalog, final CommandClient commandClient,
             final CommandAdmission commandAdmission, final CommandAudit commandAudit,
             final DeadlineScheduler deadlineScheduler) {
         this(initialCatalog, commandClient, commandAdmission, commandAudit, deadlineScheduler, 256);
     }
 
+    /**
+     * A router with the given per-session in-flight limit, auditing on its own virtual-thread executor
+     * (shut down by {@link #close}).
+     *
+     * @param initialCatalog the catalog to route against until the first {@link #activate}
+     * @param commandClient the transport to the adapter groups; the router registers for its replies here,
+     *     and {@link #close} unregisters
+     * @param commandAdmission the per-session admission gate
+     * @param commandAudit the audit sink, whose submission disposition gates the ACK
+     * @param deadlineScheduler the timer for command deadlines and idempotency-cache eviction
+     * @param inFlightLimit the most commands one session may have in flight; a submission beyond it is
+     *     rejected {@code RATE_LIMITED}
+     * @throws NullPointerException if any argument is null
+     */
     public CommandRouter(final CommandCatalog initialCatalog, final CommandClient commandClient,
             final CommandAdmission commandAdmission, final CommandAudit commandAudit,
             final DeadlineScheduler deadlineScheduler, final int inFlightLimit) {
@@ -79,7 +105,21 @@ public final class CommandRouter implements AutoCloseable {
                 Executors.newVirtualThreadPerTaskExecutor(), true);
     }
 
-    /** Test/embedding seam: inject the audit executor (e.g. a direct executor for deterministic tests). */
+    /**
+     * Test/embedding seam: inject the audit executor (e.g. a direct executor for deterministic tests).
+     *
+     * @param initialCatalog the catalog to route against until the first {@link #activate}
+     * @param commandClient the transport to the adapter groups; the router registers for its replies here,
+     *     and {@link #close} unregisters
+     * @param commandAdmission the per-session admission gate
+     * @param commandAudit the audit sink, whose submission disposition gates the ACK
+     * @param deadlineScheduler the timer for command deadlines and idempotency-cache eviction
+     * @param inFlightLimit the most commands one session may have in flight; a submission beyond it is
+     *     rejected {@code RATE_LIMITED}
+     * @param executor runs each routed command's submission audit; the caller owns it, so {@link #close}
+     *     does not shut it down
+     * @throws NullPointerException if any argument is null
+     */
     public CommandRouter(final CommandCatalog initialCatalog, final CommandClient commandClient,
             final CommandAdmission commandAdmission, final CommandAudit commandAudit,
             final DeadlineScheduler deadlineScheduler, final int inFlightLimit, final Executor executor) {
@@ -102,17 +142,33 @@ public final class CommandRouter implements AutoCloseable {
         this.replyRegistration = commandClient.onReply(this::onReply);
     }
 
-    /** The catalog currently in force — the same snapshot {@link #submit} would route against. */
+    /**
+     * The catalog currently in force — the same snapshot {@link #submit} would route against.
+     *
+     * @return the active catalog
+     */
     public CommandCatalog catalog() {
         return catalog;
     }
 
-    /** Atomically replace the catalog on metadata activation (in-flight commands keep their compiled form). */
+    /**
+     * Atomically replace the catalog on metadata activation (in-flight commands keep their compiled form).
+     *
+     * @param newCatalog the catalog later submissions are routed against
+     * @throws NullPointerException if {@code newCatalog} is null
+     */
     public void activate(final CommandCatalog newCatalog) {
         catalog = Objects.requireNonNull(newCatalog, "newCatalog");
     }
 
-    /** Submit a command for the full lifecycle (command-router.md). */
+    /**
+     * Submit a command for the full lifecycle (command-router.md). Its events, including a rejection, are
+     * delivered to {@code ctx}'s outbound, not returned; a duplicate of a command still in flight emits
+     * nothing. An exception from the audit or the outbound on a rejection or duplicate propagates.
+     *
+     * @param ctx the submitting session's context
+     * @param frame the decoded submission
+     */
     public void submit(final CommandContext ctx, final CommandFrame frame) {
         final CompiledCommand command = catalog.find(frame.commandId()).orElse(null);
         if (command == null) {

@@ -10,7 +10,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Production {@link DeadlineScheduler} backed by a single daemon scheduled thread and
- * {@link System#nanoTime()}. Each task is wrapped so an escaping throwable is contained and logged.
+ * {@link System#nanoTime()}. Each task is wrapped so an escaping {@link RuntimeException} is contained and
+ * logged; an {@link Error} is not caught, and ends unlogged in the task's unread future.
  */
 public final class SystemDeadlineScheduler implements DeadlineScheduler, AutoCloseable {
 
@@ -21,6 +22,11 @@ public final class SystemDeadlineScheduler implements DeadlineScheduler, AutoClo
         thread.setDaemon(true);
         return thread;
     });
+
+    /** A scheduler whose single daemon thread ({@code command-deadline}) is created by the first schedule. */
+    public SystemDeadlineScheduler() {
+        // the timer is a field initializer; its single thread is created by the first schedule
+    }
 
     @Override
     public long nowNanos() {

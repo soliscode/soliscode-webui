@@ -11,12 +11,23 @@ public interface DeadlineScheduler {
 
     /** A scheduled deadline that can be cancelled (idempotent, best-effort). */
     interface Cancellable {
+        /** Best-effort: stops the deadline from firing if it has not fired yet; calling it again is a no-op. */
         void cancel();
     }
 
-    /** Monotonic nanoseconds (never wall-clock) for latency measurement and ordering. */
+    /**
+     * Monotonic nanoseconds (never wall-clock) for latency measurement and ordering.
+     *
+     * @return the current monotonic time, in nanoseconds from an arbitrary origin
+     */
     long nowNanos();
 
-    /** Run {@code task} after {@code delay}; cancel via the returned handle. */
+    /**
+     * Run {@code task} after {@code delay}; cancel via the returned handle.
+     *
+     * @param task the work to run once the delay elapses
+     * @param delay how long to wait before running {@code task}
+     * @return a handle that cancels the task if it has not yet run
+     */
     Cancellable schedule(Runnable task, Duration delay);
 }
