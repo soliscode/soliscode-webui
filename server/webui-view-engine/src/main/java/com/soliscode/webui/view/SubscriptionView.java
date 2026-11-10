@@ -18,6 +18,10 @@ import com.soliscode.webui.common.record.RecordKey;
  */
 public abstract class SubscriptionView implements AutoCloseable {
 
+    /** For the two concrete views; the package-private callbacks keep subclasses inside this package. */
+    public SubscriptionView() {
+    }
+
     /** Seed initial membership from the table's current rows and emit the first window. */
     abstract void seed(Map<RecordKey, FieldMap> rows);
 
@@ -37,26 +41,50 @@ public abstract class SubscriptionView implements AutoCloseable {
     /** End the atomic reseed batch — the sink delivers the buffered diff as one batch. */
     abstract void endBatch();
 
-    /** Membership size — the view's total visible row count (collapsed subtrees excluded for trees). */
+    /**
+     * Membership size — the view's total visible row count (collapsed subtrees excluded for trees).
+     *
+     * @return the number of rows in the view's membership, not just in its viewport
+     */
     public abstract long membershipSize();
 
-    /** Replace the sort and re-emit. */
+    /**
+     * Replace the sort and re-emit.
+     *
+     * @param sort the new sort keys, in priority order
+     */
     public abstract void updateSort(List<SortKey> sort);
 
-    /** Scroll the viewport and emit the window difference. */
+    /**
+     * Scroll the viewport and emit the window difference.
+     *
+     * @param viewport the new window of ranks
+     */
     public abstract void setViewport(Viewport viewport);
 
-    /** Replace the expanded-key set (tree views); a flat view ignores it. */
+    /**
+     * Replace the expanded-key set (tree views); a flat view ignores it.
+     *
+     * @param expanded the keys of the rows whose children are shown
+     */
     public void updateExpanded(final Set<RecordKey> expanded) {
         // flat views have no hierarchy
     }
 
-    /** Replace the membership filter (flat views, tables.md T8); a tree view ignores it. */
+    /**
+     * Replace the membership filter (flat views, tables.md T8); a tree view ignores it.
+     *
+     * @param filter the new membership predicate
+     */
     public void updateFilter(final RowFilter filter) {
         // only a flat ViewInstance filters membership; see filtersSupported()
     }
 
-    /** Whether this view honours a user filter (a flat view does; a tree view does not — MVP). */
+    /**
+     * Whether this view honours a user filter (a flat view does; a tree view does not — MVP).
+     *
+     * @return {@code true} if {@link #updateFilter} changes the membership; this default returns {@code false}
+     */
     public boolean filtersSupported() {
         return false;
     }
@@ -67,6 +95,12 @@ public abstract class SubscriptionView implements AutoCloseable {
      * the primary sort column AND that column is string-typed (the order tree indexes raw values); the cycle
      * starts at {@code fromIndex} and wraps, {@code forward} down the sorted order (else the reverse cycle).
      * The default is unanswerable (a tree view has no order tree) — the client keeps its loaded-window scan.
+     *
+     * @param column the column to match on; answerable only when it is the view's primary sort column
+     * @param prefix the case-sensitive prefix to match
+     * @param fromIndex the 0-based rank the cycle starts at (inclusive)
+     * @param forward {@code true} to cycle down the sorted order, {@code false} to cycle up it
+     * @return the matching row's rank and key, or {@link LocateResult#notFound()} when unanswerable or unmatched
      */
     public LocateResult locatePrefix(final String column, final String prefix, final int fromIndex,
             final boolean forward) {
@@ -79,6 +113,12 @@ public abstract class SubscriptionView implements AutoCloseable {
      * window. Bounded by {@code maxKeys} (row count) and {@code maxKeyBytes} (summed UTF-8 key bytes, a
      * conservative transport-frame budget); a larger span returns {@link RangeResult#truncated}. The default
      * is unanswerable (a tree view has no order tree) — the client keeps its viewport-scoped range.
+     *
+     * @param anchorKey the record key of one end of the range (either end; the range is inclusive)
+     * @param targetKey the record key of the other end
+     * @param maxKeys the most rows the range may span
+     * @param maxKeyBytes the most summed UTF-8 key bytes the range may carry
+     * @return the keys between the two anchors inclusive, or an unresolved or truncated result
      */
     public RangeResult range(final String anchorKey, final String targetKey, final int maxKeys,
             final long maxKeyBytes) {
@@ -90,6 +130,10 @@ public abstract class SubscriptionView implements AutoCloseable {
      * set together — as one atomic change emitting a single window diff. The default applies them
      * sequentially; the concrete views override it to do their relevant pair under one monitor with a
      * single rebuild/re-flatten, so the conflation timer can never observe an intermediate window.
+     *
+     * @param sort the new sort keys, in priority order
+     * @param filter the new membership predicate (ignored by a tree view)
+     * @param expanded the new expanded-key set (ignored by a flat view)
      */
     public void applyUpdate(final List<SortKey> sort, final RowFilter filter, final Set<RecordKey> expanded) {
         updateSort(sort);

@@ -58,6 +58,11 @@ public final class MaterializedTable {
     private List<String> paramColumns = List.of();
     private Set<FieldMap> demandedByColumn = Set.of();
 
+    /**
+     * Creates an empty, unscoped table.
+     *
+     * @param id the table's id, as named in the metadata
+     */
     public MaterializedTable(final String id) {
         this.tableId = id;
     }
@@ -229,15 +234,29 @@ public final class MaterializedTable {
         };
     }
 
+    /**
+     * This table's id.
+     *
+     * @return the id given at construction
+     */
     public String tableId() {
         return tableId;
     }
 
+    /**
+     * The number of rows currently held; during a reseed this is still the live (pre-reseed) count.
+     *
+     * @return the live row count
+     */
     public synchronized int size() {
         return rows.size();
     }
 
-    /** Applies one delta to the stored rows, fans the effect out to pinned views, and taps it downstream. */
+    /**
+     * Applies one delta to the stored rows, fans the effect out to pinned views, and taps it downstream.
+     *
+     * @param delta the bus record change; dropped without effect when the scope fence finds it undemanded
+     */
     public void apply(final RecordDelta delta) {
         final List<Tap> toDrain = new ArrayList<>();
         synchronized (this) {
@@ -311,6 +330,9 @@ public final class MaterializedTable {
      * and the session must be committed or closed. Prefer try-with-resources so an abandoned reseed (an
      * exception before commit) auto-aborts — discarding the shadow, leaving the live rows and subscribers
      * untouched.
+     *
+     * @return the session to commit (or close, to abort) the reseed
+     * @throws IllegalStateException if a reseed is already in progress on this table
      */
     public synchronized ReseedSession beginReseed() {
         if (reseeding != null) {
@@ -404,6 +426,10 @@ public final class MaterializedTable {
 
         private boolean settled;
 
+        /** Creates an unsettled session; {@link MaterializedTable#beginReseed()} is the way to get one. */
+        public ReseedSession() {
+        }
+
         /** Install the buffered contents and deliver the minimal diff atomically. */
         public void commit() {
             if (settled) {
@@ -435,6 +461,9 @@ public final class MaterializedTable {
      * for the active drainer — delivered after the current callback returns, never nested); a listener
      * exception is logged and the delta dropped, so ingest and other taps keep running. Used to feed a
      * virtual table off a source (or an upstream virtual table's output) without republishing onto the bus.
+     *
+     * @param listener receives the snapshot {@code Upsert}s and then every later delta, off the monitor
+     * @return the handle whose {@code close()} detaches the tap
      */
     public AutoCloseable tap(final RecordDeltaListener listener) {
         Objects.requireNonNull(listener, "listener");
@@ -455,7 +484,15 @@ public final class MaterializedTable {
         return tap;
     }
 
-    /** Creates a flat view over this table, seeded from the current rows (emits initial deltas). */
+    /**
+     * Creates a flat view over this table, seeded from the current rows (emits initial deltas).
+     *
+     * @param filter the membership predicate
+     * @param sort the sort keys, in priority order; ties break by record key
+     * @param viewport the initial window of ranks the client sees
+     * @param sink receives the view's deltas, called holding this table's monitor
+     * @return the registered view; close it to detach
+     */
     public synchronized ViewInstance createView(final RowFilter filter, final List<SortKey> sort,
             final Viewport viewport, final ViewDeltaSink sink) {
         final ViewInstance view = new ViewInstance(this, filter, sort, viewport, sink);
@@ -467,6 +504,13 @@ public final class MaterializedTable {
      * Creates a hierarchical (tree) view: rows are flattened pre-order over the {@code parentKey}
      * relation, with collapsed subtrees excluded and {@code _sc_depth}/{@code _sc_hasChildren} on each
      * emitted row (view-engine.md §Tree views). Seeded from the current rows.
+     *
+     * @param parentKeyColumn the column holding each row's parent record key
+     * @param sort the sort keys ordering siblings, in priority order
+     * @param expanded the keys of the rows whose children are shown at the start
+     * @param viewport the initial window of ranks the client sees
+     * @param sink receives the view's deltas, called holding this table's monitor
+     * @return the registered tree view; close it to detach
      */
     public synchronized TreeViewInstance createTreeView(final String parentKeyColumn,
             final List<SortKey> sort, final java.util.Set<RecordKey> expanded, final Viewport viewport,
@@ -551,6 +595,11 @@ public final class MaterializedTable {
     /** A raw delta listener attached via {@link #tap(RecordDeltaListener)}; delivered off the table monitor. */
     @FunctionalInterface
     public interface RecordDeltaListener {
+        /**
+         * Receives one delta, outside the table's monitor; a {@code RuntimeException} is logged and the delta dropped.
+         *
+         * @param delta a snapshot {@code Upsert} or a later change to the table
+         */
         void onDelta(RecordDelta delta);
     }
 

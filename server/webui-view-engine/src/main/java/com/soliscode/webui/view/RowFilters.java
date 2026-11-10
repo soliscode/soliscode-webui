@@ -40,7 +40,19 @@ public final class RowFilters {
     private RowFilters() {
     }
 
-    /** Compiles {@code spec} against {@code schema} (column id → type); an empty spec admits all rows. */
+    /**
+     * Compiles {@code spec} against {@code schema} (column id → type); an empty spec admits all rows.
+     *
+     * @param spec the structured filter from the client
+     * @param schema the table's column types, keyed by column id
+     * @return a predicate that holds when every {@code clauses} entry holds and, if {@code anyOf} is non-empty,
+     *         at least one of its entries holds
+     * @throws FilterCompileException if the spec exceeds the clause cap, names an unknown or bytes column,
+     *         applies an operator the column type does not support, gives a clause no value, more than one value
+     *         for a non-{@code IN} operator or too many {@code IN} values, or has a value that is too long,
+     *         unparseable for the column type, or a non-finite number
+     * @throws NullPointerException if {@code spec} or {@code schema} is {@code null}
+     */
     public static RowFilter compile(final FilterSpec spec, final Map<String, FieldType> schema) {
         Objects.requireNonNull(spec, "spec");
         Objects.requireNonNull(schema, "schema");
