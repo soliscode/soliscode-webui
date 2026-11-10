@@ -26,11 +26,18 @@ protocol/
     └── vectors/                 # shared test-vector suite (below)
 ```
 
-File options: `java_package = "com.soliscode.webui.protocol.v1"`,
+File options: `java_package = "com.soliscode.webui.protocol.generated.v1"`,
 `java_multiple_files = true`. TS module path follows Buf ES defaults under
 `client/packages/protocol/src/gen/`. The bus-internal messages (record stream, snapshot,
-command envelopes used by `webui-transport-kafka`) live in `soliscode/swp/v1/bus.proto` in the
-same tree — versioned with the protocol per doc 06 §Multi-format support.
+command envelopes used by `webui-transport-kafka`) live in `soliscode/bus/v1/bus.proto` in the
+same tree (`java_package = "com.soliscode.webui.bus.generated.v1"`) — versioned with the protocol
+per doc 06 §Multi-format support.
+
+The Java packages have a part named `generated` so that soliscode-parent's coverage gate leaves
+the generated classes out (ADR-0051 D4: the parent refuses a module's own JaCoCo `excludes`). The
+move from `..protocol.v1` / `..bus.v1` changed only the Java package of the generated classes, not
+the wire, so it bumped no `ProtocolVersion`; ADR-0051's Amends section waives the versioning
+workflow below for that one change.
 
 ## Buf configuration
 

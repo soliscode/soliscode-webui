@@ -2,6 +2,9 @@
 
 **Status**: Accepted (#330), 2026-11-09 (design gate: 2 rounds, stand-in reviewer; Codex design review owed, #308). The owner chose the slicing and the parent change
 (2026-11-09: "Prep MRs, then switch"; "Yes, change + release 0.1.7").
+**Implemented**: the prep MRs (D8 items 1–3, !516–!523), then the switch (D8 item 4: D1–D5), 2026-11-10:
+the root POM's parent is `soliscode-parent:0.1.7`, the prep executions it supersedes are gone, and the
+generated protobuf Java is under `..generated.v1`. D6, the release tooling, lands separately.
 **Issue**: #330 ("Server build: inherit soliscode-parent instead of webui's own parent POM")
 
 **Amends**

@@ -31,7 +31,7 @@ OSHI (and its JNA native-code transitives) is a demo dependency, not a framework
   `com.github.oshi:*` and `net.java.dev.jna:*` repo-wide **in every scope but `test`** (test scope
   is exempt since #129 — Testcontainers pulls JNA at every version, and a test dependency is not
   in the product; ADR-0024 §2), in **its own enforcer execution**
-  (`ban-native-deps`) — separate from the existing `enforce` execution — so the two exempt
+  (`ban-native-deps`) — separate from `webui-enforcer` and soliscode-parent's `soliscode-enforcer` — so the two exempt
   modules (`webui-datasource-system`; `webui-monolith-app`, which hits the ban only
   *transitively* via its dependency on the module) override just that execution with
   `skip=true` and keep `dependencyConvergence` + the other base rules intact. The isolation

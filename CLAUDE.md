@@ -32,8 +32,11 @@ versions in `buf.gen.yaml` stay pinned so gencode is reproducible.
 
 Run these before opening or merging an MR; all must be green.
 
-- **Server**: `mvn verify` (Checkstyle, JaCoCo, the test-count guard, the enforcer). License policy:
-  `mvn -P license-check verify`.
+- **Server**: `mvn verify`. The root POM inherits `soliscode-parent` (ADR-0051), whose gates run in every
+  module: Checkstyle, ErrorProne + NullAway (`.errorprone`), Javadoc, line coverage
+  (`jacoco.minimum.coverage`), the enforcer and a licence check; its guard fails `validate` if a POM
+  changes one. webui adds its own Checkstyle rules, branch coverage, test-code ErrorProne, enforcer bans
+  and the test-count guard. License policy (webui's stricter allowlist): `mvn -P license-check verify`.
 - **Client**, from the repo root: `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm build` ·
   `pnpm format:check` · `pnpm arch` · `pnpm knip` · `pnpm lint:selftest` · `pnpm sast` ·
   `pnpm sast:test` · `pnpm csp:test`.
