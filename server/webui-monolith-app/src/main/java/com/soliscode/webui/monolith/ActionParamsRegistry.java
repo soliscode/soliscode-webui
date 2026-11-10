@@ -1,5 +1,7 @@
 package com.soliscode.webui.monolith;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Where a deployment binds its {@link ActionParamsService} (ADR-0029 §7, #148 slice 6).
  *
@@ -20,7 +22,7 @@ package com.soliscode.webui.monolith;
  */
 public final class ActionParamsRegistry {
 
-    private static volatile ActionParamsService service;
+    private static volatile @Nullable ActionParamsService service;
 
     private ActionParamsRegistry() {
     }
@@ -31,7 +33,7 @@ public final class ActionParamsRegistry {
     }
 
     /** The bound servicer, or {@code null} when this deployment services no action parameters. */
-    public static ActionParamsService instance() {
+    public static @Nullable ActionParamsService instance() {
         return service;
     }
 }

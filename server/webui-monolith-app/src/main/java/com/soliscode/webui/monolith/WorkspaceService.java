@@ -5,6 +5,7 @@ import java.util.Optional;
 
 import jakarta.annotation.PostConstruct;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -23,7 +24,7 @@ import com.soliscode.webui.workspace.WorkspaceRepository;
 public final class WorkspaceService {
 
     private static final Logger LOG = LoggerFactory.getLogger(WorkspaceService.class);
-    private static volatile WorkspaceService instance;
+    private static volatile @Nullable WorkspaceService instance;
 
     private final WorkspaceRepository repository = new WorkspaceRepository();
 
@@ -34,7 +35,7 @@ public final class WorkspaceService {
     }
 
     /** The running service, or null before startup (container-instantiated endpoints use this). */
-    public static WorkspaceService instance() {
+    public static @Nullable WorkspaceService instance() {
         return instance;
     }
 

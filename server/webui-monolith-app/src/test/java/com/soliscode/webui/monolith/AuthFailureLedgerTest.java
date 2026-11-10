@@ -232,4 +232,11 @@ class AuthFailureLedgerTest {
         assertNotNull(refused.getMessage());
         assertTrue(refused.getMessage().contains(AuthFailureLedger.WINDOW_PROPERTY));
     }
+
+    @Test
+    void anUnstartedLedgerHasNoTickToReport() {
+        // `ticking` is null until start() schedules it; asking before then is refused by name, not an NPE.
+        final IllegalStateException refused = assertThrows(IllegalStateException.class, idle()::nextTickDelayMs);
+        assertEquals("no tick is scheduled before start()", refused.getMessage());
+    }
 }

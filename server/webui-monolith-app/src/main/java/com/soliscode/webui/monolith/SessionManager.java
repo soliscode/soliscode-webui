@@ -17,6 +17,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.websocket.Session;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,7 +41,7 @@ import com.soliscode.webui.transport.spi.TableScope;
 public final class SessionManager {
 
     private static final Logger LOG = LoggerFactory.getLogger(SessionManager.class);
-    private static volatile SessionManager instance;
+    private static volatile @Nullable SessionManager instance;
 
     private final ConcurrentHashMap<String, ResumableSession> byToken = new ConcurrentHashMap<>();
     // Notified with a session id when a session is unregistered (e.g. the notification fan-out releases
@@ -100,7 +101,8 @@ public final class SessionManager {
         byToken.clear();
     }
 
-    public static SessionManager instance() {
+    /** The running session manager, or null before startup and after shutdown. */
+    public static @Nullable SessionManager instance() {
         return instance;
     }
 
@@ -133,7 +135,7 @@ public final class SessionManager {
      * resuming principal is a different subject (no cross-user hijack). The caller then drives
      * {@link ResumableSession#resume}; a null return means fall back to {@link #create}.
      */
-    ResumableSession resume(final String token, final Session socket, final AuthPrincipal principal,
+    @Nullable ResumableSession resume(final String token, final Session socket, final AuthPrincipal principal,
             final int negotiatedMinor) {
         final ResumableSession session = byToken.get(token);
         if (session == null || !session.subject().equals(principal.subject())) {

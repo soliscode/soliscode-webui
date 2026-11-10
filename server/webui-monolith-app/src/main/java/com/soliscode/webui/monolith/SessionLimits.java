@@ -1,5 +1,6 @@
 package com.soliscode.webui.monolith;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -12,7 +13,7 @@ import org.springframework.stereotype.Component;
 @Component
 public final class SessionLimits {
 
-    private static volatile SessionLimits instance;
+    private static volatile @Nullable SessionLimits instance;
 
     private final int maxSubscriptions;
     private final int maxViewportRows;
@@ -40,7 +41,7 @@ public final class SessionLimits {
     }
 
     /** The running limits, or null before startup (container-instantiated endpoints use this). */
-    public static SessionLimits instance() {
+    public static @Nullable SessionLimits instance() {
         return instance;
     }
 

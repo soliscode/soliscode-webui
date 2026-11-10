@@ -2,6 +2,8 @@ package com.soliscode.webui.monolith;
 
 import java.util.Locale;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Raised when an OIDC access token fails validation (bad signature, wrong issuer, expired, …).
  *
@@ -46,7 +48,7 @@ public final class TokenValidationException extends Exception {
 
     private final Reason reason;
 
-    public TokenValidationException(final String message, final Throwable cause, final Reason why) {
+    public TokenValidationException(final String message, final @Nullable Throwable cause, final Reason why) {
         super(message, cause);
         this.reason = why;
     }

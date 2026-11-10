@@ -9,6 +9,7 @@ import java.util.stream.Collectors;
 
 import jakarta.annotation.PostConstruct;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
@@ -92,7 +93,7 @@ public final class ResourceAuthorizer {
     /** The index before any activation has been seen: it DENIES, and says so when asked. */
     private static final Policy NOT_INDEXED = new Policy("", Set.of(), Map.of(), false);
 
-    private static volatile ResourceAuthorizer instance;
+    private static volatile @Nullable ResourceAuthorizer instance;
 
     private final Environment env;
 
@@ -117,7 +118,7 @@ public final class ResourceAuthorizer {
     }
 
     /** The running authorizer, or null before startup (container-instantiated endpoints use this). */
-    public static ResourceAuthorizer instance() {
+    public static @Nullable ResourceAuthorizer instance() {
         return instance;
     }
 

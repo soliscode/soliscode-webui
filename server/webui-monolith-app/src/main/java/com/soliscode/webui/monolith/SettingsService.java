@@ -5,6 +5,7 @@ import java.util.Optional;
 
 import jakarta.annotation.PostConstruct;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -27,7 +28,7 @@ import com.soliscode.webui.repository.SettingsRepository;
 public final class SettingsService {
 
     private static final Logger LOG = LoggerFactory.getLogger(SettingsService.class);
-    private static volatile SettingsService instance;
+    private static volatile @Nullable SettingsService instance;
 
     private final SettingsRepository repository;
 
@@ -42,7 +43,7 @@ public final class SettingsService {
     }
 
     /** The running service, or null before startup (container-instantiated endpoints use this). */
-    public static SettingsService instance() {
+    public static @Nullable SettingsService instance() {
         return instance;
     }
 

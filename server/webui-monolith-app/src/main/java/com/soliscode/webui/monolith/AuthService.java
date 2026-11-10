@@ -5,11 +5,13 @@ import java.net.URL;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
@@ -36,11 +38,12 @@ public final class AuthService {
 
     /** The subject DEV mode's synthetic principal carries, and the value its subject claim supplies. */
     private static final String DEV_SUBJECT = "dev";
-    private static volatile AuthService instance;
+    private static volatile @Nullable AuthService instance;
 
     private enum Mode { VALIDATE, DEV, DENY }
 
-    private final OidcTokenValidator validator;
+    /** Set in VALIDATE mode, and only there; DEV and DENY never validate a token. */
+    private final @Nullable OidcTokenValidator validator;
     private final Mode mode;
 
     /**
@@ -159,7 +162,7 @@ public final class AuthService {
     }
 
     /** The running auth service, or null before startup (container-instantiated endpoints use this). */
-    public static AuthService instance() {
+    public static @Nullable AuthService instance() {
         return instance;
     }
 
@@ -178,6 +181,6 @@ public final class AuthService {
             throw new TokenValidationException("missing access token", null,
                     TokenValidationException.Reason.MISSING);
         }
-        return validator.validate(token);
+        return Objects.requireNonNull(validator, "VALIDATE mode is set only with a validator").validate(token);
     }
 }
