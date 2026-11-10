@@ -69,7 +69,7 @@ Three consequences are part of the decision, not side effects:
   module clears the floor at LINE 0.8252 (288/349), 2.5 points of margin. Switching a gate off on day one
   would mean never hearing about the exact regression the hypothesis worries about, so the gate stays and
   the POM says to lower `jacoco.minimum.coverage` *there* with a measured number if it ever bites.
-  `webui-transport-spi` does skip jacoco for its contract suite, so the precedent cited was real — it just
+  `webui-transport-spi` did skip jacoco for its contract suite (until ADR-0051 D5 removed the skip), so the precedent cited was real — it just
   was not followed here, and this bullet described the draft rather than what shipped.
 
 ## Alternatives considered
