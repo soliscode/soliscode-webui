@@ -2,6 +2,9 @@ package com.soliscode.webui.monolith;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
 
 import com.soliscode.webui.protocol.ActionId;
 import com.soliscode.webui.protocol.v1.ActionParams;
@@ -89,8 +92,10 @@ final class ActionParamsRules {
      *       same reason. Neither is "forbidden" — that distinction is exactly what would prove the
      *       thing exists.</li>
      * </ul>
+     *
+     * @return why the request cannot be serviced, or null when it can
      */
-    static Rejection classify(final ActionParamsGet request, final ActionIndex index,
+    static @Nullable Rejection classify(final ActionParamsGet request, final ActionIndex index,
             final String activeVersion, final String activeEtag, final boolean serviceable,
             final boolean tableAllowed, final long elapsedMs) {
         if (request.getSelectionKeysCount() > MAX_ACTION_PARAM_KEYS) {
@@ -162,6 +167,19 @@ final class ActionParamsRules {
                     "the caller's " + deadlineMs + "ms deadline passed before a servicer ran");
         }
         return null;
+    }
+
+    /**
+     * The servicer's request for one that {@link #classify} did not reject against {@code index}: its
+     * id parses and the index holds it, because each of those is one of its refusals.
+     */
+    static ActionParamsService.Request serviceable(final ActionParamsGet request, final ActionIndex index) {
+        final ActionId.Parsed action = Objects.requireNonNull(ActionId.parse(request.getAction()),
+                "classify refuses an action id that does not parse");
+        final ActionIndex.Entry entry = Objects.requireNonNull(index.entry(request.getAction()),
+                "classify refuses an action id the index does not hold");
+        return new ActionParamsService.Request(action, request.getAction(), entry.commandId(),
+                entry.sourceId(), request.getTableRef(), List.copyOf(request.getSelectionKeysList()));
     }
 
     /**

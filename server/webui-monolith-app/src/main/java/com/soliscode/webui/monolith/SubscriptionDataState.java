@@ -3,6 +3,8 @@ package com.soliscode.webui.monolith;
 import java.util.Optional;
 import java.util.function.Function;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.metadata.DeclaredFeed;
 import com.soliscode.webui.plugin.host.ScopeState;
 import com.soliscode.webui.protocol.v1.SubState;
@@ -43,7 +45,7 @@ final class SubscriptionDataState {
      *
      * @param modern whether the bound client negotiated a minor that understands `pending`
      */
-    static SubState frameFor(final DataState state, final boolean modern) {
+    static @Nullable SubState frameFor(final DataState state, final boolean modern) {
         if (!modern && state.pending() && !state.incomplete()) {
             return null;
         }
@@ -87,7 +89,7 @@ final class SubscriptionDataState {
      *               yet reconciled, and only the first of those is ignorable
      * @param stateOf the scope's materialised state, or empty when nothing holds it
      */
-    static DataState of(final VirtualScopeContract.Reads reads,
+    static DataState of(final VirtualScopeContract.@Nullable Reads reads,
             final Function<String, Optional<DeclaredFeed>> feedOf,
             final Function<TableScope, Optional<ScopeState>> stateOf) {
         if (reads == null) {

@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -70,7 +71,8 @@ final class SourceTableFeed implements AutoCloseable {
     private final AtomicLong leaseEpoch = new AtomicLong();
     private final AtomicBoolean recovering = new AtomicBoolean();
     private volatile boolean closed;
-    private RecordSubscription subscription; // guarded by this
+    // Guarded by this; null before the first subscribe and after close.
+    private @Nullable RecordSubscription subscription;
 
     /** Told when the source's health for this table changes, so it can reach live subscriptions. */
     private final BiConsumer<String, TableStatus> statusListener;

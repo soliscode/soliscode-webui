@@ -7,6 +7,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
@@ -19,6 +20,7 @@ import jakarta.websocket.OnOpen;
 import jakarta.websocket.Session;
 import jakarta.websocket.server.ServerEndpoint;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -116,17 +118,17 @@ public final class SwpEndpoint {
     // Seq for the handful of frames sent before a session exists (pre-handshake ERRORs).
     private final AtomicLong preSeq = new AtomicLong(0);
 
-    private Session socket;
-    private MarketDataBackend backend;
-    private AuthService auth;
-    private SessionManager sessions;
-    private SessionLimits limits;
-    private MetadataService metadata;
-    private WorkspaceService workspaces;
-    private ThemeService themes;
-    private SettingsService settings;
-    private AuthPrincipal principal;
-    private ResumableSession session;
+    /** Set by {@link #onOpen} only when every required service is up: null before it, and after a refused open. */
+    private @Nullable Services services;
+    // The optional services: each may be null briefly at startup, and every handler guards its own.
+    private @Nullable MetadataService metadata;
+    private @Nullable WorkspaceService workspaces;
+    private @Nullable ThemeService themes;
+    private @Nullable SettingsService settings;
+    /** Who the HELLO authenticated: null until then, and assigned before {@link #session}. */
+    private @Nullable AuthPrincipal principal;
+    /** This connection's session: null until the handshake, which sets it before {@link #handshaken}. */
+    private @Nullable ResumableSession session;
     private String clientApp = "";
     /** Read by onError, which the container may call on another thread; only ever goes false → true. */
     private volatile boolean handshaken;
@@ -167,13 +169,15 @@ public final class SwpEndpoint {
         }
     }
 
+    /** The services a connection cannot handshake without, all present: see {@link #services}. */
+    private record Services(MarketDataBackend backend, AuthService auth, SessionManager sessions) { }
+
     @OnOpen
     public void onOpen(final Session newSocket) {
-        this.socket = newSocket;
-        this.backend = MarketDataBackend.instance();
-        this.auth = AuthService.instance();
-        this.sessions = SessionManager.instance();
-        this.limits = SessionLimits.instance();
+        final MarketDataBackend backend = MarketDataBackend.instance();
+        final AuthService auth = AuthService.instance();
+        final SessionManager sessions = SessionManager.instance();
+        final SessionLimits limits = SessionLimits.instance();
         this.metadata = MetadataService.instance(); // may be null briefly at startup — handled lazily
         this.workspaces = WorkspaceService.instance(); // likewise — guarded per handler
         this.themes = ThemeService.instance(); // likewise — guarded per handler
@@ -183,6 +187,7 @@ public final class SwpEndpoint {
             refuse(newSocket, Refusal.SERVICE_UNAVAILABLE, null);
             return;
         }
+        this.services = new Services(backend, auth, sessions);
         // Make the SWP frame cap authoritative: cap the container's binary buffer to it (otherwise
         // the container's smaller default would reject large-but-valid frames first). The explicit
         // onMessage check is then a same-cap defense-in-depth.
@@ -216,13 +221,15 @@ public final class SwpEndpoint {
             }
             return;
         }
+        // Handshaken, so the session is set: onHello binds it before it sets the flag.
+        final ResumableSession live = session();
         final SwpFrame frame;
         try {
             frame = codec.decodeProto(data);
         } catch (final SwpUnsupportedTypeException unknown) {
             // Not malformed: a type this server does not know (a newer minor's). Doc 08 §Versioning
             // answers it without closing, and it does not count towards the malformed limit.
-            session.runIfCurrent(src, () -> session.send(0, MsgType.MSG_TYPE_ERROR, unknown.correlation(),
+            live.runIfCurrent(src, () -> live.send(0, MsgType.MSG_TYPE_ERROR, unknown.correlation(),
                     error(ErrorCode.ERROR_CODE_UNSUPPORTED_TYPE, "unsupported message type")));
             return;
         } catch (final SwpCodecException malformed) {
@@ -232,40 +239,40 @@ public final class SwpEndpoint {
         // If a reconnect has already rebound the session to a newer socket, this (older) socket is
         // defunct: ignore its late frames. State-mutating ops are additionally guarded atomically
         // inside the session (runIfCurrent/endIfCurrent) to close the check-then-act race.
-        if (!session.isCurrent(src)) {
+        if (!live.isCurrent(src)) {
             return;
         }
         switch (frame.type()) {
-            case MSG_TYPE_PING -> session.send(0, MsgType.MSG_TYPE_PONG, pong(frame));
+            case MSG_TYPE_PING -> live.send(0, MsgType.MSG_TYPE_PONG, pong(frame));
             case MSG_TYPE_TOKEN_REFRESH -> onTokenRefresh(src, frame);
             case MSG_TYPE_BYE -> onBye(src, frame.payload() instanceof final Bye bye ? bye.getReason() : "");
             case MSG_TYPE_SUBSCRIBE -> {
                 final Subscribe sub = (Subscribe) frame.payload();
-                session.runIfCurrent(src, () -> session.onSubscribe(frame.subId(), sub));
+                live.runIfCurrent(src, () -> live.onSubscribe(frame.subId(), sub));
             }
             case MSG_TYPE_VIEWPORT -> {
                 if (frame.payload() instanceof final ViewportUpdate update) {
-                    session.runIfCurrent(src, () -> session.onViewport(frame.subId(), update));
+                    live.runIfCurrent(src, () -> live.onViewport(frame.subId(), update));
                 }
             }
             case MSG_TYPE_SUBSCRIBE_UPDATE -> {
                 if (frame.payload() instanceof final SubscribeUpdate update) {
-                    session.runIfCurrent(src, () -> session.onSubscribeUpdate(frame.subId(), update));
+                    live.runIfCurrent(src, () -> live.onSubscribeUpdate(frame.subId(), update));
                 }
             }
-            case MSG_TYPE_UNSUBSCRIBE -> session.runIfCurrent(src, () -> session.onUnsubscribe(frame.subId()));
+            case MSG_TYPE_UNSUBSCRIBE -> live.runIfCurrent(src, () -> live.onUnsubscribe(frame.subId()));
             case MSG_TYPE_LOCATE -> {
                 // Correlated row-locator query on a subscription (full-table type-ahead, #53): replies LOCATED.
                 if (frame.payload() instanceof final Locate request) {
-                    session.runIfCurrent(src,
-                            () -> session.onLocate(frame.subId(), frame.correlation(), request));
+                    live.runIfCurrent(src,
+                            () -> live.onLocate(frame.subId(), frame.correlation(), request));
                 }
             }
             case MSG_TYPE_REFRESH -> {
                 // Re-read this subscription's scope from its source (ADR-0035 slice 4d): replies
                 // REFRESHED, always, because a pending control with no answer is the failure the
                 // whole design is shaped around.
-                session.runIfCurrent(src, () -> session.onRefresh(frame.subId(), frame.correlation()));
+                live.runIfCurrent(src, () -> live.onRefresh(frame.subId(), frame.correlation()));
             }
             case MSG_TYPE_ACTION_PARAMS_GET -> {
                 // Server-supplied action parameter defaults + option lists (ADR-0029 §7): replies
@@ -273,15 +280,15 @@ public final class SwpEndpoint {
                 // sub_id to fence — and unlike the WS_* ops it does NOT run wholly under the
                 // lifecycle lock: see the handler for why.
                 if (frame.payload() instanceof final ActionParamsGet request) {
-                    onActionParams(src, session, frame.correlation(), request);
+                    onActionParams(src, live, frame.correlation(), request);
                 }
             }
             case MSG_TYPE_RANGE -> {
                 // Correlated key-range query on a subscription (selection across an unloaded anchor, #53
                 // slice 2): replies RANGED with the range's key set.
                 if (frame.payload() instanceof final Range request) {
-                    session.runIfCurrent(src,
-                            () -> session.onRange(frame.subId(), frame.correlation(), request));
+                    live.runIfCurrent(src,
+                            () -> live.onRange(frame.subId(), frame.correlation(), request));
                 }
             }
             // Commands route to the router (no owner-scoped state) and reply via the resumable session, so
@@ -295,13 +302,28 @@ public final class SwpEndpoint {
             // WS_* read and mutate owner-scoped state and reply on this socket; guard atomically (like
             // the subscription ops) so a stale socket that loses the session to a reconnect mid-flight
             // can't still persist/serve through the newly bound one (runIfCurrent holds the lifecycleLock).
-            case MSG_TYPE_WS_GET -> session.runIfCurrent(src, () -> onWsGet(frame));
-            case MSG_TYPE_WS_PUT -> session.runIfCurrent(src, () -> onWsPut(frame));
-            case MSG_TYPE_WS_LIST -> session.runIfCurrent(src, () -> onWsList(frame));
-            case MSG_TYPE_WS_DELETE -> session.runIfCurrent(src, () -> onWsDelete(frame));
+            case MSG_TYPE_WS_GET -> live.runIfCurrent(src, () -> onWsGet(frame));
+            case MSG_TYPE_WS_PUT -> live.runIfCurrent(src, () -> onWsPut(frame));
+            case MSG_TYPE_WS_LIST -> live.runIfCurrent(src, () -> onWsList(frame));
+            case MSG_TYPE_WS_DELETE -> live.runIfCurrent(src, () -> onWsDelete(frame));
             case MSG_TYPE_HELLO -> LOG.debug("SWP duplicate HELLO ignored");
             default -> LOG.debug("SWP ignoring {}", frame.type());
         }
+    }
+
+    /** This connection's session. Read only after the handshake, which sets it before {@link #handshaken}. */
+    private ResumableSession session() {
+        return Objects.requireNonNull(session, "the handshake sets the session before handshaken");
+    }
+
+    /** Who this connection authenticated as. Read only after the handshake, which sets it first. */
+    private AuthPrincipal principal() {
+        return Objects.requireNonNull(principal, "the handshake sets the principal before the session");
+    }
+
+    /** The required services. Read only once a session exists, which a HELLO creates only with them. */
+    private Services services() {
+        return Objects.requireNonNull(services, "a session exists only after a HELLO that found the services");
     }
 
     /**
@@ -317,7 +339,7 @@ public final class SwpEndpoint {
      * a resume has already replaced.
      */
     private void onMalformed(final Session src) {
-        if (!session.isCurrent(src)) {
+        if (!session().isCurrent(src)) {
             return;
         }
         malformedFrames++;
@@ -330,7 +352,7 @@ public final class SwpEndpoint {
             close(src, CLOSE_PROTOCOL, "malformed frames");
             return;
         }
-        session.runIfCurrent(src, () -> session.send(0, MsgType.MSG_TYPE_ERROR,
+        session().runIfCurrent(src, () -> session().send(0, MsgType.MSG_TYPE_ERROR,
                 error(ErrorCode.ERROR_CODE_MALFORMED, "malformed frame")));
     }
 
@@ -343,7 +365,7 @@ public final class SwpEndpoint {
      * (forms.md T10), the designed degraded path.
      */
     private void onCommand(final SwpFrame frame) {
-        final CommandService commands = backend.commandService();
+        final CommandService commands = services().backend().commandService();
         if (commands == null || !(frame.payload() instanceof final Command command)) {
             return;
         }
@@ -357,8 +379,8 @@ public final class SwpEndpoint {
                     "malformed command frame", List.of()));
             return;
         }
-        final CommandContext context = new CommandContext(session.sessionId(), principal.subject(),
-                trustedAppId(), principal.roles(), Map.of(), event -> emitCommand(subId, event));
+        final CommandContext context = new CommandContext(session().sessionId(), principal().subject(),
+                trustedAppId(), principal().roles(), Map.of(), event -> emitCommand(subId, event));
         commands.submit(context, parsed);
     }
 
@@ -370,7 +392,7 @@ public final class SwpEndpoint {
     private void onActionLog(final SwpFrame frame) {
         final AuditGateway gateway = AuditGateway.instance();
         if (gateway != null && frame.payload() instanceof final ActionLog actionLog) {
-            gateway.recordActions(session.sessionId(), principal.subject(), trustedAppId(),
+            gateway.recordActions(session().sessionId(), principal().subject(), trustedAppId(),
                     actionLog.getEventsList());
         }
     }
@@ -388,25 +410,33 @@ public final class SwpEndpoint {
 
     private void emitCommand(final int subId, final CommandEvent event) {
         switch (event) {
-            case CommandEvent.Ack ack -> session.send(subId, MsgType.MSG_TYPE_COMMAND_ACK, ack.correlation(),
+            case CommandEvent.Ack ack -> session().send(subId, MsgType.MSG_TYPE_COMMAND_ACK, ack.correlation(),
                     CommandAck.newBuilder().setServerTsMicros(ack.serverTsMicros()).build());
-            case CommandEvent.Result result -> session.send(subId, MsgType.MSG_TYPE_COMMAND_RESULT,
+            case CommandEvent.Result result -> session().send(subId, MsgType.MSG_TYPE_COMMAND_RESULT,
                     result.correlation(),
                     CommandResult.newBuilder().putAllPayload(FieldValues.toProtoMap(result.payload())).build());
-            case CommandEvent.Reject reject -> session.send(subId, MsgType.MSG_TYPE_COMMAND_REJECT,
+            case CommandEvent.Reject reject -> session().send(subId, MsgType.MSG_TYPE_COMMAND_REJECT,
                     reject.correlation(), CommandReject.newBuilder().setCode(reject.code())
                             .setMessage(reject.message())
                             .addAllFieldErrors(reject.fieldErrors().stream()
                                     .map(fieldError -> CommandFieldError.newBuilder().setField(fieldError.field())
                                             .setMessage(fieldError.message()).build()).toList())
                             .build());
-            case CommandEvent.Timeout timeout -> session.send(subId, MsgType.MSG_TYPE_COMMAND_TIMEOUT,
+            case CommandEvent.Timeout timeout -> session().send(subId, MsgType.MSG_TYPE_COMMAND_TIMEOUT,
                     timeout.correlation(),
                     CommandTimeout.newBuilder().setTimeoutMs(timeout.timeoutMs()).build());
         }
     }
 
     private void onHello(final Session src, final SwpFrame frame) {
+        final Services svc = services;
+        if (svc == null) {
+            // onOpen refused this socket (a required service was not up), or never ran. Refused again
+            // rather than authenticated against nothing: a HELLO the container still delivers to a
+            // closing socket must not reach a handshake.
+            refuse(src, Refusal.SERVICE_UNAVAILABLE, null);
+            return;
+        }
         if (!(frame.payload() instanceof final Hello hello)) {
             refuse(src, Refusal.MALFORMED_HELLO, null);
             return;
@@ -417,7 +447,7 @@ public final class SwpEndpoint {
         // goes out before authentication. Both halves are integers, so nothing client-supplied but
         // digits reaches the text.
         if (hello.getProto().getMajor() != SwpProtocol.VERSION_MAJOR) {
-            sendPreHandshake(MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNSUPPORTED_VERSION,
+            sendPreHandshake(src, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNSUPPORTED_VERSION,
                     unsupportedVersionMessage(hello.getProto().getMajor(), hello.getProto().getMinor())));
             refuse(src, Refusal.UNSUPPORTED_VERSION, null);
             return;
@@ -425,10 +455,11 @@ public final class SwpEndpoint {
         // The HELLO client app is a NON-AUTHORITATIVE label (which client build connected). It must never
         // scope server-side state: see trustedAppId(). Kept only for diagnostics/logging.
         this.clientApp = hello.getClient().getApp();
+        final AuthPrincipal authenticated;
         try {
-            this.principal = auth.authenticate(hello.getToken());
+            authenticated = svc.auth().authenticate(hello.getToken());
         } catch (final TokenValidationException e) {
-            sendPreHandshake(MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNAUTHENTICATED,
+            sendPreHandshake(src, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNAUTHENTICATED,
                     "authentication failed"));
             // The validator's reason (expired, wrong audience, …) is what an operator needs, and part
             // of it can be the client's own bytes: a token's `typ` is reported before its signature is
@@ -440,6 +471,7 @@ public final class SwpEndpoint {
             refuse(src, Refusal.UNAUTHENTICATED, e.getMessage());
             return;
         }
+        this.principal = authenticated;
         // Reconnect path: rejoin the named session if it is still retained and ours.
         // This HELLO's minor rides the bind/rebind atomically (a version-gated push racing the rebind
         // must never gate on the previous binding's version, #51).
@@ -447,7 +479,7 @@ public final class SwpEndpoint {
         final Resume resume = hello.hasResume() ? hello.getResume() : null;
         if (resume != null && !resume.getSessionToken().isEmpty()) {
             final ResumableSession resumed =
-                    sessions.resume(resume.getSessionToken(), socket, principal, negotiatedMinor);
+                    svc.sessions().resume(resume.getSessionToken(), src, authenticated, negotiatedMinor);
             if (resumed != null) {
                 this.session = resumed;
                 this.handshaken = true;
@@ -456,7 +488,8 @@ public final class SwpEndpoint {
             }
             // Unknown/expired/foreign token: fall through to a fresh session (new WELCOME).
         }
-        this.session = sessions.create(socket, principal, backend, negotiatedMinor);
+        final ResumableSession created = svc.sessions().create(src, authenticated, svc.backend(), negotiatedMinor);
+        this.session = created;
         this.handshaken = true;
         // Server-originated session-start audit (#84). Recorded HERE — after authentication, where the
         // subject, session id and app id are all known and server-derived — rather than relying on the
@@ -466,7 +499,7 @@ public final class SwpEndpoint {
         // path, which is what recordSessionStart uses.
         final AuditGateway startGateway = AuditGateway.instance();
         if (startGateway != null) {
-            startGateway.recordSessionStart(session.sessionId(), principal.subject(), trustedAppId());
+            startGateway.recordSessionStart(created.sessionId(), authenticated.subject(), trustedAppId());
         }
         // The client label is diagnostic only (which client build connected) — server-side state is scoped
         // by trustedAppId(), never by this. Logged so the distinction is visible when they disagree.
@@ -475,8 +508,8 @@ public final class SwpEndpoint {
         // BEFORE the WELCOME, because the capability is advertised from it (ADR-0029 §7). Bound
         // later, an already-connected client would keep believing the deployment has no such feature
         // — and keep believing it, because it never asks again.
-        session.bindActionParams(ActionParamsRegistry.instance());
-        session.sendWelcome();
+        created.bindActionParams(ActionParamsRegistry.instance());
+        created.sendWelcome();
     }
 
     /**
@@ -497,18 +530,18 @@ public final class SwpEndpoint {
         final String token = frame.payload() instanceof final TokenRefresh tr ? tr.getToken() : "";
         final AuthPrincipal refreshed;
         try {
-            refreshed = auth.authenticate(token);
+            refreshed = services().auth().authenticate(token);
         } catch (final TokenValidationException e) {
             refreshRefused(e.reason());
-            session.send(0, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_TOKEN_EXPIRED,
+            session().send(0, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_TOKEN_EXPIRED,
                     "token refresh rejected"));
             close(src, CLOSE_UNAUTHORIZED, "token refresh rejected");
             return;
         }
         // A refresh must not switch identity on a live session (session fixation / privilege change).
-        if (!refreshed.subject().equals(principal.subject())) {
+        if (!refreshed.subject().equals(principal().subject())) {
             refreshRefused(TokenValidationException.Reason.IDENTITY_MISMATCH);
-            session.send(0, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNAUTHENTICATED,
+            session().send(0, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNAUTHENTICATED,
                     "refresh identity mismatch"));
             close(src, CLOSE_UNAUTHORIZED, "refresh identity mismatch");
             return;
@@ -526,8 +559,8 @@ public final class SwpEndpoint {
         // not keep streaming data authorized under the old roles), stopping the unauthorized flow FIRST, then
         // (2) nudge this session to re-fetch its entitlement-filtered metadata (#68 — a same-version
         // METADATA_UPDATE; the client re-fetches with its cached filtered etag, so the nudge etag is advisory).
-        session.runIfCurrent(src, () -> {
-            if (session.updateRolesAndReauthorize(refreshed.roles(), refreshed.claims())) {
+        session().runIfCurrent(src, () -> {
+            if (session().updateRolesAndReauthorize(refreshed.roles(), refreshed.claims())) {
                 nudgeMetadataRefresh();
             }
         });
@@ -540,7 +573,7 @@ public final class SwpEndpoint {
         if (metadata == null || appId.isBlank()) {
             return;
         }
-        metadata.active(appId).ifPresent(def -> session.send(0, MsgType.MSG_TYPE_METADATA_UPDATE,
+        metadata.active(appId).ifPresent(def -> session().send(0, MsgType.MSG_TYPE_METADATA_UPDATE,
                 MetadataUpdate.newBuilder()
                         .setAppId(def.appId())
                         .setVersion(def.version())
@@ -560,14 +593,16 @@ public final class SwpEndpoint {
      * than fall back to the client label — an unscoped write is worse than a refused one.
      */
     private String trustedAppId() {
-        if (metadata == null) {
+        MetadataService current = metadata;
+        if (current == null) {
             // The field is captured at onOpen, where the service may not have published yet — and it was
             // never re-read, so a client that connected during startup would keep a null reference for the
             // WHOLE connection and be refused theme/settings access until it happened to reconnect.
             // Re-resolve here so a blank trusted id is genuinely transient rather than sticky.
-            this.metadata = MetadataService.instance();
+            current = MetadataService.instance();
+            this.metadata = current;
         }
-        return metadata == null ? "" : metadata.activeAppId();
+        return current == null ? "" : current.activeAppId();
     }
 
     /**
@@ -679,7 +714,7 @@ public final class SwpEndpoint {
             // authoritative regardless — this hides UI, it is not the only enforcement point. Snapshot the
             // roles ONCE (they are volatile; a concurrent resume must not filter the body for one set and
             // etag for another).
-            final Set<String> roleSnapshot = Set.copyOf(session.roles());
+            final Set<String> roleSnapshot = Set.copyOf(session().roles());
             final String filtered = MetadataFilter.filter(def.json(), roleSnapshot);
             final String roleEtag = MetadataFilter.etag(filtered, roleSnapshot);
             reply.setVersion(def.version()).setEtag(roleEtag);
@@ -689,7 +724,7 @@ public final class SwpEndpoint {
                 reply.setDefinition(filtered);
             }
         }
-        session.send(0, MsgType.MSG_TYPE_METADATA, frame.correlation(), reply.build());
+        session().send(0, MsgType.MSG_TYPE_METADATA, frame.correlation(), reply.build());
     }
 
     /**
@@ -708,17 +743,17 @@ public final class SwpEndpoint {
                 ? g : NotificationsGet.getDefaultInstance();
         final NotificationGateway gateway = NotificationGateway.instance();
         if (gateway == null) {
-            session.runIfCurrent(src, () -> session.send(0, MsgType.MSG_TYPE_NOTIFICATIONS,
+            session().runIfCurrent(src, () -> session().send(0, MsgType.MSG_TYPE_NOTIFICATIONS,
                     frame.correlation(), Notifications.getDefaultInstance()));
             return;
         }
-        if (!session.runIfCurrent(src, () -> gateway.healServed(session.sessionId()))) {
+        if (!session().runIfCurrent(src, () -> gateway.healServed(session().sessionId()))) {
             return; // superseded by a reconnect: the new binding heals itself on WELCOME/RESUMED
         }
         final Notifications reply =
-                gateway.recentAsProto(session.subject(), Set.copyOf(session.roles()), get.getLimit());
-        session.runIfCurrent(src,
-                () -> session.send(0, MsgType.MSG_TYPE_NOTIFICATIONS, frame.correlation(), reply));
+                gateway.recentAsProto(session().subject(), Set.copyOf(session().roles()), get.getLimit());
+        session().runIfCurrent(src,
+                () -> session().send(0, MsgType.MSG_TYPE_NOTIFICATIONS, frame.correlation(), reply));
     }
 
     // Owner-scoped resource CRUD (doc 08 §workspace; doc 09 §Tenancy). Every op is scoped to the
@@ -730,17 +765,17 @@ public final class SwpEndpoint {
         final WsGet get = frame.payload() instanceof final WsGet g ? g : WsGet.getDefaultInstance();
         final WsResult.Builder reply = WsResult.newBuilder().setResource(get.getResource());
         if (workspaces != null && WORKSPACE_RESOURCE.equals(get.getResource())) {
-            workspaces.get(session.subject(), get.getId())
+            workspaces.get(session().subject(), get.getId())
                     .ifPresent(workspace -> reply.addEntries(entry(workspace, true)));
         } else if (themes != null && THEME_RESOURCE.equals(get.getResource()) && !trustedAppId().isBlank()) {
-            themes.get(session.subject(), trustedAppId(), get.getId())
+            themes.get(session().subject(), trustedAppId(), get.getId())
                     .ifPresent(theme -> reply.addEntries(entry(theme, true)));
         } else if (settings != null && SETTINGS_RESOURCE.equals(get.getResource())
                 && isAddressableSettingsScope(get.getId())) {
-            settings.get(session.subject(), get.getId())
+            settings.get(session().subject(), get.getId())
                     .ifPresent(doc -> reply.addEntries(entry(doc, true)));
         }
-        session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
+        session().send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
     }
 
     private void onWsPut(final SwpFrame frame) {
@@ -752,21 +787,21 @@ public final class SwpEndpoint {
         Optional<WsEntry> stored = Optional.empty();
         if (workspaces != null && WORKSPACE_RESOURCE.equals(put.getResource())
                 && !put.getId().isBlank()) {
-            stored = workspaces.put(session.subject(), put.getId(), put.getName(), put.getDocument())
+            stored = workspaces.put(session().subject(), put.getId(), put.getName(), put.getDocument())
                     .map(w -> entry(w, true));
         } else if (themes != null && THEME_RESOURCE.equals(put.getResource()) && !put.getId().isBlank()
                 && !trustedAppId().isBlank()) {
             // owner = session.subject(), app = trustedAppId() are the tenancy invariants (BOTH
             // server-derived); the client document is stored verbatim and is never trusted for
             // owner/provenance/app scope.
-            stored = themes.put(session.subject(), trustedAppId(),
+            stored = themes.put(session().subject(), trustedAppId(),
                             new ThemeDoc(put.getId(), put.getName(), put.getDocument(), 0L, 0L))
                     .map(t -> entry(t, true));
         } else if (settings != null && SETTINGS_RESOURCE.equals(put.getResource())
                 && !put.getId().isBlank() && isAddressableSettingsScope(put.getId())) {
             // owner = session.subject() is the tenancy invariant (server-derived); the client document
             // (a {settingId: value} map for one scope path) is stored verbatim and never parsed here.
-            stored = settings.put(session.subject(),
+            stored = settings.put(session().subject(),
                             new SettingDoc(put.getId(), put.getName(), put.getDocument(), 0L, 0L))
                     .map(d -> entry(d, true));
         } else {
@@ -779,7 +814,7 @@ public final class SwpEndpoint {
                     "WS_PUT {} rejected (resource limit or content) for id \"{}\"", put.getResource(),
                     UntrustedText.forLog(put.getId(), UntrustedText.LOG_LIMIT)));
         }
-        session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
+        session().send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
     }
 
     private void onWsList(final SwpFrame frame) {
@@ -787,7 +822,7 @@ public final class SwpEndpoint {
         final WsResult.Builder reply = WsResult.newBuilder().setResource(list.getResource());
         if (workspaces != null && WORKSPACE_RESOURCE.equals(list.getResource())) {
             // Workspace listings carry metadata only; the document body is fetched per-resource via WS_GET.
-            for (final Workspace workspace : workspaces.list(session.subject())) {
+            for (final Workspace workspace : workspaces.list(session().subject())) {
                 reply.addEntries(entry(workspace, false));
             }
         } else if (themes != null && THEME_RESOURCE.equals(list.getResource())) {
@@ -802,19 +837,19 @@ public final class SwpEndpoint {
                 // the worker now routes it to the pending request as an immediate rejection (#96) — not a
                 // successful-looking empty list, which loadUserThemes() would latch as "no themes".
                 LOG.warn("WS_LIST theme refused: no active app id yet");
-                session.send(0, MsgType.MSG_TYPE_ERROR, frame.correlation(),
+                session().send(0, MsgType.MSG_TYPE_ERROR, frame.correlation(),
                         error(ErrorCode.ERROR_CODE_INTERNAL, "theme storage unavailable"));
                 return;
             }
             // Themes are few + small, so the listing carries the full document — the client theme store
             // needs the complete definitions to populate the picker (theme-engine.md).
-            for (final ThemeDoc theme : themes.list(session.subject(), trustedAppId())) {
+            for (final ThemeDoc theme : themes.list(session().subject(), trustedAppId())) {
                 reply.addEntries(entry(theme, true));
             }
         } else if (settings != null && SETTINGS_RESOURCE.equals(list.getResource())) {
             // Settings documents are few (global + one per app) + small, so the listing carries the full
             // body — the client hydrates its whole settings cascade from this one round trip at login.
-            for (final SettingDoc doc : settings.list(session.subject())) {
+            for (final SettingDoc doc : settings.list(session().subject())) {
                 // Filter to the scopes this session may address: a stored document for some OTHER app
                 // (e.g. written before this boundary existed) must not leak into the cascade.
                 if (isAddressableSettingsScope(doc.id())) {
@@ -822,7 +857,7 @@ public final class SwpEndpoint {
                 }
             }
         }
-        session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
+        session().send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
     }
 
     private void onWsDelete(final SwpFrame frame) {
@@ -830,14 +865,14 @@ public final class SwpEndpoint {
                 frame.payload() instanceof final WsDelete d ? d : WsDelete.getDefaultInstance();
         final WsResult.Builder reply = WsResult.newBuilder().setResource(del.getResource());
         if (workspaces != null && WORKSPACE_RESOURCE.equals(del.getResource())) {
-            workspaces.delete(session.subject(), del.getId()); // idempotent; empty result either way
+            workspaces.delete(session().subject(), del.getId()); // idempotent; empty result either way
         } else if (themes != null && THEME_RESOURCE.equals(del.getResource()) && !trustedAppId().isBlank()) {
-            themes.delete(session.subject(), trustedAppId(), del.getId()); // idempotent
+            themes.delete(session().subject(), trustedAppId(), del.getId()); // idempotent
         } else if (settings != null && SETTINGS_RESOURCE.equals(del.getResource())
                 && isAddressableSettingsScope(del.getId())) {
-            settings.delete(session.subject(), del.getId()); // idempotent
+            settings.delete(session().subject(), del.getId()); // idempotent
         }
-        session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
+        session().send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
     }
 
     private static WsEntry entry(final Workspace workspace, final boolean includeDocument) {
@@ -879,23 +914,26 @@ public final class SwpEndpoint {
     private void onBye(final Session src, final String reason) {
         // End only if this socket still owns the session (atomic wrt a concurrent reconnect rebind);
         // an old socket's stray BYE must not tear down the session a newer socket just resumed.
-        if (session != null && session.endIfCurrent(src)) {
+        final ResumableSession current = session;
+        if (current != null && current.endIfCurrent(src)) {
             // Audit the session end HERE, where endIfCurrent has won — not in @OnClose, which only
             // detaches for the resume window and would fire on every transient disconnect (#84).
             final AuditGateway gateway = AuditGateway.instance();
-            if (gateway != null && principal != null) {
-                gateway.recordSessionEnd(session.sessionId(), principal.subject(), trustedAppId(),
+            final AuthPrincipal who = principal;
+            if (gateway != null && who != null) {
+                gateway.recordSessionEnd(current.sessionId(), who.subject(), trustedAppId(),
                         reason.isBlank() ? "bye" : reason);
             }
-            sessions.unregister(session);
+            services().sessions().unregister(current);
         }
         close(src, CLOSE_NORMAL, "bye");
     }
 
     @OnClose
     public void onClose(final Session src) {
-        if (session != null) {
-            sessions.detach(session, src); // keep for the retention window; resume can rebind
+        final ResumableSession current = session;
+        if (current != null) {
+            services().sessions().detach(current, src); // keep for the retention window; resume can rebind
         }
         LOG.debug("SWP socket closed");
     }
@@ -936,11 +974,11 @@ public final class SwpEndpoint {
     }
 
     /** Sends a frame before any session exists (pre-handshake rejections); best-effort, then close. */
-    private void sendPreHandshake(final MsgType type, final Message payload) {
+    private void sendPreHandshake(final Session src, final MsgType type, final Message payload) {
         final byte[] bytes =
                 codec.encodeProto(new SwpFrame(preSeq.incrementAndGet(), type, 0, 0, payload));
         try {
-            socket.getBasicRemote().sendBinary(ByteBuffer.wrap(bytes));
+            src.getBasicRemote().sendBinary(ByteBuffer.wrap(bytes));
         } catch (final IOException e) {
             // A client that hangs up on its own refusal; budgeted like every pre-handshake line (#264).
             preAuthLine("SWP pre-handshake send failed: " + e.getClass().getSimpleName(), null);
@@ -959,7 +997,7 @@ public final class SwpEndpoint {
         }
         final AuditGateway gateway = AuditGateway.instance();
         if (gateway != null) {
-            gateway.recordTokenRefreshRejected(session.sessionId(), principal.subject(), trustedAppId(),
+            gateway.recordTokenRefreshRejected(session().sessionId(), principal().subject(), trustedAppId(),
                     reason.tag());
         }
     }
@@ -968,7 +1006,7 @@ public final class SwpEndpoint {
      * Refuse a connection before its handshake: counted, never budgeted (ADR-0044 D2), then closed with
      * the one budgeted log line (#264). Every pre-handshake close goes through here.
      */
-    private void refuse(final Session src, final Refusal refusal, final String detail) {
+    private void refuse(final Session src, final Refusal refusal, final @Nullable String detail) {
         final AuthFailureLedger ledger = AuthFailureLedger.instance();
         if (ledger != null) {
             ledger.refused(refusal.tag);
@@ -984,7 +1022,7 @@ public final class SwpEndpoint {
      * Closes with a FIXED {@code reason} (it goes on the wire); {@code detail}, if any, is logged only,
      * escaped and bounded. Before the handshake the line is budgeted: anyone can cause it (#264).
      */
-    private void close(final Session src, final int code, final String reason, final String detail) {
+    private void close(final Session src, final int code, final String reason, final @Nullable String detail) {
         // Quoted, so the client's text is one value however a log parser splits the line: unquoted,
         // a detail of `x level=ERROR` hands a key=value parser a field the server never wrote.
         final String logged = detail == null ? reason
@@ -1011,7 +1049,7 @@ public final class SwpEndpoint {
      * be server-written or already escaped; {@code fault}, if given, is a server-side failure whose stack
      * is worth its place in the budget (#264).
      */
-    private static void preAuthLine(final String line, final Throwable fault) {
+    private static void preAuthLine(final String line, final @Nullable Throwable fault) {
         final long dropped = PRE_AUTH_LOG.admit();
         if (dropped == LogBudget.SUPPRESSED) {
             return;

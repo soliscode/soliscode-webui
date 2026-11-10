@@ -3,6 +3,8 @@ package com.soliscode.webui.monolith;
 import java.util.List;
 import java.util.Map;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.protocol.ActionId;
 
 /**
@@ -19,7 +21,7 @@ import com.soliscode.webui.protocol.ActionId;
 public interface ActionParamsService {
 
     /** What the servicer answers with. A null {@link #error()} means the other two fields are the answer. */
-    record Answer(Map<String, Object> defaults, Map<String, List<String>> options, Failure error) {
+    record Answer(Map<String, Object> defaults, Map<String, List<String>> options, @Nullable Failure error) {
 
         public static Answer of(final Map<String, Object> defaults,
                 final Map<String, List<String>> options) {

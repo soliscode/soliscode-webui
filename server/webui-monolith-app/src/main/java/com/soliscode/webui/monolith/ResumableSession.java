@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import jakarta.websocket.Session;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -27,7 +28,6 @@ import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.conflation.ConflationScheduler;
 import com.soliscode.webui.monolith.ResumeBuffer.SentFrame;
-import com.soliscode.webui.protocol.ActionId;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.ActionParams;
@@ -194,7 +194,7 @@ final class ResumableSession {
     // actually wants (the newest one) without inverting the client's own supersession rule.
     private double actionParamsTokens = ACTION_PARAMS_PER_SECOND;
     private long actionParamsRefillNanos = System.nanoTime();
-    private volatile ActionParamsService actionParams;
+    private volatile @Nullable ActionParamsService actionParams;   // null: this deployment services none
     // Per-subscription column types, so a SUBSCRIBE_UPDATE can recompile its user filter (tables.md T8).
     private final Map<Integer, Map<String, FieldType>> subFieldTypes = new ConcurrentHashMap<>();
     private final Map<Integer, Long> lastTotal = new ConcurrentHashMap<>();
@@ -273,7 +273,7 @@ final class ResumableSession {
     // Guards the socket/bound/closed lifecycle transitions (bind/rebind/detach/teardown/end) so a
     // retention teardown can't race a reconnect. Distinct from sendLock (the per-frame write path).
     private final Object lifecycleLock = new Object();
-    private volatile Session socket;
+    private volatile @Nullable Session socket;   // null while detached
     private volatile boolean bound;
     private volatile boolean closed;
     // The minor the CURRENT binding's HELLO negotiated (per-binding: a client may upgrade between
@@ -312,8 +312,9 @@ final class ResumableSession {
     /**
      * Bind the §7 servicer. Must happen BEFORE {@link #sendWelcome()}, because the capability is
      * advertised from it — binding later would leave a client that already heard "no" asking nothing.
+     * A null {@code service} binds none: the capability is not advertised.
      */
-    void bindActionParams(final ActionParamsService service) {
+    void bindActionParams(final @Nullable ActionParamsService service) {
         this.actionParams = service;
     }
 
@@ -1149,7 +1150,7 @@ final class ResumableSession {
         if (resolved.isEmpty()) {
             return;   // already rejected, with the reason
         }
-        final FieldMap scope = resolved.get().scope();
+        final FieldMap scope = Objects.requireNonNull(resolved.get().scope(), "an unrejected result has a scope");
         final Set<String> injected = resolved.get().injectedClaims();
         // The scope is about to be carried to this table's INPUTS, and their own `values`/`pattern`
         // are not this table's. Translated demand never passes back through the source-side
@@ -1180,7 +1181,7 @@ final class ResumableSession {
             // travels to the source. It is the consumer-side separation §3 requires.
             filter = scopedFilter(sub.getFilter(), fieldTypes, scope, handle);
         } catch (final FilterCompileException e) {
-            rejectFilter(subId, e.getMessage());
+            rejectFilter(subId, SubscribeRejects.messageOf(e));
             return;
         }
         // Max concurrent subscriptions (C3 cap); a re-SUBSCRIBE of a live sub doesn't add one.
@@ -1422,11 +1423,8 @@ final class ResumableSession {
             // from a catalog looked up separately. Two lookups against two snapshots can disagree
             // about the same id, and the servicer would then answer about a different command than
             // the one the client is about to invoke.
-            final ActionIndex.Entry entry = index.entry(request.getAction());
-            answer = service.resolve(new ActionParamsService.Request(
-                    ActionId.parse(request.getAction()), request.getAction(), entry.commandId(),
-                    entry.sourceId(), request.getTableRef(),
-                    List.copyOf(request.getSelectionKeysList())));
+            answer = Objects.requireNonNull(service, "classify refuses when no servicer is bound")
+                    .resolve(ActionParamsRules.serviceable(request, index));
         } catch (final RuntimeException e) {
             // Containment, as the command bridge does it: a servicer that throws must fail ONE surface,
             // not the session.
@@ -1721,7 +1719,9 @@ final class ResumableSession {
             // exact thing the comparison below exists to prevent.
             final String liveRef = subTableRefs.getOrDefault(subId, "");
             final MarketDataBackend.ScopedLookup read = backend.lookupForUpdate(liveRef);
-            if (read == null && subScopeContracts.containsKey(subId)) {
+            // Read ONCE, for this check and the agreement check below: a teardown clears the map.
+            final VirtualScopeContract.Table agreed = subScopeContracts.get(subId);
+            if (read == null && agreed != null) {
                 // An activation is mid-flight or landed across the reads, and this subscription is
                 // one whose meaning could have moved. Terminal, exactly as the same race is on the
                 // subscribe path: re-subscribe against what the table means now. Unlike the defect
@@ -1760,8 +1760,8 @@ final class ResumableSession {
             // made every scoped subscription stale after any republish (#191). Absent means
             // untracked, not stale — and unchanged means unchanged, however many activations have
             // been and gone.
-            final VirtualScopeContract.Table agreed = subScopeContracts.get(subId);
-            if (agreed != null && !agreed.equals(read.contract())) {
+            // A null `read` with an agreement returned above, so this checks every agreement there is.
+            if (agreed != null && read != null && !agreed.equals(read.contract())) {
                 // The scope contract changed under a LIVE subscription and this session's fence has
                 // not arrived yet. Rebuilding the predicate from the new handle would apply the new
                 // contract to a subscription that agreed to the old one — so this is terminal, not a
@@ -1777,7 +1777,7 @@ final class ResumableSession {
             }
             filter = scopedFilter(update.getFilter(), fieldTypes, held, handle);
         } catch (final FilterCompileException e) {
-            rejectFilter(subId, e.getMessage());
+            rejectFilter(subId, SubscribeRejects.messageOf(e));
             return;
         }
         // SUBSCRIBE_UPDATE is full-state (doc 08 T19): apply sort + filter + the expand set as one atomic
@@ -1867,8 +1867,9 @@ final class ResumableSession {
                         + "injected — {}. Check webui.session.claims.{} against what the IdP emits.",
                         sessionId, param, sub.getTableRef(), reason, param),
                 scopesHeldByOthers(subId));
-        if (result.rejection() != null) {
-            rejectParams(subId, result.rejection().message(), result.sessionFault());
+        final ActionParamsRules.Rejection rejection = result.rejection();
+        if (rejection != null) {
+            rejectParams(subId, rejection.message(), result.sessionFault());
             return Optional.empty();
         }
         return Optional.of(result);
@@ -1913,7 +1914,7 @@ final class ResumableSession {
      */
     private static RowFilter scopedFilter(final String wireFilter,
             final Map<String, FieldType> fieldTypes, final FieldMap scope,
-            final MarketDataBackend.TableHandle handle) throws FilterCompileException {
+            final MarketDataBackend.@Nullable TableHandle handle) throws FilterCompileException {
         return ScopePredicate.and(compileFilter(wireFilter, fieldTypes), scope, handle, fieldTypes);
     }
 
@@ -1924,7 +1925,7 @@ final class ResumableSession {
     }
 
     /** The handle a scope's columns are resolved against, or null when the table is gone. */
-    private MarketDataBackend.TableHandle scopeHandleFor(final int subId) {
+    private MarketDataBackend.@Nullable TableHandle scopeHandleFor(final int subId) {
         final String tableRef = subTableRefs.get(subId);
         return tableRef == null ? null : backend.tableHandle(tableRef).orElse(null);
     }

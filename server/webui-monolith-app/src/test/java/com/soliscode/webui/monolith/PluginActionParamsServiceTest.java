@@ -114,6 +114,17 @@ class PluginActionParamsServiceTest {
     }
 
     @Test
+    void aPluginFailureWithNoMessageKeepsItsCode() {
+        // The record's constructor is public, so a plugin can set a code and no message. The code is
+        // what the client acts on; before, the null message failed the encode and the code was lost.
+        final ActionParamsService.Answer answer = serviceOver(new RecordingActionPlugin(
+                new ActionPlugin.ActionParams(Map.of(), Map.of(), "VENUE_CLOSED", null))).resolve(request());
+
+        assertEquals("VENUE_CLOSED", answer.error().code());
+        assertEquals(PluginActionParamsService.NO_REASON, answer.error().message());
+    }
+
+    @Test
     void aPluginThatAnswersNothingFails() {
         final ActionParamsService.Answer answer =
                 serviceOver(new RecordingActionPlugin(null)).resolve(request());

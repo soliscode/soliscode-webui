@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -130,7 +131,8 @@ final class DemandCoordinator implements AutoCloseable {
      * Found by review round 9.
      */
     private boolean republishNeeded;
-    private volatile ScheduledFuture<?> pending;
+    /** The last scheduled publish: null until the first {@code schedule()}. */
+    private volatile @Nullable ScheduledFuture<?> pending;
     private volatile boolean closed;
 
     /**
