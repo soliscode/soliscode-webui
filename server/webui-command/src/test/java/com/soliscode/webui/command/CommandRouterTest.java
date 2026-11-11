@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.logging.Handler;
@@ -483,6 +484,20 @@ class CommandRouterTest {
         assertEquals(2, client.sent.size(), "the slot was freed: the next command is routed, not RATE_LIMITED");
     }
 
+    @Test
+    void aSendThatThrowsSynchronouslyIsAFailedHandoffAndFreesTheSlot() {
+        final CommandRouter router = oneSlotRouter(new RecordingAudit());
+        client.throwOnSend = true;
+        final List<LogRecord> logged = captureRouterLog(() -> router.submit(ctx(Set.of("trader")), validFrame()));
+        assertEquals(1, logged.size(), "the throw is logged: " + logged);
+        final CommandEvent.Reject reject = assertInstanceOf(CommandEvent.Reject.class, outbound.events.get(0));
+        assertEquals(CommandRouter.ROUTING_UNAVAILABLE, reject.code());
+
+        client.throwOnSend = false;
+        router.submit(ctx(Set.of("trader")), secondFrame());
+        assertEquals(2, client.sent.size(), "the slot was freed: the next command is routed, not RATE_LIMITED");
+    }
+
     private static List<LogRecord> captureRouterLog(final Runnable body) {
         final List<LogRecord> records = new CopyOnWriteArrayList<>();
         final Handler capture = new Handler() {
@@ -577,10 +592,14 @@ class CommandRouterTest {
         private final List<CompletableFuture<Void>> pending = new CopyOnWriteArrayList<>();
         private volatile boolean failSend;
         private volatile boolean deferHandoff;
+        private volatile boolean throwOnSend;
 
         @Override
         public CompletionStage<Void> send(final String adapterGroup, final CommandEnvelope command) {
             sent.add(command);
+            if (throwOnSend) {
+                throw new RejectedExecutionException("executor shut down");
+            }
             if (failSend) {
                 return CompletableFuture.failedFuture(new IllegalStateException("no route"));
             }

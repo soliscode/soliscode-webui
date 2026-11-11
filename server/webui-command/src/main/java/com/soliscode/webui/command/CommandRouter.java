@@ -9,6 +9,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -233,7 +235,17 @@ public final class CommandRouter implements AutoCloseable {
                 frame.correlation(), ctx.sessionId(), frame.params(), ctx.traceContext(),
                 Duration.ofMillis(command.timeoutMs()), command.refreshes().stream()
                         .map(r -> new CommandEnvelope.TableRef(r.sourceId(), r.tableId())).toList());
-        client.send(command.adapterGroup(), envelope).whenComplete((ignored, error) ->
+        CompletionStage<Void> handoff;
+        try {
+            handoff = client.send(command.adapterGroup(), envelope);
+        } catch (final Throwable t) {
+            // A send that throws instead of returning a failed stage (InProcTransport's executor, once shut
+            // down, rejects synchronously) is a failed hand-off, not a command left holding its slot (#335).
+            LOG.log(t instanceof Error ? Level.ERROR : Level.WARNING, "command hand-off threw; treating as failed",
+                    t);
+            handoff = CompletableFuture.failedFuture(t);
+        }
+        handoff.whenComplete((ignored, error) ->
                 runLogged(fresh, error != null ? fresh.onHandoffFailed() : fresh.onHandoffDone()));
     }
 
