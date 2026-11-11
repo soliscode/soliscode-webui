@@ -456,6 +456,33 @@ class CommandRouterTest {
         assertEquals(2, client.sent.size(), "the drained terminal still freed the slot");
     }
 
+    @Test
+    void anOutcomeAuditThatThrowsAfterAThrowingEmitIsSuppressedIntoTheEmitsThrow() {
+        final ThrowingOutbound out = new ThrowingOutbound(CommandEvent.Timeout.class, () -> {
+            throw new LinkageError("session sink died");
+        });
+        final CommandRouter router = oneSlotRouter(new CommandAudit() {
+            @Override
+            public Disposition captureSubmission(final Submission submission) {
+                return Disposition.DURABLE;
+            }
+
+            @Override
+            public void recordOutcome(final Outcome outcome) {
+                if ("TIMEOUT".equals(outcome.result())) {
+                    throw new IllegalStateException("audit backend down");
+                }
+            }
+        });
+        router.submit(ctxWith(out), validFrame());
+        final LinkageError thrown = assertThrows(LinkageError.class,
+                () -> scheduler.advance(Duration.ofMillis(1000)), "the emit's throw is the one reported");
+        assertEquals(1, thrown.getSuppressed().length, "the audit's throw is kept, not lost");
+        assertInstanceOf(IllegalStateException.class, thrown.getSuppressed()[0]);
+        router.submit(ctxWith(out), secondFrame());
+        assertEquals(2, client.sent.size(), "the slot was freed: the next command is routed, not RATE_LIMITED");
+    }
+
     private static List<LogRecord> captureRouterLog(final Runnable body) {
         final List<LogRecord> records = new CopyOnWriteArrayList<>();
         final Handler capture = new Handler() {
