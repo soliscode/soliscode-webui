@@ -245,10 +245,10 @@ final class SourceTableFeed implements AutoCloseable {
                 }, recoveryExecutor)
                 // Only what the stage above cannot catch reaches here: a throw from subscribe() (the
                 // transport refusing the fresh subscription), or the recovery executor rejecting the stage
-                // so it never ran. Either
-                // way the epoch has already fenced the old subscription and no new one is installed, so the
-                // table stops updating. It stays STALE, and the whole recovery is retried after a backoff.
-                // `recovering` is cleared first, so the retry is not single-flight-dropped.
+                // so it never ran. Either way the epoch has already fenced the old subscription and no new
+                // one is installed, so the table stops updating. It stays STALE, and the whole recovery is
+                // retried after a backoff. `recovering` is cleared first, so the retry is not
+                // single-flight-dropped.
                 .exceptionally(failure -> {
                     recovering.set(false);
                     scheduleRetry(failure);
