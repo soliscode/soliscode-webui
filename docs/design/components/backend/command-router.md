@@ -98,7 +98,10 @@ whose emit threw would never be timed out. The first throw propagates, with any 
 into it. Where nobody reads it, it is logged with its stack trace: on the hand-off's completion and
 the audit executor (the router's own log), and on the deadline timer (`SystemDeadlineScheduler`,
 which catches any `Throwable`). A submission audit that throws anything, an `Error` included, counts
-as DROPPED, so the command fails closed and frees its slot.
+as DROPPED, so the command fails closed and frees its slot. A `CommandClient.send` that throws instead
+of returning a failed stage (the in-proc transport's executor rejects once shut down) is logged and
+treated as a failed hand-off (`ROUTING_UNAVAILABLE`), so it frees its slot; that throw does not reach
+`submit`'s caller.
 
 **Refresh on success (#316, doc 07 §A command's `refreshes`).** `refreshes` compiles to a list of
 `(sourceId, tableId)` pairs, resolved from `tables[].source` at activation (empty below 1.29). The
@@ -200,10 +203,10 @@ command's `refreshes`.
   in flight / after terminal / after TTL); state machine exhaustive transitions; dual-timeout
   race (reply vs. timer) — exactly one terminal frame, asserted by property test.
 - A throwing sink (#335): a Timeout emit that throws an `Error` (still audited), an outcome audit
-  that throws on a reply, an ACK emit that throws (logged), and a submission audit that throws an
-  `Error` each still free the slot, so the next command routes rather than being rate-limited. A
-  second throw while settling is suppressed into the first. The deadline timer logs a throwing task
-  with its trace.
+  that throws on a reply, an ACK emit that throws (logged), a submission audit that throws an
+  `Error`, and a `send` that throws synchronously each still free the slot, so the next command
+  routes rather than being rate-limited. A second throw while settling is suppressed into the first.
+  The deadline timer logs a throwing task with its trace.
 - Integration (monolith + two-tier): end-to-end lifecycle against the simulator plugin; adapter
   kill mid-command ⇒ TIMEOUT; UI-server kill ⇒ client UNKNOWN flow.
 - Perf: L4/L5 assertion under C1 load with audit DB at nominal and degraded latency.
