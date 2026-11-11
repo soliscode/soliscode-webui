@@ -160,8 +160,9 @@ enrichment then async write), retention scheduler, `webui-observability` (buffer
 - L4 dependency: sync insert budget < 10 ms p99 — covered by the prepared single-row path and
   measured separately (`audit.sync_write_latency`).
 - L7: workspace `get` is one row + one settings round trip; restore interactive < 3 s budget.
-- Async inserts are JDBC batches of single-row inserts (one statement, one `executeBatch`) — audit volume at C1 (≈ 500 heavy users × ≤ 1 batch/s)
-  is trivial for PostgreSQL; the bound exists for pathology, not load.
+- Async inserts are JDBC batches of single-row inserts (one statement, one `executeBatch`) —
+  audit volume at C1 (≈ 500 heavy users × ≤ 1 batch/s) is trivial for PostgreSQL; the bound
+  exists for pathology, not load.
 
 ## Testing notes
 
