@@ -56,6 +56,9 @@ class SourceTableFeedTest {
         private RuntimeException snapshotThrow; // if set, requestSnapshot THROWS it rather than failing the stage
         private RuntimeException closeError; // if set, closing a subscription throws it (after recording)
         private TableStatus statusOnSubscribe; // if set, a resubscribe delivers it before returning
+        // If set, a resubscribe reports a gap on its new handler before returning, and the snapshot that
+        // gap's recovery requests is left pending.
+        private boolean gapOnSubscribe;
 
         @Override
         public RecordSubscription subscribeRecords(final String tableId, final Map<Integer, Long> fromWatermark,
@@ -75,6 +78,11 @@ class SourceTableFeedTest {
             this.subscribes++;
             if (statusOnSubscribe != null && subscribes > 1) {
                 recordHandler.onStatus(statusOnSubscribe);
+            }
+            if (gapOnSubscribe && subscribes > 1) {
+                gapOnSubscribe = false;
+                pending = new CompletableFuture<>();
+                recordHandler.onGap(0, 100, 105);
             }
             final int index = closed.size();
             closed.add(false);
@@ -568,6 +576,33 @@ class SourceTableFeedTest {
         transport.pending.complete(new SnapshotResponse(List.of(), Map.of(0, 9L), false));
         assertEquals(List.of("ERROR", "STALE", "ERROR", "STALE", "LIVE"), seen,
                 "the new generation's LIVE is not forwarded over STALE, then is what the restore hands back");
+        feed.close();
+    }
+
+    /**
+     * A gap on the just-installed generation, before its recovery has marked the table live, must leave
+     * the table STALE: the newer recovery's report stands, and the older one's restore stands down.
+     */
+    @Test
+    void aGapBeforeTheRestoreLeavesTheTableStale() {
+        final FakeTransport transport = new FakeTransport();
+        transport.snapshot = new SnapshotResponse(List.of(), Map.of(0, 3L), false);
+        final List<String> seen = new ArrayList<>();
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", new MaterializedTable("t"),
+                Runnable::run, (table, status) -> seen.add(status.state().name()), new FakeScheduler());
+        feed.start();
+        transport.gapOnSubscribe = true;
+
+        // Recovery 1 installs generation A; A reports a gap before recovery 1 has restored the status, so
+        // recovery 2 starts (its snapshot pending) — and recovery 1's restore must then stand down.
+        transport.handler.onGap(0, 2, 5);
+
+        assertEquals(2, transport.subscribes);
+        assertEquals(List.of("STALE", "STALE"), seen, "recovery 2 is running, so the table is still stale");
+
+        transport.pending.complete(new SnapshotResponse(List.of(), Map.of(0, 105L), false));
+        assertEquals(3, transport.subscribes);
+        assertEquals("LIVE", seen.get(seen.size() - 1), "live once recovery 2 has installed its generation");
         feed.close();
     }
 
