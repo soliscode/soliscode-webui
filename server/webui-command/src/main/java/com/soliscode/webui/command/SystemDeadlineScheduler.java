@@ -10,8 +10,9 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Production {@link DeadlineScheduler} backed by a single daemon scheduled thread and
- * {@link System#nanoTime()}. Each task is wrapped so an escaping {@link RuntimeException} is contained and
- * logged; an {@link Error} is not caught, and ends unlogged in the task's unread future.
+ * {@link System#nanoTime()}. Each task is wrapped so anything it throws is contained and logged with its stack
+ * trace: an {@link Error} at ERROR, anything else at WARNING. Nobody reads a task's future, so a throw left
+ * to it would vanish without a trace (#335).
  */
 public final class SystemDeadlineScheduler implements DeadlineScheduler, AutoCloseable {
 
@@ -40,8 +41,9 @@ public final class SystemDeadlineScheduler implements DeadlineScheduler, AutoClo
             future = timer.schedule(() -> {
                 try {
                     task.run();
-                } catch (final RuntimeException e) {
-                    LOG.log(Level.WARNING, () -> "command deadline task threw; contained: " + e.getMessage());
+                } catch (final Throwable t) {   // nobody reads the future: anything left to it is lost unlogged
+                    LOG.log(t instanceof Error ? Level.ERROR : Level.WARNING, "command deadline task threw; contained",
+                            t);
                 }
             }, delay.toNanos(), TimeUnit.NANOSECONDS);
         } catch (final RejectedExecutionException shuttingDown) {

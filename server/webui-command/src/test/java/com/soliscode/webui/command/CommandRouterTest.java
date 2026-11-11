@@ -23,6 +23,7 @@ import com.soliscode.webui.transport.spi.CommandReply;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The command router lifecycle: validation/RBAC/admission rejects, ACK→RESULT/TIMEOUT, idempotency, race. */
@@ -338,6 +339,77 @@ class CommandRouterTest {
         }
     }
 
+    // --- #335: a sink that throws mid-transition must not leak the in-flight slot or the correlation --------
+
+    @Test
+    void aTimeoutWhoseEmitThrowsAnErrorStillFreesTheSlotAndTheCorrelation() {
+        final ThrowingOutbound out = new ThrowingOutbound(CommandEvent.Timeout.class, () -> {
+            throw new LinkageError("session sink died");
+        });
+        final CommandRouter router = oneSlotRouter(new RecordingAudit());
+        router.submit(ctxWith(out), validFrame());
+        assertThrows(LinkageError.class, () -> scheduler.advance(Duration.ofMillis(1000)),
+                "the Error still reaches the timer (and is logged there), it is not swallowed here");
+
+        router.submit(ctxWith(out), secondFrame());
+        assertEquals(2, client.sent.size(), "the slot was freed: the next command is routed, not RATE_LIMITED");
+
+        scheduler.advance(Duration.ofMillis(2000));   // the first command's correlation TTL (2 x timeout)
+        router.submit(ctxWith(out), validFrame());
+        assertEquals(3, client.sent.size(), "the correlation was evicted: its reuse routes afresh");
+    }
+
+    @Test
+    void aReplyWhoseOutcomeAuditThrowsStillFreesTheSlot() {
+        final AtomicBoolean thrown = new AtomicBoolean();
+        final CommandRouter router = oneSlotRouter(new CommandAudit() {
+            @Override
+            public Disposition captureSubmission(final Submission submission) {
+                return Disposition.DURABLE;
+            }
+
+            @Override
+            public void recordOutcome(final Outcome outcome) {
+                if (thrown.compareAndSet(false, true)) {   // only the first: a later RATE_LIMITED reject audits
+                    throw new IllegalStateException("audit backend down");
+                }
+            }
+        });
+        router.submit(ctx(Set.of("trader")), validFrame());
+        assertThrows(IllegalStateException.class,
+                () -> client.reply(new CommandReply.Result(client.lastRouteId(), FieldMap.empty())));
+        assertInstanceOf(CommandEvent.Result.class, outbound.events.get(1), "the Result was still delivered");
+
+        router.submit(ctx(Set.of("trader")), secondFrame());
+        assertEquals(2, client.sent.size(), "the slot was freed: the next command is routed, not RATE_LIMITED");
+    }
+
+    @Test
+    void anAckWhoseEmitThrowsStillArmsTheDeadline() {
+        final ThrowingOutbound out = new ThrowingOutbound(CommandEvent.Ack.class, () -> {
+            throw new IllegalStateException("socket closed mid-send");
+        });
+        final CommandRouter router = oneSlotRouter(new RecordingAudit());
+        router.submit(ctxWith(out), validFrame());   // the ACK runs in the hand-off's whenComplete: not rethrown
+
+        scheduler.advance(Duration.ofMillis(1000));
+        assertInstanceOf(CommandEvent.Timeout.class, out.events.get(0), "the command still times out");
+        router.submit(ctxWith(out), secondFrame());
+        assertEquals(2, client.sent.size(), "the slot was freed: the next command is routed, not RATE_LIMITED");
+    }
+
+    private CommandRouter oneSlotRouter(final CommandAudit audit) {
+        return new CommandRouter(catalog, client, CommandAdmission.ALLOW_ALL, audit, scheduler, 1, Runnable::run);
+    }
+
+    private static CommandContext ctxWith(final CommandOutbound sink) {
+        return new CommandContext("sess-1", "trader-1", "market-app", Set.of("trader"), Map.of(), sink);
+    }
+
+    private static CommandFrame secondFrame() {
+        return CommandFrame.ungrouped(1, 43L, "cmd.cancel-order", FieldMap.empty());
+    }
+
     // --- test doubles --------------------------------------------------------------------------------
 
     private static final class RecordingOutbound implements CommandOutbound {
@@ -362,6 +434,27 @@ class CommandRouterTest {
         public void emit(final CommandEvent event) {
             onEmit.accept(event);   // a "concurrent" reply may land here, during this emit
             events.add(event);      // recorded AFTER, so a reply-terminal emitted in the hook orders first
+        }
+    }
+
+    /** Runs {@code failure} on the FIRST emit of {@code failing}'s type instead of recording it (#335). */
+    private static final class ThrowingOutbound implements CommandOutbound {
+        private final List<CommandEvent> events = new CopyOnWriteArrayList<>();
+        private final Class<? extends CommandEvent> failing;
+        private final Runnable failure;
+        private final AtomicBoolean failed = new AtomicBoolean();
+
+        ThrowingOutbound(final Class<? extends CommandEvent> failingType, final Runnable thrower) {
+            this.failing = failingType;
+            this.failure = thrower;
+        }
+
+        @Override
+        public void emit(final CommandEvent event) {
+            if (failing.isInstance(event) && failed.compareAndSet(false, true)) {
+                failure.run();
+            }
+            events.add(event);
         }
     }
 

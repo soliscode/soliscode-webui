@@ -281,15 +281,26 @@ public final class CommandRouter implements AutoCloseable {
         if (action == null) {
             return;
         }
-        if (action.cancelDeadline() != null) {
-            action.cancelDeadline().cancel();   // best-effort
+        try {
+            if (action.cancelDeadline() != null) {
+                action.cancelDeadline().cancel();   // best-effort
+            }
+            for (final CommandEvent event : action.events()) {
+                state.ctx.outbound().emit(event);   // emits happen outside the per-command lock
+            }
+            if (action.outcome() != null) {
+                audit.recordOutcome(new CommandAudit.Outcome(state.routeId, action.outcome()));
+            }
+        } finally {
+            // The transition is already decided under the lock, so its bookkeeping runs even when the session
+            // sink or the audit throws (anything, an Error included): otherwise a terminal never frees its
+            // in-flight slot or correlation entry, and an ACK never arms the deadline that would (#335). The
+            // throw still propagates to the caller (the timer logs it).
+            settle(state, action);
         }
-        for (final CommandEvent event : action.events()) {
-            state.ctx.outbound().emit(event);   // emits happen outside the per-command lock
-        }
-        if (action.outcome() != null) {
-            audit.recordOutcome(new CommandAudit.Outcome(state.routeId, action.outcome()));
-        }
+    }
+
+    private void settle(final CommandState state, final Action action) {
         if (action.releaseInFlight()) {
             releaseAndEvict(state);
         }
