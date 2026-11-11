@@ -27,7 +27,8 @@ import io.micrometer.core.instrument.Timer;
  * already buffered, up to {@code maxBatch} events in all, into one delegate write, retrying with backoff;
  * a batch that still fails counts as {@code reason=sink_error}. It never waits to fill a batch: events
  * that arrive while a write is running are buffered, so batches grow with the load and an idle sink adds
- * no latency. The final drain on shutdown is the exception to {@code maxBatch}: it takes everything left.
+ * no latency. The one exception to {@code maxBatch}: when {@link #close} has to interrupt a drainer still
+ * busy after its grace period, the remainder (at most the buffer's capacity) is written as one batch.
  *
  * <p>The {@link #writeSync} path bypasses the buffer — security-critical events go straight to the
  * delegate on the caller's (virtual) thread, durable on return, timed as {@code audit.sync_write_latency}.

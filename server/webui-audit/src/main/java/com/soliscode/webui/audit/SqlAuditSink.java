@@ -12,9 +12,9 @@ import com.soliscode.webui.repository.AuditSink;
 
 /**
  * The durable SQL {@link AuditSink} (repository-and-audit.md): writes audit events into the append-only
- * {@code audit_event} table. The async path ({@link #write}) is a single multi-row batch insert; the
- * sync path ({@link #writeSync}) is a single prepared insert durable on return (the security-critical
- * path, budgeted under L4). Standard SQL only — the same statements run on H2 and PostgreSQL.
+ * {@code audit_event} table. The async path ({@link #write}) is one JDBC batch of single-row inserts (one
+ * statement, one {@code executeBatch}); the sync path ({@link #writeSync}) is a single prepared insert,
+ * durable on return (the security-critical path, budgeted under L4). Standard SQL only — the same statements run on H2 and PostgreSQL.
  *
  * <p>This is the bottom of the pipeline; the bounded buffering, overflow accounting, and metrics live in
  * {@link AsyncAuditSink}, which wraps this. Write failures surface as exceptions so the caller decides.

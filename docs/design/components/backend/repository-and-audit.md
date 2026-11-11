@@ -97,18 +97,20 @@ retention; indexes on `(server_ts)`, `(user_id, server_ts)`, `(session_id)`.
 **Async batching path**: producers (audit ingest for `ACTION_LOG`, server-originated events)
 enqueue into a bounded MPSC buffer (default 64k events); a drainer virtual thread flushes on
 arrival: it blocks for the first event, then takes whatever else is already buffered (up to 500
-events) into one batch insert. It never waits to fill a batch, so an idle sink adds no latency and
+in all) into one JDBC batch insert. It never waits to fill a batch, so an idle sink adds no latency and
 batches grow with the load (events arriving during a write are buffered for the next one). Its
-200 ms poll timeout only bounds how long a graceful close waits for the drainer to notice; the
-final drain on close is not capped at 500. **Overflow policy (Q4)**: when
+200 ms poll timeout only bounds how long a graceful close waits for the drainer to notice. Only
+when close has to interrupt a drainer still busy after its 5 s grace is the remainder (at most the
+buffer's capacity) written as one batch, not capped at 500. **Overflow policy (Q4)**: when
 the buffer is full, events are counted into `audit.dropped{reason=overflow}` and an alert fires —
 loss is bounded and observable, never silent, and never backpressures the data path. On **close** the
 drainer owns quiescence (it exits only once closed, no writer is mid-offer, and the buffer is empty), so
 a write that races the close is still collected rather than stranded; a write arriving *after* close has
 nowhere durable to go and is counted as `audit.dropped{reason=shutdown}` — a graceful-stop artefact,
-alerted at warning rather than paging like an overflow. Sink write
-failures retry with backoff while the buffer absorbs; sustained failure escalates to the
-overflow policy.
+alerted at warning rather than paging like an overflow. A failed batch
+write is retried 3 times with backoff while the buffer absorbs; a batch that still fails is counted
+as `audit.dropped{reason=sink_error}`. A sink that hangs rather than fails backs the buffer up into
+the overflow policy.
 
 **Synchronous path**: security-critical events — login/logout, auth failures (see below), authorization
 denials, command submissions (params minus `sensitive` fields, redacted at capture per doc 09),
@@ -158,7 +160,7 @@ enrichment then async write), retention scheduler, `webui-observability` (buffer
 - L4 dependency: sync insert budget < 10 ms p99 — covered by the prepared single-row path and
   measured separately (`audit.sync_write_latency`).
 - L7: workspace `get` is one row + one settings round trip; restore interactive < 3 s budget.
-- Async inserts are multi-row batches — audit volume at C1 (≈ 500 heavy users × ≤ 1 batch/s)
+- Async inserts are JDBC batches of single-row inserts (one statement, one `executeBatch`) — audit volume at C1 (≈ 500 heavy users × ≤ 1 batch/s)
   is trivial for PostgreSQL; the bound exists for pathology, not load.
 
 ## Testing notes

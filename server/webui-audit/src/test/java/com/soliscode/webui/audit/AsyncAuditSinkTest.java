@@ -94,7 +94,7 @@ class AsyncAuditSinkTest {
     /**
      * The drainer flushes on arrival (#337): a lone event reaches the delegate without waiting for a full
      * batch or for the poll timeout. With a 3s timeout and a 500-event batch, a size-or-time drainer
-     * would hold this event for the full 3s.
+     * would hold this event for the full 3s. The test takes about 3s: close() waits out the drainer's poll.
      */
     @Test
     void flushesALoneEventOnArrivalWithoutWaitingToFillABatch() {
