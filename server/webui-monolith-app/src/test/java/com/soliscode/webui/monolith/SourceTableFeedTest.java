@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
@@ -38,6 +39,7 @@ import ch.qos.logback.core.read.ListAppender;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /** A source table's bus drain recovers a detected gap by re-snapshotting + resuming from the watermark (#45). */
 class SourceTableFeedTest {
@@ -47,12 +49,12 @@ class SourceTableFeedTest {
         private RecordHandler handler;
         private Map<Integer, Long> lastWatermark;
         private long lastFromEpoch;
-        private int subscribes;
+        private volatile int subscribes; // read by a test polling a retry on the production scheduler
         private final List<Boolean> closed = new ArrayList<>();
         private SnapshotResponse snapshot;
         private RuntimeException snapshotError;
         private CompletableFuture<SnapshotResponse> pending; // if set, requestSnapshot returns this (async)
-        private RuntimeException resubscribeError; // if set, every subscribe after the first throws it
+        private volatile RuntimeException resubscribeError; // if set, every subscribe after the first throws it
         private RuntimeException snapshotThrow; // if set, requestSnapshot THROWS it rather than failing the stage
         private RuntimeException closeError; // if set, closing a subscription throws it (after recording)
         private TableStatus statusOnSubscribe; // if set, a resubscribe delivers it before returning
@@ -604,6 +606,37 @@ class SourceTableFeedTest {
         assertEquals(3, transport.subscribes);
         assertEquals("LIVE", seen.get(seen.size() - 1), "live once recovery 2 has installed its generation");
         feed.close();
+    }
+
+    /**
+     * The PRODUCTION retry scheduler really runs the retry: the other retry tests inject a fake, so a
+     * default that scheduled nothing would leave every one of them green.
+     */
+    @Test
+    void theProductionSchedulerRunsTheRetry() {
+        final FakeTransport transport = new FakeTransport();
+        transport.snapshot = new SnapshotResponse(List.of(), Map.of(0, 7L), false);
+        transport.resubscribeError = new IllegalStateException("refused once");
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", new MaterializedTable("t"),
+                Runnable::run, (table, status) -> { });
+        feed.start();
+
+        transport.handler.onGap(0, 2, 5);
+        assertEquals(1, transport.subscribes);
+        transport.resubscribeError = null;
+
+        awaitUntil(() -> transport.subscribes == 2, 10_000);
+        feed.close();
+    }
+
+    private static void awaitUntil(final BooleanSupplier condition, final long timeoutMs) {
+        final long deadline = System.currentTimeMillis() + timeoutMs;
+        while (!condition.getAsBoolean()) {
+            if (System.currentTimeMillis() > deadline) {
+                fail("condition not reached within " + timeoutMs + "ms");
+            }
+            Thread.onSpinWait();
+        }
     }
 
     private static String errorsLoggedWhile(final Runnable action) {
