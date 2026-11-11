@@ -95,8 +95,12 @@ ahead by the retention job); plain table on H2 (dev scale). No updates, no delet
 retention; indexes on `(server_ts)`, `(user_id, server_ts)`, `(session_id)`.
 
 **Async batching path**: producers (audit ingest for `ACTION_LOG`, server-originated events)
-enqueue into a bounded MPSC buffer (default 64k events); a drainer virtual thread batches
-(≤ 500 events or 200 ms, whichever first) into multi-row inserts. **Overflow policy (Q4)**: when
+enqueue into a bounded MPSC buffer (default 64k events); a drainer virtual thread flushes on
+arrival: it blocks for the first event, then takes whatever else is already buffered (up to 500
+events) into one batch insert. It never waits to fill a batch, so an idle sink adds no latency and
+batches grow with the load (events arriving during a write are buffered for the next one). Its
+200 ms poll timeout only bounds how long a graceful close waits for the drainer to notice; the
+final drain on close is not capped at 500. **Overflow policy (Q4)**: when
 the buffer is full, events are counted into `audit.dropped{reason=overflow}` and an alert fires —
 loss is bounded and observable, never silent, and never backpressures the data path. On **close** the
 drainer owns quiescence (it exits only once closed, no writer is mid-offer, and the buffer is empty), so

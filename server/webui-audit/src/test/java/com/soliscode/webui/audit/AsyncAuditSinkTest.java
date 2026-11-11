@@ -91,6 +91,23 @@ class AsyncAuditSinkTest {
         assertEquals(50, delegate.written.size());
     }
 
+    /**
+     * The drainer flushes on arrival (#337): a lone event reaches the delegate without waiting for a full
+     * batch or for the poll timeout. With a 3s timeout and a 500-event batch, a size-or-time drainer
+     * would hold this event for the full 3s.
+     */
+    @Test
+    void flushesALoneEventOnArrivalWithoutWaitingToFillABatch() {
+        final RecordingSink delegate = new RecordingSink();
+        final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        final long waitMs = 3_000;
+        try (AsyncAuditSink sink = new AsyncAuditSink(delegate, registry, 64, 500, waitMs)) {
+            sink.write(List.of(event(1)));
+            awaitUntil(() -> delegate.written.size() == 1, waitMs - 500);
+        }
+        assertEquals(1, delegate.written.size());
+    }
+
     @Test
     void writeSyncBypassesTheBufferAndIsTimed() {
         final RecordingSink delegate = new RecordingSink();

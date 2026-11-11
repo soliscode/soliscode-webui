@@ -23,8 +23,11 @@ import io.micrometer.core.instrument.Timer;
  * delegate (e.g. {@link SqlAuditSink}). The {@link #write} path enqueues into a bounded MPSC buffer and
  * returns immediately — it NEVER backpressures the data path; when the buffer is full, events are counted
  * into {@code audit.dropped{reason=overflow}} and lost (Q4: bounded, observable, never silent). A single
- * drainer virtual thread batches (≤ {@code maxBatch} events or ≤ {@code maxWaitMs}, whichever first) into
- * one delegate write, retrying with backoff; a batch that still fails counts as {@code reason=sink_error}.
+ * drainer virtual thread flushes on arrival: it blocks for the first event, then takes whatever else is
+ * already buffered, up to {@code maxBatch} events in all, into one delegate write, retrying with backoff;
+ * a batch that still fails counts as {@code reason=sink_error}. It never waits to fill a batch: events
+ * that arrive while a write is running are buffered, so batches grow with the load and an idle sink adds
+ * no latency. The final drain on shutdown is the exception to {@code maxBatch}: it takes everything left.
  *
  * <p>The {@link #writeSync} path bypasses the buffer — security-critical events go straight to the
  * delegate on the caller's (virtual) thread, durable on return, timed as {@code audit.sync_write_latency}.
@@ -35,7 +38,10 @@ public final class AsyncAuditSink implements AuditSink, AutoCloseable {
     public static final int DEFAULT_CAPACITY = 64 * 1024;
     /** Default max events per drained batch. */
     public static final int DEFAULT_MAX_BATCH = 500;
-    /** Default max wait before flushing a partial batch (ms). */
+    /**
+     * Default time the drainer blocks on an empty buffer before re-checking for close (ms). It bounds how
+     * long a graceful close waits for the drainer to notice, not how long an event waits to be flushed.
+     */
     public static final long DEFAULT_MAX_WAIT_MS = 200;
     private static final int MAX_FLUSH_RETRIES = 3;
     private static final long BACKOFF_BASE_NANOS = 10_000_000L; // 10ms
