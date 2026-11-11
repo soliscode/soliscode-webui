@@ -98,6 +98,13 @@ parameter changes — doc 10).
 - Seq gap detected post-materialization (bus loss, adapter restart): re-run
   snapshot-then-deltas for the affected partitions; clients see `TABLE_STATUS{STALE}` then fresh
   data — never silently wrong rows.
+  On the UI server this is `SourceTableFeed` (#331): it reports the table `STALE` from the gap until
+  a replacement subscription is installed, then hands back the health the source last reported
+  (`LIVE` if none). A recovery that installs nothing (the transport refuses the subscription, the
+  snapshot request throws, the recovery executor rejects) is retried from a fresh snapshot after an
+  exponential backoff (1 s doubling, capped at 30 s) for as long as the feed is open — unbounded,
+  unlike the initial-snapshot retries above, because giving up would leave a table frozen with no
+  later event to unfreeze it; the table stays `STALE` meanwhile, so the staleness is explicit.
 - Demand-count leak: linger timers and session reaper are the only release paths; an invariant
   checker (debug builds) asserts registry vs. refcount consistency.
 
