@@ -12,6 +12,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import org.junit.jupiter.api.Test;
 
@@ -346,10 +350,12 @@ class CommandRouterTest {
         final ThrowingOutbound out = new ThrowingOutbound(CommandEvent.Timeout.class, () -> {
             throw new LinkageError("session sink died");
         });
-        final CommandRouter router = oneSlotRouter(new RecordingAudit());
+        final RecordingAudit audit = new RecordingAudit();
+        final CommandRouter router = oneSlotRouter(audit);
         router.submit(ctxWith(out), validFrame());
         assertThrows(LinkageError.class, () -> scheduler.advance(Duration.ofMillis(1000)),
                 "the Error still reaches the timer (and is logged there), it is not swallowed here");
+        assertEquals(List.of("TIMEOUT"), audit.outcomes, "the decided outcome is audited though its emit threw");
 
         router.submit(ctxWith(out), secondFrame());
         assertEquals(2, client.sent.size(), "the slot was freed: the next command is routed, not RATE_LIMITED");
@@ -390,12 +396,92 @@ class CommandRouterTest {
             throw new IllegalStateException("socket closed mid-send");
         });
         final CommandRouter router = oneSlotRouter(new RecordingAudit());
-        router.submit(ctxWith(out), validFrame());   // the ACK runs in the hand-off's whenComplete: not rethrown
+        final List<LogRecord> logged = captureRouterLog(
+                () -> router.submit(ctxWith(out), validFrame()));   // the ACK runs in the hand-off's whenComplete
+        assertEquals(1, logged.size(), "nobody reads whenComplete's stage, so the throw is logged: " + logged);
+        assertEquals(Level.WARNING, logged.get(0).getLevel());
+        assertInstanceOf(IllegalStateException.class, logged.get(0).getThrown(), "with its stack trace");
 
         scheduler.advance(Duration.ofMillis(1000));
         assertInstanceOf(CommandEvent.Timeout.class, out.events.get(0), "the command still times out");
         router.submit(ctxWith(out), secondFrame());
         assertEquals(2, client.sent.size(), "the slot was freed: the next command is routed, not RATE_LIMITED");
+    }
+
+    @Test
+    void aSubmissionAuditThatThrowsAnErrorFailsClosedAndFreesTheSlot() {
+        final CommandRouter router = oneSlotRouter(new CommandAudit() {
+            @Override
+            public Disposition captureSubmission(final Submission submission) {
+                if (client.sent.isEmpty()) {   // the first command only: its audit runs before its send
+                    throw new LinkageError("audit backend died");
+                }
+                return Disposition.DURABLE;
+            }
+
+            @Override
+            public void recordOutcome(final Outcome outcome) {
+                // not under test
+            }
+        });
+        router.submit(ctx(Set.of("trader")), validFrame());
+        assertInstanceOf(CommandEvent.Timeout.class, outbound.events.get(0), "a dropped audit ends the command");
+
+        router.submit(ctx(Set.of("trader")), secondFrame());
+        assertEquals(2, client.sent.size(), "the slot was freed: the next command is routed, not RATE_LIMITED");
+        assertInstanceOf(CommandEvent.Ack.class, outbound.events.get(1), "and it is audited and ACKed");
+    }
+
+    @Test
+    void aSecondThrowWhileSettlingIsSuppressedIntoTheFirst() {
+        final CommandOutbound out = event -> {
+            if (event instanceof CommandEvent.Ack) {
+                // a reply races the ACK emit (buffered: the ACK is not yet observed), then the emit dies
+                client.reply(new CommandReply.Result(client.lastRouteId(), FieldMap.empty()));
+                throw new LinkageError("ACK emit died");
+            }
+            throw new IllegalStateException("Result emit failed too");
+        };
+        final CommandRouter router = oneSlotRouter(new RecordingAudit());
+        final List<LogRecord> logged = captureRouterLog(
+                () -> router.submit(ctxWith(out), validFrame()));   // settle drains the reply; its emit throws
+        assertEquals(1, logged.size(), "one log line: " + logged);
+        assertEquals(Level.SEVERE, logged.get(0).getLevel(), "the first throw, an Error, is the one reported");
+        final Throwable thrown = logged.get(0).getThrown();
+        assertInstanceOf(LinkageError.class, thrown);
+        assertEquals(1, thrown.getSuppressed().length, "the later throw is kept, not lost");
+        assertInstanceOf(IllegalStateException.class, thrown.getSuppressed()[0]);
+
+        router.submit(ctxWith(event -> { }), secondFrame());
+        assertEquals(2, client.sent.size(), "the drained terminal still freed the slot");
+    }
+
+    private static List<LogRecord> captureRouterLog(final Runnable body) {
+        final List<LogRecord> records = new CopyOnWriteArrayList<>();
+        final Handler capture = new Handler() {
+            @Override
+            public void publish(final LogRecord logRecord) {
+                records.add(logRecord);
+            }
+
+            @Override
+            public void flush() {
+                // nothing buffered
+            }
+
+            @Override
+            public void close() {
+                // nothing held
+            }
+        };
+        final Logger logger = Logger.getLogger(CommandRouter.class.getName());
+        logger.addHandler(capture);
+        try {
+            body.run();
+        } finally {
+            logger.removeHandler(capture);
+        }
+        return records;
     }
 
     private CommandRouter oneSlotRouter(final CommandAudit audit) {

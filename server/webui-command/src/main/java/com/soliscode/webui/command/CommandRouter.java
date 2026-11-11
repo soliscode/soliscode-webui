@@ -219,20 +219,22 @@ public final class CommandRouter implements AutoCloseable {
             CommandAudit.Disposition disposition;
             try {
                 disposition = audit.captureSubmission(submission);
-            } catch (final RuntimeException e) {
+            } catch (final Throwable t) {
                 // An audit implementation that throws instead of returning a disposition is, for our
-                // purposes, a drop — fail closed rather than treating the throw as "audited".
-                LOG.log(Level.ERROR, "command audit threw; treating as DROPPED", e);
+                // purposes, a drop — fail closed rather than treating the throw as "audited". An Error too:
+                // left to escape, it would skip onAuditDone, so the command would never ACK, never arm a
+                // deadline, and hold its in-flight slot for good (#335).
+                LOG.log(Level.ERROR, "command audit threw; treating as DROPPED", t);
                 disposition = CommandAudit.Disposition.DROPPED;
             }
-            run(fresh, fresh.onAuditDone(disposition));
+            runLogged(fresh, fresh.onAuditDone(disposition));
         });
         final CommandEnvelope envelope = new CommandEnvelope(frame.commandId(), command.sourceId(), routeId,
                 frame.correlation(), ctx.sessionId(), frame.params(), ctx.traceContext(),
                 Duration.ofMillis(command.timeoutMs()), command.refreshes().stream()
                         .map(r -> new CommandEnvelope.TableRef(r.sourceId(), r.tableId())).toList());
         client.send(command.adapterGroup(), envelope).whenComplete((ignored, error) ->
-                run(fresh, error != null ? fresh.onHandoffFailed() : fresh.onHandoffDone()));
+                runLogged(fresh, error != null ? fresh.onHandoffFailed() : fresh.onHandoffDone()));
     }
 
     private void handleDuplicate(final CommandContext ctx, final CommandFrame frame, final CompiledCommand command,
@@ -276,27 +278,66 @@ public final class CommandRouter implements AutoCloseable {
         ctx.outbound().emit(new CommandEvent.Reject(frame.correlation(), code, message, errors));
     }
 
-    /** Execute the side effects decided by a reducer transition, outside the per-command lock. */
+    /**
+     * Execute the side effects decided by a reducer transition, outside the per-command lock.
+     *
+     * <p>The transition is already decided, so its bookkeeping ({@link #settle}) runs even when a side
+     * effect throws, an Error included: otherwise a terminal never frees its in-flight slot or correlation
+     * entry, and an ACK never arms the deadline that would (#335). The first throw propagates, with any
+     * later one suppressed into it.
+     */
     private void run(final CommandState state, final @Nullable Action action) {
         if (action == null) {
             return;
         }
         try {
-            if (action.cancelDeadline() != null) {
-                action.cancelDeadline().cancel();   // best-effort
+            sideEffects(state, action);
+        } catch (final Throwable t) {
+            try {
+                settle(state, action);
+            } catch (final Throwable later) {
+                t.addSuppressed(later);
             }
+            throw t;
+        }
+        settle(state, action);
+    }
+
+    /**
+     * {@link #run} on a thread where no caller reads a throw: the hand-off's {@code whenComplete} (whose
+     * stage nobody reads) and the audit executor. The throw is logged with its trace rather than lost (#335).
+     */
+    private void runLogged(final CommandState state, final @Nullable Action action) {
+        try {
+            run(state, action);
+        } catch (final Throwable t) {
+            LOG.log(t instanceof Error ? Level.ERROR : Level.WARNING, "command transition threw; contained", t);
+        }
+    }
+
+    /** Cancel, emit, then audit the outcome: the audit runs even when an emit throws, so it is never lost. */
+    private void sideEffects(final CommandState state, final Action action) {
+        if (action.cancelDeadline() != null) {
+            action.cancelDeadline().cancel();   // best-effort
+        }
+        try {
             for (final CommandEvent event : action.events()) {
                 state.ctx.outbound().emit(event);   // emits happen outside the per-command lock
             }
-            if (action.outcome() != null) {
-                audit.recordOutcome(new CommandAudit.Outcome(state.routeId, action.outcome()));
+        } catch (final Throwable t) {
+            try {
+                recordOutcome(state, action);
+            } catch (final Throwable later) {
+                t.addSuppressed(later);
             }
-        } finally {
-            // The transition is already decided under the lock, so its bookkeeping runs even when the session
-            // sink or the audit throws (anything, an Error included): otherwise a terminal never frees its
-            // in-flight slot or correlation entry, and an ACK never arms the deadline that would (#335). The
-            // throw still propagates to the caller (the timer logs it).
-            settle(state, action);
+            throw t;
+        }
+        recordOutcome(state, action);
+    }
+
+    private void recordOutcome(final CommandState state, final Action action) {
+        if (action.outcome() != null) {
+            audit.recordOutcome(new CommandAudit.Outcome(state.routeId, action.outcome()));
         }
     }
 
@@ -305,8 +346,9 @@ public final class CommandRouter implements AutoCloseable {
             releaseAndEvict(state);
         }
         if (action.drainAfterAck()) {
-            // The ACK has now been EXTERNALLY emitted (above). Mark it observed and drain a reply that raced
-            // that emit, so ACK precedes the terminal in EVERY interleaving (#95). If no reply raced in, the
+            // The ACK has now been EXTERNALLY emitted (above), or its emit threw: either way the attempt is
+            // over (#335; the client accepts a terminal without an ACK). Mark it observed and drain a reply that
+            // raced that emit, so ACK precedes the terminal in EVERY interleaving (#95). If no reply raced in, the
             // command is live — arm the deadline NOW, AFTER the ACK, so a timeout can never precede it. A
             // reply landing between the drain and arming terminates directly; setDeadline cancels the timer
             // immediately when the state is already terminal, so nothing leaks or double-fires.
@@ -411,8 +453,9 @@ public final class CommandRouter implements AutoCloseable {
         private CommandAudit.@Nullable Disposition auditDisposition;
         private boolean handoffDone;
         private boolean acked;
-        // Set by run() AFTER the ACK is externally emitted (an emission-observed gate, NOT the ACK-decision
-        // gate `acked`): a reply arriving before this is buffered, not terminated independently (#95).
+        // Set by run() AFTER the ACK is externally emitted, or its emit threw (an emission-observed gate, NOT
+        // the ACK-decision gate `acked`): a reply arriving before this is buffered, not terminated
+        // independently (#95).
         private boolean ackEmitted;
         private boolean terminal;
         private @Nullable CommandReply bufferedReply;

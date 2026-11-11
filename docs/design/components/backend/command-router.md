@@ -90,13 +90,15 @@ own timer (doc 08) so a dead UI server still yields a user-visible outcome. A la
 local timeout is logged + counted, not forwarded (the terminal state already shipped).
 
 **A throwing sink cannot strand a command (#335).** The router decides each transition under the
-command's lock, then runs its side effects: the session emit and the outcome audit. Freeing the
-in-flight slot, scheduling the correlation's eviction, and draining or arming the deadline after an
-ACK run in a `finally`, so a sink or audit that throws, an `Error` included, still frees the
-session's slot. Otherwise one bad emit would leak one of the session's in-flight slots for good, and
-an ACK whose emit threw would never be timed out. The throw still reaches the caller. On the deadline
-timer, `SystemDeadlineScheduler` catches any `Throwable` and logs it with its stack trace, since
-nobody reads the task's future.
+command's lock, then runs its side effects: the session emit, then the outcome audit, which runs
+even when the emit threw. Freeing the in-flight slot, scheduling the correlation's eviction, and
+draining or arming the deadline after an ACK run even when a side effect throws, an `Error`
+included. Otherwise one bad emit would leak one of the session's in-flight slots for good, and an ACK
+whose emit threw would never be timed out. The first throw propagates, with any later one suppressed
+into it. Where nobody reads it, it is logged with its stack trace: on the hand-off's completion and
+the audit executor (the router's own log), and on the deadline timer (`SystemDeadlineScheduler`,
+which catches any `Throwable`). A submission audit that throws anything, an `Error` included, counts
+as DROPPED, so the command fails closed and frees its slot.
 
 **Refresh on success (#316, doc 07 §A command's `refreshes`).** `refreshes` compiles to a list of
 `(sourceId, tableId)` pairs, resolved from `tables[].source` at activation (empty below 1.29). The
@@ -197,9 +199,11 @@ command's `refreshes`.
 - Unit: validator matrix from metadata fixtures; idempotency window truth table (dup before ack /
   in flight / after terminal / after TTL); state machine exhaustive transitions; dual-timeout
   race (reply vs. timer) — exactly one terminal frame, asserted by property test.
-- A throwing sink (#335): a Timeout emit that throws an `Error`, an outcome audit that throws on a
-  reply, and an ACK emit that throws each still free the slot, so the next command routes rather than
-  being rate-limited. The deadline timer logs a throwing task with its trace.
+- A throwing sink (#335): a Timeout emit that throws an `Error` (still audited), an outcome audit
+  that throws on a reply, an ACK emit that throws (logged), and a submission audit that throws an
+  `Error` each still free the slot, so the next command routes rather than being rate-limited. A
+  second throw while settling is suppressed into the first. The deadline timer logs a throwing task
+  with its trace.
 - Integration (monolith + two-tier): end-to-end lifecycle against the simulator plugin; adapter
   kill mid-command ⇒ TIMEOUT; UI-server kill ⇒ client UNKNOWN flow.
 - Perf: L4/L5 assertion under C1 load with audit DB at nominal and degraded latency.
