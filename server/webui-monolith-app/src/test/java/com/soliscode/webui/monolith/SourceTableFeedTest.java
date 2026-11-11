@@ -69,6 +69,8 @@ class SourceTableFeedTest {
         }
 
         @Override
+        // One writer at a time; `subscribes` is volatile only so a polling test thread sees it.
+        @SuppressWarnings("NonAtomicVolatileUpdate")
         public RecordSubscription subscribeRecords(final String tableId, final Map<Integer, Long> fromWatermark,
                 final long fromEpoch, final RecordHandler recordHandler) {
             if (resubscribeError != null && subscribes > 0) {
@@ -250,12 +252,19 @@ class SourceTableFeedTest {
         final MaterializedTable target = new MaterializedTable("t");
         final FakeTransport transport = new FakeTransport();
         transport.snapshotError = new IllegalStateException("no provider");
-        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target, Runnable::run);
+        final List<String> seen = new ArrayList<>();
+        final FakeScheduler scheduler = new FakeScheduler();
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target, Runnable::run,
+                (table, status) -> seen.add(status.state().name()), scheduler);
         feed.start();
 
         transport.handler.onGap(0, 2, 5);
         // Best-effort: even without a snapshot, resubscribe so the table keeps healing from live deltas.
         assertEquals(2, transport.subscribes, "re-subscribed despite the snapshot failure");
+        // ...and that resumed stream IS a recovery: it is not retried, and the table is live. The stage's
+        // own snapshot error once leaked through to the retry path, re-recovering every second (review r1).
+        assertEquals(List.of(), scheduler.tasks, "a handled snapshot failure schedules no retry");
+        assertEquals(List.of("STALE", "LIVE"), seen);
         feed.close();
     }
 
@@ -466,13 +475,17 @@ class SourceTableFeedTest {
     void aSnapshotRequestThatThrowsResumesTheStream() {
         final FakeTransport transport = new FakeTransport();
         transport.snapshotThrow = new IllegalStateException("request refused inline");
+        final List<String> seen = new ArrayList<>();
+        final FakeScheduler scheduler = new FakeScheduler();
         final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", new MaterializedTable("t"),
-                Runnable::run);
+                Runnable::run, (table, status) -> seen.add(status.state().name()), scheduler);
         feed.start();
 
         transport.handler.onGap(0, 2, 5);
 
         assertEquals(2, transport.subscribes, "resubscribed from the stream start, as for a failed snapshot");
+        assertEquals(List.of(), scheduler.tasks, "a resumed stream is a recovery: no retry");
+        assertEquals("LIVE", seen.get(seen.size() - 1));
         assertEquals(Map.of(), transport.lastWatermark);
         transport.handler.onGap(0, 6, 9);
         assertEquals(3, transport.subscribes, "recovering was cleared, so a later gap still recovers");
@@ -605,6 +618,27 @@ class SourceTableFeedTest {
         transport.pending.complete(new SnapshotResponse(List.of(), Map.of(0, 105L), false));
         assertEquals(3, transport.subscribes);
         assertEquals("LIVE", seen.get(seen.size() - 1), "live once recovery 2 has installed its generation");
+        feed.close();
+    }
+
+    /**
+     * A status listener that throws (its pool rejecting after shutdown) must not stop recovery: the STALE
+     * report sits between recovery's single-flight claim and the stage that clears it (review r1).
+     */
+    @Test
+    void aThrowingStatusListenerDoesNotStopRecovery() {
+        final FakeTransport transport = new FakeTransport();
+        transport.snapshot = new SnapshotResponse(List.of(), Map.of(0, 7L), false);
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", new MaterializedTable("t"),
+                Runnable::run, (table, status) -> {
+                    throw new IllegalStateException("broadcast pool is shut down");
+                }, new FakeScheduler());
+        feed.start();
+
+        transport.handler.onGap(0, 2, 5);
+        assertEquals(2, transport.subscribes, "recovered despite the listener throwing");
+        transport.handler.onGap(0, 8, 11);
+        assertEquals(3, transport.subscribes, "and the single-flight flag was not left set");
         feed.close();
     }
 

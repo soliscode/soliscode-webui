@@ -53,10 +53,11 @@ import com.soliscode.webui.view.MaterializedTable;
  * the gap until a replacement generation is installed the feed reports the table {@code STALE} to its
  * status listener, overriding the source's own health; once a generation is installed it restores the
  * health the source last reported ({@code LIVE} if it never reported any). A recovery that cannot install
- * a generation (the transport refuses the subscription, the snapshot request throws, the recovery executor
- * rejects the stage) leaves the table {@code STALE} and is retried from a fresh snapshot after a capped
- * exponential backoff, for as long as the feed is open: a frozen table that heals itself once the
- * transport accepts again is the point, so there is no attempt limit that would leave it frozen.
+ * a generation (the transport refuses the subscription, or the recovery executor rejects the stage)
+ * leaves the table {@code STALE} and is retried from a fresh snapshot after a capped exponential backoff,
+ * for as long as the feed is open: a frozen table that heals itself once the transport accepts again is
+ * the point, so there is no attempt limit that would leave it frozen. A failed SNAPSHOT is not such a
+ * failure: the stream is resumed from its start, a generation is installed, and nothing is retried.
  */
 final class SourceTableFeed implements AutoCloseable {
 
@@ -68,15 +69,21 @@ final class SourceTableFeed implements AutoCloseable {
     private static final long SNAPSHOT_TIMEOUT_SECONDS = 10;
     /** Recovery runs off the delivery thread (a daemon) — some transports complete requestSnapshot inline,
      *  and closing the old subscription there would self-join the very thread that reported the gap. The
-     *  same thread runs the delayed retries of a failed recovery. */
+     *  same thread TIMES the retries of a failed recovery, but does not run them (see the retry scheduler). */
     private static final ScheduledExecutorService DEFAULT_RECOVERY_EXECUTOR =
             Executors.newSingleThreadScheduledExecutor(runnable -> {
                 final Thread thread = new Thread(runnable, "vtable-source-recovery");
                 thread.setDaemon(true);
                 return thread;
             });
+    /** A retry runs recover(), whose requestSnapshot can block (Kafka: topic creation, a producer send bounded
+     *  only by max.block.ms) — exactly while the broker is down, which is when retries happen. Run on the
+     *  shared recovery thread, one feed's retry would queue every other feed's recovery behind it, so the
+     *  shared thread only times it and each retry starts on a virtual thread of its own. */
     private static final RetryScheduler DEFAULT_RETRY_SCHEDULER = (task, delayMillis) -> {
-        final var _ = DEFAULT_RECOVERY_EXECUTOR.schedule(task, delayMillis, TimeUnit.MILLISECONDS);
+        final var _ = DEFAULT_RECOVERY_EXECUTOR.schedule(
+                () -> Thread.ofVirtual().name("vtable-source-recovery-retry").start(task),
+                delayMillis, TimeUnit.MILLISECONDS);
     };
 
     private final Transport transport;
@@ -106,7 +113,8 @@ final class SourceTableFeed implements AutoCloseable {
     // LAST status it is told, so two forwards racing (the source's on the delivery thread, the feed's own
     // on the recovery thread) must not reorder: a restore that read the old source health and forwarded it
     // after a newer one would leave the stale value standing. The listener hands off to a pool and never
-    // calls back into this feed, so holding the lock across the call cannot deadlock.
+    // calls back into this feed, so holding the lock across the call cannot deadlock. It can THROW (the
+    // pool rejecting after shutdown), so every call goes through notifyListener, which contains it.
     private final Object statusLock = new Object();
     // Guarded by statusLock: the health the source last reported, or null if it has reported none.
     private @Nullable TableStatus sourceStatus;
@@ -165,7 +173,8 @@ final class SourceTableFeed implements AutoCloseable {
 
     private void recover() {
         if (closed || !recovering.compareAndSet(false, true)) {
-            return; // a recovery is already running; the stale generation's further gaps are fenced anyway
+            // Closed, or a recovery is already running (the stale generation's further gaps are fenced anyway).
+            return;
         }
         // Fence the current generation NOW, so the gap record's trailing onDelta (Kafka delivers onGap then
         // onDelta) and any other late delivery from the old subscription are ignored, not applied after the
@@ -185,10 +194,14 @@ final class SourceTableFeed implements AutoCloseable {
                 .orTimeout(SNAPSHOT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 // On the recovery executor, NOT the delivery thread: some transports complete requestSnapshot
                 // inline, and subscribe() closes the old subscription (which may join the delivery thread).
-                .whenCompleteAsync((response, error) -> {
+                // handleAsync, NOT whenCompleteAsync: the stage must complete with THIS action's outcome. With
+                // whenComplete a failed snapshot — handled below by resuming the stream — still completed the
+                // stage exceptionally, so `exceptionally` retried a recovery that had succeeded: a fresh
+                // resubscribe-from-start every second, fencing the live generation each time (review r1).
+                .handleAsync((response, error) -> {
                     if (closed) {
                         recovering.set(false);
-                        return;
+                        return null;
                     }
                     Map<Integer, Long> watermark = Map.of();
                     try {
@@ -228,9 +241,11 @@ final class SourceTableFeed implements AutoCloseable {
                     final long installed = subscribe(watermark);
                     failedRecoveries.set(0);
                     markRecovered(installed);
+                    return null;
                 }, recoveryExecutor)
-                // What the stage above cannot catch: a throw from subscribe() (the transport refusing the
-                // fresh subscription), or the recovery executor rejecting the stage so it never ran. Either
+                // Only what the stage above cannot catch reaches here: a throw from subscribe() (the
+                // transport refusing the fresh subscription), or the recovery executor rejecting the stage
+                // so it never ran. Either
                 // way the epoch has already fenced the old subscription and no new one is installed, so the
                 // table stops updating. It stays STALE, and the whole recovery is retried after a backoff.
                 // `recovering` is cleared first, so the retry is not single-flight-dropped.
@@ -288,7 +303,7 @@ final class SourceTableFeed implements AutoCloseable {
     private void markDegraded(final String detail) {
         synchronized (statusLock) {
             degraded = true;
-            statusListener.accept(tableId, TableStatus.stale(detail));
+            notifyListener(TableStatus.stale(detail));
         }
     }
 
@@ -302,7 +317,20 @@ final class SourceTableFeed implements AutoCloseable {
                 return;
             }
             degraded = false;
-            statusListener.accept(tableId, sourceStatus != null ? sourceStatus : TableStatus.live());
+            notifyListener(sourceStatus != null ? sourceStatus : TableStatus.live());
+        }
+    }
+
+    /**
+     * Tell the listener, containing a throw. Recovery calls this between its single-flight claim and the
+     * stage that clears it, so an escaping throw would leave the table frozen with no retry — the failure
+     * this class exists to prevent. Caller holds statusLock.
+     */
+    private void notifyListener(final TableStatus status) {
+        try {
+            statusListener.accept(tableId, status);
+        } catch (final RuntimeException e) {
+            LOG.warn("reporting {} for {} failed: {}", status.state(), tableId, e.toString());
         }
     }
 
@@ -311,7 +339,7 @@ final class SourceTableFeed implements AutoCloseable {
         synchronized (statusLock) {
             sourceStatus = status;
             if (!degraded) {
-                statusListener.accept(tableId, status);
+                notifyListener(status);
             }
         }
     }

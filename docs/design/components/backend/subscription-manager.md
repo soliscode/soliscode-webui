@@ -100,8 +100,9 @@ parameter changes — doc 10).
   data — never silently wrong rows.
   On the UI server this is `SourceTableFeed` (#331): it reports the table `STALE` from the gap until
   a replacement subscription is installed, then hands back the health the source last reported
-  (`LIVE` if none). A recovery that installs nothing (the transport refuses the subscription, the
-  snapshot request throws, the recovery executor rejects) is retried from a fresh snapshot after an
+  (`LIVE` if none). A failed snapshot resumes the stream from its start, which installs a subscription
+  and is not retried. A recovery that installs nothing (the transport refuses the subscription, or the
+  recovery executor rejects the stage) is retried from a fresh snapshot after an
   exponential backoff (1 s doubling, capped at 30 s) for as long as the feed is open — unbounded,
   unlike the initial-snapshot retries above, because giving up would leave a table frozen with no
   later event to unfreeze it; the table stays `STALE` meanwhile, so the staleness is explicit.
