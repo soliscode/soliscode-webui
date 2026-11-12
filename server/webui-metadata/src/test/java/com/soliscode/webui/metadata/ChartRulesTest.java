@@ -1,0 +1,133 @@
+package com.soliscode.webui.metadata;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * What the shared charts vectors cannot say about the 1.30 chart rules (#280): the error COUNT and PATH,
+ * and the malformed shapes no client expectation is worth pinning. The vectors check only that an
+ * expected message is present.
+ */
+class ChartRulesTest {
+
+    private static List<MetadataError> validate(final String config) {
+        return new MetadataValidator().validate("""
+                { "metadataVersion": "1.30", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s1", "plugin": "p", "adapterGroup": "g" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s1", "key": ["k"],
+                    "columns": [ { "id": "k", "type": "string" }, { "id": "x", "type": "timestamp" },
+                                 { "id": "a", "type": "float64" }, { "id": "b", "type": "int64" } ] } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "chart", "table": "t",
+                    "config": %s } } ] }
+                """.formatted(config));
+    }
+
+    private static void assertOnly(final List<MetadataError> errors, final String path, final String message) {
+        assertEquals(1, errors.size(), () -> String.valueOf(errors));
+        assertEquals(path, errors.get(0).path());
+        assertTrue(errors.get(0).message().contains(message), () -> String.valueOf(errors));
+    }
+
+    @Test
+    void aStackGroupSpanningBothAxesIsReportedOnceForTheGroup() {
+        final List<MetadataError> errors = validate("""
+                { "chartType": "area", "xAxis": { "column": "x" }, "series": [
+                  { "id": "s1", "column": "a", "stack": "g" },
+                  { "id": "s2", "column": "b", "stack": "g", "yAxis": "right" },
+                  { "id": "s3", "column": "a", "stack": "g", "yAxis": "right" } ] }
+                """);
+        assertOnly(errors, "/panels/0/view/config/series/1/stack", "stack group 'g' spans both y axes");
+    }
+
+    @Test
+    void twoGroupsOnDifferentAxesAreAccepted() {
+        assertEquals(List.of(), validate("""
+                { "chartType": "bar", "xAxis": { "column": "x" }, "series": [
+                  { "id": "s1", "column": "a", "stack": "g" },
+                  { "id": "s2", "column": "b", "stack": "h", "yAxis": "right" } ] }
+                """));
+    }
+
+    @Test
+    void yAxesThatIsNotAnObjectIsRefused() {
+        assertOnly(validate("""
+                { "chartType": "line", "xAxis": { "column": "x" }, "series": [ { "id": "s", "column": "a" } ],
+                  "yAxes": "left" }
+                """), "/panels/0/view/config/yAxes", "'yAxes' must be an object");
+    }
+
+    @Test
+    void aSideThatIsNotAnObjectIsRefused() {
+        assertOnly(validate("""
+                { "chartType": "line", "xAxis": { "column": "x" }, "series": [ { "id": "s", "column": "a" } ],
+                  "yAxes": { "left": "Bytes" } }
+                """), "/panels/0/view/config/yAxes/left", "'yAxes.left' must be an object");
+    }
+
+    @Test
+    void aNullYAxesAndANullSideAreAbsent() {
+        assertEquals(List.of(), validate("""
+                { "chartType": "line", "xAxis": { "column": "x" },
+                  "series": [ { "id": "s", "column": "a", "yAxis": null, "stack": null } ], "yAxes": null }
+                """));
+    }
+
+    @Test
+    void aNonStringSideIsRefused() {
+        assertOnly(validate("""
+                { "chartType": "line", "xAxis": { "column": "x" },
+                  "series": [ { "id": "s", "column": "a", "yAxis": 1 } ] }
+                """), "/panels/0/view/config/series/0/yAxis", "'yAxis' must be 'left' or 'right'");
+    }
+
+    @Test
+    void aHistogramWithAStringMaxReportsTheMax() {
+        assertOnly(validate("""
+                { "chartType": "histogram", "histogram": { "column": "a", "min": 0, "max": "9" } }
+                """), "/panels/0/view/config/histogram/max", "'max' must be a number");
+    }
+
+    @Test
+    void aHistogramColumnOfEmptyTextIsMissing() {
+        assertOnly(validate("""
+                { "chartType": "histogram", "histogram": { "column": "" } }
+                """), "/panels/0/view/config/histogram/column", "a histogram requires a 'column'");
+    }
+
+    @Test
+    void aHistogramOverAnUnknownVirtualSchemaStillRefusesANonStringColumn() {
+        final List<MetadataError> errors = new MetadataValidator().validate("""
+                { "metadataVersion": "1.30", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s1", "plugin": "p", "adapterGroup": "g" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s1", "key": ["k"],
+                    "columns": [ { "id": "k", "type": "string" }, { "id": "a", "type": "float64" } ] },
+                    { "id": "v", "type": "virtual", "key": ["k"], "pipeline": [ { "op": "aggregate", "input": "t",
+                      "groupBy": ["k"], "aggregates": [ { "id": "s", "fn": "sum", "of": "a" } ] } ] } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "chart", "table": "v",
+                    "config": { "chartType": "histogram", "histogram": { "column": 4 } } } } ] }
+                """);
+        assertOnly(errors, "/panels/0/view/config/histogram/column", "histogram binding must be a string column id");
+    }
+
+    @Test
+    void aValidScatterWithEveryOptionIsAccepted() {
+        assertEquals(List.of(), validate("""
+                { "chartType": "scatter", "xAxis": { "column": "a", "type": "value" },
+                  "series": [ { "id": "s", "column": "b", "yAxis": "right" } ],
+                  "yAxes": { "left": { "name": "A" }, "right": { "name": "B" } },
+                  "scatter": { "label": "k", "limit": 1000 }, "legendPosition": "top" }
+                """));
+    }
+
+    @Test
+    void aValidHistogramAtTheBoundsIsAccepted() {
+        assertEquals(List.of(), validate("""
+                { "chartType": "histogram", "histogram": { "column": "b", "bins": 100, "min": -1, "max": 1,
+                  "limit": 1 }, "titlePosition": "top" }
+                """));
+    }
+}
