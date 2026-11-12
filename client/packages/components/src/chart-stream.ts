@@ -170,7 +170,6 @@ function makeFeed(
   return new XyFeed(id, xy.buffer, xy.dispose, stackKeyOf(template));
 }
 
-
 /**
  * Build a {@link SeriesFeed} per declared `config.series` (the non-`seriesKey` path). Binds in `update`
  * mode keyed by the x column — correct for both a single advancing row and a row-per-point table, with
@@ -820,11 +819,7 @@ export function createScatterFeed(
       }
       const x = spec.xMicrosToMillis === true ? rawX / 1000 : rawX;
       const label = spec.label === undefined ? undefined : row.fields[spec.label];
-      next.push(
-        label === undefined
-          ? { value: [x, y] }
-          : { value: [x, y], name: String(label) }
-      );
+      next.push(label === undefined ? { value: [x, y] } : { value: [x, y], name: String(label) });
     }
     points = next;
     skipped = missing;

@@ -17,7 +17,11 @@ describe('binHistogram (histogram.md T29, #280)', () => {
   });
 
   it('never counts a missing, null or non-finite value as 0', () => {
-    const out = binHistogram([undefined, null, Number.NaN, Infinity, 'x', '', true, 3], { bins: 1 }, 'en-US');
+    const out = binHistogram(
+      [undefined, null, Number.NaN, Infinity, 'x', '', true, 3],
+      { bins: 1 },
+      'en-US'
+    );
     expect(out.counts).toEqual([1]);
     expect(out.notCounted).toBe(7);
   });
@@ -46,7 +50,12 @@ describe('binHistogram (histogram.md T29, #280)', () => {
   });
 
   it('is empty for an empty window', () => {
-    expect(binHistogram([], { bins: 5 }, 'en-US')).toEqual({ labels: [], intervals: [], counts: [], notCounted: 0 });
+    expect(binHistogram([], { bins: 5 }, 'en-US')).toEqual({
+      labels: [],
+      intervals: [],
+      counts: [],
+      notCounted: 0,
+    });
   });
 
   it('labels adjacent edges distinctly, even where fixed compact precision would collide', () => {

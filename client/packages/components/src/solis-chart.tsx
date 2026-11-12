@@ -454,7 +454,10 @@ export function SolisChart({
                   histogramBinding,
                   HISTOGRAM_SERIES_ID,
                   HISTOGRAM_NO_DATA_ID,
-                  () => (theme !== undefined ? deriveEChartsTheme(theme.tokens()).textStyle.color : undefined),
+                  () =>
+                    theme !== undefined
+                      ? deriveEChartsTheme(theme.tokens()).textStyle.color
+                      : undefined,
                   () => {
                     requestPaintRef();
                   }

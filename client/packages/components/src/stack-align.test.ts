@@ -71,6 +71,9 @@ describe('alignStack (line-bar-area.md T26, #280)', () => {
 
   it('handles an empty group and empty members', () => {
     expect(alignStack([], 10)).toEqual([]);
-    expect(alignStack([{ points: [] }, { points: pts([1, 1]) }], 10)).toEqual([[[1, null]], [[1, 1]]]);
+    expect(alignStack([{ points: [] }, { points: pts([1, 1]) }], 10)).toEqual([
+      [[1, null]],
+      [[1, 1]],
+    ]);
   });
 });

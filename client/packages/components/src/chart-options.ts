@@ -131,7 +131,9 @@ function buildHistogramOption(): EChartsOption {
     tooltip: { trigger: 'item', formatter: '{b}: {c}' },
     xAxis: { type: 'category', data: [] },
     yAxis: { type: 'value', minInterval: 1 },
-    series: [{ id: HISTOGRAM_SERIES_ID, type: 'bar', barCategoryGap: '0%', animation: false, data: [] }],
+    series: [
+      { id: HISTOGRAM_SERIES_ID, type: 'bar', barCategoryGap: '0%', animation: false, data: [] },
+    ],
     graphic: [
       {
         id: HISTOGRAM_NO_DATA_ID,
