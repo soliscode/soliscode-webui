@@ -155,9 +155,12 @@ type:
   Its `optionPatch()` carries both axes' `data`, the `visualMap` `min`/`max` and its theme colour
   (`inRange: { color: [<first series colour>], colorAlpha: [0.15, 1] }`, from a token thunk like the
   pie's), and the no-data `graphic` toggle — on every paint, so a re-init re-supplies all of it.
-- *Timestamp categories.* `HeatmapBinding` carries `xTime?`/`yTime?`, set by `chart-view` from the
-  SUBSCRIBED schema (and re-derived from the retained schema on a readopt), beside the #111
-  `microsToMillis` amendment; a change re-renders. The interpreter does not set them.
+- *Category kinds.* `HeatmapBinding` carries `xKind?`/`yKind?` (`'timestamp' | 'decimal'`, else
+  absent), set by `chart-view` from the SUBSCRIBED schema (`TIMESTAMP_COLUMN_TYPE`, and a new
+  `DECIMAL_COLUMN_TYPE` beside it in `@soliscode/connection`), re-derived from the retained schema on a
+  readopt, beside the #111 `microsToMillis` amendment; a change re-renders. The interpreter does not
+  set them. Only a `decimal` axis reads a string as a number, by `canonicalDecimal` identity with
+  `compareCanonical` breaking a tie on the double.
 - *Option.* `registerChartOptionBuilder('heatmap', …)`: two category axes (`yAxis.inverse`), a
   `heatmap` series, a continuous `visualMap` on the right (`dimension: 2`, `calculable: false`), an
   item tooltip on the `{b}` string template, which ECharts HTML-encodes (a function formatter would not

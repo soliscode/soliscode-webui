@@ -20,11 +20,15 @@ and histogram); T-numbers are globally scoped to the charts area.
     distinct values are the axis CATEGORIES. A `timestamp` category is ordered by time and labelled as
     a local time of day (`Intl.DateTimeFormat`, hours to seconds) while the axis's categories fall on
     one local day, and with the date as well once they span more than one (daily columns would
-    otherwise all read 00:00:00). A number, or a string that reads as a finite number (`finiteOf`: a
-    `decimal` arrives as a numeric string), orders and MERGES numerically, as the server's typed sort
-    does (`1.0` and `1.00` are one category, labelled by the first spelling seen). Any other value is
-    stringified, and an empty string labels as `(blank)` (the pie's rule). A NaN or infinite number is
-    no category: that row is not drawn.
+    otherwise all read 00:00:00). How a category orders and merges follows the column's TYPE, as the
+    server's typed sort does: a number (`int64`, `float64`, a timestamp) orders numerically; a `decimal`
+    (it arrives as a numeric string) orders numerically and merges by EXACT value — a canonical decimal
+    form, so `1.0`, `1.00` and `1e0` are one category (labelled by the first spelling seen) while `0.1`
+    and `0.10000000000000000001`, equal as doubles, stay two, ordered exactly; every other type
+    (`string`, `enum`, `bool`) keeps its string identity and orders with `Intl.Collator` `numeric: true`,
+    so on a string column `"007"` and `"7"`, or two digit-only ids beyond 2^53, stay distinct. An empty
+    string labels as `(blank)` (the pie's rule). A NaN or infinite number is no category: that row is
+    not drawn.
   - `value` (required): numeric (`int64`, `float64`, `decimal`, converted with the row-window feeds'
     `finiteOf`, so an empty decimal string is absent, never 0). The raw value the tooltip shows is that
     `finiteOf` number, never the decoded field.
@@ -129,12 +133,12 @@ design (row-window feeds, the option patch, `buildHeatmapMatrix`). The type and 
 | unknown `heatmap` key | refused | ignored |
 | `xAxis`, `series`, `seriesKey`, `seriesCap`, `historyDepth`, `maxPoints`, `yAxes`, `stack` | refused | ignored: the heatmap is non-cartesian at mount (it joins gauge, pie and histogram), so no cartesian feed, `seriesKey` controller or range control is built |
 
-Which categories are timestamps is read from the **SUBSCRIBED schema**, not the interpreter: the client
-does not know a virtual table's column types at interpretation time (histogram.md). The flags ride the
-binding, are re-derived on a readopt from the retained schema (the #111 `microsToMillis` path in
+Which categories are timestamps or decimals is read from the **SUBSCRIBED schema**, not the interpreter:
+the client does not know a virtual table's column types at interpretation time (histogram.md), and the
+decoded value cannot say (a `decimal` and a `string` both arrive as strings). The kinds ride the binding, are re-derived on a readopt from the retained schema (the #111 `microsToMillis` path in
 `chart-view`), and a change re-renders the chart, which rebuilds its feeds in a passive effect. As for
 #111, nothing orders that effect before the first delta's paint, so a timestamp axis can show raw micros
-for at most ONE transient paint at mount; every later paint is labelled.
+(and order or merge a decimal axis as text) for a transient paint at mount; every later paint is right.
 
 Vector cases (`metadata/vectors/charts`), each with its client expectation (the binding absent, the
 `limit` clamp, the data-extent fallback for a bad `min`/`max`): accept (source table; a virtual table
