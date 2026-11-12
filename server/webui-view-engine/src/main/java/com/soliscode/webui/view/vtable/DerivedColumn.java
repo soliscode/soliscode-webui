@@ -3,6 +3,8 @@ package com.soliscode.webui.view.vtable;
 import java.util.Objects;
 import java.util.function.Function;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.webui.common.field.FieldMap;
 
 /**
@@ -15,7 +17,7 @@ import com.soliscode.webui.common.field.FieldMap;
  * @param id         the output column id
  * @param expression the compiled expression: full row → carrier value (or {@code null} to omit)
  */
-public record DerivedColumn(String id, Function<FieldMap, Object> expression) {
+public record DerivedColumn(String id, Function<FieldMap, @Nullable Object> expression) {
 
     /**
      * Validates the components.

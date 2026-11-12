@@ -310,7 +310,7 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
      * @param valueOf the value a `ref` edge supplies, or null when this caller has none
      */
     private static Set<TableScope> scopesOf(final Set<Reached> reached,
-            final Function<String, Object> valueOf) {
+            final Function<String, @Nullable Object> valueOf) {
         return resolve(reached, valueOf).scopes();
     }
 
@@ -326,7 +326,7 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
     private record Resolution(Set<TableScope> scopes, Set<String> unresolved) { }
 
     private static Resolution resolve(final Set<Reached> reached,
-            final Function<String, Object> valueOf) {
+            final Function<String, @Nullable Object> valueOf) {
         // Grouped by ROUTE, not by table. A diamond reaches one physical table by two paths — say
         // `files.dir` from a left branch scoped by `leftFolder` and from a right branch scoped by
         // `rightFolder` — and those are TWO scopes of `files`, not one. Keying by table id merged
@@ -336,7 +336,11 @@ record VirtualScopeContract(Map<String, Table> byTable, Set<String> paramsDeclar
         final Map<String, Map<String, Object>> byRoute = new LinkedHashMap<>();
         final Set<String> incomplete = new LinkedHashSet<>();
         for (final Reached one : reached) {
-            final Object value = one.literal() != null ? one.literal() : valueOf.apply(one.fromParam());
+            // A Reached carries a literal or a fromParam (VirtualScopes.Supplied: exactly one is set), but
+            // nothing enforces that. One with neither has no value, so its route is incomplete.
+            final String fromParam = one.fromParam();
+            final Object value = one.literal() != null ? one.literal()
+                    : fromParam == null ? null : valueOf.apply(fromParam);
             tableOf.put(one.scopeKey(), one.table());
             if (value == null) {
                 incomplete.add(one.scopeKey());

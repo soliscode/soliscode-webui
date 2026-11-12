@@ -906,4 +906,26 @@ class VirtualScopeContractTest {
         assertTrue(contract.refuse("v2", FieldMap.builder().put("top", "/nope").build())
                 .contains("does not permit"), "the leaf's own rule reaches the top of the chain");
     }
+
+
+    /**
+     * An entry with neither a literal nor a {@code fromParam} has no value, so its route is dropped as
+     * incomplete and a sibling route to the same table still resolves. {@code VirtualScopes.Supplied}
+     * says exactly one is set; nothing enforces it, so {@code resolve} checks rather than relies on it.
+     */
+    @Test
+    void anEntryWithNeitherALiteralNorAParamIsAnIncompleteRoute() {
+        final ScopeParam dir = new ScopeParam("dir", "dir", "string", true, "", List.of(), null, null);
+        final VirtualScopeContract.Reached good =
+                new VirtualScopeContract.Reached("files", "dir", null, "folder", dir, "/a", true);
+        final VirtualScopeContract.Reached empty =
+                new VirtualScopeContract.Reached("files", "dir", null, null, dir, "/b", true);
+        final FieldMap scope = FieldMap.builder().put("folder", "/home").build();
+
+        final Set<TableScope> fromGood = VirtualScopeContract.physicalScopesOf(Set.of(good), scope);
+        assertEquals(1, fromGood.size(), "the complete route resolves");
+        assertEquals(fromGood, VirtualScopeContract.physicalScopesOf(Set.of(good, empty), scope),
+                "the valueless route adds no scope and does not suppress its sibling");
+        assertEquals(Set.of(), VirtualScopeContract.physicalScopesOf(Set.of(empty), scope));
+    }
 }
