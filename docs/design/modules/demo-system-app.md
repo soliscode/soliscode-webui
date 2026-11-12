@@ -635,6 +635,23 @@ untouched and stays out of this path — a backfill that went through `store.ser
 every harvested row on every notify.
 
 
+## The Chart Types panel (#280 consumer)
+
+**`panel.chart-types`** ("Chart Types", opened from Add panel: it is deliberately not in the first-run `defaultWorkspace`, whose layout the other e2e-system suites assert) is the running consumer of
+the metadata 1.30 chart options, one view each in a 2 × 2 layout, all declared in metadata alone:
+
+| view | table | what it exercises |
+|---|---|---|
+| `memory-stacked` | `memory` | a stacked area (line-bar-area.md T26): used bytes by kind, `physical` and `swap`, fanned out by `id` and aligned onto one x grid. History-backed (`memory` is a lone `aggregate` over `memory-history`), so the backfill is aligned too |
+| `memory-dual` | `memory` | a second y axis (T27): used bytes on the left, used percent on the right, both axes named |
+| `process-scatter` | `processes` | a scatter (scatter.md T28): resident memory against CPU, one point per process, labelled by name |
+| `rss-histogram` | `processes` | a histogram (histogram.md T29): resident memory per process in 32 bins over a fixed 0..1 GiB, so a process above 1 GiB shows in the T30 note |
+
+The document moved from metadata 1.26 to 1.30 for it; the intervening minors' rules (1.27–1.29) needed
+no change to it (`BundledMetadataValidityTest`). Per-core CPU is deliberately not the stacked
+consumer: the `cpu` table's `total` row would stack on the cores it already sums. The e2e suite is
+`e2e-system/chart-types.spec.ts`.
+
 ## Later slices (roadmap, not designed here)
 
 5. **More tables** — filesystems, network interfaces, JVM runtime — exercising column formats

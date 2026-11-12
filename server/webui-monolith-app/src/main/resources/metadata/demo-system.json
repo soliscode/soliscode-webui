@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.26",
+  "metadataVersion": "1.30",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
@@ -781,6 +781,103 @@
             "limit": 10
           }
         }
+      }
+    },
+    {
+      "id": "panel.chart-types",
+      "title": "Chart Types",
+      "layout": {
+        "direction": "column",
+        "children": [
+          {
+            "size": 1,
+            "direction": "row",
+            "children": [
+              {
+                "size": 1,
+                "view": {
+                  "id": "memory-stacked",
+                  "type": "chart",
+                  "table": "memory",
+                  "title": "Memory used by kind (stacked)",
+                  "config": {
+                    "chartType": "area",
+                    "xAxis": {
+                      "column": "sampleTime",
+                      "type": "time",
+                      "range": "1m",
+                      "ranges": ["1m", "5m"]
+                    },
+                    "seriesKey": "id",
+                    "seriesCap": 2,
+                    "series": [{ "id": "s.used", "column": "usedBytes", "stack": "used" }],
+                    "historyDepth": 600
+                  }
+                }
+              },
+              {
+                "size": 1,
+                "view": {
+                  "id": "memory-dual",
+                  "type": "chart",
+                  "table": "memory",
+                  "title": "Memory: bytes and percent",
+                  "config": {
+                    "chartType": "line",
+                    "xAxis": {
+                      "column": "sampleTime",
+                      "type": "time",
+                      "range": "1m",
+                      "ranges": ["1m", "5m"]
+                    },
+                    "seriesKey": "id",
+                    "seriesCap": 2,
+                    "series": [
+                      { "id": "s.bytes", "name": "used", "column": "usedBytes" },
+                      { "id": "s.pct", "name": "used %", "column": "usedPercent", "yAxis": "right" }
+                    ],
+                    "yAxes": { "left": { "name": "Bytes" }, "right": { "name": "%" } },
+                    "historyDepth": 600
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "size": 1,
+            "direction": "row",
+            "children": [
+              {
+                "size": 1,
+                "view": {
+                  "id": "process-scatter",
+                  "type": "chart",
+                  "table": "processes",
+                  "title": "Processes: memory against CPU",
+                  "config": {
+                    "chartType": "scatter",
+                    "xAxis": { "column": "cpuPercent", "type": "value" },
+                    "series": [{ "id": "s.rss", "name": "Resident memory", "column": "rssBytes" }],
+                    "scatter": { "label": "name" }
+                  }
+                }
+              },
+              {
+                "size": 1,
+                "view": {
+                  "id": "rss-histogram",
+                  "type": "chart",
+                  "table": "processes",
+                  "title": "Resident memory per process (0..1 GiB)",
+                  "config": {
+                    "chartType": "histogram",
+                    "histogram": { "column": "rssBytes", "bins": 32, "min": 0, "max": 1073741824 }
+                  }
+                }
+              }
+            ]
+          }
+        ]
       }
     }
   ],

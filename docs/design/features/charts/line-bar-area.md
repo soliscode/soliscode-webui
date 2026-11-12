@@ -41,7 +41,8 @@ these types' spec); T-numbers are globally scoped to the charts area.
     sorted by x (an `update`-mode member is a `Map` in insertion order, `series-buffer.ts`
     `renderData`, so sorting is not optional). With no active range, all retained points;
   - the grid is the sorted union of the members' x values inside the clip (a carry-in's own x is
-    outside it and is not a grid point), found by a k-way merge;
+    outside it and is not a grid point): shared outright when every member has the same x sequence,
+    else a pairwise merge of the already-sorted members (§Cost);
   - each member's value at a grid x is its **as-of** value: its latest point at or before that x. That
     is the data plane's current-value semantics (a conflated row holds its value until the next
     update), so a member that did not sample at a grid x contributes what it held then, and never a

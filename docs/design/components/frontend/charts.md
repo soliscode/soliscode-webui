@@ -136,9 +136,11 @@ leaves `historyDepth` at its default (a required field, read by nothing on these
   exclusion (`chart-view.tsx`, today gauge and pie) covers scatter and histogram, and the histogram
   joins `isNonCartesian`, since both are decided by type rather than by config.
 
-Server side, the 1.30 rules live in a new `ChartRules` class beside `ChartColumns`, called from
-`validateChart`: `MetadataValidator.java` is 1994 lines against Checkstyle's `FileLength` limit of 2000
-(`wc -l`), so the gauge and pie validators move into it too, which frees the room the new call sites need.
+Server side, every chart rule now lives in `ChartRules` beside `ChartColumns`: `validateChart` and the
+x-axis range, `legendPosition`, `titlePosition`, gauge and pie rules moved there with the 1.30 ones, and
+`MetadataValidator` builds one in a line. `MetadataValidator.java` was 1994 lines against Checkstyle's
+`FileLength` limit of 2000 and is 1647 after the move. The stack, `yAxis` and `yAxes` checks run for
+every chart type, before the gauge and pie returns.
 
 **The gauge subscription is a server-filtered one-row window.** `keyFilter` is a client-side
 `PanelStore.series()` binding option and CANNOT scope a subscription; an unfiltered
