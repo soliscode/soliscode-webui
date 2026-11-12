@@ -28,8 +28,8 @@ lives in the issues). This doc owns the SHARED behavior plus the catalog. T3/T4/
 (subscribe, flush, cadence, status, theming) apply to EVERY type; T5/T6/T9–T14 are cartesian.
 A per-type doc may opt out explicitly — gauge and pie opt out of T5/T6/T9–T14 (no history,
 no fan-out, no cartesian chrome, their own binding rules; gauge.md T16 and its dial-label
-geometry T19–T20, pie.md T18; scatter and histogram take T30's row window instead of T5/T6/T22–T25).
-New T-numbers are allocated HERE (globally scoped anchors; allocated: T1–T30, next free: T31):
+geometry T19–T20, pie.md T18; scatter, histogram and heatmap take T30's row window instead of T5/T6/T22–T25).
+New T-numbers are allocated HERE (globally scoped anchors; allocated: T1–T31, next free: T32):
 
 - T2. The catalog grows **one type per tracked feature** (#122 umbrella): each type is its own
   binding design + validator rules + registry builder + tests + per-type doc, and the
@@ -43,7 +43,7 @@ New T-numbers are allocated HERE (globally scoped anchors; allocated: T1–T30, 
   | `pie` | category→value snapshot (rows-as-slices — T18) | Phase 2 | [charts/pie](charts/pie.md) | #124 |
   | `scatter` | rows-as-points over a row window (T28, T30) | first public release (metadata 1.30) | [charts/scatter](charts/scatter.md) | #280 (supersedes #125) |
   | `histogram` | rows-as-samples, binned (T29, T30) | first public release (metadata 1.30) | [charts/histogram](charts/histogram.md) | #280 |
-  | `heatmap` | matrix (x cat × y cat → value) | Phase 2 | (with its slice) | #126 |
+  | `heatmap` | matrix: rows-as-cells, (x, y) categories → value, over an x-sorted row window (T31, T30) | Phase 2 (metadata 1.31) | [charts/heatmap](charts/heatmap.md) | #126 |
 
   Stacked series (T26) and a second y axis (T27) are options of `line` / `area` / `bar` (T27 also of
   `scatter`), specified in [charts/line-bar-area](charts/line-bar-area.md).
@@ -55,7 +55,7 @@ New T-numbers are allocated HERE (globally scoped anchors; allocated: T1–T30, 
   case: new metadata, older bundle; ADR-0015). T-numbers are globally scoped to the charts
   area and stay stable across the per-type split (T1 lives in line-bar-area.md, T16 and the
   dial-label geometry T19–T20 in gauge.md, T17 in packs/finance-candlestick.md, T18 in pie.md, T26–T27 in
-  line-bar-area.md, T28 in scatter.md, T29 in histogram.md — they remain test-traceability anchors).
+  line-bar-area.md, T28 in scatter.md, T29 in histogram.md, T31 in heatmap.md — they remain test-traceability anchors).
 
 ### Streaming behavior
 
@@ -218,6 +218,11 @@ New T-numbers are allocated HERE (globally scoped anchors; allocated: T1–T30, 
   The row counts come from the store and the not-drawn counts from the feeds; a scatter with several
   series sums its feeds' counts, so the chart reports ONE note.
 
+  The heatmap (T31) is the third row-window type and the one exception to "unsorted": its window is
+  sorted by its `x` column descending, so a population larger than the window loses whole x columns at
+  one end rather than cells scattered through the matrix (heatmap.md). Its note's second count reads
+  "*n* rows not drawn" — a row with no coordinate, no finite value, or a cell already taken.
+
   The note renders in the **shell**, as a band below the chart in the panel's content host, for the
   reason T24's range control does: `SolisChart`'s element is the box ECharts owns and measures (the
   #112/#117 band stack), and a band added inside it would have to re-derive every inset. The chart
@@ -251,7 +256,7 @@ position: [charts/gauge](charts/gauge.md) T16, and the shared top-level `titlePo
 (`"top" | "bottom"`, default `"bottom"`, metadata 1.5) it is the first type to honor: T19;
 the pie binding + its 1.4 position: [charts/pie](charts/pie.md) T18; the `scatter` and `histogram`
 blocks, metadata 1.30: [charts/scatter](charts/scatter.md) T28, [charts/histogram](charts/histogram.md)
-T29 — one home per rule).
+T29; the `heatmap` block, metadata 1.31: [charts/heatmap](charts/heatmap.md) T31 — one home per rule).
 Known chart types are pinned cross-language
 by `metadata/vectors/charts` (#122); authoritative schema: doc 07. Contributed `settings` may expose e.g.
 follow-mode default. Themes supply token sets consumed per T15.

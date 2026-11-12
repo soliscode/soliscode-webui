@@ -138,6 +138,34 @@ leaves `historyDepth` at its default (a required field, read by nothing on these
   exclusion (`chart-view.tsx`, today gauge and pie) covers scatter and histogram, and the histogram
   joins `isNonCartesian`, since both are decided by type rather than by config.
 
+**The heatmap (#126, heatmap.md T31)** rides the histogram's seams and adds none of its own beyond the
+type:
+
+- *Subscription.* `buildChartSubscribeSpec` gains a heatmap branch: the T30 row window
+  (`first: 0, last: limit − 1`) with `sort: [{ column: x, dir: 'desc' }]`, the pie's sort-carrying spec,
+  so the sort joins the readopt identity by value exactly as the pie's does.
+- *Feed.* `createHeatmapFeed` reads `PanelStore.rows()` (window order: `rows()` sorts by window index)
+  into a pure `buildHeatmapMatrix(rows, binding, locale?)` →
+  `{ xLabels, yLabels, cells, notDrawn, lo, hi }`, where a cell is
+  `{ name: "<x> · <y>", value: [xi, yi, colourValue, raw] }`: category indices (so equal-looking labels
+  stay distinct), the value clamped into a fixed scale for the colour, and the raw value for the
+  tooltip. First-in-window-order wins a shared (x, y); later rows count in `notDrawn`. Its
+  `optionPatch()` carries both axes' `data`, the `visualMap` `min`/`max` and its theme ramp
+  (`inRange.color`: grid-line colour → first series colour, from a token thunk like the pie's), and the
+  no-data `graphic` toggle — on every paint, so a re-init re-supplies all of it.
+- *Timestamp categories.* `HeatmapBinding` carries `xTime?`/`yTime?`, set by `chart-view` from the
+  SUBSCRIBED schema (and re-derived from the retained schema on a readopt), beside the #111
+  `microsToMillis` amendment; a change re-renders. The interpreter does not set them.
+- *Option.* `registerChartOptionBuilder('heatmap', …)`: two category axes (`yAxis.inverse`), a
+  `heatmap` series, a continuous `visualMap` on the right (`dimension: 2`, `calculable: false`), an
+  item tooltip whose formatter HTML-escapes the cell name. `HeatmapChart` and
+  `VisualMapContinuousComponent` join the tree-shaken `echarts.use` set (bundle line items every app
+  pays).
+- *Guards.* `heatmap` joins `CHART_TYPES` (the charts vectors pin the list), a `v131` gate,
+  `isNonCartesian` at mount, the interpreter's refused-key site (as histogram: no `series`,
+  `xAxis.column`, `seriesKey`, `seriesCap`, `maxPoints`, range) and the range control's exclusion. The
+  T30 note's `kind` gains `'rows'` ("*n* rows not drawn").
+
 Server side, every chart rule now lives in `ChartRules` beside `ChartColumns`: `validateChart` and the
 x-axis range, `legendPosition`, `titlePosition`, gauge and pie rules moved there with the 1.30 ones, and
 `MetadataValidator` builds one in a line. `MetadataValidator.java` was 1994 lines against Checkstyle's
