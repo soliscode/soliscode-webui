@@ -34,7 +34,9 @@ public record CommandFrame(int subId, long correlation, String commandId, FieldM
      * @param correlation the client's per-session correlation
      * @param commandId the command id to run
      * @param params the bound parameters
-     * @param groupId the bulk fan-out id, or blank or null when ungrouped
+     * @param groupId the bulk fan-out id, or blank when ungrouped; a null (from code outside NullAway) becomes
+     *     blank. Not {@code @Nullable}: a compact constructor's parameters are the components, and an explicit
+     *     canonical one trips Checkstyle's {@code HiddenField} (#336)
      * @throws NullPointerException if {@code commandId} or {@code params} is null
      * @throws IllegalArgumentException if {@code commandId} is blank
      */

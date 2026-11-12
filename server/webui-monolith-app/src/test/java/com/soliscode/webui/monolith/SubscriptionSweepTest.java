@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
@@ -44,6 +45,10 @@ final class SubscriptionSweepTest {
     }
 
     private SubscriptionSweep sweep() {
+        return sweep(() -> List.copyOf(refs.keySet()));
+    }
+
+    private SubscriptionSweep sweep(final Supplier<List<Integer>> subIds) {
         final ResourceAuthorizer authz = new ResourceAuthorizer(new MockEnvironment(), null);
         authz.onActivated(new AppDefinition("a", "1", "e1", DOC));
         return new SubscriptionSweep(authz, () -> roles,
@@ -54,7 +59,7 @@ final class SubscriptionSweepTest {
                     dropped.add(subId);
                     return removed.add(subId);
                 },
-                () -> List.copyOf(refs.keySet()));
+                subIds);
     }
 
     /**
@@ -147,6 +152,22 @@ final class SubscriptionSweepTest {
         committed.remove(7);   // what a re-subscribe leaves behind: no floor, only what it reads now
         assertTrue(sweep().run().forbidden().isEmpty(),
                 "...and the re-subscribe is admitted, so the floor was a blip and not a denial");
+    }
+
+    /**
+     * A sub id with no binding is dropped, fail closed. {@code run()} documents this as unreachable from a
+     * caller holding the lifecycle lock; the guard is still the only thing between a null ref and the
+     * gate, and NullAway does not check it (#336: it does not see the {@code @Nullable} in
+     * {@code IntFunction<@Nullable String>}, even in JSpecify mode as of 0.14.3), so this test does.
+     */
+    @Test
+    void aSubIdWithNoBindingIsDroppedWithAnEmptyRef() {
+        refs.put(8, "open");
+        final SubscriptionSweep.Dropped out = sweep(() -> List.of(8, 9)).run();
+
+        assertEquals(List.of(9), dropped, "the open sub stays; the unbound one is dropped");
+        assertEquals(1, out.forbidden().size(), "and only it is reported");
+        assertEquals("", out.forbidden().get(0).tableRef(), "reported under an empty ref, not null");
     }
 
     /** A physical table reads nothing, so a sweep over it asks only its own gate. */
