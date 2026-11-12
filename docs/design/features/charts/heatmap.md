@@ -17,30 +17,51 @@ and histogram); T-numbers are globally scoped to the charts area.
   ```
 
   - `x`, `y` (required): columns of any type but `bytes` (the `seriesKey` / scatter-label rule). Their
-    distinct values are the axis CATEGORIES. A `timestamp` category is labelled as a local time of day
-    (`Intl.DateTimeFormat`, hours to seconds) and ordered by time; any other value is stringified, and an
-    empty string labels as `(blank)` (the pie's rule).
+    distinct values are the axis CATEGORIES. A `timestamp` category is ordered by time and labelled as
+    a local time of day (`Intl.DateTimeFormat`, hours to seconds) while the axis's categories fall on
+    one local day, and with the date as well once they span more than one (daily columns would
+    otherwise all read 00:00:00). A number, or a string that reads as a finite number (`finiteOf`: a
+    `decimal` arrives as a numeric string), orders and MERGES numerically, as the server's typed sort
+    does (`1.0` and `1.00` are one category, labelled by the first spelling seen). Any other value is
+    stringified, and an empty string labels as `(blank)` (the pie's rule). A NaN or infinite number is
+    no category: that row is not drawn.
   - `value` (required): numeric (`int64`, `float64`, `decimal`, converted with the row-window feeds'
-    `finiteOf`, so an empty decimal string is absent, never 0).
+    `finiteOf`, so an empty decimal string is absent, never 0). The raw value the tooltip shows is that
+    `finiteOf` number, never the decoded field.
   - `min` / `max` (optional, JSON numbers, **both or neither**, `min < max`, finite width — the
     histogram's rule and its validator): a FIXED colour scale. Without them the scale is the data's own
-    extent, recomputed on every change (all values equal → `[v − 0.5, v + 0.5]`, one honest colour rather
-    than a division by zero).
+    extent, recomputed on every change. All values equal → `[v − p, v + p]` with `p = max(0.5, |v|·4ε)`,
+    one honest colour rather than a zero-width scale (a bare ±0.5 rounds away beyond 2^52). An extent
+    too wide to subtract (values near ±1.8e308) halves the scale and every cell's colour value together:
+    the order of the colours is kept and the width becomes finite, where the histogram, which must
+    divide the width into bins, shows no data instead.
   - `limit` (optional): the row window, an integer 1..1000, default 1000 (T30).
 - **Cell identity is the (x, y) pair, not the row key.** A matrix has one cell per pair; two rows that
-  land on one pair cannot both be drawn. The FIRST in window order is drawn and every later one is not
-  drawn and counted in the note (below). Neither summing (wrong for a percentage) nor averaging (wrong
+  land on one pair cannot both be drawn. The FIRST DRAWABLE row in window order is drawn and every
+  later one is not drawn and counted in the note (below); a row that is itself not drawn (no
+  coordinate, no finite value) claims no cell, so a valid row after it on the same pair is drawn. Neither summing (wrong for a percentage) nor averaging (wrong
   for a count) is right for every column, so the client does not choose: an app whose rows are not one
   per pair aggregates first, with a `groupBy [x, y]` virtual table (the pie's precedent, pie.md T18).
 - **The window is sorted by `x` DESCENDING** (`sort: [{x, desc}]`, ties by record key, view-engine.md
   §Order). A population larger than `limit` must lose rows somewhere, and the order decides where:
   - in x order the rows a window drops are WHOLE x columns at the low end, plus at most one partial
-    column at the boundary — a contiguous band of the matrix. Record-key order (scatter and histogram,
-    T30) would drop cells scattered across the whole matrix, which reads as missing data everywhere;
+    column at the boundary — a contiguous band of the matrix (`RowComparator`: DESC negates the column
+    only, nulls last, ties by record key ascending). Record-key order (scatter and histogram, T30) drops
+    whatever the key order puts last: for the demo's `<core>@<sampleTime>` key that is whole CORES (y
+    rows), and for a general key cells scattered through the matrix — either reads as missing data;
   - for the case that drives this type, a time x, descending keeps the NEWEST columns, which is the
     part of a live matrix worth showing.
   The boundary column can be partial (the window ends partway through one x value's rows); its missing
   cells are blank, as any absent cell is, and the "*shown* of *total* rows" note says a subset is drawn.
+  For the demo it is permanently partial whenever `limit` is not a multiple of the core count plus one,
+  and missing the cells whose keys sort last (`total@…` after `cpuN@…`).
+  **Wire cost.** A descending window over a growing table shifts every row's rank on each insertion:
+  each sweep of the demo inserts *cores + 1* rows at rank 0 of a 1000-row window, and `WindowDiffer`
+  emits a Move for every shifted row (netted per key by the conflation scheduler), so about 1000 Moves
+  per sweep per open heatmap — some 30 KB/s at 1 Hz with ~25-byte keys. Bounded by `limit` and the
+  cadence, and not prohibitive; an ascending window cannot replace it (it would keep the OLDEST rows).
+  A binding the client dropped (no `x` to sort by) subscribes the histogram's default: an unsorted
+  1000-row window, drawing the no-data state.
 - **Axes.** Categories are ordered ascending: numbers (and timestamps) numerically, anything else with
   `Intl.Collator` `numeric: true` (so `cpu2` sorts before `cpu10`), numbers before strings. x reads left
   to right; y reads top to bottom (`yAxis.inverse`), so the first category is the top row. The cells
@@ -55,11 +76,15 @@ and histogram); T-numbers are globally scoped to the charts area.
 - **Rendering.** A whole-option builder (the gauge/pie/histogram seam, `registerChartOptionBuilder`): two
   `category` axes whose labels the feed supplies through the flush's option patch, one `heatmap` series,
   a continuous `visualMap` on the right edge (a colour key is part of reading a heatmap: without one,
-  colours have no values), `animation: false`. The colour ramp is the theme's (T15): from the chart's
-  grid-line colour (low) to the first series colour (high), re-derived on a theme switch. The tooltip is
+  colours have no values), `animation: false`. The colour ramp is the theme's (T15): the first series
+  colour, with its alpha rising from 0.15 at the low end to opaque at the high end (`visualMap`
+  `inRange.colorAlpha`), re-derived on a theme switch. A low cell is faint but tinted, so a measured 0%
+  stays distinct from an absent (blank) cell. The tooltip is
   `trigger: 'item'`: "*x* · *y*: *value*", the RAW value unformatted (the pie's rule: no format
-  vocabulary is implemented in the client). The labels are data, so the tooltip HTML-escapes them
-  (ECharts renders a function formatter's string as HTML).
+  vocabulary is implemented in the client). The labels are data, so the line is precomputed into the
+  cell's `name` and shown through the `{b}` STRING template, which ECharts HTML-encodes
+  (`TooltipView` → `formatTpl(…, true)`), as the pie and histogram tooltips already are; a function
+  formatter's return value would be inserted as raw HTML.
 - **Degenerate states.** No drawn cell (an empty window, or every row not drawn) renders the explicit
   centred no-data state, "awaiting data" — the histogram's `graphic` text, toggled through the same
   option patch — never an empty pair of axes that looks like a matrix of nothing.
@@ -85,7 +110,7 @@ virtual-table concern in general**:
 - Coarser buckets (one column per minute, say) are an `aggregate` with a bucketed `groupBy` — a
   virtual-table concern. The view engine cannot express it today: a `timestamp` column is not a CEL
   variable (`CelExpression`: timestamp, bytes and enum stay undeclared), so a `derive` cannot floor one
-  into a bucket. That is recorded as a follow-up issue, not designed here.
+  into a bucket. That is #342 (a follow-up), not designed here.
 
 ## Mechanism and guards
 
@@ -105,20 +130,29 @@ design (row-window feeds, the option patch, `buildHeatmapMatrix`). The type and 
 | `xAxis`, `series`, `seriesKey`, `seriesCap`, `historyDepth`, `maxPoints`, `yAxes`, `stack` | refused | ignored: the heatmap is non-cartesian at mount (it joins gauge, pie and histogram), so no cartesian feed, `seriesKey` controller or range control is built |
 
 Which categories are timestamps is read from the **SUBSCRIBED schema**, not the interpreter: the client
-does not know a virtual table's column types at interpretation time (histogram.md), and SUBSCRIBED
-arrives before the first delta, so no row is ever labelled as raw micros. The flags ride the binding, are
-re-derived on a readopt from the retained schema (the #111 `microsToMillis` path in `chart-view`), and a
-change re-renders the chart.
+does not know a virtual table's column types at interpretation time (histogram.md). The flags ride the
+binding, are re-derived on a readopt from the retained schema (the #111 `microsToMillis` path in
+`chart-view`), and a change re-renders the chart, which rebuilds its feeds in a passive effect. As for
+#111, nothing orders that effect before the first delta's paint, so a timestamp axis can show raw micros
+for at most ONE transient paint at mount; every later paint is labelled.
 
-Vector cases (`metadata/vectors/charts`): accept (source table, and a virtual table through
-`virtualSchemas`); the 1.30 fence; missing block, missing `x`/`y`/`value`; unknown, bytes-typed and
-non-string bindings; a non-numeric `value`; a timestamp `x` accepted; the `min`/`max` rules; `limit`
-0, 1001, 2.5; an unknown block key; a non-object block; each refused cartesian key above.
+Vector cases (`metadata/vectors/charts`), each with its client expectation (the binding absent, the
+`limit` clamp, the data-extent fallback for a bad `min`/`max`): accept (source table; a virtual table
+through `virtualSchemas`; one without schemas, SOURCE_ONLY, not checked); a virtual-table refusal
+against the compiled schema (a string `value`); the 1.30 fence; missing block, missing or empty
+`x`/`y`/`value`; unknown, bytes-typed and non-string bindings; a string or timestamp `value` refused;
+`int64`/`decimal` values and string/enum/bool/numeric categories accepted; a timestamp `x` and `y`
+accepted; the `min`/`max` rules; `limit` 0, 1001, 2.5 and beyond a long; an unknown block key; a
+non-object block; each refused cartesian key above. A per-type block on ANOTHER chart type is still
+accepted and ignored, as `histogram`/`pie` blocks are today (#343).
 
 ## Consumers
 
 The demo-system app (`e2e:system` suite) gets **CPU Heatmap** (`panel.cpu-heatmap`, from Add panel):
 per-core CPU% over the newest sweeps of `cpu-history`, `x: sampleTime`, `y: core`, `value: percent`, a
-fixed 0..100 scale. At 1 Hz with 10 cores plus `total` the 1000-row window is about 90 seconds, and the
-note reads "1,000 of *n* rows" once the retained history exceeds the window — the running consumer
-exercises the note too.
+fixed 0..100 scale. The window covers `1000 / (cores + 1)` sweeps at 1 Hz, so it depends on the host:
+about 90 s with 10 cores, 15 s with 64, and the "1,000 of *n* rows" note appears once the retained
+history (600 s) outgrows the window, which a 2-core host reaches only after about 333 s. The e2e
+therefore asserts only what holds on any host: the panel paints, the y categories include `total` and
+at least one core, cells are drawn, and the colour key is present. The note's mechanics are covered by
+the `chart-view` and `createRowNoteReporter` unit tests, not the e2e.
