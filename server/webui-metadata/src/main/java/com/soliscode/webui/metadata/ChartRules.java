@@ -386,7 +386,9 @@ final class ChartRules {
 
     /** An optional integer in {@code 1..max} (the pie {@code limit} precedent: 2.5 is refused). */
     private void checkInteger(final JsonNode node, final String path, final String what, final int max) {
-        if (present(node) && (!node.isIntegralNumber() || node.asLong() < 1 || node.asLong() > max)) {
+        // canConvertToLong: an integer beyond a long (a BigIntegerNode) would otherwise wrap through asLong.
+        if (present(node) && (!node.isIntegralNumber() || !node.canConvertToLong() || node.asLong() < 1
+                || node.asLong() > max)) {
             err.accept(path, what + " must be an integer in 1.." + max + ": " + node);
         }
     }
@@ -666,7 +668,7 @@ final class ChartRules {
             }
         }
         final JsonNode limit = pie.path("limit");
-        if (!limit.isMissingNode() && (!limit.isIntegralNumber()
+        if (!limit.isMissingNode() && (!limit.isIntegralNumber() || !limit.canConvertToInt()
                 || limit.asInt() < 1 || limit.asInt() > MAX_PIE_LIMIT)) {
             err.accept(base + "/config/pie/limit", "pie limit must be an integer in 1..50: " + limit);
         }
