@@ -448,7 +448,12 @@ describe('SeriesBuffer.alignPoints (#280, line-bar-area.md T26)', () => {
     buf.setClip({ min: 0, max: 10 });
     expect(buf.alignPoints().carry).toBeUndefined();
     buf.setClip(undefined);
-    expect(buf.alignPoints()).toEqual({ points: [{ x: 5, y: 1 }, { x: 6, y: 2 }] });
+    expect(buf.alignPoints()).toEqual({
+      points: [
+        { x: 5, y: 1 },
+        { x: 6, y: 2 },
+      ],
+    });
   });
 
   it('consumes the dirty flag, as renderData does', () => {

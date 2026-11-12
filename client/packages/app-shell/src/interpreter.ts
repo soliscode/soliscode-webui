@@ -3894,7 +3894,9 @@ function histogramBindingOf(raw: unknown): ChartViewConfig['histogram'] {
   const min = num(h['min']);
   const max = num(h['max']);
   const range =
-    min !== undefined && max !== undefined && min < max && Number.isFinite(max - min) ? { min, max } : {};
+    min !== undefined && max !== undefined && min < max && Number.isFinite(max - min)
+      ? { min, max }
+      : {};
   return {
     column,
     bins: clampInt(h['bins'], 20, 1, 100),

@@ -24,7 +24,7 @@ export function stackKeyOf(template: ChartSeries): string | undefined {
 }
 
 /** A point on a series. */
-export interface AlignPoint {
+interface AlignPoint {
   x: number;
   y: number;
 }
