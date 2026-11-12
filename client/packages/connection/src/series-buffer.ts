@@ -319,6 +319,42 @@ export class SeriesBuffer {
     return this.mode === 'update' ? this.keyed.size : Math.min(this.points.length, this.cap);
   }
 
+  /** The current render budget: what {@link renderData} downsamples append-mode points to. */
+  get renderBudget(): number {
+    return this.budget;
+  }
+
+  /**
+   * The RAW points a stack group aligns from (features/charts/line-bar-area.md T26, #280), sorted by
+   * x: the retained points inside the clip, plus `carry`, the last retained point BEFORE the clip's
+   * minimum — the value this series held when the window opens. Not {@link renderData}: that has
+   * already dropped the carry-in to the clip and LTTB-thinned the rest, and aligning its output gives
+   * a member its previous KEPT point where an exact retained sample existed. Sorted because an
+   * update-mode buffer is a map in insertion order. Marks the buffer clean, as `renderData` does: the
+   * flush consumes a stacked member through this instead.
+   */
+  alignPoints(): { points: SeriesPoint[]; carry?: SeriesPoint } {
+    this.dirtyFlag = false;
+    const raw =
+      this.mode === 'update'
+        ? Array.from(this.keyed, ([x, y]) => ({ x, y })).sort((a, b) => a.x - b.x)
+        : this.points.slice(Math.max(0, this.points.length - this.cap));
+    const r = this.range;
+    if (r === undefined) {
+      return { points: raw };
+    }
+    let carry: SeriesPoint | undefined;
+    const points: SeriesPoint[] = [];
+    for (const p of raw) {
+      if (p.x < r.min) {
+        carry = p;
+      } else if (p.x <= r.max) {
+        points.push(p);
+      }
+    }
+    return carry !== undefined ? { points, carry } : { points };
+  }
+
   /**
    * The render array for the current window: raw points clipped to the zoom range, then (append
    * mode) LTTB-downsampled to the budget. Marks the buffer clean.

@@ -51,6 +51,30 @@ interface ChartCase {
     /** The selectable range list, normalized to spans in the author's order (T24/#137). */
     xAxisRangeSpans?: number[];
     xAxisRangeSpansAbsent?: boolean;
+    /** #280: the interpreter's single-site guard drops refused keys (components/frontend/charts.md). */
+    xAxisColumn?: string;
+    seriesKeyAbsent?: boolean;
+    seriesCapAbsent?: boolean;
+    maxPointsAbsent?: boolean;
+    seriesCount?: number;
+    /** Each series' stack group in order, `null` for none (T26). */
+    seriesStacks?: (string | null)[];
+    /** Each series' y axis in order, always materialized (T27). */
+    seriesYAxes?: string[];
+    yAxesAbsent?: boolean;
+    yAxesLeftName?: string;
+    yAxesLeftNameAbsent?: boolean;
+    yAxesRightName?: string;
+    scatterLabel?: string;
+    scatterLabelAbsent?: boolean;
+    scatterLimit?: number;
+    histogramColumn?: string;
+    histogramBins?: number;
+    histogramMin?: number;
+    histogramMax?: number;
+    histogramRangeAbsent?: boolean;
+    histogramLimit?: number;
+    histogramBindingAbsent?: boolean;
   };
 }
 
@@ -147,7 +171,78 @@ describe('charts vectors (cross-language contract, #122/#123)', () => {
         if (want.titlePosition !== undefined) {
           expect(config.titlePosition).toBe(want.titlePosition);
         }
+        assertChart280(config, want);
       });
     }
   }
 });
+
+/** The #280 expectations: scatter, histogram, stacks and the second axis. */
+function assertChart280(config: ChartViewConfig, want: ChartCase['client']): void {
+  if (want.xAxisColumn !== undefined) {
+    expect(config.xAxis.column).toBe(want.xAxisColumn);
+  }
+  if (want.seriesKeyAbsent === true) {
+    expect(config.seriesKey).toBeUndefined();
+  }
+  if (want.seriesCapAbsent === true) {
+    expect(config.seriesCap).toBeUndefined();
+  }
+  if (want.maxPointsAbsent === true) {
+    expect(config.maxPoints).toBeUndefined();
+  }
+  if (want.seriesCount !== undefined) {
+    expect(config.series).toHaveLength(want.seriesCount);
+  }
+  if (want.seriesStacks !== undefined) {
+    expect(config.series.map((s) => s.stack ?? null)).toEqual(want.seriesStacks);
+  }
+  if (want.seriesYAxes !== undefined) {
+    expect(config.series.map((s) => s.yAxis)).toEqual(want.seriesYAxes);
+  }
+  if (want.yAxesAbsent === true) {
+    expect(config.yAxes).toBeUndefined();
+  }
+  if (want.yAxesLeftName !== undefined) {
+    expect(config.yAxes?.left?.name).toBe(want.yAxesLeftName);
+  }
+  if (want.yAxesLeftNameAbsent === true) {
+    expect(config.yAxes?.left?.name).toBeUndefined();
+  }
+  if (want.yAxesRightName !== undefined) {
+    expect(config.yAxes?.right?.name).toBe(want.yAxesRightName);
+  }
+  if (want.scatterLabel !== undefined) {
+    expect(config.scatter?.label).toBe(want.scatterLabel);
+  }
+  if (want.scatterLabelAbsent === true) {
+    expect(config.scatter).toBeDefined();
+    expect(config.scatter?.label).toBeUndefined();
+  }
+  if (want.scatterLimit !== undefined) {
+    expect(config.scatter?.limit).toBe(want.scatterLimit);
+  }
+  if (want.histogramColumn !== undefined) {
+    expect(config.histogram?.column).toBe(want.histogramColumn);
+  }
+  if (want.histogramBins !== undefined) {
+    expect(config.histogram?.bins).toBe(want.histogramBins);
+  }
+  if (want.histogramMin !== undefined) {
+    expect(config.histogram?.min).toBe(want.histogramMin);
+  }
+  if (want.histogramMax !== undefined) {
+    expect(config.histogram?.max).toBe(want.histogramMax);
+  }
+  if (want.histogramRangeAbsent === true) {
+    expect(config.histogram).toBeDefined();
+    expect(config.histogram?.min).toBeUndefined();
+    expect(config.histogram?.max).toBeUndefined();
+  }
+  if (want.histogramLimit !== undefined) {
+    expect(config.histogram?.limit).toBe(want.histogramLimit);
+  }
+  if (want.histogramBindingAbsent === true) {
+    expect(config.histogram).toBeUndefined();
+  }
+}

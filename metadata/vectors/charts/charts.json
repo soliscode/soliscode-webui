@@ -10520,8 +10520,7 @@
         "vt": {
           "sym": "string",
           "risk": "float64",
-          "ret": "float64",
-          "t": "timestamp"
+          "ret": "float64"
         }
       }
     },
@@ -10647,8 +10646,7 @@
         "vt": {
           "sym": "string",
           "risk": "float64",
-          "ret": "float64",
-          "t": "timestamp"
+          "ret": "float64"
         }
       }
     },
@@ -13229,8 +13227,7 @@
         "vt": {
           "sym": "string",
           "risk": "float64",
-          "ret": "float64",
-          "t": "timestamp"
+          "ret": "float64"
         }
       }
     },
@@ -13349,8 +13346,7 @@
         "vt": {
           "sym": "string",
           "risk": "float64",
-          "ret": "float64",
-          "t": "timestamp"
+          "ret": "float64"
         }
       }
     },

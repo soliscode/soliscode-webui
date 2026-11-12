@@ -10,9 +10,10 @@
  */
 import { deriveEChartsTheme, type TokenMap } from '@soliscode/theme';
 import type { PanelRow, PanelStore } from '@soliscode/connection';
-import { BarChart, GaugeChart, LineChart, PieChart } from 'echarts/charts';
+import { BarChart, GaugeChart, LineChart, PieChart, ScatterChart } from 'echarts/charts';
 import {
   DataZoomComponent,
+  GraphicComponent,
   GridComponent,
   LegendComponent,
   TooltipComponent,
@@ -31,13 +32,17 @@ import {
   GAUGE_UNLABELLED_CENTER,
   gaugeLabelPatch,
   gaugeLabelWidth,
+  HISTOGRAM_NO_DATA_ID,
+  HISTOGRAM_SERIES_ID,
   PIE_SERIES_ID,
   type ChartSeriesOption,
 } from './chart-options.js';
 import {
   createFlushScheduler,
   createGaugeFeed,
+  createHistogramFeed,
   createPieFeed,
+  createScatterFeed,
   createSeriesFeeds,
   createSeriesKeyController,
   type FlushScheduler,
@@ -53,6 +58,9 @@ echarts.use([
   // The gauge (#123) + pie (#124): bundle-size line items every app pays (components/charts.md).
   GaugeChart,
   PieChart,
+  // Scatter (#280) and the histogram's no-data text: bundle-size line items every app pays.
+  ScatterChart,
+  GraphicComponent,
   GridComponent,
   TooltipComponent,
   DataZoomComponent,
@@ -193,8 +201,26 @@ export interface SolisChartProps {
    * re-init the chart on every paint.
    */
   rangeBridge?: ChartRangeBridge;
+  /**
+   * The T30 note (features/charts.md, #280): called for a scatter or histogram whenever the drawing
+   * stops or starts being the whole population, with `undefined` when it is the whole population.
+   * Called only when a count changes, never per frame. Give it a STABLE identity, like
+   * {@link rangeBridge}.
+   */
+  onRowNote?: (note: ChartRowNote | undefined) => void;
   /** Injected in tests; defaults to `requestAnimationFrame`. */
   raf?: Raf;
+}
+
+/**
+ * What a row-window chart (scatter, histogram) did not draw (features/charts.md T30): `shown` of the
+ * `total` rows in the population, and `notDrawn` points (scatter: row × series) or values (histogram).
+ */
+export interface ChartRowNote {
+  kind: 'points' | 'values';
+  shown: number;
+  total: number;
+  notDrawn: number;
 }
 
 /**
@@ -344,6 +370,7 @@ export function SolisChart({
   regionLabel,
   history,
   rangeBridge,
+  onRowNote,
   raf,
 }: SolisChartProps): ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -371,9 +398,12 @@ export function SolisChart({
     // per-series builder throws on an unknown type.
     const isGauge = config.chartType === 'gauge';
     const isPie = config.chartType === 'pie';
-    const isNonCartesian = isGauge || isPie;
+    const isHistogram = config.chartType === 'histogram';
+    const isScatter = config.chartType === 'scatter';
+    const isNonCartesian = isGauge || isPie || isHistogram;
     const gaugeBinding = isGauge ? config.gauge : undefined;
     const pieBinding = isPie ? config.pie : undefined;
+    const histogramBinding = isHistogram ? config.histogram : undefined;
     const controller: SeriesKeyController | null =
       !isNonCartesian && config.seriesKey !== undefined && config.seriesKey !== ''
         ? createSeriesKeyController(store, config)
@@ -417,10 +447,65 @@ export function SolisChart({
                 }
               ),
             ]
-          : []
-      : controller !== null
-        ? controller.feeds
-        : createSeriesFeeds(store, config);
+          : histogramBinding !== undefined
+            ? [
+                createHistogramFeed(
+                  store,
+                  histogramBinding,
+                  HISTOGRAM_SERIES_ID,
+                  HISTOGRAM_NO_DATA_ID,
+                  () => (theme !== undefined ? deriveEChartsTheme(theme.tokens()).textStyle.color : undefined),
+                  () => {
+                    requestPaintRef();
+                  }
+                ),
+              ]
+            : []
+      : isScatter
+        ? // Rows-as-points (T28): a third branch at mount, never the x-keyed static feeds or the fan-out.
+          config.series.flatMap((template) => {
+            const feed = createScatterFeed(
+              store,
+              template,
+              template.id,
+              {
+                x: config.xAxis.column,
+                xMicrosToMillis: config.xAxis.microsToMillis,
+                label: config.scatter?.label,
+              },
+              () => {
+                requestPaintRef();
+              }
+            );
+            return feed === null ? [] : [feed];
+          })
+        : controller !== null
+          ? controller.feeds
+          : createSeriesFeeds(store, config);
+
+    // The T30 note: only a row-window chart draws a population, so only it reports one. Recomputed on
+    // every store change (the feeds' own listeners ran first: they registered earlier), reported only
+    // when a count changes.
+    let lastNote = '';
+    const reportNote = (): void => {
+      if (onRowNote === undefined || !(isScatter || isHistogram)) {
+        return;
+      }
+      const shown = store.size();
+      const total = Math.max(shown, store.total());
+      const notDrawn = feeds.reduce((sum, feed) => sum + (feed.notDrawn?.() ?? 0), 0);
+      const note: ChartRowNote | undefined =
+        total > shown || notDrawn > 0
+          ? { kind: isScatter ? 'points' : 'values', shown, total, notDrawn }
+          : undefined;
+      const key = JSON.stringify(note ?? null);
+      if (key !== lastNote) {
+        lastNote = key;
+        onRowNote(note);
+      }
+    };
+    const offNote = store.onChange(reportNote);
+    reportNote();
 
     let chart: EChartsType | null = null;
     let scheduler: FlushScheduler | null = null;
@@ -841,6 +926,7 @@ export function SolisChart({
 
     return () => {
       observer.disconnect();
+      offNote();
       // Unbind first: a click on a torn-down chart must be a no-op, not a call into a disposed
       // ECharts instance.
       rangeBridge?.bind(undefined);
@@ -874,7 +960,7 @@ export function SolisChart({
       // onChange). The caller must give the chart a dedicated store and owns the subscription itself.
       store.dispose();
     };
-  }, [store, config, theme, host, visibility, regionLabel, history, rangeBridge, raf]);
+  }, [store, config, theme, host, visibility, regionLabel, history, rangeBridge, onRowNote, raf]);
 
   return (
     <div

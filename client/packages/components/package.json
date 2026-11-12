@@ -19,7 +19,8 @@
     "build": "vite build && tsc --emitDeclarationOnly -p tsconfig.build.json",
     "test": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "bench": "vitest bench --run"
   },
   "dependencies": {
     "@soliscode/connection": "workspace:*",

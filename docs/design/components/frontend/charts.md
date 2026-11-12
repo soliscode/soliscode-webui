@@ -109,8 +109,9 @@ already exists:
   minimum, sorted by x, read from a new `SeriesBuffer.alignPoints()` (not `renderData()`, which has
   already clipped away the carry-in and LTTB-thinned the rest), and `budget()`, the buffer's effective
   render budget. The flush groups feeds by stack key; for a group with any dirty member it reads every
-  member's `alignPoints()`, aligns them with a pure `alignStack(members, clipMin, budget)` (k-way
-  merged union grid inside the clip, as-of values by a per-member cursor, `null` before a member's
+  member's `alignPoints()`, aligns them with a pure `alignStack(members, clipMin, budget)` (a union
+  grid inside the clip: shared outright on one sampling clock, else a pairwise merge of the sorted
+  members; as-of values by a per-member cursor, `null` before a member's
   first point, even thinning to the largest member budget keeping the newest x), consumes every
   member's dirty flag, and sends each member's aligned array. Unstacked feeds take the existing path
   untouched. The per-flush cost is benchmarked at demo-system's size (line-bar-area.md T26 §Cost). A member evicted from the fan-out leaves the

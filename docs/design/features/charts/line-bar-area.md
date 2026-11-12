@@ -68,13 +68,27 @@ these types' spec); T-numbers are globally scoped to the charts area.
   minimum, so a scaled axis whose minimum sits above zero would cut off the bottom band and the
   bands would stop showing their shares. An axis with no stack keeps `scale: true`.
 
-  **Cost.** With k members of up to n retained points each (n ≤ `historyDepth`), the merge is
-  O(k·n·log k) and the as-of read O(k·n + k·B) for a budget B, once per flush in which a member
-  changed. The bound to measure is a 128-core machine's per-core chart: 128 members at `historyDepth`
-  600, a 100 ms cadence. A benchmark at that size (`stack-align.bench.ts` in `@soliscode/components`,
-  which gains a `bench` script like `@soliscode/connection`'s) records the per-flush time here at
-  implementation; the design's budget is that it stays under 4 ms,
-  a quarter of a 60 Hz frame.
+  **Cost.** With k members of up to n retained points each (n ≤ `historyDepth`) and a budget B, a
+  group's members on ONE sampling clock (every member has the same x sequence, the common case of a
+  source that samples every row in one sweep) share their grid outright, O(k·n) to detect; otherwise
+  the already-sorted members are merged pairwise, log₂ k linear passes, O(k·n·log k). The as-of read
+  is O(k·n + k·B). It runs once per flush in which a member changed (the update cadence, 100 ms by
+  default), not every frame. Measured by `stack-align.bench.ts` (`@soliscode/components`, `pnpm
+  bench`) at 128 members × 600 points and B = 2400, on a machine at load average ~28 (other builds
+  running), so the ratios mean more than the absolute times:
+
+  | case | mean per flush | vs. the unstacked render of the same members |
+  |---|---|---|
+  | baseline: the existing unstacked render (one `[x, y]` per point) | 4.9 ms | 1× |
+  | one sampling clock | 10.9 ms | ~2× |
+  | a clock per member (worst case: a 76,800-point union) | 37 ms | ~8× |
+
+  The worst case is dominated by its OUTPUT, not the merge: every member fills the group's whole
+  grid, k·B = 307,200 points against the unstacked k·n = 76,800, and that is the data ECharts must
+  stack and draw. A group that large on skewed clocks is the cost of asking for it; the design does
+  not cap it, and a 128-band stacked chart is not one a reader can use. (The round-1 design named an
+  absolute 4 ms budget; the measurement showed the existing unstacked path already takes 4.9 ms on
+  this machine, so the bound is stated against that baseline instead.)
 
   The tooltip shows each member's own as-of value, not the running total: ECharts' default series
   tooltip reads `series.getRawValue(dataIndex)` (`lib/component/tooltip/seriesFormatTooltip.js` line
@@ -103,7 +117,9 @@ these types' spec); T-numbers are globally scoped to the charts area.
   The band stack (T13, #112, #117) is unchanged: `containLabel: true` already reserves label width on
   both sides, and the legend, axis labels and zoom slider keep their own strips. An axis name sits
   above its axis, inside the grid's top inset, which grows by one name band only when a name is
-  declared; the band's height is measured at implementation (the #112 method) and recorded here.
+  declared: 22 px (measured, echarts 6.1.0 SSR, 12 px names: a name's centre sits 21 px above the grid
+  top and its text reaches 27 px above, so 22 px puts it at 7..19 px under a bottom legend and at
+  29..41 px under a top legend's 0..26 px band; 18 px would overlap the top legend by a pixel).
 
 ## Consumers
 

@@ -1042,6 +1042,7 @@ describe('interpret — chart view config (M6.22)', () => {
         column: 'bid',
         format: 'price',
         color: '#26c281',
+        yAxis: 'left',
       },
       {
         id: 's.ask',
@@ -1049,6 +1050,7 @@ describe('interpret — chart view config (M6.22)', () => {
         column: 'ask',
         format: undefined,
         color: undefined,
+        yAxis: 'left',
       },
     ]);
     expect(cfg?.seriesKey).toBe('symbol');
@@ -1067,6 +1069,7 @@ describe('interpret — chart view config (M6.22)', () => {
       column: undefined,
       format: undefined,
       color: undefined,
+      yAxis: 'left',
     });
   });
 

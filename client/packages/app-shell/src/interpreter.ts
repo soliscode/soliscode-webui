@@ -1979,6 +1979,8 @@ interface SchemaGates {
   v125: boolean;
   /** 1.27+: a hierarchy table view may not be scoped by params (#324). */
   v127: boolean;
+  /** 1.30+: the scatter and histogram chart types, stacked series and a second y axis (#280). */
+  v130: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -2126,6 +2128,7 @@ export function parseAppModel(json: string): AppModel {
     v124: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 24,
     v125: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 25,
     v127: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 27,
+    v130: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 30,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -3861,7 +3864,63 @@ function chartHistoryBinding(
  * an EMPTY declaration still defaults to `line` (the bare-config case). `candlestick` is no longer one:
  * it moved to the finance pack (`finance.candlestick`, ADR-0045 D9), so it takes the placeholder too.
  */
-const CHART_TYPES = new Set(['line', 'area', 'bar', 'gauge', 'pie']);
+const CHART_TYPES = new Set(['line', 'area', 'bar', 'gauge', 'pie', 'scatter', 'histogram']);
+
+/** The chart types that take `series[].stack` (features/charts/line-bar-area.md T26). */
+const STACKABLE_TYPES = new Set(['line', 'area', 'bar']);
+
+/** The chart types whose series may sit on the right axis (T27). */
+const TWO_AXIS_TYPES = new Set(['line', 'area', 'bar', 'scatter']);
+
+/** A row window's bounds (features/charts.md T30). */
+const ROW_WINDOW_MAX = 1000;
+
+/** Clamp a declared integer leniently into `[lo, hi]` (the pie `limit` precedent): truncate, then clamp. */
+function clampInt(value: unknown, fallback: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, Math.trunc(num(value) ?? fallback)));
+}
+
+/**
+ * The histogram binding (features/charts/histogram.md T29), honored only from 1.30. Lenient where the
+ * server is strict: `bins` and `limit` clamp, and a fixed range is used only when it is a usable one
+ * (both finite, `min < max`, a finite width); otherwise the data extent. Pinned in the charts vectors.
+ */
+function histogramBindingOf(raw: unknown): ChartViewConfig['histogram'] {
+  const h = obj(raw);
+  const column = h['column'];
+  if (typeof column !== 'string' || column === '') {
+    return undefined;
+  }
+  const min = num(h['min']);
+  const max = num(h['max']);
+  const range =
+    min !== undefined && max !== undefined && min < max && Number.isFinite(max - min) ? { min, max } : {};
+  return {
+    column,
+    bins: clampInt(h['bins'], 20, 1, 100),
+    ...range,
+    limit: clampInt(h['limit'], ROW_WINDOW_MAX, 1, ROW_WINDOW_MAX),
+  };
+}
+
+/** The axis names (T27), honored only from 1.30; a non-string name is dropped. */
+function yAxesOf(raw: unknown): ChartViewConfig['yAxes'] {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return undefined;
+  }
+  const node = raw as Json;
+  const side = (key: 'left' | 'right'): { name?: string } | undefined => {
+    const block = node[key];
+    if (typeof block !== 'object' || block === null || Array.isArray(block)) {
+      return undefined;
+    }
+    const name = (block as Json)['name'];
+    return typeof name === 'string' ? { name } : {};
+  };
+  const left = side('left');
+  const right = side('right');
+  return { ...(left !== undefined ? { left } : {}), ...(right !== undefined ? { right } : {}) };
+}
 
 /** Parse a chart view's `config` block into the normalized {@link ChartViewConfig} (doc 07). */
 function interpretChartConfig(
@@ -3897,16 +3956,33 @@ function interpretChartConfig(
     }
   }
 
-  const series: ChartSeries[] = arr(config['series'])
-    .map(obj)
-    .filter((s) => str(s['id']) !== '')
-    .map((s) => ({
-      id: str(s['id']),
-      name: str(s['name']) || undefined,
-      column: str(s['column']) || undefined,
-      format: str(s['format']) || undefined,
-      color: str(s['color']) || undefined,
-    }));
+  const isScatter = chartType === 'scatter';
+  const isHistogram = chartType === 'histogram';
+  // Refused config is closed off HERE, once (components/frontend/charts.md §Client guards): a scatter
+  // or histogram never carries seriesKey/seriesCap/maxPoints/range into the model, because at least
+  // five consumers read those keys directly (the fan-out controller, the seriesCap window,
+  // buildChartOption's isSeriesKeyed, chartHistoryBinding, and the link overlay's repoint skip).
+  const rowWindow = isScatter || isHistogram;
+  const stackable = gates.v130 && STACKABLE_TYPES.has(chartType);
+  const twoAxis = gates.v130 && TWO_AXIS_TYPES.has(chartType);
+  const series: ChartSeries[] = isHistogram
+    ? []
+    : arr(config['series'])
+        .map(obj)
+        .filter((s) => str(s['id']) !== '')
+        .map((s) => {
+          const stack = stackable ? str(s['stack']) : '';
+          return {
+            id: str(s['id']),
+            name: str(s['name']) || undefined,
+            column: str(s['column']) || undefined,
+            format: str(s['format']) || undefined,
+            color: str(s['color']) || undefined,
+            ...(stack !== '' ? { stack } : {}),
+            // Anything but an explicit 'right' draws on the left (pinned divergence, T27).
+            yAxis: twoAxis && s['yAxis'] === 'right' ? ('right' as const) : ('left' as const),
+          };
+        });
 
   const ax = obj(config['xAxis']);
   // The declared kind. RENDERING stays lenient — an unknown kind draws as `time`, because the client
@@ -3932,12 +4008,26 @@ function interpretChartConfig(
   const xType: ChartXAxis['type'] =
     declaredType === 'category' || declaredType === 'value' ? declaredType : 'time';
   const xAxis: ChartXAxis = {
-    column: str(ax['column']),
+    column: isHistogram ? '' : str(ax['column']),
     type: xType,
     format: str(ax['format']) || undefined,
-    ...(gates.v17 && recognized ? rangeSpanOf(ax['range'], xType) : {}),
-    ...(gates.v18 && recognized ? rangeSpansOf(ax['ranges'], xType) : {}),
+    ...(gates.v17 && recognized && !rowWindow ? rangeSpanOf(ax['range'], xType) : {}),
+    ...(gates.v18 && recognized && !rowWindow ? rangeSpansOf(ax['ranges'], xType) : {}),
   };
+
+  // The T28 scatter options: from 1.30 the block is honored (label, a clamped limit); below it the
+  // type still renders with the defaults (the pie's v14 precedent).
+  let scatter: ChartViewConfig['scatter'];
+  if (isScatter) {
+    const block = gates.v130 ? obj(config['scatter']) : {};
+    const label = block['label'];
+    scatter = {
+      ...(typeof label === 'string' && label !== '' ? { label } : {}),
+      limit: clampInt(block['limit'], ROW_WINDOW_MAX, 1, ROW_WINDOW_MAX),
+    };
+  }
+  const histogram = isHistogram && gates.v130 ? histogramBindingOf(config['histogram']) : undefined;
+  const yAxes = twoAxis ? yAxesOf(config['yAxes']) : undefined;
 
   // The T18 pie binding (#124), honored only from 1.4 (the pins precedent). The client is
   // lenient where the server is strict: a non-integer/out-of-range limit clamps into 1..50
@@ -3960,8 +4050,8 @@ function interpretChartConfig(
     chartType,
     series,
     xAxis,
-    seriesKey: str(config['seriesKey']) || undefined,
-    seriesCap: num(config['seriesCap']),
+    seriesKey: rowWindow ? undefined : str(config['seriesKey']) || undefined,
+    seriesCap: rowWindow ? undefined : num(config['seriesCap']),
     // Anything but an explicit 'top' is the default bottom band (T13, #117).
     legendPosition: config['legendPosition'] === 'top' ? 'top' : 'bottom',
     // Where a self-labelling type draws the region name (T19, #132) — honored only from 1.5, and
@@ -3969,9 +4059,12 @@ function interpretChartConfig(
     titlePosition: gates.v15 && config['titlePosition'] === 'top' ? 'top' : 'bottom',
     gauge,
     pie,
+    ...(scatter !== undefined ? { scatter } : {}),
+    ...(histogram !== undefined ? { histogram } : {}),
+    ...(yAxes !== undefined ? { yAxes } : {}),
     unsupportedChartType: known ? undefined : ct,
-    historyDepth: num(config['historyDepth']) ?? 1000,
-    maxPoints: num(config['maxPoints']),
+    historyDepth: rowWindow ? 1000 : (num(config['historyDepth']) ?? 1000),
+    maxPoints: rowWindow ? undefined : num(config['maxPoints']),
     updateCadenceMs: num(config['updateCadenceMs']),
   };
 }
