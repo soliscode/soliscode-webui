@@ -122,11 +122,17 @@ already exists:
   `name` with its band in the grid's top inset only when one is declared. The stacked line/area
   builders add `step` (T26).
 - *Client guards* (scatter.md, histogram.md §Mechanism and guards). `interpretChartConfig` learns
-  `scatter` and `histogram` in `CHART_TYPES`, a `v130` gate in `SchemaGates`, and the clamps. The
-  lenient paths that would otherwise leak refused config into rendering are closed at mount: a
-  scatter never builds the `seriesKey` controller (`solis-chart.tsx`) or takes the `seriesCap` window
-  (`buildChartSubscribeSpec`); the range control's exclusion (`chart-view.tsx`, today gauge and pie)
-  covers scatter and histogram; the histogram joins `isNonCartesian`.
+  `scatter` and `histogram` in `CHART_TYPES`, a `v130` gate in `SchemaGates`, and the clamps. Refused
+  config is closed off at ONE site, the interpreter: for a scatter or a histogram it does not carry
+  `seriesKey`, `seriesCap`, `maxPoints`, `xAxis.range` or `xAxis.ranges` into the `ChartViewConfig`
+  (and a histogram no `series` or `xAxis.column` either). Guarding each consumer instead would have
+  to find every reader of `config.seriesKey`, and there are at least five: the controller
+  (`solis-chart.tsx`), the `seriesCap` window (`buildChartSubscribeSpec`), `buildChartOption`'s
+  `isSeriesKeyed` (which emits no static skeletons, so the chart would be blank), `chartHistoryBinding`
+  (`interpreter.ts`), and the link overlay's `repoint` skip (`chart-view.tsx`). The vectors pin it
+  (`seriesKeyAbsent`, `xAxisRangeSpansAbsent` on the refused cases). Separately, the range control's
+  exclusion (`chart-view.tsx`, today gauge and pie) covers scatter and histogram, and the histogram
+  joins `isNonCartesian`, since both are decided by type rather than by config.
 
 Server side, the 1.30 rules live in a new `ChartRules` class beside `ChartColumns`, called from
 `validateChart`: `MetadataValidator.java` is 1994 lines against Checkstyle's `FileLength` limit of 2000

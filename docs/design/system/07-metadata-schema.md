@@ -446,7 +446,9 @@ axis) and a `line`/`area`/`bar`/`scatter` series `yAxis: "left" | "right"`, with
 `yAxes: { left?: { name? }, right?: { name? } }` (no unknown keys; `right` only when a series is on the
 right; neither on `gauge`, `pie` or `histogram`) — features/charts/line-bar-area.md T26/T27. Scatter
 also refuses `seriesCap`, `historyDepth`, `maxPoints` and unknown `scatter` keys; histogram refuses
-`seriesCap`, `historyDepth`, `maxPoints` and `yAxes` too (doc 16 G2: no option accepted and ignored).
+`seriesCap`, `historyDepth`, `maxPoints` and `yAxes` too (doc 16 G2: no new option accepted and
+ignored; `legendPosition` and `titlePosition` stay legal but inert on types that draw no legend or name,
+the existing rule above).
 Below 1.30 every one of these is refused (*"requires metadataVersion 1.30+"*), the precedent for a new
 chart field (`titlePosition` 1.5, `xAxis.range` 1.7); no bundled, example or vector document carries
 `stack`, `yAxis` or `yAxes` (`git grep`), so the refusal stops nothing from booting. The client honors

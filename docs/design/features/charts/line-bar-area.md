@@ -57,8 +57,9 @@ these types' spec); T-numbers are globally scoped to the charts area.
     aligned array depends on every other member's x values.
 
   **Stacked members draw as steps.** As-of values are held values, so a stacked `line`/`area` member
-  is drawn with ECharts' `step` (the variant that holds a value until the next point; which of
-  `start`/`end` that is gets measured at implementation and recorded here). Drawing held values with
+  is drawn with ECharts' `step: 'end'`, the variant that holds a value until the next point (measured,
+  echarts 6.1.0 SSR, points (0,0) (1,1) (2,2): `end` draws `M0 300 L150 300 L150 150 …`, flat at 0 until
+  x=1 and then up; `start` rises first, `middle` halfway). Drawing held values with
   linear segments would show a slope between two grid points that no member had. The same series
   unstacked keeps its linear line: this is a deliberate difference, and the reason is that only the
   stacked drawing is built from held values. `bar` is unaffected.
@@ -69,9 +70,10 @@ these types' spec); T-numbers are globally scoped to the charts area.
 
   **Cost.** With k members of up to n retained points each (n ≤ `historyDepth`), the merge is
   O(k·n·log k) and the as-of read O(k·n + k·B) for a budget B, once per flush in which a member
-  changed. demo-system's stacked chart is the bound to measure: 128 core members at `historyDepth`
-  600, a 100 ms cadence. A benchmark at that size (`chart-stream` bench, beside `panel-store.bench.ts`)
-  records the per-flush time here at implementation; the design's budget is that it stays under 4 ms,
+  changed. The bound to measure is a 128-core machine's per-core chart: 128 members at `historyDepth`
+  600, a 100 ms cadence. A benchmark at that size (`stack-align.bench.ts` in `@soliscode/components`,
+  which gains a `bench` script like `@soliscode/connection`'s) records the per-flush time here at
+  implementation; the design's budget is that it stays under 4 ms,
   a quarter of a 60 Hz frame.
 
   The tooltip shows each member's own as-of value, not the running total: ECharts' default series
@@ -105,11 +107,15 @@ these types' spec); T-numbers are globally scoped to the charts area.
 
 ## Consumers
 
-Stacking and the second axis: demo-system gets a stacked per-core CPU area over a new cores-only
-virtual table, `cpu-cores` (a `filter` stage over `cpu`, `core != "total"`). The `cpu` table carries
-the aggregate row `total` (`OshiSystemSampler.TOTAL_CORE`, which the CPU gauge binds), and stacking it
-on the cores it already sums would double the total. And a memory chart with used bytes on the left
-axis and used percent on the right.
+Stacking and the second axis: demo-system gets a stacked area of used memory by kind over the
+`memory` table (`seriesKey: "id"`, its rows `physical` and `swap`, both bytes, so the top of the stack
+is memory used in total), and a memory chart with used bytes on the left axis and used percent on the
+right. The `memory` table is a single `aggregate` over `memory-history`, so `historySourceOf`
+(`interpreter.ts`) gives it a history source and the stacked chart is backfilled (#136), which runs
+alignment over seeded points and the carry-in in e2e. Per-core CPU is not the consumer: the `cpu`
+table carries the aggregate row `total` (`OshiSystemSampler.TOTAL_CORE`), which would stack on the
+cores it already sums, and a `filter` stage to drop it would lose the backfill (`historySourceOf`
+recognises only a lone `aggregate`). The 128-member scale is covered by the benchmark instead.
 
 Everywhere — the Market watchlist price chart, demo-system's per-core CPU (line) and memory
 (area) charts, and the dev-harness suites.

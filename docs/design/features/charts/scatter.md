@@ -60,13 +60,13 @@ design (row-window feeds). The type and its block are new in **metadataVersion 1
 |---|---|---|
 | `chartType: "scatter"` below 1.30 | refused, *"requires metadataVersion 1.30+"* | the type is known (it renders), the `scatter` block is not honored: defaults apply (the pie's v14 precedent) |
 | `xAxis.column` | required; numeric or timestamp (T9); source and virtual tables | missing → no points |
-| `xAxis.type: "category"` | refused | the category axis is drawn and no point plots (T21: x converts through `toNum`) |
+| `xAxis.type: "category"` | refused | drawn as declared; x still converts through `toNum`, so a numeric value plots at that category index and a non-numeric one not at all (T21) |
 | `series[].column` | required, numeric | missing → that series draws nothing |
 | `scatter.label` | optional; a declared column of any type but `bytes`; must be a string | non-string → no label |
 | `scatter.limit` | integer 1..1000 | clamped into 1..1000 and truncated (pinned divergence, the pie precedent) |
 | unknown `scatter` key | refused | ignored |
-| `seriesKey`, `seriesCap`, `historyDepth`, `maxPoints` | refused | ignored: a scatter never takes the `seriesKey` controller path or its `seriesCap` window |
-| `xAxis.range`, `xAxis.ranges` | refused | ignored: no range control is mounted (the gauge/pie exclusion in `chart-view` extends to scatter) |
+| `seriesKey`, `seriesCap`, `historyDepth`, `maxPoints` | refused | dropped by the interpreter, so no consumer sees them (components/frontend/charts.md §Client guards) |
+| `xAxis.range`, `xAxis.ranges` | refused | dropped by the interpreter, and no range control is mounted (the gauge/pie exclusion in `chart-view` extends to scatter) |
 | `series[].stack` | refused | ignored |
 | `series[].yAxis`, `yAxes` | T27's rules | T27's rules |
 
