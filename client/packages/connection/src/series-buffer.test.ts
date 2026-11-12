@@ -418,3 +418,55 @@ describe('SeriesBuffer — setClip (the chart range lever, #137)', () => {
     expect(new SeriesBuffer({ historyDepth: 10 }).newestX()).toBeUndefined();
   });
 });
+
+describe('SeriesBuffer.alignPoints (#280, line-bar-area.md T26)', () => {
+  it('sorts an update-mode buffer by x (a map in insertion order is not)', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10, mode: 'update' });
+    buf.push(3, 30);
+    buf.push(1, 10);
+    buf.push(2, 20);
+    expect(buf.alignPoints().points.map((p) => p.x)).toEqual([1, 2, 3]);
+  });
+
+  it('returns the raw points inside the clip plus the carry-in before it, not the LTTB output', () => {
+    const buf = new SeriesBuffer({ historyDepth: 100, maxPoints: 3 });
+    for (let x = 0; x < 10; x += 1) {
+      buf.push(x, (x % 3) * 10);
+    }
+    buf.setClip({ min: 2.5, max: 9 });
+    const { points, carry } = buf.alignPoints();
+    expect(points.map((p) => p.x)).toEqual([3, 4, 5, 6, 7, 8, 9]);
+    expect(carry).toEqual({ x: 2, y: 20 });
+    // renderData thins the same window to the budget of 3.
+    expect(buf.renderData()).toHaveLength(3);
+  });
+
+  it('has no carry-in when no point precedes the clip, and none without a clip', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+    buf.push(5, 1);
+    buf.push(6, 2);
+    buf.setClip({ min: 0, max: 10 });
+    expect(buf.alignPoints().carry).toBeUndefined();
+    buf.setClip(undefined);
+    expect(buf.alignPoints()).toEqual({
+      points: [
+        { x: 5, y: 1 },
+        { x: 6, y: 2 },
+      ],
+    });
+  });
+
+  it('consumes the dirty flag, as renderData does', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+    buf.push(1, 1);
+    expect(buf.dirty).toBe(true);
+    buf.alignPoints();
+    expect(buf.dirty).toBe(false);
+  });
+
+  it('exposes the render budget setWindow derives (2 × width)', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+    buf.setWindow(300);
+    expect(buf.renderBudget).toBe(600);
+  });
+});

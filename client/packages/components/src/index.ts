@@ -25,6 +25,9 @@ export {
   type ChartViewConfig,
   type GaugeBinding,
   type PieBinding,
+  type ScatterBinding,
+  type HistogramBinding,
+  type ChartYAxisSide,
   type ChartType,
   type ChartSeries,
   type ChartXAxis,
@@ -40,7 +43,9 @@ export {
   type ChartPanelHost,
   type ChartVisibility,
   type ChartViewState,
+  type ChartRowNote,
 } from './solis-chart.js';
+export { ChartRowNoteBand, formatRowNote } from './chart-row-note.js';
 export {
   buildChartOption,
   buildSeries,

@@ -12,12 +12,32 @@
  * `registerChartType` is the Phase-2 extension point; the cartesian types (`line | area | bar`, doc 02)
  * are registered as built-ins. Candlestick is the finance pack's (`finance.candlestick`, ADR-0045 D9).
  */
-import type { BarSeriesOption, EChartsOption, LineSeriesOption } from 'echarts';
+import type {
+  BarSeriesOption,
+  EChartsOption,
+  LineSeriesOption,
+  ScatterSeriesOption,
+  YAXisComponentOption,
+} from 'echarts';
 
 import type { ChartSeries, ChartViewConfig } from './chart-config.js';
+import { stackKeyOf } from './stack-align.js';
 
-/** The streaming series options the MVP builders emit. */
-export type ChartSeriesOption = LineSeriesOption | BarSeriesOption;
+/** The streaming series options the cartesian builders emit. */
+export type ChartSeriesOption = LineSeriesOption | BarSeriesOption | ScatterSeriesOption;
+
+/**
+ * The axis and stack members a template contributes to any cartesian series (T26/T27): a right-axis
+ * series sits on axis 1, and a stacked one names its stack by group AND axis ({@link stackKeyOf}), so a
+ * group that reached the client spanning both axes never sums across them.
+ */
+function axisAndStack(template: ChartSeries): { yAxisIndex?: number; stack?: string } {
+  const stack = stackKeyOf(template);
+  return {
+    ...(template.yAxis === 'right' ? { yAxisIndex: 1 } : {}),
+    ...(stack !== undefined ? { stack } : {}),
+  };
+}
 
 /** The resolved presentation for one series instance: its id/name and an optional explicit colour. */
 export interface SeriesInstanceRef {
@@ -90,6 +110,44 @@ function buildPieOption(): EChartsOption {
 }
 
 registerChartOptionBuilder('pie', buildPieOption);
+
+/** The histogram's single series id — the flush's merge-by-id must land on the builder's series. */
+export const HISTOGRAM_SERIES_ID = 'histogram-bins';
+
+/** The id of the histogram's centred no-data text, toggled through the feed's option patch (T29). */
+export const HISTOGRAM_NO_DATA_ID = 'sc-histogram-no-data';
+
+/**
+ * The histogram option (features/charts/histogram.md T29): a category axis of bin labels (supplied by
+ * the feed's option patch on every paint, since they move with the data extent), a count axis, one bar
+ * series whose bins touch (`barCategoryGap: '0%'`, so it reads as a distribution rather than a set of
+ * categories), and the explicit no-data state — a centred `graphic` text, shown until there are counts.
+ * A bar option has no `stillShowZeroSum`, the pie's mechanism.
+ */
+function buildHistogramOption(): EChartsOption {
+  return {
+    animation: false,
+    grid: { left: 8, right: 8, top: 12, bottom: 8, containLabel: true },
+    tooltip: { trigger: 'item', formatter: '{b}: {c}' },
+    xAxis: { type: 'category', data: [] },
+    yAxis: { type: 'value', minInterval: 1 },
+    series: [
+      { id: HISTOGRAM_SERIES_ID, type: 'bar', barCategoryGap: '0%', animation: false, data: [] },
+    ],
+    graphic: [
+      {
+        id: HISTOGRAM_NO_DATA_ID,
+        type: 'text',
+        left: 'center',
+        top: 'middle',
+        invisible: false,
+        style: { text: 'awaiting data', fontSize: 13, opacity: 0.6 },
+      },
+    ],
+  };
+}
+
+registerChartOptionBuilder('histogram', buildHistogramOption);
 
 /**
  * The dial's shared radius and its UNLABELLED centre (#132, gauge.md T20). The dial fills its
@@ -188,6 +246,11 @@ function lineSeriesBuilder(area: boolean): ChartSeriesBuilder {
       name: instance.name,
       type: 'line',
       showSymbol: false,
+      ...axisAndStack(template),
+      // A stacked member is drawn from HELD (as-of) values, so it draws as a step that holds each value
+      // until the next point (T26; measured: `end` holds, `start` rises first). A linear segment would
+      // show a slope between two grid points that no member had.
+      ...(template.stack !== undefined ? { step: 'end' as const } : {}),
       // Streaming series animate off (charts.md L3/R2: ≤1 setOption/frame, no per-point tweening).
       animation: false,
       ...(area ? { areaStyle: {} } : {}),
@@ -208,12 +271,34 @@ const barSeriesBuilder: ChartSeriesBuilder = (template, instance) => {
     name: instance.name,
     type: 'bar',
     animation: false,
+    ...axisAndStack(template),
+    ...(instance.color !== undefined ? { itemStyle: { color: instance.color } } : {}),
+    data: [],
+  };
+};
+
+/**
+ * Scatter (T28): one ECharts `scatter` series per declared series; the feed supplies `{value, name}`
+ * items, one per row. Never stacked (publish refuses it, and the interpreter drops it).
+ */
+const scatterSeriesBuilder: ChartSeriesBuilder = (template, instance) => {
+  if (template.column === undefined) {
+    return null;
+  }
+  return {
+    id: instance.id,
+    name: instance.name,
+    type: 'scatter',
+    animation: false,
+    symbolSize: 6,
+    ...(template.yAxis === 'right' ? { yAxisIndex: 1 } : {}),
     ...(instance.color !== undefined ? { itemStyle: { color: instance.color } } : {}),
     data: [],
   };
 };
 
 registerChartType('line', lineSeriesBuilder(false));
+registerChartType('scatter', scatterSeriesBuilder);
 registerChartType('area', lineSeriesBuilder(true));
 registerChartType('bar', barSeriesBuilder);
 
@@ -256,6 +341,36 @@ function isSeriesKeyed(config: ChartViewConfig): boolean {
 }
 
 /**
+ * The grid's extra top inset when an axis is named (T27). Measured (echarts 6.1.0 SSR, 12 px names): a
+ * name's centre sits 21 px above the grid top, so its text reaches 27 px above. 22 px clears both
+ * legend placements: bottom legend → grid top 34, name 7..19 px; top legend (0..26 px) → grid top 56,
+ * name 29..41 px. 18 px would overlap the top legend by a pixel.
+ */
+export const AXIS_NAME_BAND = 22;
+
+/**
+ * The value axes (T27): `[left]`, or `[left, right]` when any series is on the right. The right axis
+ * draws no split lines of its own (two sets of grid lines over one plot read as one misaligned set). An
+ * axis carrying a stack includes zero (`scale: false`, T26): an area fills down to the axis minimum, so
+ * a scaled minimum above zero would cut off the bottom band.
+ */
+function yAxesOf(config: ChartViewConfig): YAXisComponentOption[] {
+  const onRight = config.series.some((s) => s.yAxis === 'right');
+  const stacked = (side: 'left' | 'right'): boolean =>
+    config.series.some((s) => s.stack !== undefined && (s.yAxis ?? 'left') === side);
+  const axis = (side: 'left' | 'right'): YAXisComponentOption => {
+    const name = config.yAxes?.[side]?.name;
+    return {
+      type: 'value',
+      scale: !stacked(side),
+      ...(name !== undefined ? { name } : {}),
+      ...(side === 'right' ? { position: 'right', splitLine: { show: false } } : {}),
+    };
+  };
+  return onRight ? [axis('left'), axis('right')] : [axis('left')];
+}
+
+/**
  * Build the base ECharts option for a chart view: grid + axes, an axis-trigger tooltip with a
  * crosshair, inside+slider dataZoom, a legend, and the per-type series skeletons. `data` is empty —
  * the rAF flush supplies it by series id (chart-stream.ts). A `seriesKey` view carries no series and
@@ -295,7 +410,10 @@ export function buildChartOption(config: ChartViewConfig): EChartsOption {
   // The band stack per position (#112 measurements carried over; LEGEND_BAND = 26px):
   // top:    legend 0..26 → grid top 34; labels + slider keep the #112 bottom strip (slider 8..24).
   // bottom: grid top 12; slider shifts up by the band (bottom 34); the legend owns 0..26.
-  const gridTop = legendAtTop ? 34 : 12;
+  const yAxis = yAxesOf(config);
+  const named = yAxis.some((axis) => axis.name !== undefined);
+  // An axis name sits above its axis, so it needs its own band in the grid's top inset (T27).
+  const gridTop = (legendAtTop ? 34 : 12) + (named ? AXIS_NAME_BAND : 0);
   const sliderBottom = legendAtTop ? 8 : 34;
 
   return {
@@ -305,10 +423,15 @@ export function buildChartOption(config: ChartViewConfig): EChartsOption {
     // slider 34..50, legend 0..26.
     grid: { left: 8, right: 8, top: gridTop, bottom: legendAtTop ? 30 : 56, containLabel: true },
     legend,
-    tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
+    // A scatter's tooltip is per POINT (T28): an axis tooltip on a value x snaps to the nearest x and
+    // lists every series there, an arbitrary set of unrelated dots.
+    tooltip:
+      config.chartType === 'scatter'
+        ? { trigger: 'item' }
+        : { trigger: 'axis', axisPointer: { type: 'cross' } },
     dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: sliderBottom, height: 16 }],
     xAxis: { type: xType },
-    yAxis: { type: 'value', scale: true },
+    yAxis,
     series,
   };
 }

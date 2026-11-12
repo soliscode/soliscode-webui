@@ -9,11 +9,13 @@
  */
 import {
   ChartRangeControl,
+  ChartRowNoteBand,
   SolisChart,
   formatRangeLabel,
   serializeFilter,
   type ChartRangeBridge,
   type ChartRangeOption,
+  type ChartRowNote,
   type ChartThemeSource,
   type ChartViewConfig,
   type ChartVisibility,
@@ -89,6 +91,18 @@ export function buildChartSubscribeSpec(tableRef: string, config: ChartViewConfi
       first: 0,
       last: Math.max(0, config.pie.limit - 1),
       sort: [{ column: config.pie.value, dir: 'desc' }],
+      cadenceMs: config.updateCadenceMs ?? DEFAULT_CHART_CADENCE_MS,
+    };
+  }
+  const rowWindow = config.scatter?.limit ?? config.histogram?.limit;
+  if (config.chartType === 'scatter' || config.chartType === 'histogram') {
+    // The T30 row window (#280): the CURRENT rows, a population rather than a ranking, so no sort —
+    // record-key order — and no filter (a link overlay may add one: it scopes the population). A
+    // histogram whose binding was dropped still gets the default window; it draws the no-data state.
+    return {
+      tableRef,
+      first: 0,
+      last: Math.max(0, (rowWindow ?? 1000) - 1),
       cadenceMs: config.updateCadenceMs ?? DEFAULT_CHART_CADENCE_MS,
     };
   }
@@ -207,7 +221,10 @@ export function mountChartView(
   // can legally carry `xAxis.ranges` — and a range control over a dial or a pie would do nothing.
   const rangeOptionsFor = (viewConfig: ChartViewConfig): ChartRangeOption[] => {
     const spans = viewConfig.xAxis.rangeSpans;
-    if (spans === undefined || viewConfig.chartType === 'gauge' || viewConfig.chartType === 'pie') {
+    // Scatter and histogram (#280) plot current rows: a trailing window has no meaning for them, and
+    // the interpreter already drops their spans; the type check holds even if it did not.
+    const noRange = ['gauge', 'pie', 'scatter', 'histogram'];
+    if (spans === undefined || noRange.includes(viewConfig.chartType)) {
       return [];
     }
     return [
@@ -218,6 +235,15 @@ export function mountChartView(
     ];
   };
   let rangeOptions: ChartRangeOption[] = rangeOptionsFor(config);
+  // The T30 note (#280), reported by the chart for a scatter or histogram; a STABLE callback, since it
+  // sits in the chart's mount-effect dependencies.
+  let rowNote: ChartRowNote | undefined;
+  const onRowNote = (note: ChartRowNote | undefined): void => {
+    rowNote = note;
+    // Deferred: the chart reports from inside its mount effect, and rendering synchronously from
+    // there would be a nested render of the same root.
+    queueMicrotask(renderChart);
+  };
   let rangeSelect: ((span: number | null) => void) | undefined;
   // Seeded from the declared default so the chart's first report usually matches and costs no
   // re-render; the chart corrects it if persisted view state overrode the default.
@@ -428,9 +454,25 @@ export function mountChartView(
             ? rangeBridge
             : undefined
         }
+        onRowNote={onRowNote}
         raf={paintFrame.raf}
       />
     );
+    const rowWindowType =
+      liveConfig.chartType === 'scatter' || liveConfig.chartType === 'histogram';
+    if (rowWindowType) {
+      // The note goes BELOW the chart (T30), shrinking the box ECharts measures from outside — the
+      // range control's layout, mirrored. The wrapper is rendered whether or not a note is showing:
+      // the chart must keep ONE position in the tree, because a moved SolisChart remounts, and its
+      // unmount disposes the store this mount owns.
+      root.render(
+        <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%' }}>
+          <div style={{ flex: '1 1 auto', minHeight: 0 }}>{chart}</div>
+          {rowNote !== undefined ? <ChartRowNoteBand note={rowNote} /> : null}
+        </div>
+      );
+      return;
+    }
     if (rangeOptions.length === 0) {
       root.render(chart);
       return;

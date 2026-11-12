@@ -7,10 +7,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -43,17 +41,6 @@ public final class MetadataValidator {
     // is no longer a type; `editor` is reserved (Phase 2) but accepted by the schema.
     // No `custom` or `editor`: no client renders either, so publish must not accept them (ADR-0045 D2, #273).
     private static final Set<String> VIEW_TYPES = Set.of("table", "chart", "form", "record");
-    // No `candlestick`: it moved to the finance pack (ADR-0045 D9, #274); ChartColumns names the new type.
-    private static final Set<String> CHART_TYPES = Set.of("line", "area", "bar", "gauge", "pie");
-    /** The x-axis kinds a cartesian chart may declare (features/charts.md T21, #137). */
-    private static final Set<String> X_AXIS_TYPES = Set.of("time", "value", "category");
-    /** Duration suffix → milliseconds, for comparing declared ranges by SPAN (T24). */
-    private static final Map<Character, Long> RANGE_UNIT_MS =
-            Map.of('s', 1_000L, 'm', 60_000L, 'h', 3_600_000L, 'd', 86_400_000L);
-    /** A `time` axis range: a positive integer with a unit suffix (features/charts.md T22). */
-    private static final Pattern RANGE_DURATION = Pattern.compile("^[1-9]\\d*[smhd]$");
-    /** Column types a gauge may bind (features/charts/gauge.md T16). */
-    private static final Set<String> NUMERIC_COLUMN_TYPES = Set.of("int64", "float64", "decimal");
     /** The aggregate functions doc 06 defines; the indexed three are fenced at metadataVersion 1.6. */
     private static final Set<String> AGGREGATE_FNS =
             Set.of("sum", "count", "avg", "last", "min", "max");
@@ -100,7 +87,7 @@ public final class MetadataValidator {
     private static final Set<String> KNOWN_METADATA_VERSIONS =
             Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10",
                     "1.11", "1.12", "1.13", "1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20",
-                    "1.21", "1.22", "1.23", "1.24", "1.25", "1.26", "1.27", "1.28", "1.29");
+                    "1.21", "1.22", "1.23", "1.24", "1.25", "1.26", "1.27", "1.28", "1.29", "1.30");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -870,7 +857,9 @@ public final class MetadataValidator {
                 }
             }
             if ("chart".equals(type)) {
-                validateChart(view, base);
+                // Every chart rule, 1.30's included (#280), lives in ChartRules (features/charts.md).
+                new ChartRules(root.path("metadataVersion").asText(""), tableIds, this::chartColumns, tableKeys::get,
+                        this::err).check(view, base);
             }
             ViewParams.check(view, base, type, tableIds, tableColumns, tableKeys,
                     root.path("metadataVersion").asText(""), this::err);
@@ -940,342 +929,6 @@ public final class MetadataValidator {
                 final boolean isEmit, final JsonNode view) {
             LinkRules.check(rules, table, base, isEmit, view, declaredContextTypes,
                     tableColumns.get(table), LINK_REACTIONS, this::err);
-        }
-
-        /**
-         * titlePosition (features/charts/gauge.md T19, #132, metadataVersion 1.5+): where a view type
-         * that DRAWS the region's name itself puts it. Top-level beside {@link #validateLegendPosition}
-         * — presentation, not a per-type binding, so the next self-labelling type reuses it. Declaring
-         * it where nothing draws a name is legal but inert (the mirror of legendPosition, which gauge
-         * and pie validate but ignore).
-         */
-        private void validateTitlePosition(final JsonNode config, final String base) {
-            final JsonNode titlePosition = config.path("titlePosition");
-            if (titlePosition.isMissingNode() || titlePosition.isNull()) {
-                return;
-            }
-            if (!schema15) {
-                err(base + "/config/titlePosition", "titlePosition requires metadataVersion 1.5+");
-                return;
-            }
-            if (!"top".equals(titlePosition.asText()) && !"bottom".equals(titlePosition.asText())) {
-                err(base + "/config/titlePosition",
-                        "titlePosition must be 'top' or 'bottom': " + titlePosition.asText());
-            }
-        }
-
-        /**
-         * The x-axis kind + trailing range (features/charts.md T21/T22, #137, metadataVersion 1.7).
-         *
-         * <p>"Range" means a different thing per axis kind, so the grammar is type-aware: a DURATION
-         * for {@code time} ({@code 30s}/{@code 5m}/{@code 1h}/{@code 1d}), a positive NUMBER for
-         * {@code value}. A {@code category} axis takes none at all — its x values never reach a
-         * client series buffer (the data plane coerces x to a number), so a span would clip against
-         * numbers that do not exist, and accepting the declaration would let an author ship
-         * something that silently does nothing.
-         *
-         * <p>The unknown-kind case is an ERROR here while the client leniently falls back to
-         * {@code time} — the recorded ADR-0015 asymmetry (strict at publish, tolerant at render),
-         * pinned by the charts drift vectors.
-         */
-        private void validateXAxisRange(final JsonNode xAxis, final String base) {
-            final JsonNode typeNode = xAxis.path("type");
-            final String type = typeNode.isMissingNode() || typeNode.isNull()
-                    ? "time" : typeNode.asText("");
-            if (!X_AXIS_TYPES.contains(type)) {
-                err(base + "/type", "unknown x-axis type: " + type
-                        + " (known: " + new TreeSet<>(X_AXIS_TYPES) + ")");
-                return;
-            }
-            validateRangeList(xAxis, base, type);
-            final JsonNode range = xAxis.path("range");
-            if (range.isMissingNode() || range.isNull()) {
-                return;
-            }
-            if (!schema17) {
-                err(base + "/range", "xAxis.range requires metadataVersion 1.7+");
-                return;
-            }
-            if ("category".equals(type)) {
-                err(base + "/range", "xAxis.range is not supported on a 'category' axis");
-                return;
-            }
-            // Through the SAME parse the list uses (rather than a second copy of the grammar): the
-            // two drifted the first time they were written separately — the single range accepted an
-            // absurd duration the list rejected as non-finite.
-            rangeSpan(range, type, base + "/range");
-        }
-
-        /**
-         * The selectable range list (features/charts.md T24, #137, metadataVersion 1.8). Same
-         * per-kind grammar as {@code range}, and three rules the control depends on:
-         *
-         * <ul>
-         * <li>no DUPLICATE spans — the control carries a resolved span, so {@code ["60s", "1m"]}
-         * cannot round-trip through one; collapsing them silently would drop an entry the author
-         * wrote, so it is an error;</li>
-         * <li>a declared {@code range} must be a MEMBER of the list, or the control opens unable to
-         * represent the state the chart is in;</li>
-         * <li>a non-empty array — an empty one declares a control with nothing to choose.</li>
-         * </ul>
-         */
-        private void validateRangeList(final JsonNode xAxis, final String base, final String type) {
-            final JsonNode ranges = xAxis.path("ranges");
-            if (ranges.isMissingNode() || ranges.isNull()) {
-                return;
-            }
-            if (!schema18) {
-                err(base + "/ranges", "xAxis.ranges requires metadataVersion 1.8+");
-                return;
-            }
-            if (!ranges.isArray() || ranges.isEmpty()) {
-                err(base + "/ranges", "xAxis.ranges must be a non-empty array");
-                return;
-            }
-            if ("category".equals(type)) {
-                err(base + "/ranges", "xAxis.ranges is not supported on a 'category' axis");
-                return;
-            }
-            final Set<Double> spans = new LinkedHashSet<>();
-            for (int i = 0; i < ranges.size(); i++) {
-                final Double span = rangeSpan(ranges.get(i), type, base + "/ranges/" + i);
-                if (span != null && !spans.add(span)) {
-                    err(base + "/ranges/" + i, "duplicate range: " + ranges.get(i).asText());
-                }
-            }
-            final JsonNode range = xAxis.path("range");
-            if (!range.isMissingNode() && !range.isNull()) {
-                final Double declared = rangeSpan(range, type, null);
-                if (declared != null && !spans.contains(declared)) {
-                    err(base + "/range", "the default xAxis.range must be one of xAxis.ranges: "
-                            + range.asText());
-                }
-            }
-        }
-
-        /**
-         * One range's span in the axis kind's own units, or null when it does not parse. Reports the
-         * grammar error at {@code errPath} when given one (the list checks each entry); a null path
-         * means "just tell me the span" — the caller has already reported, or is cross-checking.
-         */
-        private @Nullable Double rangeSpan(final JsonNode node, final String type, final @Nullable String errPath) {
-            if ("value".equals(type)) {
-                if (node.isNumber() && Double.isFinite(node.asDouble()) && node.asDouble() > 0) {
-                    return node.asDouble();
-                }
-                if (errPath != null) {
-                    err(errPath, "a 'value' axis range must be a positive number: " + node.asText());
-                }
-                return null;
-            }
-            // The pattern admits any digit count, so an absurd but syntactically valid duration
-            // ("9999999999999999999s") would overflow a long — parsed leniently to a double so an
-            // over-large range is a validation ERROR below, never an exception escaping the
-            // validator.
-            if (node.isTextual() && RANGE_DURATION.matcher(node.asText()).matches()) {
-                final String text = node.asText();
-                final double count = Double.parseDouble(text.substring(0, text.length() - 1));
-                final double span = count * Objects.requireNonNull(RANGE_UNIT_MS.get(text.charAt(text.length() - 1)),
-                        "RANGE_DURATION admits only a unit RANGE_UNIT_MS maps");
-                if (Double.isFinite(span)) {
-                    return span;
-                }
-            }
-            if (errPath != null) {
-                err(errPath, "a 'time' axis range must be a duration like '5m' "
-                        + "(<positive integer><s|m|h|d>): " + node.asText());
-            }
-            return null;
-        }
-
-        /** legendPosition (charts.md T13, #117): optional; when present it must be the enum. */
-        private void validateLegendPosition(final JsonNode config, final String base) {
-            final JsonNode legendPosition = config.path("legendPosition");
-            if (!legendPosition.isMissingNode() && !legendPosition.isNull()
-                    && !"top".equals(legendPosition.asText())
-                    && !"bottom".equals(legendPosition.asText())) {
-                err(base + "/config/legendPosition",
-                        "legendPosition must be 'top' or 'bottom': " + legendPosition.asText());
-            }
-        }
-
-        /**
-         * The gauge binding (features/charts/gauge.md T16, #123): {@code gauge.keyValue} selects the row
-         * whose SINGLE declared key column equals it (keyless/composite-key tables rejected — the
-         * key→column derivation must be unambiguous), {@code gauge.column} is the bound value. For
-         * source tables, and virtual ones when the inputs carry their schema (#272), the key entry and
-         * column must be declared and the column numeric. A linking
-         * {@code filter} OR {@code resubscribe} consume is rejected: both overlay reactions
-         * replace the filter wholesale (the design-review round-2 hazard), and a single-value
-         * dial has no scope for a link to re-point.
-         */
-        private void validateGauge(final JsonNode view, final JsonNode config, final String table,
-                final String base) {
-            final JsonNode gauge = config.path("gauge");
-            if (!gauge.isObject()) {
-                err(base + "/config/gauge", "a gauge chart requires a 'gauge' binding");
-                return;
-            }
-            final JsonNode keyValue = gauge.path("keyValue");
-            if (!keyValue.isTextual() || keyValue.asText().isEmpty()) {
-                // Jackson coerces a JSON number to text, but the client's strict parse drops the
-                // binding — accepting it here would let a server-valid doc be silently altered at
-                // runtime (the validateLinkRules precedent).
-                err(base + "/config/gauge/keyValue", "gauge requires a non-empty string 'keyValue'");
-            }
-            final JsonNode columnNode = gauge.path("column");
-            final String column = columnNode.isTextual() ? columnNode.asText() : "";
-            if (column.isEmpty()) {
-                err(base + "/config/gauge/column", "gauge requires a string 'column'");
-            }
-            if ((!gauge.path("min").isMissingNode() && !gauge.path("min").isNumber())
-                    || (!gauge.path("max").isMissingNode() && !gauge.path("max").isNumber())) {
-                err(base + "/config/gauge", "gauge min/max must be numbers");
-            }
-            final List<String> keys = tableKeys.get(table);
-            if (keys != null && keys.size() != 1) {
-                // key[] is declared on BOTH table kinds — this rule never skips (a virtual table
-                // slipping through yielded an unfiltered subscribe behind a forever-awaiting dial).
-                err(base + "/config/gauge", "gauge requires a table with exactly one declared key "
-                        + "column (found " + keys.size() + " on '" + table + "')");
-            }
-            final Map<String, String> columns = chartColumns(table);
-            if (columns != null && keys != null) {
-                if (keys.size() == 1 && !columns.containsKey(keys.get(0))) {
-                    err(base + "/config/gauge", "table '" + table + "' key column '" + keys.get(0)
-                            + "' is not a declared column");
-                }
-                if (!column.isEmpty() && !columns.containsKey(column)) {
-                    err(base + "/config/gauge/column", "unknown column: " + column);
-                } else if (!column.isEmpty()
-                        && !NUMERIC_COLUMN_TYPES.contains(columns.get(column))) {
-                    err(base + "/config/gauge/column", "gauge column '" + column
-                            + "' must be numeric (int64/float64/decimal), is: " + columns.get(column));
-                }
-            }
-            final double min = gauge.path("min").asDouble(0);
-            final double max = gauge.path("max").asDouble(100);
-            if (min >= max) {
-                err(base + "/config/gauge", "gauge requires min < max (min=" + min + ", max=" + max + ")");
-            }
-            for (final JsonNode consume : view.path("linking").path("consumes")) {
-                final String reaction = consume.path("reaction").asText("");
-                // BOTH overlay reactions replace the subscription filter wholesale (the link
-                // coordinator treats filter and resubscribe as one overlay path) — either would
-                // clobber the row binding.
-                if ("resubscribe".equals(reaction) || "filter".equals(reaction)) {
-                    err(base + "/linking", "a gauge view cannot declare a '" + reaction
-                            + "' consume (the subscription filter IS the row binding)");
-                }
-            }
-        }
-
-        /**
-         * The pie binding (features/charts/pie.md T18, #124): rows-as-slices — {@code category}
-         * labels, numeric {@code value} sizes, top-N membership via the server-sorted window
-         * ({@code limit} 1..50, default 10). For source tables, and virtual ones when the inputs carry
-         * their schema (#272), both columns must be declared and {@code value} numeric.
-         */
-        private void validatePie(final JsonNode config, final String table, final String base) {
-            final JsonNode pie = config.path("pie");
-            if (!pie.isObject()) {
-                err(base + "/config/pie", "a pie chart requires a 'pie' binding");
-                return;
-            }
-            final JsonNode category = pie.path("category");
-            if (!category.isTextual() || category.asText().isEmpty()) {
-                err(base + "/config/pie/category", "pie requires a non-empty string 'category'");
-            }
-            final JsonNode valueNode = pie.path("value");
-            final String value = valueNode.isTextual() ? valueNode.asText() : "";
-            if (value.isEmpty()) {
-                err(base + "/config/pie/value", "pie requires a string 'value'");
-            }
-            final Map<String, String> columns = chartColumns(table);
-            if (columns != null) {
-                if (category.isTextual() && !category.asText().isEmpty()
-                        && !columns.containsKey(category.asText())) {
-                    err(base + "/config/pie/category", "unknown column: " + category.asText());
-                }
-                if (!value.isEmpty() && !columns.containsKey(value)) {
-                    err(base + "/config/pie/value", "unknown column: " + value);
-                } else if (!value.isEmpty() && !NUMERIC_COLUMN_TYPES.contains(columns.get(value))) {
-                    err(base + "/config/pie/value", "pie value column '" + value
-                            + "' must be numeric (int64/float64/decimal), is: " + columns.get(value));
-                }
-            }
-            final JsonNode limit = pie.path("limit");
-            if (!limit.isMissingNode() && (!limit.isIntegralNumber()
-                    || limit.asInt() < 1 || limit.asInt() > 50)) {
-                err(base + "/config/pie/limit", "pie limit must be an integer in 1..50: " + limit);
-            }
-        }
-
-        /**
-         * A chart view (features/charts.md): a bound table, a known chart type, and — per type —
-         * either the cartesian requirements (x-axis column + at least one series binding a `column`)
-         * or the gauge binding ({@link #validateGauge}, T16). Cartesian column
-         * bindings are checked against the table's columns by {@link ChartColumns} (T9, #272); the
-         * chartType↔binding coupling for cartesian types is not enforced here.
-         */
-        private void validateChart(final JsonNode view, final String base) {
-            final String table = view.path("table").asText("");
-            if (table.isEmpty()) {
-                err(base + "/table", "a chart view requires a 'table'");
-            } else if (!tableIds.contains(table)) {
-                err(base + "/table", "unknown table: " + table);
-            }
-            final JsonNode config = view.path("config");
-            final String chartType = config.path("chartType").asText("");
-            if (ChartColumns.CANDLESTICK.equals(chartType)) {
-                err(base + "/config/chartType", "chartType 'candlestick' " + ChartColumns.MOVED);
-            } else if (!CHART_TYPES.contains(chartType)) {
-                err(base + "/config/chartType", "unknown chart type: " + chartType);
-            }
-            if ("pie".equals(chartType)) {
-                // The category→value snapshot binding (features/charts/pie.md T18, metadataVersion
-                // 1.4): pie replaces xAxis/series like gauge. Link overlays are ALLOWED (the pie's
-                // subscription uses sort + window, never the filter) — no consume rejection here.
-                if (!schema14) {
-                    err(base + "/config/chartType", "chartType 'pie' requires metadataVersion 1.4+");
-                }
-                validatePie(config, table, base);
-                validateLegendPosition(config, base);
-                validateTitlePosition(config, base);
-                return;
-            }
-            if ("gauge".equals(chartType)) {
-                // The single-value binding (features/charts/gauge.md T16, metadataVersion 1.3): gauge
-                // replaces xAxis/series — the cartesian requirements below do not apply.
-                if (!schema13) {
-                    err(base + "/config/chartType", "chartType 'gauge' requires metadataVersion 1.3+");
-                }
-                validateGauge(view, config, table, base);
-                validateLegendPosition(config, base);
-                validateTitlePosition(config, base);
-                return;
-            }
-            if (config.path("xAxis").path("column").asText("").isEmpty()) {
-                err(base + "/config/xAxis", "a chart requires an 'xAxis.column'");
-            }
-            validateXAxisRange(config.path("xAxis"), base + "/config/xAxis");
-            validateLegendPosition(config, base);
-            validateTitlePosition(config, base);
-            final JsonNode series = config.path("series");
-            if (!series.isArray() || series.isEmpty()) {
-                err(base + "/config/series", "a chart requires at least one series");
-                return;
-            }
-            for (int s = 0; s < series.size(); s++) {
-                final JsonNode ser = series.get(s);
-                final String sbase = base + "/config/series/" + s;
-                requireString(sbase + "/id", ser.path("id"));
-                if (ser.path("column").asText("").isEmpty()) {
-                    err(sbase, "a chart series requires a 'column'");
-                }
-                ChartColumns.refuseCandlestickBindings(ser, sbase, this::err);
-            }
-            ChartColumns.checkCartesian(config, base, chartColumns(table), this::err);
         }
 
         private void validateCommands() {

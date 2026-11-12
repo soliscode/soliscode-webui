@@ -28,8 +28,8 @@ lives in the issues). This doc owns the SHARED behavior plus the catalog. T3/T4/
 (subscribe, flush, cadence, status, theming) apply to EVERY type; T5/T6/T9–T14 are cartesian.
 A per-type doc may opt out explicitly — gauge and pie opt out of T5/T6/T9–T14 (no history,
 no fan-out, no cartesian chrome, their own binding rules; gauge.md T16 and its dial-label
-geometry T19–T20, pie.md T18). New T-numbers are
-allocated HERE (globally scoped anchors; allocated: T1–T25, next free: T26):
+geometry T19–T20, pie.md T18; scatter and histogram take T30's row window instead of T5/T6/T22–T25).
+New T-numbers are allocated HERE (globally scoped anchors; allocated: T1–T30, next free: T31):
 
 - T2. The catalog grows **one type per tracked feature** (#122 umbrella): each type is its own
   binding design + validator rules + registry builder + tests + per-type doc, and the
@@ -41,8 +41,12 @@ allocated HERE (globally scoped anchors; allocated: T1–T25, next free: T26):
   | ~~`candlestick`~~ | moved to the finance pack as the view type `finance.candlestick` (ADR-0045 D9); publish refuses the chart type with a pointer | MVP → pack | [packs/finance-candlestick](packs/finance-candlestick.md) | #55, #274 |
   | `gauge` | **single-value** (one keyed row, one column — T16) | Phase 2 | [charts/gauge](charts/gauge.md) | #123 |
   | `pie` | category→value snapshot (rows-as-slices — T18) | Phase 2 | [charts/pie](charts/pie.md) | #124 |
-  | `scatter` | cartesian (two value axes) | Phase 2 | (with its slice) | #125 |
+  | `scatter` | rows-as-points over a row window (T28, T30) | first public release (metadata 1.30) | [charts/scatter](charts/scatter.md) | #280 (supersedes #125) |
+  | `histogram` | rows-as-samples, binned (T29, T30) | first public release (metadata 1.30) | [charts/histogram](charts/histogram.md) | #280 |
   | `heatmap` | matrix (x cat × y cat → value) | Phase 2 | (with its slice) | #126 |
+
+  Stacked series (T26) and a second y axis (T27) are options of `line` / `area` / `bar` (T27 also of
+  `scatter`), specified in [charts/line-bar-area](charts/line-bar-area.md).
 
   Further types on demand (#122); an `echartsOptions` pass-through for exotic one-offs remains
   a later Phase-2 idea, subordinate to typed bindings (governance recorded on ADR-0007). A
@@ -50,8 +54,8 @@ allocated HERE (globally scoped anchors; allocated: T1–T25, next free: T26):
   placeholder** naming the type — never a silently-empty fallback chart (the legal N±1 skew
   case: new metadata, older bundle; ADR-0015). T-numbers are globally scoped to the charts
   area and stay stable across the per-type split (T1 lives in line-bar-area.md, T16 and the
-  dial-label geometry T19–T20 in gauge.md, T17 in packs/finance-candlestick.md, T18 in pie.md — they remain
-  test-traceability anchors).
+  dial-label geometry T19–T20 in gauge.md, T17 in packs/finance-candlestick.md, T18 in pie.md, T26–T27 in
+  line-bar-area.md, T28 in scatter.md, T29 in histogram.md — they remain test-traceability anchors).
 
 ### Streaming behavior
 
@@ -182,7 +186,7 @@ allocated HERE (globally scoped anchors; allocated: T1–T25, next free: T26):
   - **The window is FROZEN for the read** (`gte cutoff` *and* `lte anchor`), because it is then
     paged, and a window whose end kept moving would make pages overlap or skip.
   - **Paging is by VIEWPORT OFFSET, not by time slice.** `maxViewportRows` bounds one read
-    (`ResumableSession.mapViewport` clamps rather than rejects), so a window wider than the cap needs
+    (`SubscribeMapping.viewport` clamps rather than rejects), so a window wider than the cap needs
     several reads. Slicing by time would lose rows: sort ties break by record key, so samples sharing
     a timestamp across series can be split across a boundary and dropped. The effective page size is
     **detected** from the first page rather than assumed — the client does not know the server's cap,
@@ -194,6 +198,32 @@ allocated HERE (globally scoped anchors; allocated: T1–T25, next free: T26):
   - **It applies only when the aggregate orders by the column the chart plots.** `orderBy` and the x
     column are separate in the binding; filtering the one while the chart draws the other would window
     by something the user cannot see.
+
+### Row windows (#280)
+
+- T30. **A chart over a table's current rows states how many it drew.** Scatter (T28) and histogram
+  (T29) plot the bound table's CURRENT rows, so their subscription is a row window like the pie's
+  (`first: 0`, `last: limit − 1`, `limit` 1..1000, default 1000; the server clamps a window wider than
+  its `webui.limits.max-viewport-rows`, default 1000, `SubscribeMapping.viewport`). Unlike the pie's,
+  the window is not a ranking (there is no meaningful "top N" of a population), so it is unsorted:
+  record-key order. When the table holds more rows than the window, the chart is drawing a subset, and a
+  subset drawn without saying so reads as the whole (the pie's "false whole", pie.md T18).
+
+  So the panel shows a **note** whenever the drawing is not the whole population:
+  - "*shown* of *total* rows" when the subscription's `totalRows` (`PanelStore.total()`, the population
+    after any link filter) exceeds the rows received;
+  - "*n* points not drawn" (scatter: a row × series whose coordinate is null, absent or non-finite) or
+    "*n* values not counted" (histogram: the same, or a value outside a fixed range).
+
+  The row counts come from the store and the not-drawn counts from the feeds; a scatter with several
+  series sums its feeds' counts, so the chart reports ONE note.
+
+  The note renders in the **shell**, as a band below the chart in the panel's content host, for the
+  reason T24's range control does: `SolisChart`'s element is the box ECharts owns and measures (the
+  #112/#117 band stack), and a band added inside it would have to re-derive every inset. The chart
+  computes the counts in its feed and reports them through a callback, the range control's bridge
+  shape, and only when the note's text changes. The note is absent when the drawing is the whole
+  population.
 
 ### Theming
 
@@ -213,12 +243,15 @@ allocated HERE (globally scoped anchors; allocated: T1–T25, next free: T26):
 `type: "chart"` view config per
 [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `chartType`, `series[]`
 (column bindings, names, styles), `seriesKey`, `historyDepth`, `maxPoints`, `updateCadenceMs`,
-`legendPosition` (`"top" | "bottom"`, default `"bottom"` — T13/#117),
+`legendPosition` (`"top" | "bottom"`, default `"bottom"` — T13/#117), `series[].stack` (T26) and
+`series[].yAxis` with `yAxes` (T27, both metadata 1.30),
 `xAxis.type` (`"time" | "value" | "category"` — T21) and `xAxis.range` (metadata 1.7, T22),
 axis formats; per-type bindings live in their type docs (the gauge binding + its 1.3
 position: [charts/gauge](charts/gauge.md) T16, and the shared top-level `titlePosition`
 (`"top" | "bottom"`, default `"bottom"`, metadata 1.5) it is the first type to honor: T19;
-the pie binding + its 1.4 position: [charts/pie](charts/pie.md) T18 — one home per rule).
+the pie binding + its 1.4 position: [charts/pie](charts/pie.md) T18; the `scatter` and `histogram`
+blocks, metadata 1.30: [charts/scatter](charts/scatter.md) T28, [charts/histogram](charts/histogram.md)
+T29 — one home per rule).
 Known chart types are pinned cross-language
 by `metadata/vectors/charts` (#122); authoritative schema: doc 07. Contributed `settings` may expose e.g.
 follow-mode default. Themes supply token sets consumed per T15.

@@ -8012,6 +8012,7546 @@
           "sampleTime": "timestamp"
         }
       }
+    },
+    {
+      "name": "#280 scatter: a valid binding is accepted; the client parses it with the default limit",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "scatter",
+        "scatterLimit": 1000,
+        "unsupportedChartTypeAbsent": true
+      }
+    },
+    {
+      "name": "#280 scatter: label and limit are parsed",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "scatter": {
+                  "label": "sym",
+                  "limit": 500
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "scatter",
+        "scatterLabel": "sym",
+        "scatterLimit": 500
+      }
+    },
+    {
+      "name": "#280 scatter: a time x is accepted",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "scatter",
+        "xAxisType": "time"
+      }
+    },
+    {
+      "name": "#280 scatter under 1.29: refused (the 1.30 fence); the client knows the type and ignores the block",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "scatter": {
+                  "label": "sym",
+                  "limit": 5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["chartType 'scatter' requires metadataVersion 1.30+"]
+      },
+      "client": {
+        "chartType": "scatter",
+        "scatterLimit": 1000,
+        "scatterLabelAbsent": true
+      }
+    },
+    {
+      "name": "#280 scatter: a category x is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "category"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a scatter x-axis must be 'value' or 'time'"]
+      },
+      "client": {
+        "chartType": "scatter",
+        "xAxisType": "category"
+      }
+    },
+    {
+      "name": "#280 scatter: a missing x is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a chart requires an 'xAxis.column'"]
+      },
+      "client": {
+        "chartType": "scatter"
+      }
+    },
+    {
+      "name": "#280 scatter: a string y is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["series column 'sym' must be one of"]
+      },
+      "client": {
+        "chartType": "scatter"
+      }
+    },
+    {
+      "name": "#280 scatter: an unknown y is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "nope"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown column: nope"]
+      },
+      "client": {
+        "chartType": "scatter"
+      }
+    },
+    {
+      "name": "#280 scatter: a string x is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "sym",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["x-axis column 'sym' must be one of"]
+      },
+      "client": {
+        "chartType": "scatter"
+      }
+    },
+    {
+      "name": "#280 scatter: an unknown label column is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "scatter": {
+                  "label": "nope"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown column: nope"]
+      },
+      "client": {
+        "chartType": "scatter",
+        "scatterLabel": "nope"
+      }
+    },
+    {
+      "name": "#280 scatter: a bytes label is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "scatter": {
+                  "label": "blob"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["label column 'blob' must be one of"]
+      },
+      "client": {
+        "chartType": "scatter"
+      }
+    },
+    {
+      "name": "#280 scatter: a non-string label is refused; the client drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "scatter": {
+                  "label": 7
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["label binding must be a string column id"]
+      },
+      "client": {
+        "chartType": "scatter",
+        "scatterLabelAbsent": true
+      }
+    },
+    {
+      "name": "#280 scatter: limit 0 is refused; the client clamps to 1 (pinned divergence)",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "scatter": {
+                  "limit": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["limit must be an integer in 1..1000"]
+      },
+      "client": {
+        "chartType": "scatter",
+        "scatterLimit": 1
+      }
+    },
+    {
+      "name": "#280 scatter: limit 1001 is refused; the client clamps to 1000",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "scatter": {
+                  "limit": 1001
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["limit must be an integer in 1..1000"]
+      },
+      "client": {
+        "chartType": "scatter",
+        "scatterLimit": 1000
+      }
+    },
+    {
+      "name": "#280 scatter: a fractional limit is refused; the client truncates",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "scatter": {
+                  "limit": 2.5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["limit must be an integer in 1..1000"]
+      },
+      "client": {
+        "chartType": "scatter",
+        "scatterLimit": 2
+      }
+    },
+    {
+      "name": "#280 scatter: an unknown block key is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "scatter": {
+                  "labels": "sym"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown key in 'scatter': labels"]
+      },
+      "client": {
+        "chartType": "scatter"
+      }
+    },
+    {
+      "name": "#280 scatter: a non-object block is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "scatter": 5
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'scatter' must be an object"]
+      },
+      "client": {
+        "chartType": "scatter",
+        "scatterLimit": 1000
+      }
+    },
+    {
+      "name": "#280 scatter: seriesKey is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "seriesKey": "sym"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'seriesKey' does not apply to a scatter chart"]
+      },
+      "client": {
+        "chartType": "scatter",
+        "seriesKeyAbsent": true
+      }
+    },
+    {
+      "name": "#280 scatter: seriesCap is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "seriesCap": 5
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'seriesCap' does not apply to a scatter chart"]
+      },
+      "client": {
+        "chartType": "scatter",
+        "seriesCapAbsent": true
+      }
+    },
+    {
+      "name": "#280 scatter: historyDepth is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "historyDepth": 50
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'historyDepth' does not apply to a scatter chart"]
+      },
+      "client": {
+        "chartType": "scatter"
+      }
+    },
+    {
+      "name": "#280 scatter: maxPoints is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "maxPoints": 50
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'maxPoints' does not apply to a scatter chart"]
+      },
+      "client": {
+        "chartType": "scatter",
+        "maxPointsAbsent": true
+      }
+    },
+    {
+      "name": "#280 scatter: xAxis.range is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time",
+                  "range": "5m"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'xAxis.range' does not apply to a scatter chart"]
+      },
+      "client": {
+        "chartType": "scatter",
+        "xAxisRangeSpanAbsent": true
+      }
+    },
+    {
+      "name": "#280 scatter: xAxis.ranges is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time",
+                  "ranges": ["1m", "5m"]
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'xAxis.ranges' does not apply to a scatter chart"]
+      },
+      "client": {
+        "chartType": "scatter",
+        "xAxisRangeSpansAbsent": true
+      }
+    },
+    {
+      "name": "#280 scatter: a series stack is refused; the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret",
+                    "stack": "g"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'stack' applies only to line, area and bar charts"]
+      },
+      "client": {
+        "chartType": "scatter",
+        "seriesStacks": [null]
+      }
+    },
+    {
+      "name": "#280 scatter: a right-axis series is accepted",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  },
+                  {
+                    "id": "s",
+                    "column": "size",
+                    "yAxis": "right"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "scatter",
+        "seriesYAxes": ["left", "right"]
+      }
+    },
+    {
+      "name": "#280 scatter over a virtual table: checked against its compiled schema",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          },
+          {
+            "id": "vt",
+            "type": "virtual",
+            "key": ["sym"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "q",
+                "groupBy": ["sym"],
+                "aggregates": [
+                  {
+                    "id": "risk",
+                    "fn": "last",
+                    "of": "risk",
+                    "by": "t"
+                  },
+                  {
+                    "id": "ret",
+                    "fn": "last",
+                    "of": "ret",
+                    "by": "t"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "vt",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "scatter": {
+                  "label": "sym"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "scatter"
+      },
+      "virtualSchemas": {
+        "vt": {
+          "sym": "string",
+          "risk": "float64",
+          "ret": "float64"
+        }
+      }
+    },
+    {
+      "name": "#280 scatter over a virtual table: an unknown y is refused against its compiled schema",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          },
+          {
+            "id": "vt",
+            "type": "virtual",
+            "key": ["sym"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "q",
+                "groupBy": ["sym"],
+                "aggregates": [
+                  {
+                    "id": "risk",
+                    "fn": "last",
+                    "of": "risk",
+                    "by": "t"
+                  },
+                  {
+                    "id": "ret",
+                    "fn": "last",
+                    "of": "ret",
+                    "by": "t"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "vt",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "size"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown column: size"]
+      },
+      "client": {
+        "chartType": "scatter"
+      },
+      "virtualSchemas": {
+        "vt": {
+          "sym": "string",
+          "risk": "float64",
+          "ret": "float64"
+        }
+      }
+    },
+    {
+      "name": "#280 histogram: a valid binding is accepted with the defaults",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramColumn": "ret",
+        "histogramBins": 20,
+        "histogramLimit": 1000,
+        "histogramRangeAbsent": true,
+        "unsupportedChartTypeAbsent": true
+      }
+    },
+    {
+      "name": "#280 histogram: bins, a fixed range and a limit are parsed",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret",
+                  "bins": 10,
+                  "min": 0,
+                  "max": 5,
+                  "limit": 200
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramBins": 10,
+        "histogramMin": 0,
+        "histogramMax": 5,
+        "histogramLimit": 200
+      }
+    },
+    {
+      "name": "#280 histogram: int64 and decimal columns are accepted",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "size"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramColumn": "size"
+      }
+    },
+    {
+      "name": "#280 histogram: a decimal column is accepted",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "px"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "histogram"
+      }
+    },
+    {
+      "name": "#280 histogram under 1.29: refused (the 1.30 fence); the client knows the type and drops the binding",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["chartType 'histogram' requires metadataVersion 1.30+"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramBindingAbsent": true
+      }
+    },
+    {
+      "name": "#280 histogram: a missing block is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a histogram chart requires a 'histogram' binding"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramBindingAbsent": true
+      }
+    },
+    {
+      "name": "#280 histogram: a missing column is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "bins": 5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a histogram requires a 'column'"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramBindingAbsent": true
+      }
+    },
+    {
+      "name": "#280 histogram: a non-string column is refused; the client drops the binding",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": 3
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["histogram binding must be a string column id"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramBindingAbsent": true
+      }
+    },
+    {
+      "name": "#280 histogram: an unknown column is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "nope"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown column: nope"]
+      },
+      "client": {
+        "chartType": "histogram"
+      }
+    },
+    {
+      "name": "#280 histogram: a string column is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "sym"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["histogram column 'sym' must be one of"]
+      },
+      "client": {
+        "chartType": "histogram"
+      }
+    },
+    {
+      "name": "#280 histogram: a timestamp column is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "t"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["histogram column 't' must be one of"]
+      },
+      "client": {
+        "chartType": "histogram"
+      }
+    },
+    {
+      "name": "#280 histogram: bins 0 is refused; the client clamps to 1",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret",
+                  "bins": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["bins must be an integer in 1..100"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramBins": 1
+      }
+    },
+    {
+      "name": "#280 histogram: bins 101 is refused; the client clamps to 100",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret",
+                  "bins": 101
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["bins must be an integer in 1..100"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramBins": 100
+      }
+    },
+    {
+      "name": "#280 histogram: fractional bins are refused; the client truncates",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret",
+                  "bins": 2.5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["bins must be an integer in 1..100"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramBins": 2
+      }
+    },
+    {
+      "name": "#280 histogram: min without max is refused; the client uses the data extent",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret",
+                  "min": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'min' and 'max' must be declared together"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramRangeAbsent": true
+      }
+    },
+    {
+      "name": "#280 histogram: min >= max is refused; the client uses the data extent",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret",
+                  "min": 5,
+                  "max": 5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'min' must be less than 'max'"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramRangeAbsent": true
+      }
+    },
+    {
+      "name": "#280 histogram: a string min is refused; the client uses the data extent",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret",
+                  "min": "0",
+                  "max": 5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'min' must be a number"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramRangeAbsent": true
+      }
+    },
+    {
+      "name": "#280 histogram: an infinite width is refused on both sides",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret",
+                  "min": -1e308,
+                  "max": 1e308
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'max' - 'min' must be finite"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramRangeAbsent": true
+      }
+    },
+    {
+      "name": "#280 histogram: limit out of bounds is refused; the client clamps",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret",
+                  "limit": 5000
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["limit must be an integer in 1..1000"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramLimit": 1000
+      }
+    },
+    {
+      "name": "#280 histogram: an unknown block key is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret",
+                  "bucket": 5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown key in 'histogram': bucket"]
+      },
+      "client": {
+        "chartType": "histogram"
+      }
+    },
+    {
+      "name": "#280 histogram: a non-object block is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": [1]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'histogram' must be an object"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramBindingAbsent": true
+      }
+    },
+    {
+      "name": "#280 histogram: 'xAxis' is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret"
+                },
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'xAxis' does not apply to a histogram chart"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "xAxisColumn": ""
+      }
+    },
+    {
+      "name": "#280 histogram: 'series' is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "ret"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'series' does not apply to a histogram chart"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "seriesCount": 0
+      }
+    },
+    {
+      "name": "#280 histogram: 'seriesKey' is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret"
+                },
+                "seriesKey": "sym"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'seriesKey' does not apply to a histogram chart"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "seriesKeyAbsent": true
+      }
+    },
+    {
+      "name": "#280 histogram: 'seriesCap' is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret"
+                },
+                "seriesCap": 3
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'seriesCap' does not apply to a histogram chart"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "seriesCapAbsent": true
+      }
+    },
+    {
+      "name": "#280 histogram: 'historyDepth' is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret"
+                },
+                "historyDepth": 10
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'historyDepth' does not apply to a histogram chart"]
+      },
+      "client": {
+        "chartType": "histogram"
+      }
+    },
+    {
+      "name": "#280 histogram: 'maxPoints' is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret"
+                },
+                "maxPoints": 10
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'maxPoints' does not apply to a histogram chart"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "maxPointsAbsent": true
+      }
+    },
+    {
+      "name": "#280 histogram: 'yAxes' is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret"
+                },
+                "yAxes": {
+                  "left": {
+                    "name": "n"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'yAxes' does not apply to a histogram chart"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "yAxesAbsent": true
+      }
+    },
+    {
+      "name": "#280 histogram over a virtual table: checked against its compiled schema",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          },
+          {
+            "id": "vt",
+            "type": "virtual",
+            "key": ["sym"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "q",
+                "groupBy": ["sym"],
+                "aggregates": [
+                  {
+                    "id": "risk",
+                    "fn": "last",
+                    "of": "risk",
+                    "by": "t"
+                  },
+                  {
+                    "id": "ret",
+                    "fn": "last",
+                    "of": "ret",
+                    "by": "t"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "vt",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "histogram"
+      },
+      "virtualSchemas": {
+        "vt": {
+          "sym": "string",
+          "risk": "float64",
+          "ret": "float64"
+        }
+      }
+    },
+    {
+      "name": "#280 histogram over a virtual table: a string column is refused against its compiled schema",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          },
+          {
+            "id": "vt",
+            "type": "virtual",
+            "key": ["sym"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "q",
+                "groupBy": ["sym"],
+                "aggregates": [
+                  {
+                    "id": "risk",
+                    "fn": "last",
+                    "of": "risk",
+                    "by": "t"
+                  },
+                  {
+                    "id": "ret",
+                    "fn": "last",
+                    "of": "ret",
+                    "by": "t"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "vt",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "sym"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["histogram column 'sym' must be one of"]
+      },
+      "client": {
+        "chartType": "histogram"
+      },
+      "virtualSchemas": {
+        "vt": {
+          "sym": "string",
+          "risk": "float64",
+          "ret": "float64"
+        }
+      }
+    },
+    {
+      "name": "#280 histogram over a virtual table without schemas (SOURCE_ONLY): not checked",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          },
+          {
+            "id": "vt",
+            "type": "virtual",
+            "key": ["sym"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "q",
+                "groupBy": ["sym"],
+                "aggregates": [
+                  {
+                    "id": "risk",
+                    "fn": "last",
+                    "of": "risk",
+                    "by": "t"
+                  },
+                  {
+                    "id": "ret",
+                    "fn": "last",
+                    "of": "ret",
+                    "by": "t"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "vt",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "whatever"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramColumn": "whatever"
+      }
+    },
+    {
+      "name": "#280 stack: two area members of one group are accepted and parsed",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "area",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk",
+                    "stack": "g"
+                  },
+                  {
+                    "id": "b",
+                    "column": "ret",
+                    "stack": "g"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "area",
+        "seriesStacks": ["g", "g"]
+      }
+    },
+    {
+      "name": "#280 stack: bar and line take stacks too",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "bar",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk",
+                    "stack": "g"
+                  },
+                  {
+                    "id": "b",
+                    "column": "ret",
+                    "stack": "g"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "bar",
+        "seriesStacks": ["g", "g"]
+      }
+    },
+    {
+      "name": "#280 stack: with seriesKey, accepted (the instances inherit the group)",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "area",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk",
+                    "stack": "g"
+                  }
+                ],
+                "seriesKey": "sym"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "area",
+        "seriesStacks": ["g"]
+      }
+    },
+    {
+      "name": "#280 stack under 1.29: refused (the 1.30 fence); the client ignores it",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "area",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk",
+                    "stack": "g"
+                  },
+                  {
+                    "id": "b",
+                    "column": "ret",
+                    "stack": "g"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'stack' requires metadataVersion 1.30+"]
+      },
+      "client": {
+        "chartType": "area",
+        "seriesStacks": [null, null]
+      }
+    },
+    {
+      "name": "#280 stack: an empty group is refused; the client drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "area",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk",
+                    "stack": ""
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'stack' must be a non-empty string"]
+      },
+      "client": {
+        "chartType": "area",
+        "seriesStacks": [null]
+      }
+    },
+    {
+      "name": "#280 stack: a non-string group is refused; the client drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "area",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk",
+                    "stack": 1
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'stack' must be a non-empty string"]
+      },
+      "client": {
+        "chartType": "area",
+        "seriesStacks": [null]
+      }
+    },
+    {
+      "name": "#280 stack: a group spanning both y axes is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "area",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk",
+                    "stack": "g"
+                  },
+                  {
+                    "id": "b",
+                    "column": "ret",
+                    "stack": "g",
+                    "yAxis": "right"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["stack group 'g' spans both y axes"]
+      },
+      "client": {
+        "chartType": "area",
+        "seriesYAxes": ["left", "right"]
+      }
+    },
+    {
+      "name": "#280 stack on a pie series is refused (checked before pie's early return)",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "sym",
+                  "value": "ret"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "stack": "g"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'stack' applies only to line, area and bar charts"]
+      },
+      "client": {
+        "chartType": "pie"
+      }
+    },
+    {
+      "name": "#280 stack on a gauge series is refused (checked before gauge's early return)",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "A",
+                  "column": "ret"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "stack": "g"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'stack' applies only to line, area and bar charts"]
+      },
+      "client": {
+        "chartType": "gauge"
+      }
+    },
+    {
+      "name": "#280 yAxis: a right-axis series with named axes is accepted and parsed",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk"
+                  },
+                  {
+                    "id": "b",
+                    "column": "ret",
+                    "yAxis": "right"
+                  }
+                ],
+                "yAxes": {
+                  "left": {
+                    "name": "Risk"
+                  },
+                  "right": {
+                    "name": "Return"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line",
+        "seriesYAxes": ["left", "right"],
+        "yAxesLeftName": "Risk",
+        "yAxesRightName": "Return"
+      }
+    },
+    {
+      "name": "#280 yAxis: an explicit left is accepted",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk",
+                    "yAxis": "left"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line",
+        "seriesYAxes": ["left"]
+      }
+    },
+    {
+      "name": "#280 yAxis under 1.29: refused (the 1.30 fence); the client ignores it",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk",
+                    "yAxis": "right"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'yAxis' requires metadataVersion 1.30+"]
+      },
+      "client": {
+        "chartType": "line",
+        "seriesYAxes": ["left"]
+      }
+    },
+    {
+      "name": "#280 yAxes under 1.29: refused (the 1.30 fence); the client ignores it",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk"
+                  }
+                ],
+                "yAxes": {
+                  "left": {
+                    "name": "n"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'yAxes' requires metadataVersion 1.30+"]
+      },
+      "client": {
+        "chartType": "line",
+        "yAxesAbsent": true
+      }
+    },
+    {
+      "name": "#280 yAxis: an unknown side is refused; the client draws it on the left (pinned divergence)",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk",
+                    "yAxis": "top"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'yAxis' must be 'left' or 'right'"]
+      },
+      "client": {
+        "chartType": "line",
+        "seriesYAxes": ["left"]
+      }
+    },
+    {
+      "name": "#280 yAxes.right with no right series is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk"
+                  }
+                ],
+                "yAxes": {
+                  "right": {
+                    "name": "n"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'yAxes.right' is declared but no series is on the right axis"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#280 yAxes: an unknown key is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk"
+                  }
+                ],
+                "yAxes": {
+                  "middle": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown key in 'yAxes': middle"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#280 yAxes: an unknown key in a side is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk"
+                  }
+                ],
+                "yAxes": {
+                  "left": {
+                    "label": "n"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown key in 'yAxes.left': label"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#280 yAxes: a non-string name is refused; the client drops it",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "t",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "column": "risk"
+                  }
+                ],
+                "yAxes": {
+                  "left": {
+                    "name": 3
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'yAxes.left.name' must be a string"]
+      },
+      "client": {
+        "chartType": "line",
+        "yAxesLeftNameAbsent": true
+      }
+    },
+    {
+      "name": "#280 yAxes on a pie is refused (checked before pie's early return)",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "sym",
+                  "value": "ret"
+                },
+                "yAxes": {
+                  "left": {
+                    "name": "n"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'yAxes' does not apply to a pie chart"]
+      },
+      "client": {
+        "chartType": "pie",
+        "yAxesAbsent": true
+      }
+    },
+    {
+      "name": "#280 yAxis on a gauge series is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "A",
+                  "column": "ret"
+                },
+                "series": [
+                  {
+                    "id": "a",
+                    "yAxis": "right"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'yAxis' does not apply to a gauge chart"]
+      },
+      "client": {
+        "chartType": "gauge"
+      }
+    },
+    {
+      "name": "#280 histogram: bins beyond a long is refused (Jackson would wrap it); the client clamps to 100",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret",
+                  "bins": 18446744073709551666
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["bins must be an integer in 1..100"]
+      },
+      "client": {
+        "chartType": "histogram",
+        "histogramBins": 100
+      }
+    },
+    {
+      "name": "#280 pie limit beyond an int is refused (it used to wrap); the client clamps to 50",
+      "metadata": {
+        "metadataVersion": "1.4",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "core",
+                  "value": "percent",
+                  "limit": 18446744073709551666
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["integer in 1..50"]
+      },
+      "client": {
+        "chartType": "pie",
+        "pieLimit": 50
+      }
     }
   ]
 }

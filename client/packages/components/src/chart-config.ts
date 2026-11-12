@@ -4,15 +4,43 @@
  * {@link ./table-config}, it lives in `@soliscode/components` — below the shell's interpreter — so
  * the chart depends on no shell types; the shell parses metadata into this shape.
  *
- * Core chart types are `line | area | bar | gauge | pie` (doc 02; features/charts/line-bar-area.md T1).
+ * Core chart types are `line | area | bar | gauge | pie | scatter | histogram` (doc 02;
+ * features/charts/line-bar-area.md T1, scatter.md T28, histogram.md T29).
  * Candlestick moved to the finance panel pack (`finance.candlestick`, ADR-0045 D9). The full
  * ECharts catalog arrives in Phase 2 via an `echartsOptions` pass-through (T2), not modeled here.
  * This is the structural contract; presentation defaults (palette colors, axis fonts, point
  * budgets) are applied by the chart from the active theme, not baked in here.
  */
 
-/** The MVP chart types (features/charts/line-bar-area.md T1). */
-export type ChartType = 'line' | 'area' | 'bar' | 'gauge' | 'pie';
+/** The core chart types (features/charts.md T2). */
+export type ChartType = 'line' | 'area' | 'bar' | 'gauge' | 'pie' | 'scatter' | 'histogram';
+
+/** A value axis a series draws on (features/charts/line-bar-area.md T27, metadata 1.30). */
+export type ChartYAxisSide = 'left' | 'right';
+
+/**
+ * The scatter rows-as-points options (features/charts/scatter.md T28, metadata 1.30): `label` names the
+ * column whose value labels a point in the tooltip, `limit` is the row window (1..1000, default 1000).
+ * Present iff {@link ChartViewConfig.chartType} is `scatter`; below 1.30 it holds the defaults.
+ */
+export interface ScatterBinding {
+  label?: string;
+  limit: number;
+}
+
+/**
+ * The histogram binding (features/charts/histogram.md T29, metadata 1.30): the numeric `column` is
+ * counted into `bins` equal-width bins over the fixed `[min, max]` when both are set, else over the
+ * data's own extent; `limit` is the row window (1..1000, default 1000).
+ */
+export interface HistogramBinding {
+  column: string;
+  bins: number;
+  /** Present with {@link max} only: a fixed range with `min < max` and a finite width. */
+  min?: number;
+  max?: number;
+  limit: number;
+}
 
 /**
  * The gauge single-value binding (features/charts/gauge.md T16, #123): the value of `column` on the row
@@ -56,6 +84,16 @@ export interface ChartSeries {
   format?: string;
   /** Optional fixed color; defaults to the next `--sc-ref-series-*` palette entry when absent. */
   color?: string;
+  /**
+   * The stack group (features/charts/line-bar-area.md T26, metadata 1.30): series sharing a group on
+   * one y axis draw stacked, aligned by the flush onto a shared x grid. Only `line | area | bar`.
+   */
+  stack?: string;
+  /**
+   * The value axis this series draws on (T27, metadata 1.30). Absent means `left`; the interpreter
+   * always materializes it.
+   */
+  yAxis?: ChartYAxisSide;
 }
 
 /** The shared x-axis binding (features/charts.md T9; components/frontend/charts.md). */
@@ -124,6 +162,12 @@ export interface ChartViewConfig {
   gauge?: GaugeBinding;
   /** The T18 category→value snapshot binding; present iff {@link chartType} is `pie` (metadata 1.4). */
   pie?: PieBinding;
+  /** The T28 rows-as-points options; present iff {@link chartType} is `scatter`. */
+  scatter?: ScatterBinding;
+  /** The T29 binding; present iff {@link chartType} is `histogram` and the binding parsed (1.30). */
+  histogram?: HistogramBinding;
+  /** Axis names (T27, metadata 1.30). */
+  yAxes?: { left?: { name?: string }; right?: { name?: string } };
   /**
    * A `chartType` this bundle doesn't know (#123): carried verbatim so the view renders an explicit
    * unsupported-type placeholder NAMING the type — never the old silent default-to-line (the legal

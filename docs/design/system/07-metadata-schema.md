@@ -434,6 +434,26 @@ mirror of `legendPosition`, which gauge and pie validate but ignore (they have n
 (metadataVersion 1.4+, features/charts/pie.md T18) binds
 `pie: { category, value, limit? }` INSTEAD of `xAxis`/`series` — rows-as-slices, top-N by the
 numeric `value` column via the server-sorted subscription window (`limit` 1..50, default 10).
+From **metadataVersion 1.30** (#280): a `scatter` chart (features/charts/scatter.md T28) keeps the
+cartesian `xAxis`/`series` and adds an optional `scatter: { label?, limit? }` (rows-as-points; `label` a
+column of any type but `bytes`, `limit` 1..1000, default 1000); it refuses `seriesKey`, `xAxis.range`,
+`xAxis.ranges`, `series[].stack` and a `category` x. A `histogram` chart (features/charts/histogram.md
+T29) binds `histogram: { column, bins?, min?, max?, limit? }` INSTEAD of `xAxis`/`series` (numeric
+`column`; `bins` 1..100, default 20; `min`/`max` JSON numbers, both or neither, `min < max`; `limit`
+1..1000, default 1000), refusing `xAxis`, `series`, `seriesKey` and unknown keys in its block. A
+`line`/`area`/`bar` series may declare `stack` (a non-empty string; members of one group share a y
+axis) and a `line`/`area`/`bar`/`scatter` series `yAxis: "left" | "right"`, with optional axis names in
+`yAxes: { left?: { name? }, right?: { name? } }` (no unknown keys; `right` only when a series is on the
+right; neither on `gauge`, `pie` or `histogram`) — features/charts/line-bar-area.md T26/T27. Scatter
+also refuses `seriesCap`, `historyDepth`, `maxPoints` and unknown `scatter` keys; histogram refuses
+`seriesCap`, `historyDepth`, `maxPoints` and `yAxes` too (doc 16 G2: no new option accepted and
+ignored; `legendPosition` and `titlePosition` stay legal but inert on types that draw no legend or name,
+the existing rule above).
+Below 1.30 every one of these is refused (*"requires metadataVersion 1.30+"*), the precedent for a new
+chart field (`titlePosition` 1.5, `xAxis.range` 1.7); no bundled or example document below 1.30
+carries `stack`, `yAxis` or `yAxes` (`git grep`; the charts vectors carry them at 1.29 only to pin the
+fence), so the refusal stops nothing from booting. The client honors
+each only from 1.30.
 A form view's config (or a top-level `command`) references a command and lays out its
 parameters. The command is **required** (#287): publish reads `config.command`, falling back to the
 top-level `command` when that is absent, `null` or empty (the order the client reads them), and refuses
@@ -1376,7 +1396,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.29** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.30** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -1389,7 +1409,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
   ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217; **1.19** a view column's
   `searchable` must name a TEXT column, #223; **1.20** a view column's `hidden` — ADR-0042, #230;
   **1.21** a `literal` table param's `value` — ADR-0035 §6, #187; **1.22** panel-pack view types, `bind` and
-  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323; **1.27** a hierarchy table view may not be scoped by params, #324; **1.28** a hierarchy's `parentKey` must name a column of its source table, #325; **1.29** a command's `refreshes`, #316 — each extends ADR-0015): the server
+  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323; **1.27** a hierarchy table view may not be scoped by params, #324; **1.28** a hierarchy's `parentKey` must name a column of its source table, #325; **1.29** a command's `refreshes`, #316; **1.30** the `scatter` and `histogram` chart types, stacked series and a second y axis, #280 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

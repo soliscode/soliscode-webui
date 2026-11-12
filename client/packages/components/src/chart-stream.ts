@@ -9,14 +9,21 @@ import { onNextFrame } from '@soliscode/connection';
 import type { PanelRow, PanelStore, SeriesBuffer } from '@soliscode/connection';
 
 import type { ChartSeries, ChartViewConfig } from './chart-config.js';
+import { binHistogram, finiteOf } from './chart-histogram.js';
+import { alignStack, stackKeyOf, type AlignMember } from './stack-align.js';
 
 /** Default per-key series cap when a `seriesKey` view doesn't set one (matches the subscription window). */
 const DEFAULT_SERIES_CAP = 64;
 
-/** One ECharts data item: `[x, y]` (line/area/bar), a gauge value, or a keyed pie slice. */
+/**
+ * One ECharts data item: `[x, y]` (line/area/bar; `y` is `null` before a stacked member has a value,
+ * T26), a gauge value, a keyed pie slice, or a labelled scatter point (T28).
+ */
 export type ChartDatum =
   | number[]
+  | [number, number | null]
   | number
+  | { value: [number, number]; name?: string }
   | {
       name: string;
       value: number;
@@ -54,6 +61,26 @@ export interface SeriesFeed {
   setClip?(range: { min: number; max: number } | undefined): void;
   /** The newest x this feed holds, or undefined when empty — the chart anchors a trailing range on it. */
   newestX?(): number | undefined;
+  /**
+   * The stack this feed's series belongs to (T26): its group plus its y axis, so a group is never
+   * summed across axes. Absent for an unstacked series. Set together with {@link alignPoints} and
+   * {@link budget}, which the flush aligns the group from instead of {@link renderData}.
+   */
+  readonly stack?: string;
+  /** The raw points inside the clip plus the carry-in, sorted by x (`SeriesBuffer.alignPoints`). */
+  alignPoints?(): AlignMember;
+  /** The feed's effective render budget (`SeriesBuffer.renderBudget`). */
+  budget?(): number;
+  /**
+   * Option members beyond series data that this feed's paint needs (the histogram's bin labels and
+   * its no-data text, T29), merged into the same single `setOption` as the data.
+   */
+  optionPatch?(): Record<string, unknown>;
+  /**
+   * How many of the window's points (scatter: row × series) or values (histogram) this feed could not
+   * draw — the T30 note's second count. Only the row-window feeds implement it.
+   */
+  notDrawn?(): number;
 }
 
 /** A single-column (x, y) series backed by one {@link SeriesBuffer}. */
@@ -61,8 +88,17 @@ class XyFeed implements SeriesFeed {
   constructor(
     readonly id: string,
     private readonly buffer: SeriesBuffer,
-    private readonly off: () => void
+    private readonly off: () => void,
+    readonly stack?: string
   ) {}
+
+  alignPoints(): AlignMember {
+    return this.buffer.alignPoints();
+  }
+
+  budget(): number {
+    return this.buffer.renderBudget;
+  }
 
   get dirty(): boolean {
     return this.buffer.dirty;
@@ -131,7 +167,7 @@ function makeFeed(
     maxPoints: spec.maxPoints,
     keyFilter: spec.keyFilter,
   });
-  return new XyFeed(id, xy.buffer, xy.dispose);
+  return new XyFeed(id, xy.buffer, xy.dispose, stackKeyOf(template));
 }
 
 /**
@@ -446,7 +482,7 @@ export function createSeriesKeyController(
 /** The minimal ECharts surface the flush needs (an `echarts.init` instance satisfies it). */
 export interface ChartTarget {
   setOption(
-    option: { series: { id: string; data: ChartDatum[] }[] },
+    option: { series: { id: string; data: ChartDatum[] }[] } & Record<string, unknown>,
     opts?: { lazyUpdate?: boolean }
   ): void;
 }
@@ -694,13 +730,38 @@ export function createFlushScheduler(
       return;
     }
     const series: { id: string; data: ChartDatum[] }[] = [];
+    let patch: Record<string, unknown> = {};
+    const stacks = new Map<string, SeriesFeed[]>();
     for (const feed of feeds) {
-      if (feed.dirty) {
+      if (feed.stack !== undefined && feed.alignPoints !== undefined) {
+        const group = stacks.get(feed.stack);
+        if (group === undefined) {
+          stacks.set(feed.stack, [feed]);
+        } else {
+          group.push(feed);
+        }
+      } else if (feed.dirty) {
         series.push({ id: feed.id, data: feed.renderData() });
+        patch = { ...patch, ...feed.optionPatch?.() };
       }
     }
+    // A stack group repaints WHOLE when any member changed (T26): every member's aligned array depends
+    // on every other member's x values. alignPoints consumes each member's dirty flag.
+    for (const group of stacks.values()) {
+      if (!group.some((feed) => feed.dirty)) {
+        continue;
+      }
+      const budget = Math.max(2, ...group.map((feed) => feed.budget?.() ?? 2));
+      const aligned = alignStack(
+        group.map((feed) => feed.alignPoints?.() ?? { points: [] }),
+        budget
+      );
+      group.forEach((feed, i) => {
+        series.push({ id: feed.id, data: aligned[i] ?? [] });
+      });
+    }
     if (series.length > 0) {
-      target.setOption({ series }, { lazyUpdate: true });
+      target.setOption({ ...patch, series }, { lazyUpdate: true });
     }
   };
 
@@ -721,6 +782,128 @@ export function createFlushScheduler(
       disposed = true;
       cancelWake?.();
       cancelWake = undefined;
+    },
+  };
+}
+
+/**
+ * A scatter series' rows-as-points feed (features/charts/scatter.md T28): every windowed row is one
+ * point at `(x, column)`, identified by its row — so two rows at one x are two points, which the
+ * x-keyed `update`-mode buffers of the static path would merge into one. Current-value semantics: a
+ * point moves with its row and leaves with it. A point with a missing or non-finite coordinate is not
+ * drawn and is counted ({@link SeriesFeed.notDrawn}).
+ */
+export function createScatterFeed(
+  store: PanelStore,
+  template: ChartSeries,
+  id: string,
+  spec: { x: string; xMicrosToMillis?: boolean; label?: string },
+  onDirty: () => void
+): SeriesFeed | null {
+  const column = template.column;
+  if (column === undefined) {
+    return null;
+  }
+  let points: ChartDatum[] = [];
+  let skipped = 0;
+  let dirtyFlag = true;
+  const read = (): void => {
+    const next: ChartDatum[] = [];
+    let missing = 0;
+    for (const row of store.rows()) {
+      const rawX = finiteOf(row.fields[spec.x]);
+      const y = finiteOf(row.fields[column]);
+      if (rawX === undefined || y === undefined) {
+        missing += 1;
+        continue;
+      }
+      const x = spec.xMicrosToMillis === true ? rawX / 1000 : rawX;
+      const label = spec.label === undefined ? undefined : row.fields[spec.label];
+      next.push(label === undefined ? { value: [x, y] } : { value: [x, y], name: String(label) });
+    }
+    points = next;
+    skipped = missing;
+    dirtyFlag = true;
+    onDirty();
+  };
+  const off = store.onChange(read);
+  read();
+  return {
+    id,
+    get dirty(): boolean {
+      return dirtyFlag;
+    },
+    renderData(): ChartDatum[] {
+      dirtyFlag = false;
+      return points;
+    },
+    setWindow(): void {
+      // No point budget: the row window bounds the points. A re-init re-seeds empty data, so stay
+      // re-suppliable (the gauge's #123-review lesson).
+      dirtyFlag = true;
+    },
+    notDrawn: () => skipped,
+    dispose(): void {
+      off();
+    },
+  };
+}
+
+/**
+ * The histogram's feed (features/charts/histogram.md T29): bins the windowed rows' `column` values and
+ * paints the counts together with their labels and the no-data toggle through
+ * {@link SeriesFeed.optionPatch} — the labels move with the data extent, and a chart re-init (a theme
+ * switch) resets `xAxis.data`, so both ride EVERY paint rather than only a change.
+ */
+export function createHistogramFeed(
+  store: PanelStore,
+  binding: { column: string; bins: number; min?: number; max?: number },
+  seriesId: string,
+  noDataId: string,
+  textColor: () => string | undefined,
+  onDirty: () => void
+): SeriesFeed {
+  let bins = binHistogram([], binding);
+  let dirtyFlag = true;
+  const read = (): void => {
+    bins = binHistogram(
+      store.rows().map((row) => row.fields[binding.column]),
+      binding
+    );
+    dirtyFlag = true;
+    onDirty();
+  };
+  const off = store.onChange(read);
+  read();
+  return {
+    id: seriesId,
+    get dirty(): boolean {
+      return dirtyFlag;
+    },
+    renderData(): ChartDatum[] {
+      dirtyFlag = false;
+      return bins.counts.map((value, i) => ({ name: bins.intervals[i] ?? '', value }));
+    },
+    optionPatch(): Record<string, unknown> {
+      const counted = bins.counts.some((count) => count > 0);
+      const fill = textColor();
+      return {
+        xAxis: { data: bins.labels },
+        graphic: [
+          {
+            id: noDataId,
+            invisible: counted,
+            ...(fill !== undefined ? { style: { fill } } : {}),
+          },
+        ],
+      };
+    },
+    setWindow(): void {
+      dirtyFlag = true;
+    },
+    notDrawn: () => bins.notCounted,
+    dispose(): void {
+      off();
     },
   };
 }

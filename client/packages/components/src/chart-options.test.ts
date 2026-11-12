@@ -42,7 +42,7 @@ describe('buildChartOption', () => {
 
     expect(option.animation).toBe(false);
     expect(option.xAxis).toEqual({ type: 'time' });
-    expect(option.yAxis).toEqual({ type: 'value', scale: true });
+    expect(option.yAxis).toEqual([{ type: 'value', scale: true }]);
     expect(option.tooltip).toMatchObject({ trigger: 'axis', axisPointer: { type: 'cross' } });
     // Explicit slider geometry (#112/#117): the default-bottom legend owns 0..26, so the
     // slider band sits above it at 34..50, below the contained axis labels.

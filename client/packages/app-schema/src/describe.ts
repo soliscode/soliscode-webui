@@ -51,7 +51,7 @@ const ref = (name: string): Described => ({ $ref: `#/$defs/${name}` });
 
 /** Completion lists. Hand-kept; a stale one costs a suggestion, never a false error. */
 const SUGGESTIONS = {
-  chartTypes: ['line', 'area', 'bar', 'gauge', 'pie'],
+  chartTypes: ['line', 'area', 'bar', 'gauge', 'pie', 'scatter', 'histogram'],
   settingTypes: [
     'string',
     'integer',
@@ -224,8 +224,29 @@ const viewConfig = obj(
         id: leaf('The series id.'),
         name: leaf('The legend name.'),
         column: leaf('The y column.'),
+        stack: leaf(
+          'The stack group: series sharing one on the same y axis draw stacked (line, area, bar; 1.30).'
+        ),
+        yAxis: leaf('The value axis the series draws on (1.30).', ['left', 'right']),
       })
     ),
+    yAxes: obj('A chart: names for its value axes (1.30).', {
+      left: obj('The left axis.', { name: leaf("The axis's name.") }),
+      right: obj('The right axis; only when a series draws on it.', {
+        name: leaf("The axis's name."),
+      }),
+    }),
+    scatter: obj('A scatter: its row-window options (1.30).', {
+      label: leaf('The column whose value labels a point in the tooltip.'),
+      limit: leaf('The most rows drawn, 1..1000 (default 1000).'),
+    }),
+    histogram: obj('A histogram binding (1.30).', {
+      column: leaf('The numeric column counted into bins.'),
+      bins: leaf('The number of equal-width bins, 1..100 (default 20).'),
+      min: leaf('The low end of a fixed range, with max.'),
+      max: leaf('The high end of a fixed range, with min.'),
+      limit: leaf('The most rows counted, 1..1000 (default 1000).'),
+    }),
     seriesKey: leaf('A chart: the column whose values split the data into series.'),
     seriesCap: leaf('A chart: the most series drawn.'),
     historyDepth: leaf('A chart: points kept per series.'),
@@ -345,7 +366,7 @@ const document: Described = obj(
     $schema: leaf('This schema, for editors. Publish ignores it.'),
     metadataVersion: leaf(
       'The document format version, `1.<minor>` (doc 07 §Versioning). Publish refuses one it does not know.',
-      ['1.29']
+      ['1.30']
     ),
     app: obj('The application.', {
       id: leaf('The application id.'),

@@ -79,6 +79,71 @@ explicit centered no-data state (the default draws an equal-slice pie from all-z
 The sort joins the readopt identity **by value** (a serialized sort key beside the serialized
 filter — a reference compare of fresh arrays would needs-reload every readopt).
 
+**Scatter, histogram, stacking and the second axis (#280).** Four mechanisms, each on a seam that
+already exists:
+
+- *Row-window feeds* (T28–T30). Scatter and histogram read `PanelStore.rows()` on `onChange`, as the pie
+  feed does, instead of binding `SeriesBuffer`s: the static cartesian path binds `update`-mode buffers
+  keyed BY x (`createSeriesFeeds` → `store.series({mode:'update'})`; `SeriesBuffer.keyed` is a
+  `Map<x, y>`), which would merge two rows at one x into one point. `buildChartSubscribeSpec` gains
+  their branch, `first: 0, last: limit − 1`, no sort and no filter (the link overlay may add one). A
+  scatter feed per declared series emits `{ value: [x, y], name: label }` items, so `ChartDatum` widens
+  by that shape; scatter keeps the cartesian scaffold (`registerChartType('scatter', …)`, item tooltip)
+  but mounts its own feeds, so it is a third branch at mount beside the `seriesKey` controller and
+  `createSeriesFeeds`. The histogram is a whole-option type (`registerChartOptionBuilder`) whose bin
+  edges are computed in the feed by a pure `binHistogram(values, { bins, min?, max? })` →
+  `{ labels, intervals, counts, notCounted }`; because its category labels change whenever the data
+  extent does, the flush needs more than series data, so `SeriesFeed` gains an optional
+  `optionPatch()` (the histogram returns `{ xAxis: { data: labels }, graphic: [<the no-data text's
+  visibility and theme colour>] }`) that the flush merges into the same single
+  `setOption`, and `ChartTarget.setOption` widens to carry it. `ScatterChart` joins the tree-shaken
+  `echarts.use` set (a bundle line item every app pays, recorded here as the gauge and pie were); the
+  histogram is a `BarChart`, already in the set.
+- *The T30 note.* Each row-window feed counts the points it could not draw; the chart sums them
+  across its feeds and pairs them with the store's `size()` and `total()` (`createRowNoteReporter`);
+  `SolisChart` takes an optional `onRowNote(note | undefined)` callback, which `chart-view` turns into a
+  band below the chart in the panel's content host (the range control's shape, T24). The callback fires
+  only when the note's text changes, not per frame.
+- *Stack alignment* (T26). A series feed carries the stack key it was built from (`stack?: string`,
+  the group plus the y axis, from its template; fan-out instances inherit it), and an x/y feed gains
+  `alignPoints()`: its retained points inside the clip plus the carry-in point at or before the clip's
+  minimum, sorted by x, read from a new `SeriesBuffer.alignPoints()` (not `renderData()`, which has
+  already clipped away the carry-in and LTTB-thinned the rest), and `budget()`, the buffer's effective
+  render budget. The flush groups feeds by stack key; for a group with any dirty member it reads every
+  member's `alignPoints()`, aligns them with a pure `alignStack(members, budget)` (the clip is already applied by each
+  member's `alignPoints()`; a union
+  grid inside the clip: shared outright on one sampling clock, else a pairwise merge of the sorted
+  members; as-of values by a per-member cursor, `null` before a member's
+  first point, even thinning to the largest member budget keeping the newest x), consumes every
+  member's dirty flag, and sends each member's aligned array. Unstacked feeds take the existing path
+  untouched. The per-flush cost is benchmarked at demo-system's size (line-bar-area.md T26 §Cost). A member evicted from the fan-out leaves the
+  group at the next flush; `syncLiveSeries` already re-windows and flushes every survivor, so the
+  group realigns in that same synchronous flush.
+- *The second axis* (T27). The per-series builders gain the template's axis and set `yAxisIndex: 1` for
+  `right`; `buildChartOption` emits `yAxis` as an array, `[left]` or `[left, right]`, the right one with
+  `splitLine: { show: false }`, each with `scale: false` when it carries a stack group, and an axis
+  `name` with its band in the grid's top inset only when one is declared. The stacked line/area
+  builders add `step` (T26).
+- *Client guards* (scatter.md, histogram.md §Mechanism and guards). `interpretChartConfig` learns
+  `scatter` and `histogram` in `CHART_TYPES`, a `v130` gate in `SchemaGates`, and the clamps. Refused
+  config is closed off at ONE site, the interpreter: for a scatter or a histogram it does not carry
+  `seriesKey`, `seriesCap`, `maxPoints`, `xAxis.range` or `xAxis.ranges` into the `ChartViewConfig`, and
+leaves `historyDepth` at its default (a required field, read by nothing on these types)
+  (and a histogram no `series` or `xAxis.column` either). Guarding each consumer instead would have
+  to find every reader of `config.seriesKey`, and there are at least five: the controller
+  (`solis-chart.tsx`), the `seriesCap` window (`buildChartSubscribeSpec`), `buildChartOption`'s
+  `isSeriesKeyed` (which emits no static skeletons, so the chart would be blank), `chartHistoryBinding`
+  (`interpreter.ts`), and the link overlay's `repoint` skip (`chart-view.tsx`). The vectors pin it
+  (`seriesKeyAbsent`, `xAxisRangeSpansAbsent` on the refused cases). Separately, the range control's
+  exclusion (`chart-view.tsx`, today gauge and pie) covers scatter and histogram, and the histogram
+  joins `isNonCartesian`, since both are decided by type rather than by config.
+
+Server side, every chart rule now lives in `ChartRules` beside `ChartColumns`: `validateChart` and the
+x-axis range, `legendPosition`, `titlePosition`, gauge and pie rules moved there with the 1.30 ones, and
+`MetadataValidator` builds one in a line. `MetadataValidator.java` was 1994 lines against Checkstyle's
+`FileLength` limit of 2000 and is 1647 after the move. The stack, `yAxis` and `yAxes` checks run for
+every chart type, before the gauge and pie returns.
+
 **The gauge subscription is a server-filtered one-row window.** `keyFilter` is a client-side
 `PanelStore.series()` binding option and CANNOT scope a subscription; an unfiltered
 `first:0,last:0` window is the first row in record-key order — for the demo's `cpu` table that

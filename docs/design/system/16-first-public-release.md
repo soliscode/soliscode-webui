@@ -74,12 +74,12 @@ Status as of 2026-10-28, established from `app-shell.tsx` `mountViewContent` (th
 | Data grid (`table`): sort, filter, search, column chooser, column groups, tree rows (`hierarchy`), row actions, inline edit | core | **have** | publish-time column checks (G2) |
 | Record view (`record`): one row as label/value pairs | core | **have** | none |
 | Form (`form`): command parameters as fields, validated, with the command lifecycle | core | **have**, partial | see *Forms* |
-| Line, area and bar charts (`chart`) | core | **have** | stacked series; a second y-axis; publish-time column checks (today only gauge and pie check columns) |
+| Line, area and bar charts (`chart`) | core | **have** | **done** (#280): stacked series (T26) and a second y-axis (T27), metadata 1.30; publish-time column checks done in #272 (T9) |
 | Pie or donut chart (`chart`) | core | **have** | none |
 | Gauge (`chart`) | core | **have** | none |
 | KPI or stat tile: one value, its change, a trend line | core | **gap** | new view type, on the public contract (G4) |
-| Scatter chart | core | **gap** | new chart type |
-| Histogram | core | **gap** | new chart type |
+| Scatter chart | core | **done** (#280) | [features/charts/scatter.md](../features/charts/scatter.md), metadata 1.30 |
+| Histogram | core | **done** (#280) | [features/charts/histogram.md](../features/charts/histogram.md), metadata 1.30 |
 | Text or Markdown panel | core | **gap** | new view type, on the public contract (G4). The Markdown is rendered without raw HTML, images follow the asset-ref rule (ADR-0026), and links are limited to `https:` and same-origin paths. |
 | Event log (`sc-event-log`) | core | **have** | **done** (#282): enabled from metadata, `chrome.eventLog` (ADR-0049) |
 | Notification centre | core | **have** | none |

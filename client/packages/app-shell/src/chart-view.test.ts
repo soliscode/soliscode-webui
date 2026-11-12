@@ -198,6 +198,96 @@ describe('buildChartSubscribeSpec', () => {
   it('falls back to the default window when seriesKey is set without a cap', () => {
     expect(buildChartSubscribeSpec('prices', chartConfig({ seriesKey: 'symbol' })).last).toBe(63);
   });
+
+  it('windows a scatter to its row limit, unsorted and unfiltered (#280 T30)', () => {
+    expect(
+      buildChartSubscribeSpec(
+        'prices',
+        chartConfig({ chartType: 'scatter', scatter: { limit: 250 } })
+      )
+    ).toEqual({ tableRef: 'prices', first: 0, last: 249, cadenceMs: 100 });
+  });
+
+  it('windows a histogram to its row limit, and to the default without a binding', () => {
+    expect(
+      buildChartSubscribeSpec(
+        'prices',
+        chartConfig({
+          chartType: 'histogram',
+          histogram: { column: 'price', bins: 5, limit: 40 },
+        })
+      )
+    ).toEqual({ tableRef: 'prices', first: 0, last: 39, cadenceMs: 100 });
+    expect(buildChartSubscribeSpec('prices', chartConfig({ chartType: 'histogram' })).last).toBe(
+      999
+    );
+  });
+});
+
+/** The child-index path from `node` to the SolisChart element, or undefined when it is absent. */
+function pathToChart(node: unknown, path: number[] = []): number[] | undefined {
+  if (typeof node !== 'object' || node === null) {
+    return undefined;
+  }
+  const element = node as { type?: unknown; props?: { children?: unknown } };
+  if (element.type === SolisChart) {
+    return path;
+  }
+  const children = element.props?.children;
+  const list = Array.isArray(children) ? children : [children];
+  for (let i = 0; i < list.length; i += 1) {
+    const found = pathToChart(list[i], [...path, i]);
+    if (found !== undefined) {
+      return found;
+    }
+  }
+  return undefined;
+}
+
+describe('mountChartView: the T30 note band (#280)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('adds and removes the note below the chart without moving the chart in the tree', async () => {
+    const h = makeHarness();
+    const container = document.createElement('div');
+    mountChartView(
+      container,
+      chartView({ chartConfig: chartConfig({ chartType: 'scatter', scatter: { limit: 10 } }) }),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      host,
+      visibility
+    );
+    const first = renderedElement(h.root, 0);
+    const chartPath = pathToChart(first);
+    expect(chartPath).toBeDefined();
+    const chart = (() => {
+      let node: unknown = first;
+      for (const i of chartPath ?? []) {
+        const children = (node as { props: { children: unknown } }).props.children;
+        node = Array.isArray(children) ? children[i] : children;
+      }
+      return node as ReactElement<{ onRowNote?: (note: unknown) => void }>;
+    })();
+    const onRowNote = chart.props.onRowNote;
+    expect(onRowNote).toBeDefined();
+
+    onRowNote?.({ kind: 'points', shown: 10, total: 30, notDrawn: 0 });
+    await Promise.resolve();
+    const withNote = h.root.render.mock.calls.at(-1)?.[0] as ReactElement;
+    // A moved SolisChart remounts, and its unmount disposes the store this mount owns.
+    expect(pathToChart(withNote)).toEqual(chartPath);
+    expect(JSON.stringify(withNote.props)).toContain('"shown":10');
+
+    onRowNote?.(undefined);
+    await Promise.resolve();
+    const cleared = h.root.render.mock.calls.at(-1)?.[0] as ReactElement;
+    expect(pathToChart(cleared)).toEqual(chartPath);
+    expect(JSON.stringify(cleared.props)).not.toContain('"shown"');
+  });
 });
 
 describe('mountChartView', () => {
