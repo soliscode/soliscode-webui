@@ -444,10 +444,13 @@ T29) binds `histogram: { column, bins?, min?, max?, limit? }` INSTEAD of `xAxis`
 `line`/`area`/`bar` series may declare `stack` (a non-empty string; members of one group share a y
 axis) and a `line`/`area`/`bar`/`scatter` series `yAxis: "left" | "right"`, with optional axis names in
 `yAxes: { left?: { name? }, right?: { name? } }` (no unknown keys; `right` only when a series is on the
-right) — features/charts/line-bar-area.md T26/T27. Below 1.30 `scatter` and `histogram` are refused
-(*"requires metadataVersion 1.30+"*, the gauge/pie precedent), while `stack`, `yAxis` and `yAxes` are
-ignored on both sides rather than refused, so a bundled 1.29 document that happens to carry one keeps
-booting (the 1.26/1.29 fencing precedent).
+right; neither on `gauge`, `pie` or `histogram`) — features/charts/line-bar-area.md T26/T27. Scatter
+also refuses `seriesCap`, `historyDepth`, `maxPoints` and unknown `scatter` keys; histogram refuses
+`seriesCap`, `historyDepth`, `maxPoints` and `yAxes` too (doc 16 G2: no option accepted and ignored).
+Below 1.30 every one of these is refused (*"requires metadataVersion 1.30+"*), the precedent for a new
+chart field (`titlePosition` 1.5, `xAxis.range` 1.7); no bundled, example or vector document carries
+`stack`, `yAxis` or `yAxes` (`git grep`), so the refusal stops nothing from booting. The client honors
+each only from 1.30.
 A form view's config (or a top-level `command`) references a command and lays out its
 parameters. The command is **required** (#287): publish reads `config.command`, falling back to the
 top-level `command` when that is absent, `null` or empty (the order the client reads them), and refuses

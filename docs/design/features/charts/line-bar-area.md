@@ -32,35 +32,71 @@ these types' spec); T-numbers are globally scoped to the charts area.
   evicts per buffer, and LTTB keeps different points from each series. A category x, the only kind
   ECharts aligns, is not plottable (T21).
 
-  So before each paint the flush aligns every stack group onto one shared x grid:
-  - the grid is the sorted union of the members' rendered x values (after the range clip and
-    downsampling each member already had); when it is longer than the render budget (2 × the panel
-    width in px, the `SeriesBuffer` budget, or `maxPoints` when set) it is thinned evenly by
-    position to the budget, always keeping the newest x;
-  - each member's value at a grid x is its **as-of** value: its latest point at or before that x.
-    That is the current-value semantics the data plane already has (a conflated row holds its value
-    until the next update), so a member that did not sample at a grid x still contributes what it
-    held then. Before a member's first point it is `null`, which ECharts leaves out of the stack
-    (measured: with `[null, 20]` in the middle of three aligned members, the top member stacks to
-    100 + 1, not to NaN);
+  So before each paint the flush aligns every stack group onto one shared x grid, from the members'
+  RAW retained points, not from what they would render on their own (round 1 of the design review:
+  aligning LTTB output gives a member its previous KEPT point where an exact retained sample existed,
+  and aligning clipped output drops every member that has no sample at the window's left edge):
+  - each member contributes its retained points inside the active range clip, **plus the last point at
+    or before the clip's minimum** (the carry-in: the value the member held when the window opens),
+    sorted by x (an `update`-mode member is a `Map` in insertion order, `series-buffer.ts`
+    `renderData`, so sorting is not optional). With no active range, all retained points;
+  - the grid is the sorted union of the members' x values inside the clip (a carry-in's own x is
+    outside it and is not a grid point), found by a k-way merge;
+  - each member's value at a grid x is its **as-of** value: its latest point at or before that x. That
+    is the data plane's current-value semantics (a conflated row holds its value until the next
+    update), so a member that did not sample at a grid x contributes what it held then, and never a
+    value nobody measured. Before a member's first point (and with no carry-in) it is `null`, which
+    ECharts leaves out of the stack (measured: with `[null, 20]` in the middle of three aligned
+    members, the top member stacks to 100 + 1, not to NaN);
+  - when the grid is longer than the group's render budget it is thinned evenly by position, always
+    keeping the newest x, and the as-of values are read at the kept grid points. The budget is the
+    largest of the members' own effective budgets (`SeriesBuffer`'s budget, which `setWindow` sets to
+    2 × the panel width: after mount the `maxPoints` option no longer reaches it,
+    `series-buffer.ts` `setWindow`, a separate defect filed as a follow-up);
   - all members of a group repaint together, even when only one changed, because every member's
     aligned array depends on every other member's x values.
 
+  **Stacked members draw as steps.** As-of values are held values, so a stacked `line`/`area` member
+  is drawn with ECharts' `step` (the variant that holds a value until the next point; which of
+  `start`/`end` that is gets measured at implementation and recorded here). Drawing held values with
+  linear segments would show a slope between two grid points that no member had. The same series
+  unstacked keeps its linear line: this is a deliberate difference, and the reason is that only the
+  stacked drawing is built from held values. `bar` is unaffected.
+
+  **An axis carrying a stack includes zero** (`scale: false`): an area fills down to the axis
+  minimum, so a scaled axis whose minimum sits above zero would cut off the bottom band and the
+  bands would stop showing their shares. An axis with no stack keeps `scale: true`.
+
+  **Cost.** With k members of up to n retained points each (n ≤ `historyDepth`), the merge is
+  O(k·n·log k) and the as-of read O(k·n + k·B) for a budget B, once per flush in which a member
+  changed. demo-system's stacked chart is the bound to measure: 128 core members at `historyDepth`
+  600, a 100 ms cadence. A benchmark at that size (`chart-stream` bench, beside `panel-store.bench.ts`)
+  records the per-flush time here at implementation; the design's budget is that it stays under 4 ms,
+  a quarter of a 60 Hz frame.
+
   The tooltip shows each member's own as-of value, not the running total: ECharts' default series
   tooltip reads `series.getRawValue(dataIndex)` (`lib/component/tooltip/seriesFormatTooltip.js` line
-  55), and the stacked sum lives in a separate calculated dimension (`stackResultDimension`). An unstacked series on the same chart is not aligned and
-  paints exactly as before.
+  55), and the stacked sum lives in a separate calculated dimension (`stackResultDimension`). An
+  unstacked series on the same chart is not aligned and paints exactly as before.
 
   Publish refuses: a non-string or empty `stack`; `stack` on any chart type but `line`, `area`,
-  `bar`; two members of one group on different y axes (T27: a sum of values in different units).
+  `bar` (including `gauge` and `pie`, whose validators return early, so the check runs before those
+  returns); two members of one group on different y axes (T27: a sum of values in different units);
+  and `stack` below metadata 1.30 (*"requires metadataVersion 1.30+"*, the `titlePosition` 1.5 and
+  `xAxis.range` 1.7 precedent for a new chart field; no bundled, example or vector document carries
+  one, `git grep '"stack"'`, so the refusal stops nothing from booting). The client honors `stack`
+  only from 1.30 and ignores it below.
 - T27. **A second y axis** (#280, metadata 1.30). A series may declare `yAxis: "left" | "right"`
   (default `left`), on `line`, `area`, `bar` and `scatter`. When any series is on the right, the chart
-  draws a second value axis on the right with `scale: true` like the left one and no split lines of its
-  own (two sets of grid lines over one plot area read as one misaligned set). The view config may name
+  draws a second value axis on the right (`scale: true`, or `false` when it carries a stack, T26) and
+  no split lines of its own (two sets of grid lines over one plot area read as one misaligned set). The view config may name
   the axes: `yAxes: { "left": { "name": "Bytes" }, "right": { "name": "%" } }`; a name is drawn beside
   its axis. Publish refuses a `yAxis` value other than the two, a non-string `name`, an unknown key in
   `yAxes` or in either side's block, and a `yAxes.right` block when no series is on the right (a named
-  axis that nothing draws on). With `seriesKey`, every instance of a template inherits its axis.
+  axis that nothing draws on), `yAxis`/`yAxes` on `gauge`, `pie` and `histogram` (they have no
+  value axis to put a series on), and both keys below 1.30 (the `stack` precedent above). With
+  `seriesKey`, every instance of a template inherits its axis. The client honors them only from 1.30;
+  an unknown `yAxis` value draws on the left (pinned divergence).
 
   The band stack (T13, #112, #117) is unchanged: `containLabel: true` already reserves label width on
   both sides, and the legend, axis labels and zoom slider keep their own strips. An axis name sits
@@ -69,8 +105,11 @@ these types' spec); T-numbers are globally scoped to the charts area.
 
 ## Consumers
 
-Stacking and the second axis: demo-system gets a stacked per-core CPU area (the `cpu` table fanned out
-by `core`) and a memory chart with used bytes on the left axis and used percent on the right.
+Stacking and the second axis: demo-system gets a stacked per-core CPU area over a new cores-only
+virtual table, `cpu-cores` (a `filter` stage over `cpu`, `core != "total"`). The `cpu` table carries
+the aggregate row `total` (`OshiSystemSampler.TOTAL_CORE`, which the CPU gauge binds), and stacking it
+on the cores it already sums would double the total. And a memory chart with used bytes on the left
+axis and used percent on the right.
 
 Everywhere — the Market watchlist price chart, demo-system's per-core CPU (line) and memory
 (area) charts, and the dev-harness suites.

@@ -37,16 +37,43 @@ scoped to the charts area.
     timestamp, y numeric. A `timestamp` x converts micros to millis exactly as the line path does
     (`microsToMillis`, #111).
   - **What scatter refuses at publish** (each would be accepted and do nothing, or do something
-    misleading): `seriesKey` (grouping points by a column is a follow-up, recorded on the issue);
-    `xAxis.range` / `xAxis.ranges` (a trailing window anchored on the newest x has no meaning for a
-    population of current rows); `series[].stack` (T26; stacking dots is meaningless). A second y axis
-    (T27) is allowed.
+    misleading, which doc 16 G2 forbids): `seriesKey` and `seriesCap` (grouping points by a column is a
+    follow-up, recorded on the issue); `historyDepth` and `maxPoints` (there is no history and nothing
+    is downsampled); `xAxis.range` / `xAxis.ranges` (a trailing window anchored on the newest x has no
+    meaning for a population of current rows); `series[].stack` (T26; stacking dots is meaningless);
+    an unknown key in the `scatter` block. A second y axis (T27) is allowed.
 - **Rendering.** An ECharts `scatter` series per declared series inside the cartesian scaffold (grid,
   axes, legend, `inside` + slider x zoom), `animation: false`, symbol size 6. The tooltip is
   `trigger: 'item'`, not the cartesian `axis` crosshair: an axis tooltip on a value x snaps to the
   nearest x and lists every series there, which for a scatter is an arbitrary set of unrelated dots.
-  Non-finite coordinates are skipped and counted in the T30 note.
+  A point with an absent, null or non-finite coordinate is not drawn and is counted in the T30 note.
+  The count is of POINTS (row × series), since one row can be drawn in one series and not in
+  another; the note reads "*n* points not drawn".
 - **Linking.** A link `filter`/`resubscribe` overlay is allowed, as for pie: it scopes the population.
+
+## Mechanism and guards
+
+Implementation design: [components/frontend/charts](../../components/frontend/charts.md) §Internal
+design (row-window feeds). The type and its block are new in **metadataVersion 1.30**.
+
+| Field | Server (publish) | Client (lenient, ADR-0015) |
+|---|---|---|
+| `chartType: "scatter"` below 1.30 | refused, *"requires metadataVersion 1.30+"* | the type is known (it renders), the `scatter` block is not honored: defaults apply (the pie's v14 precedent) |
+| `xAxis.column` | required; numeric or timestamp (T9); source and virtual tables | missing → no points |
+| `xAxis.type: "category"` | refused | the category axis is drawn and no point plots (T21: x converts through `toNum`) |
+| `series[].column` | required, numeric | missing → that series draws nothing |
+| `scatter.label` | optional; a declared column of any type but `bytes`; must be a string | non-string → no label |
+| `scatter.limit` | integer 1..1000 | clamped into 1..1000 and truncated (pinned divergence, the pie precedent) |
+| unknown `scatter` key | refused | ignored |
+| `seriesKey`, `seriesCap`, `historyDepth`, `maxPoints` | refused | ignored: a scatter never takes the `seriesKey` controller path or its `seriesCap` window |
+| `xAxis.range`, `xAxis.ranges` | refused | ignored: no range control is mounted (the gauge/pie exclusion in `chart-view` extends to scatter) |
+| `series[].stack` | refused | ignored |
+| `series[].yAxis`, `yAxes` | T27's rules | T27's rules |
+
+Vector cases (`metadata/vectors/charts`): accept (source table, and a virtual table through
+`virtualSchemas`); the 1.29 fence; missing x; unknown, string-typed and bytes-typed bindings (x, y,
+label); a category x; `limit` 0, 1001 and 2.5; a non-string label; an unknown block key; each refused
+cartesian key above; a right-axis series accepted.
 
 ## Consumers
 

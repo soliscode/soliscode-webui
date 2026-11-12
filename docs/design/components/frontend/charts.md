@@ -98,23 +98,35 @@ already exists:
   `setOption`, and `ChartTarget.setOption` widens to carry it. `ScatterChart` joins the tree-shaken
   `echarts.use` set (a bundle line item every app pays, recorded here as the gauge and pie were); the
   histogram is a `BarChart`, already in the set.
-- *The T30 note.* Each row-window feed counts `shown`, `total` (`store.total()`) and `excluded`;
+- *The T30 note.* Each row-window feed counts the points it could not draw; the chart sums them
+  across its feeds and pairs them with the store's `rows().length` and `total()`;
   `SolisChart` takes an optional `onRowNote(note | undefined)` callback, which `chart-view` turns into a
   band below the chart in the panel's content host (the range control's shape, T24). The callback fires
   only when the note's text changes, not per frame.
 - *Stack alignment* (T26). A series feed carries the stack key it was built from (`stack?: string`,
-  the group plus the y axis, from its template; fan-out instances inherit it). The flush groups the
-  dirty feeds by that key; for a group with any dirty member it renders EVERY member, aligns them with
-  a pure `alignStack(members, budget)` (union grid, even thinning to the budget keeping the newest x,
-  as-of values, `null` before a member's first point), and sends each member's aligned array. The
-  budget is `maxPoints` when set, else 2 × the chart element's width, the same budget `SeriesBuffer`
-  uses. Unstacked feeds take the existing path untouched. A member evicted from the fan-out leaves the
+  the group plus the y axis, from its template; fan-out instances inherit it), and an x/y feed gains
+  `alignPoints()`: its retained points inside the clip plus the carry-in point at or before the clip's
+  minimum, sorted by x, read from a new `SeriesBuffer.alignPoints()` (not `renderData()`, which has
+  already clipped away the carry-in and LTTB-thinned the rest), and `budget()`, the buffer's effective
+  render budget. The flush groups feeds by stack key; for a group with any dirty member it reads every
+  member's `alignPoints()`, aligns them with a pure `alignStack(members, clipMin, budget)` (k-way
+  merged union grid inside the clip, as-of values by a per-member cursor, `null` before a member's
+  first point, even thinning to the largest member budget keeping the newest x), consumes every
+  member's dirty flag, and sends each member's aligned array. Unstacked feeds take the existing path
+  untouched. The per-flush cost is benchmarked at demo-system's size (line-bar-area.md T26 §Cost). A member evicted from the fan-out leaves the
   group at the next flush; `syncLiveSeries` already re-windows and flushes every survivor, so the
   group realigns in that same synchronous flush.
 - *The second axis* (T27). The per-series builders gain the template's axis and set `yAxisIndex: 1` for
   `right`; `buildChartOption` emits `yAxis` as an array, `[left]` or `[left, right]`, the right one with
-  `splitLine: { show: false }`, and an axis `name` with its band in the grid's top inset only when one
-  is declared.
+  `splitLine: { show: false }`, each with `scale: false` when it carries a stack group, and an axis
+  `name` with its band in the grid's top inset only when one is declared. The stacked line/area
+  builders add `step` (T26).
+- *Client guards* (scatter.md, histogram.md §Mechanism and guards). `interpretChartConfig` learns
+  `scatter` and `histogram` in `CHART_TYPES`, a `v130` gate in `SchemaGates`, and the clamps. The
+  lenient paths that would otherwise leak refused config into rendering are closed at mount: a
+  scatter never builds the `seriesKey` controller (`solis-chart.tsx`) or takes the `seriesCap` window
+  (`buildChartSubscribeSpec`); the range control's exclusion (`chart-view.tsx`, today gauge and pie)
+  covers scatter and histogram; the histogram joins `isNonCartesian`.
 
 Server side, the 1.30 rules live in a new `ChartRules` class beside `ChartColumns`, called from
 `validateChart`: `MetadataValidator.java` is 1994 lines against Checkstyle's `FileLength` limit of 2000

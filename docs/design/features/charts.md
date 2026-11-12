@@ -186,7 +186,7 @@ New T-numbers are allocated HERE (globally scoped anchors; allocated: T1–T30, 
   - **The window is FROZEN for the read** (`gte cutoff` *and* `lte anchor`), because it is then
     paged, and a window whose end kept moving would make pages overlap or skip.
   - **Paging is by VIEWPORT OFFSET, not by time slice.** `maxViewportRows` bounds one read
-    (`ResumableSession.mapViewport` clamps rather than rejects), so a window wider than the cap needs
+    (`SubscribeMapping.viewport` clamps rather than rejects), so a window wider than the cap needs
     several reads. Slicing by time would lose rows: sort ties break by record key, so samples sharing
     a timestamp across series can be split across a boundary and dropped. The effective page size is
     **detected** from the first page rather than assumed — the client does not know the server's cap,
@@ -204,7 +204,7 @@ New T-numbers are allocated HERE (globally scoped anchors; allocated: T1–T30, 
 - T30. **A chart over a table's current rows states how many it drew.** Scatter (T28) and histogram
   (T29) plot the bound table's CURRENT rows, so their subscription is a row window like the pie's
   (`first: 0`, `last: limit − 1`, `limit` 1..1000, default 1000; the server clamps a window wider than
-  its `webui.limits.max-viewport-rows`, default 1000, `ResumableSession.mapViewport`). Unlike the pie's,
+  its `webui.limits.max-viewport-rows`, default 1000, `SubscribeMapping.viewport`). Unlike the pie's,
   the window is not a ranking (there is no meaningful "top N" of a population), so it is unsorted:
   record-key order. When the table holds more rows than the window, the chart is drawing a subset, and a
   subset drawn without saying so reads as the whole (the pie's "false whole", pie.md T18).
@@ -212,14 +212,18 @@ New T-numbers are allocated HERE (globally scoped anchors; allocated: T1–T30, 
   So the panel shows a **note** whenever the drawing is not the whole population:
   - "*shown* of *total* rows" when the subscription's `totalRows` (`PanelStore.total()`, the population
     after any link filter) exceeds the rows received;
-  - "*n* excluded" when rows were received but not drawn: a null, absent or non-finite value, or, for a
-    histogram with a fixed range, a value outside it.
+  - "*n* points not drawn" (scatter: a row × series whose coordinate is null, absent or non-finite) or
+    "*n* values not counted" (histogram: the same, or a value outside a fixed range).
+
+  The row counts come from the store and the not-drawn counts from the feeds; a scatter with several
+  series sums its feeds' counts, so the chart reports ONE note.
 
   The note renders in the **shell**, as a band below the chart in the panel's content host, for the
   reason T24's range control does: `SolisChart`'s element is the box ECharts owns and measures (the
   #112/#117 band stack), and a band added inside it would have to re-derive every inset. The chart
   computes the counts in its feed and reports them through a callback, the range control's bridge
-  shape. The note is absent when the drawing is the whole population.
+  shape, and only when the note's text changes. The note is absent when the drawing is the whole
+  population.
 
 ### Theming
 
