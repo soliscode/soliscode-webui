@@ -90,7 +90,7 @@ public final class CelExpression {
     }
 
     /** A declared column: its CEL variable type and the row-value → CEL-argument marshaller. */
-    private record Binding(String column, Type celType, Function<Object, Object> marshaller) {
+    private record Binding(String column, Type celType, Function<@Nullable Object, Object> marshaller) {
     }
 
     private final Script script;

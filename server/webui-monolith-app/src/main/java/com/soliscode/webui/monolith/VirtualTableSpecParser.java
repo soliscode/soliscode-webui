@@ -10,6 +10,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.metadata.DeclaredFeed;
@@ -272,7 +274,7 @@ public final class VirtualTableSpecParser {
         if (sourceTable.isEmpty()) {
             throw new IllegalArgumentException(id + ": the first pipeline stage must declare an 'input'");
         }
-        final Function<String, Map<String, FieldType>> schemaOf = table -> {
+        final Function<String, @Nullable Map<String, FieldType>> schemaOf = table -> {
             if (sourceSchemas.containsKey(table)) {
                 return sourceSchemas.get(table);
             }
@@ -377,7 +379,7 @@ public final class VirtualTableSpecParser {
      */
     private static List<StageSpec> parsePipeline(final String id, final JsonNode pipeline,
             final Map<String, FieldType> sourceSchema, final List<String> sourceKey,
-            final Function<String, Map<String, FieldType>> schemaOf) {
+            final Function<String, @Nullable Map<String, FieldType>> schemaOf) {
         final Map<String, FieldType> schema = new LinkedHashMap<>(sourceSchema);
         List<String> currentKey = sourceKey; // re-keyed by an aggregate; other stages preserve it
         final List<StageSpec> stages = new ArrayList<>();
