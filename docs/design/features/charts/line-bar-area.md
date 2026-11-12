@@ -108,11 +108,13 @@ these types' spec); T-numbers are globally scoped to the charts area.
 ## Consumers
 
 Stacking and the second axis: demo-system gets a stacked area of used memory by kind over the
-`memory` table (`seriesKey: "id"`, its rows `physical` and `swap`, both bytes, so the top of the stack
-is memory used in total), and a memory chart with used bytes on the left axis and used percent on the
+`memory` table (`seriesKey: "id"`, its rows `physical` and `swap`, both bytes: used memory by kind, RAM
+and swap, with the legend naming each), and a memory chart with used bytes on the left axis and used percent on the
 right. The `memory` table is a single `aggregate` over `memory-history`, so `historySourceOf`
-(`interpreter.ts`) gives it a history source and the stacked chart is backfilled (#136), which runs
-alignment over seeded points and the carry-in in e2e. Per-core CPU is not the consumer: the `cpu`
+(`interpreter.ts`) gives it a history source and the stacked chart is backfilled (#136), so e2e runs
+alignment over seeded points. It does not prove the carry-in: both rows are sampled on one sweep and
+share x values, so the carry-in never changes their output. The proof is `alignStack`'s unit tests
+(two members at different cadences under a clip, and an out-of-order update-mode member). Per-core CPU is not the consumer: the `cpu`
 table carries the aggregate row `total` (`OshiSystemSampler.TOTAL_CORE`), which would stack on the
 cores it already sums, and a `filter` stage to drop it would lose the backfill (`historySourceOf`
 recognises only a lone `aggregate`). The 128-member scale is covered by the benchmark instead.

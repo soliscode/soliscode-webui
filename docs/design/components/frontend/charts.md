@@ -124,7 +124,8 @@ already exists:
 - *Client guards* (scatter.md, histogram.md §Mechanism and guards). `interpretChartConfig` learns
   `scatter` and `histogram` in `CHART_TYPES`, a `v130` gate in `SchemaGates`, and the clamps. Refused
   config is closed off at ONE site, the interpreter: for a scatter or a histogram it does not carry
-  `seriesKey`, `seriesCap`, `maxPoints`, `xAxis.range` or `xAxis.ranges` into the `ChartViewConfig`
+  `seriesKey`, `seriesCap`, `maxPoints`, `xAxis.range` or `xAxis.ranges` into the `ChartViewConfig`, and
+leaves `historyDepth` at its default (a required field, read by nothing on these types)
   (and a histogram no `series` or `xAxis.column` either). Guarding each consumer instead would have
   to find every reader of `config.seriesKey`, and there are at least five: the controller
   (`solis-chart.tsx`), the `seriesCap` window (`buildChartSubscribeSpec`), `buildChartOption`'s

@@ -65,7 +65,7 @@ design (row-window feeds). The type and its block are new in **metadataVersion 1
 | `scatter.label` | optional; a declared column of any type but `bytes`; must be a string | non-string → no label |
 | `scatter.limit` | integer 1..1000 | clamped into 1..1000 and truncated (pinned divergence, the pie precedent) |
 | unknown `scatter` key | refused | ignored |
-| `seriesKey`, `seriesCap`, `historyDepth`, `maxPoints` | refused | dropped by the interpreter, so no consumer sees them (components/frontend/charts.md §Client guards) |
+| `seriesKey`, `seriesCap`, `historyDepth`, `maxPoints` | refused | dropped by the interpreter (`historyDepth` left at its default), so no consumer sees them (components/frontend/charts.md §Client guards) |
 | `xAxis.range`, `xAxis.ranges` | refused | dropped by the interpreter, and no range control is mounted (the gauge/pie exclusion in `chart-view` extends to scatter) |
 | `series[].stack` | refused | ignored |
 | `series[].yAxis`, `yAxes` | T27's rules | T27's rules |
