@@ -195,7 +195,7 @@ public final class AuthService {
      *                                  is null or blank ({@code MISSING}) or fails validation (its reason
      *                                  says why)
      */
-    public AuthPrincipal authenticate(final String token) throws TokenValidationException {
+    public AuthPrincipal authenticate(final @Nullable String token) throws TokenValidationException {
         return switch (mode) {
             case DEV -> new AuthPrincipal(DEV_SUBJECT, DEV_SUBJECT, devRoles, devClaimValues);
             case DENY -> throw new TokenValidationException("authentication not configured", null,
@@ -204,7 +204,7 @@ public final class AuthService {
         };
     }
 
-    private AuthPrincipal validateToken(final String token) throws TokenValidationException {
+    private AuthPrincipal validateToken(final @Nullable String token) throws TokenValidationException {
         if (token == null || token.isBlank()) {
             throw new TokenValidationException("missing access token", null,
                     TokenValidationException.Reason.MISSING);

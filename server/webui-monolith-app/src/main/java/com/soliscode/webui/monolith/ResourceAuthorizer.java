@@ -290,7 +290,7 @@ public final class ResourceAuthorizer {
      *     contract's inputs
      */
     public boolean canRead(final Set<String> roles, final String tableRef,
-            final VirtualScopeContract.Table contract) {
+            final VirtualScopeContract.@Nullable Table contract) {
         return canSubscribe(roles, tableRef)
                 && (contract == null
                         || contract.inputs().stream().allMatch(input -> canSubscribe(roles, input)));
@@ -328,7 +328,7 @@ public final class ResourceAuthorizer {
      * @return {@code true} if {@link #canRead} passes against both {@code current} and {@code committed}
      */
     public boolean canKeep(final Set<String> roles, final String tableRef,
-            final VirtualScopeContract.Table current, final VirtualScopeContract.Table committed) {
+            final VirtualScopeContract.Table current, final VirtualScopeContract.@Nullable Table committed) {
         return canRead(roles, tableRef, current) && canRead(roles, tableRef, committed);
     }
 

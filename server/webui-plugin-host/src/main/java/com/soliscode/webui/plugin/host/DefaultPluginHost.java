@@ -1123,7 +1123,8 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * @param params   the scope's params, compared for equality with the ones the source was handed; null is
      *                 a no-op
      */
-    public void invalidate(final String sourceId, final String tableId, final FieldMap params) {
+    public void invalidate(final String sourceId, final @Nullable String tableId,
+            final @Nullable FieldMap params) {
         // The INBOUND edge (#221). A plugin calls this from its own thread, which carries the plugin's
         // loader, and the work it reaches is the host's: SourceRuntime schedules a trailing read, which
         // reads, applies and publishes. Without this the plugin's loader would ride into all of it —
@@ -1134,8 +1135,8 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         }
     }
 
-    private void invalidateUnderHostLoader(final String sourceId, final String tableId,
-            final FieldMap params) {
+    private void invalidateUnderHostLoader(final String sourceId, final @Nullable String tableId,
+            final @Nullable FieldMap params) {
         if (tableId == null || tableId.isBlank() || params == null || sourceId == null) {
             // Normalised to the same no-op as every other unusable argument. The SPI frames misuse here
             // as ordinary rather than as a fault, and throwing back into plugin code for two arguments
@@ -1197,7 +1198,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * @param tableId  the table the command named in its {@code refreshes}; null returns 0
      * @return how many held scopes accepted the re-read
      */
-    public int invalidateTable(final String sourceId, final String tableId) {
+    public int invalidateTable(final @Nullable String sourceId, final @Nullable String tableId) {
         try (PluginCall.Scope hostLoader = PluginCall.hostScope()) {
             final SourceController controller = sourceId == null ? null : sources.get(sourceId);
             final int accepted = controller == null || tableId == null

@@ -2,6 +2,8 @@ package com.soliscode.webui.repository.sql;
 
 import javax.sql.DataSource;
 
+import org.jspecify.annotations.Nullable;
+
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 
@@ -20,14 +22,14 @@ public final class DataSources {
      * Build a pooled DataSource. {@code username}/{@code password} may be null (e.g. embedded H2).
      *
      * @param jdbcUrl the JDBC URL of the database, e.g. {@code jdbc:h2:mem:...} or {@code jdbc:postgresql://...}
-     * @param username the database user; a null (from code outside NullAway) is tolerated and leaves it unset
-     * @param password the database password; a null (from code outside NullAway) is tolerated and leaves it
-     *     unset
+     * @param username the database user, or null to leave it unset
+     * @param password the database password, or null to leave it unset
      * @param poolName the HikariCP pool name, which identifies the pool in its threads' names and its logs
      * @return a started {@link HikariDataSource}; the caller owns it and closes it on shutdown
      */
     public static DataSource hikari(
-            final String jdbcUrl, final String username, final String password, final String poolName) {
+            final String jdbcUrl, final @Nullable String username, final @Nullable String password,
+            final String poolName) {
         final HikariConfig config = new HikariConfig();
         config.setJdbcUrl(jdbcUrl);
         if (username != null) {

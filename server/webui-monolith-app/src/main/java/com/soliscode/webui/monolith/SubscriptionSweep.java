@@ -8,6 +8,8 @@ import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * WHICH of a session's live subscriptions must be dropped, asked of the gate as it stands right now
  * (doc 09 §Authorization, #233). How the drop is reported is {@link SubscriptionRejects}; the lock,
@@ -29,7 +31,7 @@ import java.util.function.Supplier;
  */
 record SubscriptionSweep(ResourceAuthorizer authorizer, Supplier<Set<String>> roles,
         Function<String, VirtualScopeContract.Table> current,
-        IntFunction<VirtualScopeContract.Table> committed, IntFunction<String> tableRefs,
+        IntFunction<VirtualScopeContract.@Nullable Table> committed, IntFunction<@Nullable String> tableRefs,
         IntPredicate drop, Supplier<List<Integer>> subIds) {
 
     /**
