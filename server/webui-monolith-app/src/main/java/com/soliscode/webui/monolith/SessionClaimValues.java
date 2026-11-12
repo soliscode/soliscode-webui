@@ -54,7 +54,7 @@ record SessionClaimValues(Map<String, Object> byClaim) {
      * @param refused       called with (claim, rawValue) for a present-but-unusable claim
      */
     static SessionClaimValues from(final Map<String, String> declaredTypes,
-            final Function<String, Object> lookup, final BiConsumer<String, Object> refused) {
+            final Function<String, @Nullable Object> lookup, final BiConsumer<String, Object> refused) {
         final Map<String, Object> usable = new LinkedHashMap<>();
         for (final Map.Entry<String, String> declared : declaredTypes.entrySet()) {
             final String claim = declared.getKey();

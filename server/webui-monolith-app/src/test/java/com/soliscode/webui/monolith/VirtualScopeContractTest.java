@@ -907,7 +907,6 @@ class VirtualScopeContractTest {
                 .contains("does not permit"), "the leaf's own rule reaches the top of the chain");
     }
 
-
     /**
      * An entry with neither a literal nor a {@code fromParam} has no value, so its route is dropped as
      * incomplete and a sibling route to the same table still resolves. {@code VirtualScopes.Supplied}
