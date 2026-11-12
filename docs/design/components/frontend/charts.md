@@ -79,6 +79,47 @@ explicit centered no-data state (the default draws an equal-slice pie from all-z
 The sort joins the readopt identity **by value** (a serialized sort key beside the serialized
 filter — a reference compare of fresh arrays would needs-reload every readopt).
 
+**Scatter, histogram, stacking and the second axis (#280).** Four mechanisms, each on a seam that
+already exists:
+
+- *Row-window feeds* (T28–T30). Scatter and histogram read `PanelStore.rows()` on `onChange`, as the pie
+  feed does, instead of binding `SeriesBuffer`s: the static cartesian path binds `update`-mode buffers
+  keyed BY x (`createSeriesFeeds` → `store.series({mode:'update'})`; `SeriesBuffer.keyed` is a
+  `Map<x, y>`), which would merge two rows at one x into one point. `buildChartSubscribeSpec` gains
+  their branch, `first: 0, last: limit − 1`, no sort and no filter (the link overlay may add one). A
+  scatter feed per declared series emits `{ value: [x, y], name: label }` items, so `ChartDatum` widens
+  by that shape; scatter keeps the cartesian scaffold (`registerChartType('scatter', …)`, item tooltip)
+  but mounts its own feeds, so it is a third branch at mount beside the `seriesKey` controller and
+  `createSeriesFeeds`. The histogram is a whole-option type (`registerChartOptionBuilder`) whose bin
+  edges are computed in the feed by a pure `binHistogram(values, { bins, min?, max? })` →
+  `{ labels, counts, excluded }`; because its category labels change whenever the data extent does,
+  the flush needs more than series data, so `SeriesFeed` gains an optional `optionPatch()` (the
+  histogram returns `{ xAxis: { data: labels } }`) that the flush merges into the same single
+  `setOption`, and `ChartTarget.setOption` widens to carry it. `ScatterChart` joins the tree-shaken
+  `echarts.use` set (a bundle line item every app pays, recorded here as the gauge and pie were); the
+  histogram is a `BarChart`, already in the set.
+- *The T30 note.* Each row-window feed counts `shown`, `total` (`store.total()`) and `excluded`;
+  `SolisChart` takes an optional `onRowNote(note | undefined)` callback, which `chart-view` turns into a
+  band below the chart in the panel's content host (the range control's shape, T24). The callback fires
+  only when the note's text changes, not per frame.
+- *Stack alignment* (T26). A series feed carries the stack key it was built from (`stack?: string`,
+  the group plus the y axis, from its template; fan-out instances inherit it). The flush groups the
+  dirty feeds by that key; for a group with any dirty member it renders EVERY member, aligns them with
+  a pure `alignStack(members, budget)` (union grid, even thinning to the budget keeping the newest x,
+  as-of values, `null` before a member's first point), and sends each member's aligned array. The
+  budget is `maxPoints` when set, else 2 × the chart element's width, the same budget `SeriesBuffer`
+  uses. Unstacked feeds take the existing path untouched. A member evicted from the fan-out leaves the
+  group at the next flush; `syncLiveSeries` already re-windows and flushes every survivor, so the
+  group realigns in that same synchronous flush.
+- *The second axis* (T27). The per-series builders gain the template's axis and set `yAxisIndex: 1` for
+  `right`; `buildChartOption` emits `yAxis` as an array, `[left]` or `[left, right]`, the right one with
+  `splitLine: { show: false }`, and an axis `name` with its band in the grid's top inset only when one
+  is declared.
+
+Server side, the 1.30 rules live in a new `ChartRules` class beside `ChartColumns`, called from
+`validateChart`: `MetadataValidator.java` is 1994 lines against Checkstyle's `FileLength` limit of 2000
+(`wc -l`), so the gauge and pie validators move into it too, which frees the room the new call sites need.
+
 **The gauge subscription is a server-filtered one-row window.** `keyFilter` is a client-side
 `PanelStore.series()` binding option and CANNOT scope a subscription; an unfiltered
 `first:0,last:0` window is the first row in record-key order — for the demo's `cpu` table that
