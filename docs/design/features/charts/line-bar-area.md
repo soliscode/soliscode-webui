@@ -100,8 +100,9 @@ these types' spec); T-numbers are globally scoped to the charts area.
   `bar` (including `gauge` and `pie`, whose validators return early, so the check runs before those
   returns); two members of one group on different y axes (T27: a sum of values in different units);
   and `stack` below metadata 1.30 (*"requires metadataVersion 1.30+"*, the `titlePosition` 1.5 and
-  `xAxis.range` 1.7 precedent for a new chart field; no bundled, example or vector document carries
-  one, `git grep '"stack"'`, so the refusal stops nothing from booting). The client honors `stack`
+  `xAxis.range` 1.7 precedent for a new chart field; when the refusal landed no document below 1.30
+  carried one, `git grep '"stack"'` over the bundled, example and vector documents, so it stops
+  nothing from booting; the charts vectors now carry it at 1.29 on purpose, to pin the fence). The client honors `stack`
   only from 1.30 and ignores it below.
 - T27. **A second y axis** (#280, metadata 1.30). A series may declare `yAxis: "left" | "right"`
   (default `left`), on `line`, `area`, `bar` and `scatter`. When any series is on the right, the chart

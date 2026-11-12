@@ -92,14 +92,15 @@ already exists:
   but mounts its own feeds, so it is a third branch at mount beside the `seriesKey` controller and
   `createSeriesFeeds`. The histogram is a whole-option type (`registerChartOptionBuilder`) whose bin
   edges are computed in the feed by a pure `binHistogram(values, { bins, min?, max? })` →
-  `{ labels, counts, excluded }`; because its category labels change whenever the data extent does,
-  the flush needs more than series data, so `SeriesFeed` gains an optional `optionPatch()` (the
-  histogram returns `{ xAxis: { data: labels } }`) that the flush merges into the same single
+  `{ labels, intervals, counts, notCounted }`; because its category labels change whenever the data
+  extent does, the flush needs more than series data, so `SeriesFeed` gains an optional
+  `optionPatch()` (the histogram returns `{ xAxis: { data: labels }, graphic: [<the no-data text's
+  visibility and theme colour>] }`) that the flush merges into the same single
   `setOption`, and `ChartTarget.setOption` widens to carry it. `ScatterChart` joins the tree-shaken
   `echarts.use` set (a bundle line item every app pays, recorded here as the gauge and pie were); the
   histogram is a `BarChart`, already in the set.
 - *The T30 note.* Each row-window feed counts the points it could not draw; the chart sums them
-  across its feeds and pairs them with the store's `rows().length` and `total()`;
+  across its feeds and pairs them with the store's `size()` and `total()` (`createRowNoteReporter`);
   `SolisChart` takes an optional `onRowNote(note | undefined)` callback, which `chart-view` turns into a
   band below the chart in the panel's content host (the range control's shape, T24). The callback fires
   only when the note's text changes, not per frame.
@@ -109,7 +110,8 @@ already exists:
   minimum, sorted by x, read from a new `SeriesBuffer.alignPoints()` (not `renderData()`, which has
   already clipped away the carry-in and LTTB-thinned the rest), and `budget()`, the buffer's effective
   render budget. The flush groups feeds by stack key; for a group with any dirty member it reads every
-  member's `alignPoints()`, aligns them with a pure `alignStack(members, clipMin, budget)` (a union
+  member's `alignPoints()`, aligns them with a pure `alignStack(members, budget)` (the clip is already applied by each
+  member's `alignPoints()`; a union
   grid inside the clip: shared outright on one sampling clock, else a pairwise merge of the sorted
   members; as-of values by a per-member cursor, `null` before a member's
   first point, even thinning to the largest member budget keeping the newest x), consumes every

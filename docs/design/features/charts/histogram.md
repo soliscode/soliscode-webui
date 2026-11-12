@@ -16,7 +16,8 @@ are globally scoped to the charts area.
   ```
 
   - `column` (required): numeric (`int64`, `float64`, `decimal`; decimals arrive as numeric strings and
-    convert with the shared `toNum`). Checked against source tables and, through their compiled schema,
+    convert with the row-window feeds' `finiteOf`, which, unlike `Number()`, reads an empty string as
+    absent rather than 0). Checked against source tables and, through their compiled schema,
     virtual tables (T9, #272).
   - `bins` (optional): an integer 1..100, default 20.
   - `min` / `max` (optional, JSON numbers, **both or neither**, `min < max`, and `max − min` finite:
@@ -44,8 +45,9 @@ are globally scoped to the charts area.
   series with `barCategoryGap: '0%'` (adjacent bins touch, so the chart reads as a distribution, not a
   set of categories), `animation: false`. Bin labels are the lower edge of each bin, formatted with
   `Intl.NumberFormat` in compact notation in the running locale, with enough significant digits that
-  adjacent edges never format alike (derived from the bin width: compact notation at a fixed precision
-  would label 1200 and 1240 both "1.2K"). The tooltip names the bin's interval (half-open, and closed
+  adjacent edges never format alike: the fewest significant digits, from 2 up, at which no two
+  adjacent edges collide (compact notation at a fixed precision would label 1200 and 1240 both
+  "1.2K"). The tooltip names the bin's interval (half-open, and closed
   for the last bin) and its count. The bin edges are computed by the feed, not by ECharts, so labels
   and counts come from one calculation; the feed hands the labels to the axis through the flush's
   option patch (components/frontend/charts.md), on every paint that carries the counts, and re-supplies

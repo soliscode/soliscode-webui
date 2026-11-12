@@ -450,8 +450,9 @@ also refuses `seriesCap`, `historyDepth`, `maxPoints` and unknown `scatter` keys
 ignored; `legendPosition` and `titlePosition` stay legal but inert on types that draw no legend or name,
 the existing rule above).
 Below 1.30 every one of these is refused (*"requires metadataVersion 1.30+"*), the precedent for a new
-chart field (`titlePosition` 1.5, `xAxis.range` 1.7); no bundled, example or vector document carries
-`stack`, `yAxis` or `yAxes` (`git grep`), so the refusal stops nothing from booting. The client honors
+chart field (`titlePosition` 1.5, `xAxis.range` 1.7); no bundled or example document below 1.30
+carries `stack`, `yAxis` or `yAxes` (`git grep`; the charts vectors carry them at 1.29 only to pin the
+fence), so the refusal stops nothing from booting. The client honors
 each only from 1.30.
 A form view's config (or a top-level `command`) references a command and lays out its
 parameters. The command is **required** (#287): publish reads `config.command`, falling back to the
