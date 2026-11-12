@@ -26,7 +26,7 @@ import com.fasterxml.jackson.databind.JsonNode;
  * </ul>
  *
  * <p>Columns of a table whose schema is unknown ({@code columns == null}: a virtual table validated
- * without inputs) are not checked. Gauge and pie keep their own rules in {@code MetadataValidator}, now
+ * without inputs) are not checked. Gauge and pie keep their own rules in {@code ChartRules}, now
  * fed the same columns.
  *
  * <p>Candlestick is not a core chart type any more: it moved to the finance pack (ADR-0045 D9, #274),
@@ -73,6 +73,20 @@ final class ChartColumns {
             final JsonNode ser = series.get(s);
             final String sbase = base + "/config/series/" + s;
             check(ser.path("column"), sbase + "/column", "series", NUMERIC, columns, err);
+        }
+    }
+
+    /**
+     * A 1.30 binding (the scatter label, the histogram's bound column, #280): like {@link #check},
+     * but a present non-string is refused even when the table's columns are unknown. The cartesian
+     * bindings keep {@link #check}'s skip, which predates the rule; a new binding has no such history.
+     */
+    static void checkBinding(final JsonNode ref, final String path, final String role, final Set<String> accepted,
+            final @Nullable Map<String, String> columns, final BiConsumer<String, String> err) {
+        if (columns != null) {
+            check(ref, path, role, accepted, columns, err);
+        } else if (!ref.isMissingNode() && !ref.isNull() && !ref.isTextual()) {
+            err.accept(path, role + " binding must be a string column id, is: " + ref.getNodeType());
         }
     }
 
