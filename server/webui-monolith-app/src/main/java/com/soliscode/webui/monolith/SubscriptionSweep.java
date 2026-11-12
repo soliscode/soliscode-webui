@@ -66,7 +66,7 @@ record SubscriptionSweep(ResourceAuthorizer authorizer, Supplier<Set<String>> ro
         final List<DroppedSub> dropped = new ArrayList<>();
         final Set<String> held = roles.get();
         for (final int subId : subIds.get()) {
-            final String tableRef = tableRefs.apply(subId);
+            final @Nullable String tableRef = tableRefs.apply(subId);
             if (tableRef != null && authorizer.canKeep(held, tableRef, current.apply(tableRef),
                     committed.apply(subId))) {
                 continue;   // entitled

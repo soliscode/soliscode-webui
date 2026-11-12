@@ -166,7 +166,7 @@ final class SubscriptionSweepTest {
         final SubscriptionSweep.Dropped out = sweep(() -> List.of(8, 9)).run();
 
         assertEquals(List.of(9), dropped, "the open sub stays; the unbound one is dropped");
-        assertEquals(1, out.forbidden().size());
+        assertEquals(1, out.forbidden().size(), "and only it is reported");
         assertEquals("", out.forbidden().get(0).tableRef(), "reported under an empty ref, not null");
     }
 
