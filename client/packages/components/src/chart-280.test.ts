@@ -22,6 +22,7 @@ import {
   type ChartDatum,
   type ChartTarget,
 } from './chart-stream.js';
+import { createRowNoteReporter } from './solis-chart.js';
 
 function delta(partial: Partial<DecodedDelta>): DecodedDelta {
   return { upserts: [], patches: [], deletes: [], moves: [], totalRows: 0, ...partial };
@@ -302,5 +303,37 @@ describe('option shapes (T26/T27/T28/T29)', () => {
     expect(option.graphic).toMatchObject([{ id: HISTOGRAM_NO_DATA_ID, invisible: false }]);
     expect(option.legend).toBeUndefined();
     expect(option.dataZoom).toBeUndefined();
+  });
+});
+
+describe('createRowNoteReporter (charts.md T30)', () => {
+  it('reports shown of total and the not-drawn counts summed across feeds, only when they change', () => {
+    const store = new PanelStore(immediateRaf);
+    const a = createScatterFeed(store, { id: 'a', column: 'y1' }, 'a', { x: 'x' }, () => undefined);
+    const b = createScatterFeed(store, { id: 'b', column: 'y2' }, 'b', { x: 'x' }, () => undefined);
+    const seen: unknown[] = [];
+    const report = createRowNoteReporter(
+      store,
+      [a, b].filter((f) => f !== null),
+      'points',
+      (n) => {
+        seen.push(n);
+      }
+    );
+    store.onChange(report);
+    // Row r1 lacks y2: one point not drawn, in the SECOND feed. 2 of 5 rows received.
+    store.applyDelta(
+      delta({
+        upserts: [row(0, 'r0', { x: 1, y1: 1, y2: 1 }), row(1, 'r1', { x: 2, y1: 2 })],
+        totalRows: 5,
+      })
+    );
+    expect(seen).toEqual([{ kind: 'points', shown: 2, total: 5, notDrawn: 1 }]);
+    // An identical change reports nothing new.
+    store.applyDelta(delta({ patches: [row(0, 'r0', { x: 1, y1: 1, y2: 1 })], totalRows: 5 }));
+    expect(seen).toHaveLength(1);
+    // The whole population, fully drawn: the note clears with `undefined`.
+    store.applyDelta(delta({ patches: [row(1, 'r1', { x: 2, y1: 2, y2: 2 })], totalRows: 2 }));
+    expect(seen).toEqual([{ kind: 'points', shown: 2, total: 5, notDrawn: 1 }, undefined]);
   });
 });

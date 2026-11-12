@@ -49,6 +49,7 @@ import {
   type GaugeLabelSource,
   type Raf,
   type SeriesInstance,
+  type SeriesFeed,
   type SeriesKeyController,
 } from './chart-stream.js';
 
@@ -67,6 +68,33 @@ echarts.use([
   LegendComponent,
   CanvasRenderer,
 ]);
+
+/**
+ * The T30 note's reporter (features/charts.md, #280): `shown` of the store's `total` rows, and the
+ * not-drawn counts SUMMED across the feeds (one note per chart, however many series). Calls
+ * `onRowNote` only when the note changes — with `undefined` once the drawing is the whole population
+ * again — so a chart that repaints every frame does not re-render the shell every frame.
+ */
+export function createRowNoteReporter(
+  store: Pick<PanelStore, 'size' | 'total'>,
+  feeds: readonly Pick<SeriesFeed, 'notDrawn'>[],
+  kind: ChartRowNote['kind'],
+  onRowNote: (note: ChartRowNote | undefined) => void
+): () => void {
+  let last = '';
+  return () => {
+    const shown = store.size();
+    const total = Math.max(shown, store.total());
+    const notDrawn = feeds.reduce((sum, feed) => sum + (feed.notDrawn?.() ?? 0), 0);
+    const note: ChartRowNote | undefined =
+      total > shown || notDrawn > 0 ? { kind, shown, total, notDrawn } : undefined;
+    const key = JSON.stringify(note ?? null);
+    if (key !== last) {
+      last = key;
+      onRowNote(note);
+    }
+  };
+}
 
 /** The registered name of the token-derived ECharts theme (charts.md §Theming). */
 const ACTIVE_THEME = 'sc-active';
@@ -487,26 +515,11 @@ export function SolisChart({
           : createSeriesFeeds(store, config);
 
     // The T30 note: only a row-window chart draws a population, so only it reports one. Recomputed on
-    // every store change (the feeds' own listeners ran first: they registered earlier), reported only
-    // when a count changes.
-    let lastNote = '';
-    const reportNote = (): void => {
-      if (onRowNote === undefined || !(isScatter || isHistogram)) {
-        return;
-      }
-      const shown = store.size();
-      const total = Math.max(shown, store.total());
-      const notDrawn = feeds.reduce((sum, feed) => sum + (feed.notDrawn?.() ?? 0), 0);
-      const note: ChartRowNote | undefined =
-        total > shown || notDrawn > 0
-          ? { kind: isScatter ? 'points' : 'values', shown, total, notDrawn }
-          : undefined;
-      const key = JSON.stringify(note ?? null);
-      if (key !== lastNote) {
-        lastNote = key;
-        onRowNote(note);
-      }
-    };
+    // every store change (the feeds' own listeners ran first: they registered earlier).
+    const reportNote =
+      onRowNote !== undefined && (isScatter || isHistogram)
+        ? createRowNoteReporter(store, feeds, isScatter ? 'points' : 'values', onRowNote)
+        : (): void => undefined;
     const offNote = store.onChange(reportNote);
     reportNote();
 
