@@ -456,15 +456,14 @@ export function mountChartView(
     if (heatmap.xKind === xKind && heatmap.yKind === yKind) {
       return false;
     }
-    const { xKind: _x, yKind: _y, ...rest } = heatmap;
-    liveConfig = {
-      ...liveConfig,
-      heatmap: {
-        ...rest,
-        ...(xKind !== undefined ? { xKind } : {}),
-        ...(yKind !== undefined ? { yKind } : {}),
-      },
-    };
+    const next = { ...heatmap, xKind, yKind };
+    if (xKind === undefined) {
+      delete next.xKind;
+    }
+    if (yKind === undefined) {
+      delete next.yKind;
+    }
+    liveConfig = { ...liveConfig, heatmap: next };
     return true;
   };
   /** Both runtime amendments; never short-circuited, so neither is skipped by the other. */
