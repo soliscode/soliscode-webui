@@ -22,7 +22,7 @@ import com.fasterxml.jackson.databind.JsonNode;
  * the bindings are checked against: the chart type list, the x-axis kind and range grammar (T21–T24),
  * {@code legendPosition} (T13) and {@code titlePosition} (T19), the gauge (T16) and pie (T18)
  * bindings, and from metadataVersion 1.30 (#280) the {@code scatter} (T28) and {@code histogram} (T29)
- * types, stacked series (T26) and a second y axis (T27).
+ * types, stacked series (T26) and a second y axis (T27); from 1.31 (#126) the {@code heatmap} (T31).
  *
  * <p>From 1.30 the rules follow doc 16 G2: an option a chart type does not honor is refused rather than
  * accepted and ignored, and each 1.30 key is refused below 1.30 (the {@code titlePosition} 1.5 and
@@ -34,7 +34,7 @@ final class ChartRules {
 
     /** The core chart types. No {@code candlestick}: it moved to the finance pack (ADR-0045 D9, #274). */
     static final Set<String> CHART_TYPES =
-            Set.of("line", "area", "bar", "gauge", "pie", "scatter", "histogram");
+            Set.of("line", "area", "bar", "gauge", "pie", "scatter", "histogram", "heatmap");
 
     /** The x-axis kinds a cartesian chart may declare (features/charts.md T21, #137). */
     private static final Set<String> X_AXIS_TYPES = Set.of("time", "value", "category");
@@ -51,7 +51,8 @@ final class ChartRules {
     private static final Set<String> AXIS_SIDES = Set.of("left", "right");
     private static final Set<String> SCATTER_KEYS = Set.of("label", "limit");
     private static final Set<String> HISTOGRAM_KEYS = Set.of("column", "bins", "min", "max", "limit");
-    /** Cartesian keys a row-window chart (scatter, histogram) has no use for (T30). */
+    private static final Set<String> HEATMAP_KEYS = Set.of("x", "y", "value", "min", "max", "limit");
+    /** Cartesian keys a row-window chart (scatter, histogram, heatmap) has no use for (T30). */
     private static final List<String> NO_HISTORY_KEYS = List.of("seriesKey", "seriesCap", "historyDepth", "maxPoints");
     /** The largest row window a scatter or histogram may ask for (T30: the default viewport cap). */
     private static final int MAX_ROW_LIMIT = 1000;
@@ -141,6 +142,10 @@ final class ChartRules {
                 fence(base, chartType, 1, 30);
                 validateHistogram(config, table, base);
             }
+            case "heatmap" -> {
+                fence(base, chartType, 1, 31);
+                validateHeatmap(config, table, base);
+            }
             default -> validateCartesian(config, chartType, table, base);
         }
     }
@@ -176,7 +181,10 @@ final class ChartRules {
         ChartColumns.checkCartesian(config, base, columns.of(table), err);
     }
 
-    /** {@code chartType} requires {@code major.minor}: the gauge 1.3 / pie 1.4 / scatter and histogram 1.30 fence. */
+    /**
+     * {@code chartType} requires {@code major.minor}: the gauge 1.3 / pie 1.4 / scatter and histogram 1.30 /
+     * heatmap 1.31 fence.
+     */
     private void fence(final String base, final String chartType, final int major, final int minor) {
         if (MetadataVersions.below(version, major, minor)) {
             err.accept(base + "/config/chartType",
@@ -353,7 +361,47 @@ final class ChartRules {
         checkRange(block, path);
     }
 
-    /** A histogram's fixed range: both or neither, numbers, {@code min < max}, and a finite width. */
+    /**
+     * The heatmap's matrix binding (features/charts/heatmap.md T31, metadataVersion 1.31): {@code x} and
+     * {@code y} categories of any type but {@code bytes}, a numeric {@code value}, the histogram's fixed
+     * range rule for the colour scale, and the T30 row window. Like the histogram it replaces
+     * {@code xAxis}/{@code series}, so the cartesian keys are refused (doc 16 G2).
+     */
+    private void validateHeatmap(final JsonNode config, final String table, final String base) {
+        refuse(config, List.of("xAxis", "series"), "heatmap", base);
+        refuse(config, NO_HISTORY_KEYS, "heatmap", base);
+        final JsonNode block = config.path("heatmap");
+        final String path = base + "/config/heatmap";
+        if (!present(block)) {
+            err.accept(path, "a heatmap chart requires a 'heatmap' binding");
+            return;
+        }
+        if (!block.isObject()) {
+            err.accept(path, "'heatmap' must be an object");
+            return;
+        }
+        refuseUnknownKeys(block, HEATMAP_KEYS, "heatmap", path);
+        final Map<String, String> tableColumns = columns.of(table);
+        for (final String axis : List.of("x", "y")) {
+            requireBinding(block.path(axis), path + "/" + axis, "heatmap " + axis, ChartColumns.SERIES_KEY_TYPES,
+                    tableColumns);
+        }
+        requireBinding(block.path("value"), path + "/value", "heatmap value", ChartColumns.NUMERIC, tableColumns);
+        checkInteger(block.path("limit"), path + "/limit", "heatmap limit", MAX_ROW_LIMIT);
+        checkRange(block, path);
+    }
+
+    /** A required 1.31 binding: present and non-empty, then {@link ChartColumns#checkBinding}. */
+    private void requireBinding(final JsonNode ref, final String path, final String role, final Set<String> accepted,
+            final @Nullable Map<String, String> tableColumns) {
+        if (!present(ref) || (ref.isTextual() && ref.asText().isEmpty())) {
+            err.accept(path, "a " + role + " column is required");
+        } else {
+            ChartColumns.checkBinding(ref, path, role, accepted, tableColumns, err);
+        }
+    }
+
+    /** A fixed range (histogram bins, heatmap scale): both or neither, numbers, {@code min < max}, finite width. */
     private void checkRange(final JsonNode block, final String path) {
         final JsonNode min = block.path("min");
         final JsonNode max = block.path("max");
