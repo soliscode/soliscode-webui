@@ -1981,6 +1981,8 @@ interface SchemaGates {
   v127: boolean;
   /** 1.30+: the scatter and histogram chart types, stacked series and a second y axis (#280). */
   v130: boolean;
+  /** 1.31+: the heatmap chart type (#126). */
+  v131: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -2129,6 +2131,7 @@ export function parseAppModel(json: string): AppModel {
     v125: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 25,
     v127: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 27,
     v130: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 30,
+    v131: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 31,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -3864,7 +3867,16 @@ function chartHistoryBinding(
  * an EMPTY declaration still defaults to `line` (the bare-config case). `candlestick` is no longer one:
  * it moved to the finance pack (`finance.candlestick`, ADR-0045 D9), so it takes the placeholder too.
  */
-const CHART_TYPES = new Set(['line', 'area', 'bar', 'gauge', 'pie', 'scatter', 'histogram']);
+const CHART_TYPES = new Set([
+  'line',
+  'area',
+  'bar',
+  'gauge',
+  'pie',
+  'scatter',
+  'histogram',
+  'heatmap',
+]);
 
 /** The chart types that take `series[].stack` (features/charts/line-bar-area.md T26). */
 const STACKABLE_TYPES = new Set(['line', 'area', 'bar']);
@@ -3903,6 +3915,33 @@ function histogramBindingOf(raw: unknown): ChartViewConfig['histogram'] {
     ...range,
     limit: clampInt(h['limit'], ROW_WINDOW_MAX, 1, ROW_WINDOW_MAX),
   };
+}
+
+/**
+ * The heatmap binding (features/charts/heatmap.md T31), honored only from 1.31. Lenient where the server
+ * is strict, as the histogram is: `limit` clamps, and a fixed scale is used only when it is a usable one.
+ * Which categories are timestamps is not decided here: `chart-view` reads it from the SUBSCRIBED schema.
+ */
+function heatmapBindingOf(raw: unknown): ChartViewConfig['heatmap'] {
+  const h = obj(raw);
+  const [x, y, value] = [h['x'], h['y'], h['value']];
+  if (
+    typeof x !== 'string' ||
+    x === '' ||
+    typeof y !== 'string' ||
+    y === '' ||
+    typeof value !== 'string' ||
+    value === ''
+  ) {
+    return undefined;
+  }
+  const min = num(h['min']);
+  const max = num(h['max']);
+  const range =
+    min !== undefined && max !== undefined && min < max && Number.isFinite(max - min)
+      ? { min, max }
+      : {};
+  return { x, y, value, ...range, limit: clampInt(h['limit'], ROW_WINDOW_MAX, 1, ROW_WINDOW_MAX) };
 }
 
 /** The axis names (T27), honored only from 1.30; a non-string name is dropped. */
@@ -3960,14 +3999,17 @@ function interpretChartConfig(
 
   const isScatter = chartType === 'scatter';
   const isHistogram = chartType === 'histogram';
+  const isHeatmap = chartType === 'heatmap';
+  // A whole-option type that binds its own block instead of `xAxis`/`series` (T29, T31).
+  const ownBinding = isHistogram || isHeatmap;
   // Refused config is closed off HERE, once (components/frontend/charts.md §Client guards): a scatter
   // or histogram never carries seriesKey/seriesCap/maxPoints/range into the model, because at least
   // five consumers read those keys directly (the fan-out controller, the seriesCap window,
   // buildChartOption's isSeriesKeyed, chartHistoryBinding, and the link overlay's repoint skip).
-  const rowWindow = isScatter || isHistogram;
+  const rowWindow = isScatter || ownBinding;
   const stackable = gates.v130 && STACKABLE_TYPES.has(chartType);
   const twoAxis = gates.v130 && TWO_AXIS_TYPES.has(chartType);
-  const series: ChartSeries[] = isHistogram
+  const series: ChartSeries[] = ownBinding
     ? []
     : arr(config['series'])
         .map(obj)
@@ -4010,7 +4052,7 @@ function interpretChartConfig(
   const xType: ChartXAxis['type'] =
     declaredType === 'category' || declaredType === 'value' ? declaredType : 'time';
   const xAxis: ChartXAxis = {
-    column: isHistogram ? '' : str(ax['column']),
+    column: ownBinding ? '' : str(ax['column']),
     type: xType,
     format: str(ax['format']) || undefined,
     ...(gates.v17 && recognized && !rowWindow ? rangeSpanOf(ax['range'], xType) : {}),
@@ -4029,6 +4071,7 @@ function interpretChartConfig(
     };
   }
   const histogram = isHistogram && gates.v130 ? histogramBindingOf(config['histogram']) : undefined;
+  const heatmap = isHeatmap && gates.v131 ? heatmapBindingOf(config['heatmap']) : undefined;
   const yAxes = twoAxis ? yAxesOf(config['yAxes']) : undefined;
 
   // The T18 pie binding (#124), honored only from 1.4 (the pins precedent). The client is
@@ -4063,6 +4106,7 @@ function interpretChartConfig(
     pie,
     ...(scatter !== undefined ? { scatter } : {}),
     ...(histogram !== undefined ? { histogram } : {}),
+    ...(heatmap !== undefined ? { heatmap } : {}),
     ...(yAxes !== undefined ? { yAxes } : {}),
     unsupportedChartType: known ? undefined : ct,
     historyDepth: rowWindow ? 1000 : (num(config['historyDepth']) ?? 1000),

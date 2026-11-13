@@ -652,6 +652,19 @@ no change to it (`BundledMetadataValidityTest`). Per-core CPU is deliberately no
 consumer: the `cpu` table's `total` row would stack on the cores it already sums. The e2e suite is
 `e2e-system/chart-types.spec.ts`.
 
+## The CPU Heatmap panel (#126 consumer)
+
+**`panel.cpu-heatmap`** ("CPU Heatmap", opened from Add panel, not in the `defaultWorkspace`, for the
+Chart Types panel's reason) is the running consumer of the metadata 1.31 `heatmap` chart
+(features/charts/heatmap.md T31): one view over **`cpu-history`** directly, `x: sampleTime`, `y: core`,
+`value: percent`, a fixed `0..100` scale. No virtual table is needed: `cpu-history` already holds one row
+per core per sweep with every core of a sweep stamped with the same `sampleTime`, which is a matrix. The
+x-descending row window keeps the newest `1000 / (cores + 1)` sweeps (host-dependent: about 90 at 1 Hz
+with 10 cores plus `total`), and once the retained history outgrows the window the T30 note reads
+"1,000 of *n* rows". The document moves to metadata 1.31 for it; the 1.31 rules need no other change to
+it (`BundledMetadataValidityTest`). The e2e suite is `e2e-system/cpu-heatmap.spec.ts`, and it asserts only
+host-independent facts (heatmap.md §Consumers).
+
 ## Later slices (roadmap, not designed here)
 
 5. **More tables** — filesystems, network interfaces, JVM runtime — exercising column formats

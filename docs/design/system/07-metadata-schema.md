@@ -454,6 +454,13 @@ chart field (`titlePosition` 1.5, `xAxis.range` 1.7); no bundled or example docu
 carries `stack`, `yAxis` or `yAxes` (`git grep`; the charts vectors carry them at 1.29 only to pin the
 fence), so the refusal stops nothing from booting. The client honors
 each only from 1.30.
+From **metadataVersion 1.31** (#126): a `heatmap` chart (features/charts/heatmap.md T31) binds
+`heatmap: { x, y, value, min?, max?, limit? }` INSTEAD of `xAxis`/`series` — rows-as-cells over a row
+window sorted by `x` descending. `x` and `y` are columns of any type but `bytes`, `value` numeric;
+`min`/`max` follow the histogram's rule (numbers, both or neither, `min < max`, finite width); `limit`
+1..1000, default 1000. It refuses `xAxis`, `series`, `seriesKey`, `seriesCap`, `historyDepth`,
+`maxPoints`, `yAxes` and unknown keys in its block, and is refused below 1.31 (*"requires metadataVersion
+1.31+"*); the client honors the block only from 1.31.
 A form view's config (or a top-level `command`) references a command and lays out its
 parameters. The command is **required** (#287): publish reads `config.command`, falling back to the
 top-level `command` when that is absent, `null` or empty (the order the client reads them), and refuses
@@ -1396,7 +1403,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.30** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.31** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -1409,7 +1416,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
   ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217; **1.19** a view column's
   `searchable` must name a TEXT column, #223; **1.20** a view column's `hidden` — ADR-0042, #230;
   **1.21** a `literal` table param's `value` — ADR-0035 §6, #187; **1.22** panel-pack view types, `bind` and
-  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323; **1.27** a hierarchy table view may not be scoped by params, #324; **1.28** a hierarchy's `parentKey` must name a column of its source table, #325; **1.29** a command's `refreshes`, #316; **1.30** the `scatter` and `histogram` chart types, stacked series and a second y axis, #280 — each extends ADR-0015): the server
+  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323; **1.27** a hierarchy table view may not be scoped by params, #324; **1.28** a hierarchy's `parentKey` must name a column of its source table, #325; **1.29** a command's `refreshes`, #316; **1.30** the `scatter` and `histogram` chart types, stacked series and a second y axis, #280; **1.31** the `heatmap` chart type, #126 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

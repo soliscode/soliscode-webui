@@ -9,6 +9,7 @@ import { onNextFrame } from '@soliscode/connection';
 import type { PanelRow, PanelStore, SeriesBuffer } from '@soliscode/connection';
 
 import type { ChartSeries, ChartViewConfig } from './chart-config.js';
+import { buildHeatmapMatrix, type MatrixSpec } from './chart-heatmap.js';
 import { binHistogram, finiteOf } from './chart-histogram.js';
 import { alignStack, stackKeyOf, type AlignMember } from './stack-align.js';
 
@@ -24,6 +25,7 @@ export type ChartDatum =
   | [number, number | null]
   | number
   | { value: [number, number]; name?: string }
+  | { name: string; value: [number, number, number, number] }
   | {
       name: string;
       value: number;
@@ -902,6 +904,83 @@ export function createHistogramFeed(
       dirtyFlag = true;
     },
     notDrawn: () => bins.notCounted,
+    dispose(): void {
+      off();
+    },
+  };
+}
+
+/**
+ * The theme colours the heatmap paints with (T15): the no-data text, and the one hue its scale ramps
+ * through, from a faint alpha at the low end to opaque at the high end.
+ */
+export interface HeatmapColours {
+  text?: string;
+  hue: string;
+}
+
+/** The heatmap scale's alpha ramp: low enough to read as "little", never as absent. */
+const HEATMAP_ALPHA: [number, number] = [0.15, 1];
+
+/**
+ * The heatmap's feed (features/charts/heatmap.md T31): builds the matrix from the windowed rows (in
+ * window order, so the first row on an (x, y) pair wins it) and paints the cells together with both
+ * axes' labels, the colour key's range and theme ramp, and the no-data toggle through
+ * {@link SeriesFeed.optionPatch} — on EVERY paint, since the labels move with the rows and a chart
+ * re-init (a theme switch) resets axis `data` (the histogram's lesson).
+ */
+export function createHeatmapFeed(
+  store: PanelStore,
+  binding: MatrixSpec,
+  seriesId: string,
+  noDataId: string,
+  colours: () => HeatmapColours,
+  onDirty: () => void
+): SeriesFeed {
+  let matrix = buildHeatmapMatrix([], binding);
+  let dirtyFlag = true;
+  const read = (): void => {
+    matrix = buildHeatmapMatrix(store.rows(), binding);
+    dirtyFlag = true;
+    onDirty();
+  };
+  const off = store.onChange(read);
+  read();
+  return {
+    id: seriesId,
+    get dirty(): boolean {
+      return dirtyFlag;
+    },
+    renderData(): ChartDatum[] {
+      dirtyFlag = false;
+      return matrix.cells;
+    },
+    optionPatch(): Record<string, unknown> {
+      const { text, hue } = colours();
+      return {
+        xAxis: { data: matrix.xLabels },
+        yAxis: { data: matrix.yLabels },
+        visualMap: {
+          min: matrix.lo,
+          max: matrix.hi,
+          inRange: { color: [hue], colorAlpha: HEATMAP_ALPHA },
+          // The key's end values, so it reads without hovering (a bare gradient has no numbers).
+          text: matrix.scaleLabels,
+          ...(text !== undefined ? { textStyle: { color: text } } : {}),
+        },
+        graphic: [
+          {
+            id: noDataId,
+            invisible: matrix.cells.length > 0,
+            ...(text !== undefined ? { style: { fill: text } } : {}),
+          },
+        ],
+      };
+    },
+    setWindow(): void {
+      dirtyFlag = true;
+    },
+    notDrawn: () => matrix.notDrawn,
     dispose(): void {
       off();
     },

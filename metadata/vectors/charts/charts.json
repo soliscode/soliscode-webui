@@ -15552,6 +15552,3320 @@
         "chartType": "pie",
         "pieLimit": 50
       }
+    },
+    {
+      "name": "#126 heatmap: a valid binding is accepted with the defaults",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapX": "t",
+        "heatmapY": "sym",
+        "heatmapValue": "ret",
+        "heatmapLimit": 1000,
+        "heatmapRangeAbsent": true,
+        "unsupportedChartTypeAbsent": true,
+        "seriesCount": 0,
+        "xAxisColumn": ""
+      }
+    },
+    {
+      "name": "#126 heatmap: a fixed scale and a limit are parsed",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret",
+                  "min": 0,
+                  "max": 100,
+                  "limit": 200
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapMin": 0,
+        "heatmapMax": 100,
+        "heatmapLimit": 200
+      }
+    },
+    {
+      "name": "#126 heatmap: string, enum, bool, int64 and decimal categories and an int64/decimal value are accepted",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "kind",
+                  "y": "flag",
+                  "value": "size"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "heatmap"
+      }
+    },
+    {
+      "name": "#126 heatmap: a decimal value and numeric categories are accepted",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "size",
+                  "y": "px",
+                  "value": "px"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "heatmap"
+      }
+    },
+    {
+      "name": "#126 heatmap under 1.30: refused (the 1.31 fence); the client knows the type and drops the binding",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["chartType 'heatmap' requires metadataVersion 1.31+"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapBindingAbsent": true,
+        "unsupportedChartTypeAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: a missing block is refused",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a heatmap chart requires a 'heatmap' binding"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapBindingAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: a non-object block is refused",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": "t"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'heatmap' must be an object"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapBindingAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: a missing x is refused",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "y": "sym",
+                  "value": "ret"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a heatmap x column is required"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapBindingAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: an empty y is refused",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "",
+                  "value": "ret"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a heatmap y column is required"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapBindingAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: a missing value is refused",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a heatmap value column is required"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapBindingAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: a non-string x is refused; the client drops the binding",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": 7,
+                  "y": "sym",
+                  "value": "ret"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["heatmap x binding must be a string column id"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapBindingAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: a non-string value is refused; the client drops the binding",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": ["ret"]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["heatmap value binding must be a string column id"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapBindingAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: an unknown x column is refused",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "nope",
+                  "y": "sym",
+                  "value": "ret"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown column: nope"]
+      },
+      "client": {
+        "chartType": "heatmap"
+      }
+    },
+    {
+      "name": "#126 heatmap: a bytes y column is refused",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "blob",
+                  "value": "ret"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["heatmap y column 'blob' must be one of"]
+      },
+      "client": {
+        "chartType": "heatmap"
+      }
+    },
+    {
+      "name": "#126 heatmap: a string value column is refused",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "sym"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["heatmap value column 'sym' must be one of"]
+      },
+      "client": {
+        "chartType": "heatmap"
+      }
+    },
+    {
+      "name": "#126 heatmap: a timestamp value column is refused",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "sym",
+                  "y": "sym",
+                  "value": "t"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["heatmap value column 't' must be one of"]
+      },
+      "client": {
+        "chartType": "heatmap"
+      }
+    },
+    {
+      "name": "#126 heatmap: limit 0 is refused; the client clamps to 1",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret",
+                  "limit": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["heatmap limit must be an integer in 1..1000"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapLimit": 1
+      }
+    },
+    {
+      "name": "#126 heatmap: limit 1001 is refused; the client clamps to 1000",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret",
+                  "limit": 1001
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["heatmap limit must be an integer in 1..1000"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapLimit": 1000
+      }
+    },
+    {
+      "name": "#126 heatmap: a fractional limit is refused; the client truncates",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret",
+                  "limit": 2.5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["heatmap limit must be an integer in 1..1000"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapLimit": 2
+      }
+    },
+    {
+      "name": "#126 heatmap: min without max is refused; the client uses the data extent",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret",
+                  "min": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'min' and 'max' must be declared together"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapRangeAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: min >= max is refused; the client uses the data extent",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret",
+                  "min": 5,
+                  "max": 5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'min' must be less than 'max'"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapRangeAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: a string max is refused; the client uses the data extent",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret",
+                  "min": 0,
+                  "max": "100"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'max' must be a number"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapRangeAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: an infinite width is refused on both sides",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret",
+                  "min": -1e308,
+                  "max": 1e308
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'max' - 'min' must be finite"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapRangeAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: an unknown block key is refused",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret",
+                  "palette": "hot"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown key in 'heatmap': palette"]
+      },
+      "client": {
+        "chartType": "heatmap"
+      }
+    },
+    {
+      "name": "#126 heatmap: 'xAxis' is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret"
+                },
+                "xAxis": {
+                  "column": "t"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'xAxis' does not apply to a heatmap chart"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "xAxisColumn": ""
+      }
+    },
+    {
+      "name": "#126 heatmap: 'series' is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "ret"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'series' does not apply to a heatmap chart"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "seriesCount": 0
+      }
+    },
+    {
+      "name": "#126 heatmap: 'seriesKey' is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret"
+                },
+                "seriesKey": "sym"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'seriesKey' does not apply to a heatmap chart"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "seriesKeyAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: 'seriesCap' is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret"
+                },
+                "seriesCap": 4
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'seriesCap' does not apply to a heatmap chart"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "seriesCapAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: 'historyDepth' is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret"
+                },
+                "historyDepth": 10
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'historyDepth' does not apply to a heatmap chart"]
+      },
+      "client": {
+        "chartType": "heatmap"
+      }
+    },
+    {
+      "name": "#126 heatmap: 'maxPoints' is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret"
+                },
+                "maxPoints": 10
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'maxPoints' does not apply to a heatmap chart"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "maxPointsAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap: 'yAxes' is refused, and the interpreter drops it",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret"
+                },
+                "yAxes": {
+                  "left": {
+                    "name": "L"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'yAxes' does not apply to a heatmap chart"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "yAxesAbsent": true
+      }
+    },
+    {
+      "name": "#126 heatmap over a virtual table: checked against its compiled schema",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          },
+          {
+            "id": "vt",
+            "type": "virtual",
+            "key": ["sym"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "q",
+                "groupBy": ["sym"],
+                "aggregates": [
+                  {
+                    "id": "risk",
+                    "fn": "last",
+                    "of": "risk",
+                    "by": "t"
+                  },
+                  {
+                    "id": "ret",
+                    "fn": "last",
+                    "of": "ret",
+                    "by": "t"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "vt",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "sym",
+                  "y": "risk",
+                  "value": "ret"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapX": "sym"
+      },
+      "virtualSchemas": {
+        "vt": {
+          "sym": "string",
+          "risk": "float64",
+          "ret": "float64"
+        }
+      }
+    },
+    {
+      "name": "#126 heatmap over a virtual table: a string value is refused against its compiled schema",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          },
+          {
+            "id": "vt",
+            "type": "virtual",
+            "key": ["sym"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "q",
+                "groupBy": ["sym"],
+                "aggregates": [
+                  {
+                    "id": "risk",
+                    "fn": "last",
+                    "of": "risk",
+                    "by": "t"
+                  },
+                  {
+                    "id": "ret",
+                    "fn": "last",
+                    "of": "ret",
+                    "by": "t"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "vt",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "sym",
+                  "y": "risk",
+                  "value": "sym"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["heatmap value column 'sym' must be one of"]
+      },
+      "client": {
+        "chartType": "heatmap"
+      },
+      "virtualSchemas": {
+        "vt": {
+          "sym": "string",
+          "risk": "float64",
+          "ret": "float64"
+        }
+      }
+    },
+    {
+      "name": "#126 heatmap over a virtual table without schemas (SOURCE_ONLY): not checked",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          },
+          {
+            "id": "vt",
+            "type": "virtual",
+            "key": ["sym"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "q",
+                "groupBy": ["sym"],
+                "aggregates": [
+                  {
+                    "id": "risk",
+                    "fn": "last",
+                    "of": "risk",
+                    "by": "t"
+                  },
+                  {
+                    "id": "ret",
+                    "fn": "last",
+                    "of": "ret",
+                    "by": "t"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "vt",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "whatever",
+                  "y": "else",
+                  "value": "v"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapX": "whatever",
+        "heatmapY": "else",
+        "heatmapValue": "v"
+      }
+    },
+    {
+      "name": "#126 heatmap: a timestamp y is accepted",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "sym",
+                  "y": "t",
+                  "value": "ret"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapY": "t"
+      }
+    },
+    {
+      "name": "#126 heatmap: a limit beyond a long is refused (Jackson would wrap it); the client clamps to 1000",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret",
+                  "limit": 18446744073709551617
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["heatmap limit must be an integer in 1..1000"]
+      },
+      "client": {
+        "chartType": "heatmap",
+        "heatmapLimit": 1000
+      }
     }
   ]
 }

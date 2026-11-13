@@ -138,6 +138,50 @@ leaves `historyDepth` at its default (a required field, read by nothing on these
   exclusion (`chart-view.tsx`, today gauge and pie) covers scatter and histogram, and the histogram
   joins `isNonCartesian`, since both are decided by type rather than by config.
 
+**The heatmap (#126, heatmap.md T31)** rides the histogram's seams and adds none of its own beyond the
+type:
+
+- *Subscription.* `buildChartSubscribeSpec` gains a heatmap branch: the T30 row window
+  (`first: 0, last: limit − 1`) with `sort: [{ column: x, dir: 'desc' }]`, the pie's sort-carrying spec,
+  so the sort joins the readopt identity by value exactly as the pie's does. A dropped binding has no
+  `x` to sort by and takes the histogram's default, an unsorted 1000-row window; the binding appearing
+  or vanishing therefore changes the spec, which readopt compares.
+- *Feed.* `createHeatmapFeed` reads `PanelStore.rows()` (window order: `rows()` sorts by window index)
+  into a pure `buildHeatmapMatrix(rows, binding, locale?)` →
+  `{ xLabels, yLabels, cells, notDrawn, lo, hi }`, where a cell is
+  `{ name: "<x> · <y>: <raw>", value: [xi, yi, colourValue, raw] }`: category indices (so equal-looking
+  labels stay distinct), the value clamped into a fixed scale for the colour, and the raw `finiteOf`
+  value. The first DRAWABLE row in window order wins a shared (x, y); later rows count in `notDrawn`.
+  Its `optionPatch()` carries both axes' `data`, the `visualMap` `min`/`max`, its end labels (`text`,
+  the unhalved `[high, low]`: with `calculable: false` ECharts draws no values on a key otherwise) and
+  its theme colour
+  (`inRange: { color: [<first series colour>], colorAlpha: [0.15, 1] }`, from a token thunk like the
+  pie's), and the no-data `graphic` toggle — on every paint, so a re-init re-supplies all of it.
+- *Category kinds.* `HeatmapBinding` carries `xKind?`/`yKind?` (`'timestamp' | 'decimal' | 'int64'`,
+  else absent), set by `chart-view` from the SUBSCRIBED schema (`TIMESTAMP_COLUMN_TYPE`, and new
+  `DECIMAL_COLUMN_TYPE` and `INT64_COLUMN_TYPE` beside it in `@soliscode/connection`, each pinned to the
+  generated `ColumnType` by a test), re-derived from the retained schema on a
+  readopt, beside the #111 `microsToMillis` amendment; a change re-renders. The interpreter does not
+  set them. An int64 or timestamp category outside the safe-integer range (|v| ≥ 2^53) is not drawn.
+  Only a `decimal` axis reads a string as a number, by `canonicalDecimal` identity and
+  `compareCanonical` order, both exact over the whole decimal range (no double on either path).
+- *Option.* `registerChartOptionBuilder('heatmap', …)`: two category axes (`yAxis.inverse`), a
+  `heatmap` series, a continuous `visualMap` on the right (`dimension: 2`, `calculable: false`), an
+  item tooltip on the `{b}` string template, which ECharts HTML-encodes (a function formatter would not
+  be). `HeatmapChart` and
+  `VisualMapContinuousComponent` join the tree-shaken `echarts.use` set (bundle line items every app
+  pays).
+- *Guards.* Every client site keyed on the type (`git grep -n "'histogram'" -- 'client/packages/*/src/*.ts*'`
+  on main lists them): `heatmap` joins `CHART_TYPES` (the charts vectors pin the list) and the
+  `ChartType` union, a `v131` gate, `isNonCartesian` at mount, the interpreter's refused-key site (as
+  histogram: no `series`, `xAxis.column`, `seriesKey`, `seriesCap`, `maxPoints`, range), the range
+  control's exclusion, BOTH note sites — `chart-view`'s `rowWindowType` (now a `ROW_WINDOW_TYPES` set,
+  which renders the band) and `SolisChart`'s note gate (which feeds it; a pure `noteReporterFor(chartType, …)`) — and the
+  app-schema `SUGGESTIONS.chartTypes`. The T30 note's `kind` gains `'rows'` ("*n* rows not drawn"); a
+  `chart-view` test pins the band site (it calls the chart's `onRowNote` by hand: `SolisChart` does not
+  mount under jsdom) and a `noteReporterFor` test pins the gate site for `heatmap`, so reverting
+  either fails a test.
+
 Server side, every chart rule now lives in `ChartRules` beside `ChartColumns`: `validateChart` and the
 x-axis range, `legendPosition`, `titlePosition`, gauge and pie rules moved there with the 1.30 ones, and
 `MetadataValidator` builds one in a line. `MetadataValidator.java` was 1994 lines against Checkstyle's

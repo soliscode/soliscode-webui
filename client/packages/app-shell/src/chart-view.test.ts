@@ -1361,3 +1361,107 @@ describe('mountChartView — a kept link scope (ADR-0050)', () => {
     mounted.dispose();
   });
 });
+
+describe('the heatmap (heatmap.md T31, #126)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const HEATMAP = { x: 'sampleTime', y: 'core', value: 'percent', limit: 1000 };
+  const heatmapConfig = (binding: Partial<typeof HEATMAP> = {}): ChartViewConfig =>
+    chartConfig({
+      chartType: 'heatmap',
+      series: [],
+      xAxis: { column: '', type: 'time' },
+      heatmap: { ...HEATMAP, ...binding },
+    });
+
+  /** The SolisChart element inside the latest render (wrapped in the note band's column). */
+  const latestChart = (
+    root: RootStub
+  ): ReactElement<{
+    config: ChartViewConfig;
+    onRowNote?: (note: unknown) => void;
+  }> => {
+    let node: unknown = root.render.mock.calls.at(-1)?.[0];
+    for (const i of pathToChart(node) ?? []) {
+      const children = (node as { props: { children: unknown } }).props.children;
+      node = Array.isArray(children) ? children[i] : children;
+    }
+    return node as ReactElement<{ config: ChartViewConfig; onRowNote?: (note: unknown) => void }>;
+  };
+
+  it('windows the rows SORTED by x descending, and unsorted without a binding', () => {
+    expect(buildChartSubscribeSpec('cpu-history', heatmapConfig({ limit: 300 }))).toEqual({
+      tableRef: 'cpu-history',
+      first: 0,
+      last: 299,
+      sort: [{ column: 'sampleTime', dir: 'desc' }],
+      cadenceMs: 100,
+    });
+    expect(
+      buildChartSubscribeSpec('cpu-history', chartConfig({ chartType: 'heatmap', series: [] }))
+    ).toEqual({ tableRef: 'cpu-history', first: 0, last: 999, cadenceMs: 100 });
+  });
+
+  it('renders the T30 note band for a heatmap', async () => {
+    const h = makeHarness();
+    mountChartView(
+      document.createElement('div'),
+      chartView({ chartConfig: heatmapConfig() }),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      host,
+      visibility
+    );
+    const onRowNote = latestChart(h.root).props.onRowNote;
+    expect(onRowNote).toBeDefined();
+    onRowNote?.({ kind: 'rows', shown: 1000, total: 6600, notDrawn: 0 });
+    await Promise.resolve();
+    const withNote = h.root.render.mock.calls.at(-1)?.[0] as ReactElement;
+    expect(JSON.stringify(withNote.props)).toContain('"total":6600');
+  });
+
+  it('derives the category kinds from SUBSCRIBED, both ways, and again on a readopt', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      document.createElement('div'),
+      chartView({ chartConfig: heatmapConfig() }),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      host,
+      visibility
+    );
+    expect(latestChart(h.root).props.config.heatmap?.xKind).toBeUndefined();
+    const renders = h.root.render.mock.calls.length;
+    h.emitSubscribed({
+      schema: [
+        { id: 'sampleTime', type: 6 },
+        { id: 'core', type: 1 },
+        { id: 'level', type: 4 },
+        { id: 'pid', type: 2 },
+        { id: 'percent', type: 3 },
+      ],
+      totalRows: 0,
+    });
+    expect(h.root.render.mock.calls.length).toBeGreaterThan(renders);
+    const amended = latestChart(h.root).props.config.heatmap;
+    expect(amended?.xKind).toBe('timestamp');
+    expect(amended?.yKind).toBeUndefined();
+
+    // A readopt re-points y at a decimal column: the retained schema re-derives both kinds.
+    expect(mounted.readopt?.(chartView({ chartConfig: heatmapConfig({ y: 'level' }) }))).toBe(
+      'adopted'
+    );
+    const readopted = latestChart(h.root).props.config.heatmap;
+    expect(readopted?.xKind).toBe('timestamp');
+    expect(readopted?.yKind).toBe('decimal');
+    expect(mounted.readopt?.(chartView({ chartConfig: heatmapConfig({ y: 'pid' }) }))).toBe(
+      'adopted'
+    );
+    expect(latestChart(h.root).props.config.heatmap?.yKind).toBe('int64');
+    mounted.dispose();
+  });
+});
