@@ -127,6 +127,13 @@ describe('buildHeatmapMatrix (heatmap.md T31, #126)', () => {
     expect(canonicalDecimal('0.1')).not.toBe(canonicalDecimal('0.10000000000000000001'));
     expect(canonicalDecimal('abc')).toBeUndefined();
     expect(canonicalDecimal('.')).toBeUndefined();
+    expect(canonicalDecimal('1e')).toBeUndefined();
+    expect(canonicalDecimal('1.2.3')).toBeUndefined();
+    expect(canonicalDecimal('--1')).toBeUndefined();
+    expect(canonicalDecimal('1e+21')).toBe(canonicalDecimal(String(1e21)));
+    expect(canonicalDecimal('+2E-3')).toBe(canonicalDecimal('0.002'));
+    // Linear on a long hostile input: no backtracking to time out.
+    expect(canonicalDecimal('1'.repeat(100_000) + 'x')).toBeUndefined();
   });
 
   it('compares canonical decimals by exact value, signs and magnitudes included', () => {

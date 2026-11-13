@@ -63,18 +63,58 @@ type Category =
     }
   | { kind: 'text'; label: string };
 
-const DECIMAL = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
+/** The parts of `[+-]digits[.digits][(e|E)[+-]digits]`, by hand: one linear pass, no regex to audit. */
+function splitDecimal(
+  text: string
+): { negative: boolean; int: string; frac: string; exp: string } | undefined {
+  let i = 0;
+  const digitsFrom = (start: number): number => {
+    let end = start;
+    while (end < text.length && text[end] !== undefined && '0123456789'.includes(text[end] ?? '')) {
+      end += 1;
+    }
+    return end;
+  };
+  const negative = text[i] === '-';
+  if (text[i] === '-' || text[i] === '+') {
+    i += 1;
+  }
+  const intEnd = digitsFrom(i);
+  const int = text.slice(i, intEnd);
+  i = intEnd;
+  let frac = '';
+  if (text[i] === '.') {
+    const fracEnd = digitsFrom(i + 1);
+    frac = text.slice(i + 1, fracEnd);
+    i = fracEnd;
+  }
+  let exp = '0';
+  if (text[i] === 'e' || text[i] === 'E') {
+    let start = i + 1;
+    const expNegative = text[start] === '-';
+    if (text[start] === '-' || text[start] === '+') {
+      start += 1;
+    }
+    const expEnd = digitsFrom(start);
+    if (expEnd === start) {
+      return undefined;
+    }
+    exp = (expNegative ? '-' : '') + text.slice(start, expEnd);
+    i = expEnd;
+  }
+  return i === text.length ? { negative, int, frac, exp } : undefined;
+}
 
 /**
  * A decimal string's exact canonical form, so `1.0`, `1.00` and `1e0` are one value while
  * `0.1` and `0.10000000000000000001` (equal as doubles) stay two; undefined when it is not a decimal.
  */
 export function canonicalDecimal(raw: string): string | undefined {
-  const m = DECIMAL.exec(raw.trim());
-  if (m === null) {
+  const parts = splitDecimal(raw.trim());
+  if (parts === undefined) {
     return undefined;
   }
-  const [, sign = '', int = '', frac = '', exp = '0'] = m;
+  const { negative, int, frac, exp } = parts;
   if (int === '' && frac === '') {
     return undefined;
   }
@@ -86,7 +126,7 @@ export function canonicalDecimal(raw: string): string | undefined {
   const trailing = /0+$/.exec(digits)?.[0].length ?? 0;
   digits = digits.slice(0, digits.length - trailing);
   exponent += trailing;
-  return `${sign === '-' ? '-' : ''}${digits}e${String(exponent)}`;
+  return `${negative ? '-' : ''}${digits}e${String(exponent)}`;
 }
 
 const collators = new Map<string, Intl.Collator>();
@@ -158,6 +198,10 @@ function categoryOf(raw: unknown, kind: CategoryKind | undefined): Category | un
       time: kind === 'timestamp',
       ...(exact !== undefined ? { exact } : {}),
     };
+  }
+  // A decoded field is a string, number, bool or bytes; anything else is no category.
+  if (typeof raw !== 'string' && typeof raw !== 'boolean') {
+    return undefined;
   }
   const label = String(raw);
   if (kind === 'decimal' && typeof raw === 'string') {
