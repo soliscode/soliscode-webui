@@ -149,6 +149,65 @@ function buildHistogramOption(): EChartsOption {
 
 registerChartOptionBuilder('histogram', buildHistogramOption);
 
+/** The heatmap's single series id — the flush's merge-by-id must land on the builder's series. */
+export const HEATMAP_SERIES_ID = 'heatmap-cells';
+
+/** The id of the heatmap's centred no-data text, toggled through the feed's option patch (T31). */
+export const HEATMAP_NO_DATA_ID = 'sc-heatmap-no-data';
+
+/**
+ * The heatmap option (features/charts/heatmap.md T31): two category axes whose labels the feed supplies
+ * on every paint (they move with the rows), y read top-down (`inverse`), one `heatmap` series of
+ * `[xi, yi, colour, raw]` cells, a continuous `visualMap` key on the right edge keyed on the colour
+ * dimension (its range and theme colour also come from the feed; one hue whose alpha rises with the
+ * value, so a measured low cell stays visibly distinct from an absent one), and the histogram's
+ * no-data text.
+ */
+function buildHeatmapOption(): EChartsOption {
+  return {
+    animation: false,
+    grid: { left: 8, right: 72, top: 12, bottom: 8, containLabel: true },
+    // `{b}`, a STRING template: ECharts HTML-encodes its values, and a cell's name carries category
+    // labels from data. A function formatter's return value is inserted as raw HTML.
+    tooltip: { trigger: 'item', formatter: '{b}' },
+    xAxis: { type: 'category', data: [], splitArea: { show: false } },
+    yAxis: { type: 'category', data: [], inverse: true, splitArea: { show: false } },
+    visualMap: {
+      type: 'continuous',
+      dimension: 2,
+      min: 0,
+      max: 1,
+      calculable: false,
+      orient: 'vertical',
+      right: 8,
+      top: 'middle',
+      itemHeight: 120,
+    },
+    series: [
+      {
+        id: HEATMAP_SERIES_ID,
+        type: 'heatmap',
+        animation: false,
+        progressive: 0,
+        emphasis: { itemStyle: { borderWidth: 1 } },
+        data: [],
+      },
+    ],
+    graphic: [
+      {
+        id: HEATMAP_NO_DATA_ID,
+        type: 'text',
+        left: 'center',
+        top: 'middle',
+        invisible: false,
+        style: { text: 'awaiting data', fontSize: 13, opacity: 0.6 },
+      },
+    ],
+  };
+}
+
+registerChartOptionBuilder('heatmap', buildHeatmapOption);
+
 /**
  * The dial's shared radius and its UNLABELLED centre (#132, gauge.md T20). The dial fills its
  * region either way — ECharts' default 75% left 53px above the arc and 93px below at the demo's

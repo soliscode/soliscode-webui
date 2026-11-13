@@ -122,6 +122,12 @@ export interface DecodedColumn {
  */
 export const TIMESTAMP_COLUMN_TYPE = 6;
 
+/**
+ * The wire column-type code for `decimal` (protocol `ColumnType.DECIMAL` — a numeric STRING in
+ * FieldValues). The heatmap merges a decimal category by exact value (heatmap.md T31, #126).
+ */
+export const DECIMAL_COLUMN_TYPE = 4;
+
 /** Source health for a subscription's table. */
 export interface SubStatus {
   state: 'live' | 'stale' | 'error';

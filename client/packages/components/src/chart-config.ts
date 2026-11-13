@@ -4,8 +4,8 @@
  * {@link ./table-config}, it lives in `@soliscode/components` — below the shell's interpreter — so
  * the chart depends on no shell types; the shell parses metadata into this shape.
  *
- * Core chart types are `line | area | bar | gauge | pie | scatter | histogram` (doc 02;
- * features/charts/line-bar-area.md T1, scatter.md T28, histogram.md T29).
+ * Core chart types are `line | area | bar | gauge | pie | scatter | histogram | heatmap` (doc 02;
+ * features/charts/line-bar-area.md T1, scatter.md T28, histogram.md T29, heatmap.md T31).
  * Candlestick moved to the finance panel pack (`finance.candlestick`, ADR-0045 D9). The full
  * ECharts catalog arrives in Phase 2 via an `echartsOptions` pass-through (T2), not modeled here.
  * This is the structural contract; presentation defaults (palette colors, axis fonts, point
@@ -13,7 +13,15 @@
  */
 
 /** The core chart types (features/charts.md T2). */
-export type ChartType = 'line' | 'area' | 'bar' | 'gauge' | 'pie' | 'scatter' | 'histogram';
+export type ChartType =
+  | 'line'
+  | 'area'
+  | 'bar'
+  | 'gauge'
+  | 'pie'
+  | 'scatter'
+  | 'histogram'
+  | 'heatmap';
 
 /** A value axis a series draws on (features/charts/line-bar-area.md T27, metadata 1.30). */
 export type ChartYAxisSide = 'left' | 'right';
@@ -40,6 +48,28 @@ export interface HistogramBinding {
   min?: number;
   max?: number;
   limit: number;
+}
+
+/**
+ * The heatmap matrix binding (features/charts/heatmap.md T31, metadata 1.31): each row is a cell at
+ * (`x`, `y`) categories coloured by the numeric `value`, over the fixed `[min, max]` scale when both are
+ * set, else the data's own extent; `limit` is the x-descending row window (1..1000, default 1000).
+ */
+export interface HeatmapBinding {
+  x: string;
+  y: string;
+  value: string;
+  /** Present with {@link max} only: a fixed scale with `min < max` and a finite width. */
+  min?: number;
+  max?: number;
+  limit: number;
+  /**
+   * The category column's type where it matters (`timestamp`, `decimal`), else absent. Never set by the
+   * interpreter: `chart-view` derives both from the SUBSCRIBED schema, which knows a virtual table's
+   * column types (heatmap.md §Mechanism).
+   */
+  xKind?: 'timestamp' | 'decimal';
+  yKind?: 'timestamp' | 'decimal';
 }
 
 /**
@@ -166,6 +196,8 @@ export interface ChartViewConfig {
   scatter?: ScatterBinding;
   /** The T29 binding; present iff {@link chartType} is `histogram` and the binding parsed (1.30). */
   histogram?: HistogramBinding;
+  /** The T31 binding; present iff {@link chartType} is `heatmap` and the binding parsed (1.31). */
+  heatmap?: HeatmapBinding;
   /** Axis names (T27, metadata 1.30). */
   yAxes?: { left?: { name?: string }; right?: { name?: string } };
   /**

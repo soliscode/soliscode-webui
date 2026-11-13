@@ -22,6 +22,7 @@ import {
   type RegionLabel,
 } from '@soliscode/components';
 import {
+  DECIMAL_COLUMN_TYPE,
   PanelStore,
   TIMESTAMP_COLUMN_TYPE,
   type ConnectionClient,
@@ -40,6 +41,9 @@ import type { MountedView, PanelHost, ViewAdoptResult } from './panel-host.js';
 const DEFAULT_SERIES_CAP = 64;
 /** Default conflation cadence for a chart subscription (charts.md T7). */
 const DEFAULT_CHART_CADENCE_MS = 100;
+
+/** The chart types over a table's current rows, which take the T30 note band (features/charts.md). */
+const ROW_WINDOW_TYPES: ReadonlySet<string> = new Set(['scatter', 'histogram', 'heatmap']);
 
 /**
  * The part of a view that the history harvest's rows are shaped by (#136): the resolved history
@@ -91,6 +95,20 @@ export function buildChartSubscribeSpec(tableRef: string, config: ChartViewConfi
       first: 0,
       last: Math.max(0, config.pie.limit - 1),
       sort: [{ column: config.pie.value, dir: 'desc' }],
+      cadenceMs: config.updateCadenceMs ?? DEFAULT_CHART_CADENCE_MS,
+    };
+  }
+  if (config.chartType === 'heatmap') {
+    // The heatmap's row window is SORTED by its x column, descending (heatmap.md T31): a population
+    // larger than the window loses whole x columns at one end — for a time x, the oldest — rather
+    // than cells scattered through the matrix. The sort joins the readopt identity by value, as the
+    // pie's does. A heatmap whose binding was dropped gets the default unsorted window and no-data.
+    const heatmap = config.heatmap;
+    return {
+      tableRef,
+      first: 0,
+      last: Math.max(0, (heatmap?.limit ?? 1000) - 1),
+      ...(heatmap !== undefined ? { sort: [{ column: heatmap.x, dir: 'desc' as const }] } : {}),
       cadenceMs: config.updateCadenceMs ?? DEFAULT_CHART_CADENCE_MS,
     };
   }
@@ -223,7 +241,7 @@ export function mountChartView(
     const spans = viewConfig.xAxis.rangeSpans;
     // Scatter and histogram (#280) plot current rows: a trailing window has no meaning for them, and
     // the interpreter already drops their spans; the type check holds even if it did not.
-    const noRange = ['gauge', 'pie', 'scatter', 'histogram'];
+    const noRange = ['gauge', 'pie', 'scatter', 'histogram', 'heatmap'];
     if (spans === undefined || noRange.includes(viewConfig.chartType)) {
       return [];
     }
@@ -410,9 +428,50 @@ export function mountChartView(
     liveConfig = { ...liveConfig, xAxis: { ...liveConfig.xAxis, microsToMillis: true } };
     return true;
   };
+  /**
+   * The heatmap's category kinds (heatmap.md T31), from the same runtime schema: a `timestamp` column
+   * orders by time and is labelled as one, a `decimal` merges by exact value, and any other column
+   * keeps string identity. Re-derived both ways (a readopt can re-point a category at another column);
+   * returns true when it changed something.
+   */
+  const amendHeatmapCategories = (info: SubscribedInfo): boolean => {
+    const heatmap = liveConfig.heatmap;
+    if (heatmap === undefined) {
+      return false;
+    }
+    const kindOf = (column: string): 'timestamp' | 'decimal' | undefined => {
+      const type = info.schema.find((c) => c.id === column)?.type;
+      return type === TIMESTAMP_COLUMN_TYPE
+        ? 'timestamp'
+        : type === DECIMAL_COLUMN_TYPE
+          ? 'decimal'
+          : undefined;
+    };
+    const xKind = kindOf(heatmap.x);
+    const yKind = kindOf(heatmap.y);
+    if (heatmap.xKind === xKind && heatmap.yKind === yKind) {
+      return false;
+    }
+    const { xKind: _x, yKind: _y, ...rest } = heatmap;
+    liveConfig = {
+      ...liveConfig,
+      heatmap: {
+        ...rest,
+        ...(xKind !== undefined ? { xKind } : {}),
+        ...(yKind !== undefined ? { yKind } : {}),
+      },
+    };
+    return true;
+  };
+  /** Both runtime amendments; never short-circuited, so neither is skipped by the other. */
+  const amendFromSchema = (info: SubscribedInfo): boolean => {
+    const axis = amendAxisUnits(info);
+    const categories = amendHeatmapCategories(info);
+    return axis || categories;
+  };
   const resolveAxisUnitsFromSchema = (info: SubscribedInfo): void => {
     lastSchema = info;
-    if (amendAxisUnits(info)) {
+    if (amendFromSchema(info)) {
       renderChart();
     }
   };
@@ -458,8 +517,7 @@ export function mountChartView(
         raf={paintFrame.raf}
       />
     );
-    const rowWindowType =
-      liveConfig.chartType === 'scatter' || liveConfig.chartType === 'histogram';
+    const rowWindowType = ROW_WINDOW_TYPES.has(liveConfig.chartType);
     if (rowWindowType) {
       // The note goes BELOW the chart (T30), shrinking the box ECharts measures from outside — the
       // range control's layout, mirrored. The wrapper is rendered whether or not a note is showing:
@@ -581,7 +639,7 @@ export function mountChartView(
       // Re-derive the runtime axis units against the retained schema BEFORE rendering: the new
       // config carries only what the metadata declared, and no fresh SUBSCRIBED is coming.
       if (lastSchema !== undefined) {
-        amendAxisUnits(lastSchema);
+        amendFromSchema(lastSchema);
       }
       if (reharvest) {
         if (anchorStale) {

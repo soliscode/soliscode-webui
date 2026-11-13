@@ -51,7 +51,7 @@ const ref = (name: string): Described => ({ $ref: `#/$defs/${name}` });
 
 /** Completion lists. Hand-kept; a stale one costs a suggestion, never a false error. */
 const SUGGESTIONS = {
-  chartTypes: ['line', 'area', 'bar', 'gauge', 'pie', 'scatter', 'histogram'],
+  chartTypes: ['line', 'area', 'bar', 'gauge', 'pie', 'scatter', 'histogram', 'heatmap'],
   settingTypes: [
     'string',
     'integer',
@@ -247,6 +247,14 @@ const viewConfig = obj(
       max: leaf('The high end of a fixed range, with min.'),
       limit: leaf('The most rows counted, 1..1000 (default 1000).'),
     }),
+    heatmap: obj('A heatmap binding (1.31).', {
+      x: leaf('The column whose values are the x categories.'),
+      y: leaf('The column whose values are the y categories.'),
+      value: leaf("The numeric column that colours each cell."),
+      min: leaf('The low end of a fixed colour scale, with max.'),
+      max: leaf('The high end of a fixed colour scale, with min.'),
+      limit: leaf('The most rows drawn, newest x first, 1..1000 (default 1000).'),
+    }),
     seriesKey: leaf('A chart: the column whose values split the data into series.'),
     seriesCap: leaf('A chart: the most series drawn.'),
     historyDepth: leaf('A chart: points kept per series.'),
@@ -366,7 +374,7 @@ const document: Described = obj(
     $schema: leaf('This schema, for editors. Publish ignores it.'),
     metadataVersion: leaf(
       'The document format version, `1.<minor>` (doc 07 §Versioning). Publish refuses one it does not know.',
-      ['1.30']
+      ['1.31']
     ),
     app: obj('The application.', {
       id: leaf('The application id.'),

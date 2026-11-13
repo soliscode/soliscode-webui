@@ -75,6 +75,14 @@ interface ChartCase {
     histogramRangeAbsent?: boolean;
     histogramLimit?: number;
     histogramBindingAbsent?: boolean;
+    heatmapX?: string;
+    heatmapY?: string;
+    heatmapValue?: string;
+    heatmapMin?: number;
+    heatmapMax?: number;
+    heatmapRangeAbsent?: boolean;
+    heatmapLimit?: number;
+    heatmapBindingAbsent?: boolean;
   };
 }
 
@@ -245,4 +253,38 @@ function assertChart280(config: ChartViewConfig, want: ChartCase['client']): voi
   if (want.histogramBindingAbsent === true) {
     expect(config.histogram).toBeUndefined();
   }
+  expectHeatmap(config, want);
+}
+
+/** The #126 expectations: the heatmap binding (heatmap.md T31). */
+function expectHeatmap(config: ChartViewConfig, want: ChartCase['client']): void {
+  if (want.heatmapX !== undefined) {
+    expect(config.heatmap?.x).toBe(want.heatmapX);
+  }
+  if (want.heatmapY !== undefined) {
+    expect(config.heatmap?.y).toBe(want.heatmapY);
+  }
+  if (want.heatmapValue !== undefined) {
+    expect(config.heatmap?.value).toBe(want.heatmapValue);
+  }
+  if (want.heatmapMin !== undefined) {
+    expect(config.heatmap?.min).toBe(want.heatmapMin);
+  }
+  if (want.heatmapMax !== undefined) {
+    expect(config.heatmap?.max).toBe(want.heatmapMax);
+  }
+  if (want.heatmapRangeAbsent === true) {
+    expect(config.heatmap).toBeDefined();
+    expect(config.heatmap?.min).toBeUndefined();
+    expect(config.heatmap?.max).toBeUndefined();
+  }
+  if (want.heatmapLimit !== undefined) {
+    expect(config.heatmap?.limit).toBe(want.heatmapLimit);
+  }
+  if (want.heatmapBindingAbsent === true) {
+    expect(config.heatmap).toBeUndefined();
+  }
+  // The interpreter never sets the category kinds: chart-view derives them from SUBSCRIBED.
+  expect(config.heatmap?.xKind).toBeUndefined();
+  expect(config.heatmap?.yKind).toBeUndefined();
 }

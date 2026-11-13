@@ -10,13 +10,21 @@
  */
 import { deriveEChartsTheme, type TokenMap } from '@soliscode/theme';
 import type { PanelRow, PanelStore } from '@soliscode/connection';
-import { BarChart, GaugeChart, LineChart, PieChart, ScatterChart } from 'echarts/charts';
+import {
+  BarChart,
+  GaugeChart,
+  HeatmapChart,
+  LineChart,
+  PieChart,
+  ScatterChart,
+} from 'echarts/charts';
 import {
   DataZoomComponent,
   GraphicComponent,
   GridComponent,
   LegendComponent,
   TooltipComponent,
+  VisualMapContinuousComponent,
 } from 'echarts/components';
 import * as echarts from 'echarts/core';
 import type { EChartsType } from 'echarts/core';
@@ -32,6 +40,8 @@ import {
   GAUGE_UNLABELLED_CENTER,
   gaugeLabelPatch,
   gaugeLabelWidth,
+  HEATMAP_NO_DATA_ID,
+  HEATMAP_SERIES_ID,
   HISTOGRAM_NO_DATA_ID,
   HISTOGRAM_SERIES_ID,
   PIE_SERIES_ID,
@@ -40,6 +50,7 @@ import {
 import {
   createFlushScheduler,
   createGaugeFeed,
+  createHeatmapFeed,
   createHistogramFeed,
   createPieFeed,
   createScatterFeed,
@@ -62,6 +73,9 @@ echarts.use([
   // Scatter (#280) and the histogram's no-data text: bundle-size line items every app pays.
   ScatterChart,
   GraphicComponent,
+  // The heatmap (#126) and its colour key: bundle-size line items every app pays.
+  HeatmapChart,
+  VisualMapContinuousComponent,
   GridComponent,
   TooltipComponent,
   DataZoomComponent,
@@ -241,11 +255,12 @@ export interface SolisChartProps {
 }
 
 /**
- * What a row-window chart (scatter, histogram) did not draw (features/charts.md T30): `shown` of the
- * `total` rows in the population, and `notDrawn` points (scatter: row × series) or values (histogram).
+ * What a row-window chart (scatter, histogram, heatmap) did not draw (features/charts.md T30): `shown` of
+ * the `total` rows in the population, and `notDrawn` points (scatter: row × series), values (histogram)
+ * or rows (heatmap: no coordinate, no finite value, or a cell already taken — heatmap.md T31).
  */
 export interface ChartRowNote {
-  kind: 'points' | 'values';
+  kind: 'points' | 'values' | 'rows';
   shown: number;
   total: number;
   notDrawn: number;
@@ -428,10 +443,12 @@ export function SolisChart({
     const isPie = config.chartType === 'pie';
     const isHistogram = config.chartType === 'histogram';
     const isScatter = config.chartType === 'scatter';
-    const isNonCartesian = isGauge || isPie || isHistogram;
+    const isHeatmap = config.chartType === 'heatmap';
+    const isNonCartesian = isGauge || isPie || isHistogram || isHeatmap;
     const gaugeBinding = isGauge ? config.gauge : undefined;
     const pieBinding = isPie ? config.pie : undefined;
     const histogramBinding = isHistogram ? config.histogram : undefined;
+    const heatmapBinding = isHeatmap ? config.heatmap : undefined;
     const controller: SeriesKeyController | null =
       !isNonCartesian && config.seriesKey !== undefined && config.seriesKey !== ''
         ? createSeriesKeyController(store, config)
@@ -491,7 +508,28 @@ export function SolisChart({
                   }
                 ),
               ]
-            : []
+            : heatmapBinding !== undefined
+              ? [
+                  createHeatmapFeed(
+                    store,
+                    heatmapBinding,
+                    HEATMAP_SERIES_ID,
+                    HEATMAP_NO_DATA_ID,
+                    // A thunk, re-read on every paint, so a theme switch re-colours the ramp (T15).
+                    () => {
+                      const derived =
+                        theme !== undefined ? deriveEChartsTheme(theme.tokens()) : undefined;
+                      return {
+                        text: derived?.textStyle.color,
+                        hue: derived?.color[0] ?? '#3b82f6',
+                      };
+                    },
+                    () => {
+                      requestPaintRef();
+                    }
+                  ),
+                ]
+              : []
       : isScatter
         ? // Rows-as-points (T28): a third branch at mount, never the x-keyed static feeds or the fan-out.
           config.series.flatMap((template) => {
@@ -517,8 +555,13 @@ export function SolisChart({
     // The T30 note: only a row-window chart draws a population, so only it reports one. Recomputed on
     // every store change (the feeds' own listeners ran first: they registered earlier).
     const reportNote =
-      onRowNote !== undefined && (isScatter || isHistogram)
-        ? createRowNoteReporter(store, feeds, isScatter ? 'points' : 'values', onRowNote)
+      onRowNote !== undefined && (isScatter || isHistogram || isHeatmap)
+        ? createRowNoteReporter(
+            store,
+            feeds,
+            isScatter ? 'points' : isHeatmap ? 'rows' : 'values',
+            onRowNote
+          )
         : (): void => undefined;
     const offNote = store.onChange(reportNote);
     reportNote();

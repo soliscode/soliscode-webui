@@ -1,5 +1,5 @@
 /**
- * The T30 note (features/charts.md, #280): the band below a scatter or histogram that says when the
+ * The T30 note (features/charts.md, #280): the band below a scatter, histogram or heatmap that says when the
  * drawing is not the whole population — fewer rows than the table holds, or points/values it could not
  * draw. Rendered by the SHELL below the chart, for the reason the range control renders above it: the
  * element {@link SolisChart} returns is the box ECharts owns and measures (the #112/#117 band stack).
@@ -18,14 +18,19 @@ export function formatRowNote(note: ChartRowNote, locale?: string): string {
     parts.push(`${n.format(note.shown)} of ${n.format(note.total)} rows`);
   }
   if (note.notDrawn > 0) {
+    const one = note.notDrawn === 1;
     const what =
       note.kind === 'points'
-        ? note.notDrawn === 1
+        ? one
           ? 'point not drawn'
           : 'points not drawn'
-        : note.notDrawn === 1
-          ? 'value not counted'
-          : 'values not counted';
+        : note.kind === 'rows'
+          ? one
+            ? 'row not drawn'
+            : 'rows not drawn'
+          : one
+            ? 'value not counted'
+            : 'values not counted';
     parts.push(`${n.format(note.notDrawn)} ${what}`);
   }
   return parts.join(' · ');

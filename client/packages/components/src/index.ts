@@ -27,6 +27,7 @@ export {
   type PieBinding,
   type ScatterBinding,
   type HistogramBinding,
+  type HeatmapBinding,
   type ChartYAxisSide,
   type ChartType,
   type ChartSeries,

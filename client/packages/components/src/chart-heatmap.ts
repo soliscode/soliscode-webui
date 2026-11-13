@@ -1,0 +1,283 @@
+/**
+ * The heatmap's matrix (features/charts/heatmap.md T31, #126). Pure, so it unit-tests without ECharts:
+ * the feed hands it the window's rows in window order and paints what it returns.
+ */
+import { finiteOf } from './chart-histogram.js';
+
+/** The binding fields the matrix reads. */
+export interface MatrixSpec {
+  x: string;
+  y: string;
+  value: string;
+  /** A fixed colour scale, present together with {@link max}; otherwise the data's own extent. */
+  min?: number;
+  max?: number;
+  /**
+   * The category column's type, where it changes how a category orders and merges (from the SUBSCRIBED
+   * schema): a `timestamp` (epoch micros) orders by time and is labelled as one; a `decimal` (a numeric
+   * string) orders numerically and merges by exact value. Anything else keeps its string identity.
+   */
+  xKind?: CategoryKind;
+  yKind?: CategoryKind;
+}
+
+/** One drawn cell: category indices, the colour value (clamped into a fixed scale), the raw value. */
+export interface HeatmapCell {
+  /** "<x label> · <y label>: <raw value>", the tooltip line (the `{b}` template HTML-encodes it). */
+  name: string;
+  value: [number, number, number, number];
+}
+
+/** One paint's worth of matrix. */
+export interface HeatmapMatrix {
+  xLabels: string[];
+  yLabels: string[];
+  cells: HeatmapCell[];
+  /** Rows not drawn: no x or y, no finite value, or a cell an earlier row already took. */
+  notDrawn: number;
+  /** The colour scale: the fixed range, or the drawn values' extent (`[v − 0.5, v + 0.5]` when flat). */
+  lo: number;
+  hi: number;
+}
+
+/** A category column type that changes ordering or identity (heatmap.md T31). */
+export type CategoryKind = 'timestamp' | 'decimal';
+
+/**
+ * A category's value. A finite number (and a `decimal` axis's numeric string) orders numerically;
+ * anything else is text. `id` is the exact identity: two rows with the same id share a column.
+ */
+type Category =
+  | { kind: 'number'; n: number; id: string; text: string; time: boolean }
+  | { kind: 'text'; label: string };
+
+const DECIMAL = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
+
+/**
+ * A decimal string's exact canonical form, so `1.0`, `1.00` and `1e0` are one value while
+ * `0.1` and `0.10000000000000000001` (equal as doubles) stay two; undefined when it is not a decimal.
+ */
+export function canonicalDecimal(raw: string): string | undefined {
+  const m = DECIMAL.exec(raw.trim());
+  if (m === null) {
+    return undefined;
+  }
+  const [, sign = '', int = '', frac = '', exp = '0'] = m;
+  if (int === '' && frac === '') {
+    return undefined;
+  }
+  let digits = (int + frac).replace(/^0+/, '');
+  let exponent = Number(exp) - frac.length;
+  if (digits === '') {
+    return '0'; // every zero, -0 included
+  }
+  const trailing = /0+$/.exec(digits)?.[0].length ?? 0;
+  digits = digits.slice(0, digits.length - trailing);
+  exponent += trailing;
+  return `${sign === '-' ? '-' : ''}${digits}e${String(exponent)}`;
+}
+
+const collators = new Map<string, Intl.Collator>();
+
+function collatorFor(locale?: string): Intl.Collator {
+  const key = locale ?? '';
+  let collator = collators.get(key);
+  if (collator === undefined) {
+    collator = new Intl.Collator(locale, { numeric: true });
+    collators.set(key, collator);
+  }
+  return collator;
+}
+
+/**
+ * Compare two {@link canonicalDecimal} forms exactly. Needed only for decimals equal as doubles, so a
+ * tie on the double still orders by true value rather than by spelling.
+ */
+export function compareCanonical(a: string, b: string): number {
+  const parse = (c: string): { sign: number; digits: string; magnitude: number } => {
+    if (c === '0') {
+      return { sign: 0, digits: '', magnitude: 0 };
+    }
+    const negative = c.startsWith('-');
+    const [digits = '', exp = '0'] = (negative ? c.slice(1) : c).split('e');
+    // The position of the most significant digit: digits × 10^exp has digits.length + exp of them.
+    return { sign: negative ? -1 : 1, digits, magnitude: digits.length + Number(exp) };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  if (x.sign !== y.sign) {
+    return x.sign - y.sign;
+  }
+  if (x.sign === 0) {
+    return 0;
+  }
+  let order = x.magnitude - y.magnitude;
+  if (order === 0) {
+    const width = Math.max(x.digits.length, y.digits.length);
+    const dx = x.digits.padEnd(width, '0');
+    const dy = y.digits.padEnd(width, '0');
+    order = dx < dy ? -1 : dx > dy ? 1 : 0;
+  }
+  return x.sign * Math.sign(order);
+}
+
+/**
+ * A category from a decoded field, or undefined when the row has no coordinate there: absent, null,
+ * a non-finite number (a NaN has no place in an order, and an infinity is no category), or bytes.
+ * Only a `decimal` axis reads a string as a number: on a `string` column `"007"` and `"7"`, or two
+ * digit-only ids beyond 2^53, are distinct values and must stay distinct categories.
+ */
+function categoryOf(raw: unknown, kind: CategoryKind | undefined): Category | undefined {
+  if (raw === undefined || raw === null || raw instanceof Uint8Array) {
+    return undefined; // publish refuses a bytes category; a lenient client draws nothing for one
+  }
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw)
+      ? { kind: 'number', n: raw, id: String(raw), text: String(raw), time: kind === 'timestamp' }
+      : undefined;
+  }
+  const label = String(raw);
+  if (kind === 'decimal' && typeof raw === 'string') {
+    const id = canonicalDecimal(raw);
+    const n = finiteOf(raw);
+    if (id !== undefined && n !== undefined) {
+      return { kind: 'number', n, id, text: label, time: false };
+    }
+  }
+  return { kind: 'text', label: label === '' ? '(blank)' : label };
+}
+
+/** The identity of a category: two rows with the same value share a column. */
+function identity(category: Category): string {
+  return category.kind === 'number' ? `n:${category.id}` : `t:${category.label}`;
+}
+
+/**
+ * Ascending: numbers numerically, before text; text with a numeric collator (`cpu2` < `cpu10`). Two
+ * distinct decimals equal as doubles tie on `n` and are ordered exactly by {@link compareCanonical}.
+ */
+function compare(collator: Intl.Collator): (a: Category, b: Category) => number {
+  return (a, b) => {
+    if (a.kind === 'number' && b.kind === 'number') {
+      return a.n - b.n || compareCanonical(a.id, b.id);
+    }
+    if (a.kind === 'number') {
+      return -1;
+    }
+    if (b.kind === 'number') {
+      return 1;
+    }
+    return collator.compare(a.label, b.label);
+  };
+}
+
+/**
+ * The label formatter for an axis's timestamp categories: a time of day while they fall on one local
+ * day, the date as well once they span more than one (daily columns would otherwise all read 00:00:00).
+ */
+function timeLabels(micros: readonly number[], locale?: string): (n: number) => string {
+  const day = new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit' });
+  const days = new Set(micros.map((n) => day.format(n / 1000)));
+  const format = new Intl.DateTimeFormat(locale, {
+    ...(days.size > 1 ? { year: 'numeric', month: '2-digit', day: '2-digit' } : {}),
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  return (n) => format.format(n / 1000);
+}
+
+/** Index the distinct categories, ordered ascending; returns the labels and identity → index. */
+function axis(
+  categories: Map<string, Category>,
+  collator: Intl.Collator,
+  locale?: string
+): { labels: string[]; index: Map<string, number> } {
+  const sorted = [...categories.entries()].sort((a, b) => compare(collator)(a[1], b[1]));
+  const times = sorted.flatMap(([, c]) => (c.kind === 'number' && c.time ? [c.n] : []));
+  const timeLabel = times.length > 0 ? timeLabels(times, locale) : undefined;
+  return {
+    labels: sorted.map(([, c]) =>
+      c.kind === 'text' ? c.label : c.time && timeLabel !== undefined ? timeLabel(c.n) : c.text
+    ),
+    index: new Map(sorted.map(([id], i) => [id, i])),
+  };
+}
+
+/**
+ * Build the matrix from `rows` in window order (T31). Only a DRAWABLE row claims its (x, y) pair: the
+ * first one wins it, and a row with no coordinate or no finite value claims nothing.
+ */
+export function buildHeatmapMatrix(
+  rows: readonly { fields: Record<string, unknown> }[],
+  spec: MatrixSpec,
+  locale?: string
+): HeatmapMatrix {
+  const xs = new Map<string, Category>();
+  const ys = new Map<string, Category>();
+  const taken = new Set<string>();
+  const kept: { x: string; y: string; value: number }[] = [];
+  let notDrawn = 0;
+  for (const row of rows) {
+    const x = categoryOf(row.fields[spec.x], spec.xKind);
+    const y = categoryOf(row.fields[spec.y], spec.yKind);
+    const value = finiteOf(row.fields[spec.value]);
+    if (x === undefined || y === undefined || value === undefined) {
+      notDrawn += 1;
+      continue;
+    }
+    const xId = identity(x);
+    const yId = identity(y);
+    // JSON, not a separator: no category label can forge another pair's key.
+    const pair = JSON.stringify([xId, yId]);
+    if (taken.has(pair)) {
+      notDrawn += 1;
+      continue;
+    }
+    taken.add(pair);
+    // The first spelling seen labels a merged numeric category ("1.0" before "1.00").
+    if (!xs.has(xId)) {
+      xs.set(xId, x);
+    }
+    if (!ys.has(yId)) {
+      ys.set(yId, y);
+    }
+    kept.push({ x: xId, y: yId, value });
+  }
+  const collator = collatorFor(locale);
+  const xAxis = axis(xs, collator, locale);
+  const yAxis = axis(ys, collator, locale);
+  const fixed = spec.min !== undefined && spec.max !== undefined;
+  let lo = spec.min ?? 0;
+  let hi = spec.max ?? 1;
+  if (!fixed && kept.length > 0) {
+    lo = Math.min(...kept.map((cell) => cell.value));
+    hi = Math.max(...kept.map((cell) => cell.value));
+    if (lo === hi) {
+      // One honest colour rather than a zero-width scale. ±0.5 vanishes into rounding beyond 2^52, so
+      // the pad grows with the value.
+      const pad = Math.max(0.5, Math.abs(lo) * Number.EPSILON * 4);
+      lo -= pad;
+      hi += pad;
+    }
+  }
+  // An extent too wide to subtract (values near ±1.8e308) would map every cell to the low colour:
+  // halve the scale and the colour values together, which keeps their order and makes the width finite.
+  const halve = !Number.isFinite(hi - lo);
+  const shrink = (v: number): number => (halve ? v / 2 : v);
+  const cells = kept.map((cell): HeatmapCell => {
+    const xi = xAxis.index.get(cell.x) ?? 0;
+    const yi = yAxis.index.get(cell.y) ?? 0;
+    // Outside a fixed scale the cell is still drawn, at the edge colour; the raw value stays readable.
+    const colour = fixed ? Math.min(hi, Math.max(lo, cell.value)) : cell.value;
+    return {
+      // The whole tooltip line: the option's `{b}` template, which ECharts HTML-encodes. The value is
+      // the `finiteOf` number, so nothing un-encoded from data reaches the tooltip.
+      name: `${xAxis.labels[xi] ?? ''} · ${yAxis.labels[yi] ?? ''}: ${String(cell.value)}`,
+      value: [xi, yi, shrink(colour), cell.value],
+    };
+  });
+  lo = shrink(lo);
+  hi = shrink(hi);
+  return { xLabels: xAxis.labels, yLabels: yAxis.labels, cells, notDrawn, lo, hi };
+}
