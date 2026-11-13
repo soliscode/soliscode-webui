@@ -64,12 +64,12 @@ export interface HeatmapBinding {
   max?: number;
   limit: number;
   /**
-   * The category column's type where it matters (`timestamp`, `decimal`), else absent. Never set by the
+   * The category column's type where it matters (`timestamp`, `decimal`, `int64`), else absent. Never set by the
    * interpreter: `chart-view` derives both from the SUBSCRIBED schema, which knows a virtual table's
    * column types (heatmap.md §Mechanism).
    */
-  xKind?: 'timestamp' | 'decimal';
-  yKind?: 'timestamp' | 'decimal';
+  xKind?: 'timestamp' | 'decimal' | 'int64';
+  yKind?: 'timestamp' | 'decimal' | 'int64';
 }
 
 /**

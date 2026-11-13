@@ -155,9 +155,10 @@ type:
   Its `optionPatch()` carries both axes' `data`, the `visualMap` `min`/`max` and its theme colour
   (`inRange: { color: [<first series colour>], colorAlpha: [0.15, 1] }`, from a token thunk like the
   pie's), and the no-data `graphic` toggle — on every paint, so a re-init re-supplies all of it.
-- *Category kinds.* `HeatmapBinding` carries `xKind?`/`yKind?` (`'timestamp' | 'decimal'`, else
-  absent), set by `chart-view` from the SUBSCRIBED schema (`TIMESTAMP_COLUMN_TYPE`, and a new
-  `DECIMAL_COLUMN_TYPE` beside it in `@soliscode/connection`), re-derived from the retained schema on a
+- *Category kinds.* `HeatmapBinding` carries `xKind?`/`yKind?` (`'timestamp' | 'decimal' | 'int64'`,
+  else absent), set by `chart-view` from the SUBSCRIBED schema (`TIMESTAMP_COLUMN_TYPE`, and new
+  `DECIMAL_COLUMN_TYPE` and `INT64_COLUMN_TYPE` beside it in `@soliscode/connection`, each pinned to the
+  generated `ColumnType` by a test), an int64 or timestamp category beyond 2^53 not drawn, re-derived from the retained schema on a
   readopt, beside the #111 `microsToMillis` amendment; a change re-renders. The interpreter does not
   set them. Only a `decimal` axis reads a string as a number, by `canonicalDecimal` identity with
   `compareCanonical` breaking a tie on the double.

@@ -128,6 +128,12 @@ export const TIMESTAMP_COLUMN_TYPE = 6;
  */
 export const DECIMAL_COLUMN_TYPE = 4;
 
+/**
+ * The wire column-type code for `int64` (protocol `ColumnType.INT64`, decoded through `Number()`, so
+ * exact only within 2^53). The heatmap refuses to draw an int64 category it cannot tell apart (#126).
+ */
+export const INT64_COLUMN_TYPE = 2;
+
 /** Source health for a subscription's table. */
 export interface SubStatus {
   state: 'live' | 'stale' | 'error';

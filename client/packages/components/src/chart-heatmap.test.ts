@@ -210,6 +210,29 @@ describe('buildHeatmapMatrix (heatmap.md T31, #126)', () => {
     expect(big.hi).toBeGreaterThan(big.lo);
   });
 
+  it('pads a flat extent at ±Number.MAX_VALUE without overflowing the scale', () => {
+    for (const v of [Number.MAX_VALUE, -Number.MAX_VALUE]) {
+      const out = buildHeatmapMatrix([row({ x: 1, y: 'a', v })], SPEC);
+      expect(Number.isFinite(out.lo) && Number.isFinite(out.hi)).toBe(true);
+      expect(out.hi).toBeGreaterThan(out.lo);
+    }
+  });
+
+  it('does not draw an int64 or timestamp category beyond 2^53: it decoded lossily', () => {
+    const unsafe = 2 ** 53 + 2;
+    for (const kind of ['int64', 'timestamp'] as const) {
+      const out = buildHeatmapMatrix(
+        [row({ x: unsafe, y: 'a', v: 1 }), row({ x: 2 ** 53 - 1, y: 'a', v: 1 })],
+        { ...SPEC, xKind: kind },
+        'en-US'
+      );
+      expect(out.xLabels).toHaveLength(1);
+      expect(out.notDrawn).toBe(1);
+    }
+    // A float64 axis keeps it: a large double is exact as itself.
+    expect(buildHeatmapMatrix([row({ x: unsafe, y: 'a', v: 1 })], SPEC).cells).toHaveLength(1);
+  });
+
   it('carries a hostile label as plain text in the name, for the tooltip template to encode', () => {
     const out = buildHeatmapMatrix(
       [row({ x: 1, y: '<img src=x onerror=alert(1)>', v: 2 })],

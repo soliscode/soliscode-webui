@@ -28,14 +28,19 @@ and histogram); T-numbers are globally scoped to the charts area.
     (`string`, `enum`, `bool`) keeps its string identity and orders with `Intl.Collator` `numeric: true`,
     so on a string column `"007"` and `"7"`, or two digit-only ids beyond 2^53, stay distinct. An empty
     string labels as `(blank)` (the pie's rule). A NaN or infinite number is no category: that row is
-    not drawn.
+    not drawn. Nor is an `int64` or `timestamp` category beyond 2^53: the worker decodes both carriers
+    through `Number()` (`decodeFieldValue`), so `9007199254740992` and `9007199254740993` arrive as one
+    double and could not be told apart — drawing one would silently merge two cells, while not drawing
+    it says so in the note. (A `float64` is exact as itself, so a large double stays a category. A
+    timestamp reaches 2^53 micros only in the 23rd century.)
   - `value` (required): numeric (`int64`, `float64`, `decimal`, converted with the row-window feeds'
     `finiteOf`, so an empty decimal string is absent, never 0). The raw value the tooltip shows is that
     `finiteOf` number, never the decoded field.
   - `min` / `max` (optional, JSON numbers, **both or neither**, `min < max`, finite width — the
     histogram's rule and its validator): a FIXED colour scale. Without them the scale is the data's own
     extent, recomputed on every change. All values equal → `[v − p, v + p]` with `p = max(0.5, |v|·4ε)`,
-    one honest colour rather than a zero-width scale (a bare ±0.5 rounds away beyond 2^52). An extent
+    one honest colour rather than a zero-width scale (a bare ±0.5 rounds away beyond 2^52); at
+    ±`Number.MAX_VALUE`, where one side would overflow, the other side takes `2p` instead. An extent
     too wide to subtract (values near ±1.8e308) halves the scale and every cell's colour value together:
     the order of the colours is kept and the width becomes finite, where the histogram, which must
     divide the width into bins, shows no data instead.
@@ -48,9 +53,16 @@ and histogram); T-numbers are globally scoped to the charts area.
   per pair aggregates first, with a `groupBy [x, y]` virtual table (the pie's precedent, pie.md T18).
 - **The window is sorted by `x` DESCENDING** (`sort: [{x, desc}]`, ties by record key, view-engine.md
   §Order). A population larger than `limit` must lose rows somewhere, and the order decides where:
-  - in x order the rows a window drops are WHOLE x columns at the low end, plus at most one partial
-    column at the boundary — a contiguous band of the matrix (`RowComparator`: DESC negates the column
-    only, nulls last, ties by record key ascending). Record-key order (scatter and histogram, T30) drops
+  - in x order the rows a window drops are WHOLE x columns at the low end of the SERVER's order, plus at
+    most one partial column at the boundary (`RowComparator`: DESC negates the column only, nulls last,
+    ties by record key ascending). For a numeric, `decimal` or timestamp x that order is the rendered
+    one (`FieldValues.compare`: numbers through `BigDecimal`), so the dropped columns are a contiguous
+    band at the left of the matrix. For a text x (`string`, `enum`) the server orders by code point
+    (`String.compareTo`) while the axis renders with `Intl.Collator` `numeric: true`, so the kept
+    columns are contiguous in code-point order but need not be in the rendered order (`2, 11, 19, 100`
+    at limit 2 keeps `2` and `19`). That is accepted rather than aligned: a numeric collator is what
+    makes `cpu2` read before `cpu10`, and a text x large enough to be truncated says so in the note.
+    The guarantee is stated for ordered x types only; Record-key order (scatter and histogram, T30) drops
     whatever the key order puts last: for the demo's `<core>@<sampleTime>` key that is whole CORES (y
     rows), and for a general key cells scattered through the matrix — either reads as missing data;
   - for the case that drives this type, a time x, descending keeps the NEWEST columns, which is the

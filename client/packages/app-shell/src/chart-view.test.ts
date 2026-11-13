@@ -1439,6 +1439,7 @@ describe('the heatmap (heatmap.md T31, #126)', () => {
         { id: 'sampleTime', type: 6 },
         { id: 'core', type: 1 },
         { id: 'level', type: 4 },
+        { id: 'pid', type: 2 },
         { id: 'percent', type: 3 },
       ],
       totalRows: 0,
@@ -1455,6 +1456,10 @@ describe('the heatmap (heatmap.md T31, #126)', () => {
     const readopted = latestChart(h.root).props.config.heatmap;
     expect(readopted?.xKind).toBe('timestamp');
     expect(readopted?.yKind).toBe('decimal');
+    expect(mounted.readopt?.(chartView({ chartConfig: heatmapConfig({ y: 'pid' }) }))).toBe(
+      'adopted'
+    );
+    expect(latestChart(h.root).props.config.heatmap?.yKind).toBe('int64');
     mounted.dispose();
   });
 });

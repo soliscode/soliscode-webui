@@ -25,7 +25,10 @@ Architecture: [../system/05-frontend-architecture.md](../system/05-frontend-arch
 Each chart type's feature spec lives in its own doc under
 [`features/charts/`](charts/) — created by the slice that designs the type (#127; plan state
 lives in the issues). This doc owns the SHARED behavior plus the catalog. T3/T4/T7/T8/T15
-(subscribe, flush, cadence, status, theming) apply to EVERY type; T5/T6/T9–T14 are cartesian.
+(subscribe, flush, cadence, status, theming) apply to EVERY type; T5/T6/T9–T14 are cartesian. Of T3 and
+T4, the subscription and the per-frame flush are shared, while the per-series RING BUFFER and
+`appendData` are the cartesian mechanism: gauge, pie and the T30 row-window types (scatter, histogram,
+heatmap) read the store's current rows instead and keep no history.
 A per-type doc may opt out explicitly — gauge and pie opt out of T5/T6/T9–T14 (no history,
 no fan-out, no cartesian chrome, their own binding rules; gauge.md T16 and its dial-label
 geometry T19–T20, pie.md T18; scatter, histogram and heatmap take T30's row window instead of T5/T6/T22–T25).

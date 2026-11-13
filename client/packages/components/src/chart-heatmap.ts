@@ -40,8 +40,12 @@ export interface HeatmapMatrix {
   hi: number;
 }
 
-/** A category column type that changes ordering or identity (heatmap.md T31). */
-export type CategoryKind = 'timestamp' | 'decimal';
+/**
+ * A category column type that changes ordering or identity (heatmap.md T31). `int64` matters because
+ * the worker decodes it (and a timestamp) through `Number()`: beyond 2^53 two distinct values arrive
+ * as one double, so such a category cannot be told apart and is not drawn.
+ */
+export type CategoryKind = 'timestamp' | 'decimal' | 'int64';
 
 /**
  * A category's value. A finite number (and a `decimal` axis's numeric string) orders numerically;
@@ -132,9 +136,11 @@ function categoryOf(raw: unknown, kind: CategoryKind | undefined): Category | un
     return undefined; // publish refuses a bytes category; a lenient client draws nothing for one
   }
   if (typeof raw === 'number') {
-    return Number.isFinite(raw)
-      ? { kind: 'number', n: raw, id: String(raw), text: String(raw), time: kind === 'timestamp' }
-      : undefined;
+    const integral = kind === 'timestamp' || kind === 'int64';
+    if (!Number.isFinite(raw) || (integral && !Number.isSafeInteger(raw))) {
+      return undefined;
+    }
+    return { kind: 'number', n: raw, id: String(raw), text: String(raw), time: kind === 'timestamp' };
   }
   const label = String(raw);
   if (kind === 'decimal' && typeof raw === 'string') {
@@ -257,8 +263,17 @@ export function buildHeatmapMatrix(
       // One honest colour rather than a zero-width scale. ±0.5 vanishes into rounding beyond 2^52, so
       // the pad grows with the value.
       const pad = Math.max(0.5, Math.abs(lo) * Number.EPSILON * 4);
-      lo -= pad;
-      hi += pad;
+      // At ±Number.MAX_VALUE one side would overflow: pad the other side twice instead.
+      const up = hi + pad;
+      const down = lo - pad;
+      if (Number.isFinite(up) && Number.isFinite(down)) {
+        lo = down;
+        hi = up;
+      } else if (Number.isFinite(up)) {
+        hi = hi + 2 * pad;
+      } else {
+        lo = lo - 2 * pad;
+      }
     }
   }
   // An extent too wide to subtract (values near ±1.8e308) would map every cell to the low colour:

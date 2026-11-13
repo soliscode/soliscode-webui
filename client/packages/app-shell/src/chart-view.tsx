@@ -23,6 +23,7 @@ import {
 } from '@soliscode/components';
 import {
   DECIMAL_COLUMN_TYPE,
+  INT64_COLUMN_TYPE,
   PanelStore,
   TIMESTAMP_COLUMN_TYPE,
   type ConnectionClient,
@@ -430,7 +431,8 @@ export function mountChartView(
   };
   /**
    * The heatmap's category kinds (heatmap.md T31), from the same runtime schema: a `timestamp` column
-   * orders by time and is labelled as one, a `decimal` merges by exact value, and any other column
+   * orders by time and is labelled as one, a `decimal` merges by exact value, an `int64` (or a
+   * timestamp) beyond 2^53 is not drawn (it decoded lossily), and any other column
    * keeps string identity. Re-derived both ways (a readopt can re-point a category at another column);
    * returns true when it changed something.
    */
@@ -439,13 +441,15 @@ export function mountChartView(
     if (heatmap === undefined) {
       return false;
     }
-    const kindOf = (column: string): 'timestamp' | 'decimal' | undefined => {
+    const kindOf = (column: string): 'timestamp' | 'decimal' | 'int64' | undefined => {
       const type = info.schema.find((c) => c.id === column)?.type;
       return type === TIMESTAMP_COLUMN_TYPE
         ? 'timestamp'
         : type === DECIMAL_COLUMN_TYPE
           ? 'decimal'
-          : undefined;
+          : type === INT64_COLUMN_TYPE
+            ? 'int64'
+            : undefined;
     };
     const xKind = kindOf(heatmap.x);
     const yKind = kindOf(heatmap.y);
