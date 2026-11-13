@@ -15573,9 +15573,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -15670,9 +15668,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -15765,9 +15761,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -15854,9 +15848,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -15943,9 +15935,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -16007,9 +15997,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "chartType 'heatmap' requires metadataVersion 1.31+"
-        ]
+        "errorsContain": ["chartType 'heatmap' requires metadataVersion 1.31+"]
       },
       "client": {
         "chartType": "heatmap",
@@ -16037,9 +16025,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -16096,9 +16082,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "a heatmap chart requires a 'heatmap' binding"
-        ]
+        "errorsContain": ["a heatmap chart requires a 'heatmap' binding"]
       },
       "client": {
         "chartType": "heatmap",
@@ -16125,9 +16109,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -16185,9 +16167,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'heatmap' must be an object"
-        ]
+        "errorsContain": ["'heatmap' must be an object"]
       },
       "client": {
         "chartType": "heatmap",
@@ -16214,9 +16194,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -16277,9 +16255,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "a heatmap x column is required"
-        ]
+        "errorsContain": ["a heatmap x column is required"]
       },
       "client": {
         "chartType": "heatmap",
@@ -16306,9 +16282,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -16370,9 +16344,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "a heatmap y column is required"
-        ]
+        "errorsContain": ["a heatmap y column is required"]
       },
       "client": {
         "chartType": "heatmap",
@@ -16399,9 +16371,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -16462,9 +16432,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "a heatmap value column is required"
-        ]
+        "errorsContain": ["a heatmap value column is required"]
       },
       "client": {
         "chartType": "heatmap",
@@ -16491,9 +16459,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -16555,9 +16521,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "heatmap x binding must be a string column id"
-        ]
+        "errorsContain": ["heatmap x binding must be a string column id"]
       },
       "client": {
         "chartType": "heatmap",
@@ -16584,9 +16548,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -16639,9 +16601,7 @@
                 "heatmap": {
                   "x": "t",
                   "y": "sym",
-                  "value": [
-                    "ret"
-                  ]
+                  "value": ["ret"]
                 }
               }
             }
@@ -16650,9 +16610,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "heatmap value binding must be a string column id"
-        ]
+        "errorsContain": ["heatmap value binding must be a string column id"]
       },
       "client": {
         "chartType": "heatmap",
@@ -16679,9 +16637,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -16743,9 +16699,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "unknown column: nope"
-        ]
+        "errorsContain": ["unknown column: nope"]
       },
       "client": {
         "chartType": "heatmap"
@@ -16771,9 +16725,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -16835,9 +16787,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "heatmap y column 'blob' must be one of"
-        ]
+        "errorsContain": ["heatmap y column 'blob' must be one of"]
       },
       "client": {
         "chartType": "heatmap"
@@ -16863,9 +16813,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -16927,9 +16875,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "heatmap value column 'sym' must be one of"
-        ]
+        "errorsContain": ["heatmap value column 'sym' must be one of"]
       },
       "client": {
         "chartType": "heatmap"
@@ -16955,9 +16901,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -17019,9 +16963,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "heatmap value column 't' must be one of"
-        ]
+        "errorsContain": ["heatmap value column 't' must be one of"]
       },
       "client": {
         "chartType": "heatmap"
@@ -17047,9 +16989,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -17112,9 +17052,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "heatmap limit must be an integer in 1..1000"
-        ]
+        "errorsContain": ["heatmap limit must be an integer in 1..1000"]
       },
       "client": {
         "chartType": "heatmap",
@@ -17141,9 +17079,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -17206,9 +17142,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "heatmap limit must be an integer in 1..1000"
-        ]
+        "errorsContain": ["heatmap limit must be an integer in 1..1000"]
       },
       "client": {
         "chartType": "heatmap",
@@ -17235,9 +17169,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -17300,9 +17232,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "heatmap limit must be an integer in 1..1000"
-        ]
+        "errorsContain": ["heatmap limit must be an integer in 1..1000"]
       },
       "client": {
         "chartType": "heatmap",
@@ -17329,9 +17259,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -17394,9 +17322,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'min' and 'max' must be declared together"
-        ]
+        "errorsContain": ["'min' and 'max' must be declared together"]
       },
       "client": {
         "chartType": "heatmap",
@@ -17423,9 +17349,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -17489,9 +17413,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'min' must be less than 'max'"
-        ]
+        "errorsContain": ["'min' must be less than 'max'"]
       },
       "client": {
         "chartType": "heatmap",
@@ -17518,9 +17440,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -17584,9 +17504,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'max' must be a number"
-        ]
+        "errorsContain": ["'max' must be a number"]
       },
       "client": {
         "chartType": "heatmap",
@@ -17613,9 +17531,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -17669,8 +17585,8 @@
                   "x": "t",
                   "y": "sym",
                   "value": "ret",
-                  "min": -1e+308,
-                  "max": 1e+308
+                  "min": -1e308,
+                  "max": 1e308
                 }
               }
             }
@@ -17679,9 +17595,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'max' - 'min' must be finite"
-        ]
+        "errorsContain": ["'max' - 'min' must be finite"]
       },
       "client": {
         "chartType": "heatmap",
@@ -17708,9 +17622,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -17773,9 +17685,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "unknown key in 'heatmap': palette"
-        ]
+        "errorsContain": ["unknown key in 'heatmap': palette"]
       },
       "client": {
         "chartType": "heatmap"
@@ -17801,9 +17711,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -17868,9 +17776,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'xAxis' does not apply to a heatmap chart"
-        ]
+        "errorsContain": ["'xAxis' does not apply to a heatmap chart"]
       },
       "client": {
         "chartType": "heatmap",
@@ -17897,9 +17803,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -17967,9 +17871,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'series' does not apply to a heatmap chart"
-        ]
+        "errorsContain": ["'series' does not apply to a heatmap chart"]
       },
       "client": {
         "chartType": "heatmap",
@@ -17996,9 +17898,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -18061,9 +17961,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'seriesKey' does not apply to a heatmap chart"
-        ]
+        "errorsContain": ["'seriesKey' does not apply to a heatmap chart"]
       },
       "client": {
         "chartType": "heatmap",
@@ -18090,9 +17988,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -18155,9 +18051,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'seriesCap' does not apply to a heatmap chart"
-        ]
+        "errorsContain": ["'seriesCap' does not apply to a heatmap chart"]
       },
       "client": {
         "chartType": "heatmap",
@@ -18184,9 +18078,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -18249,9 +18141,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'historyDepth' does not apply to a heatmap chart"
-        ]
+        "errorsContain": ["'historyDepth' does not apply to a heatmap chart"]
       },
       "client": {
         "chartType": "heatmap"
@@ -18277,9 +18167,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -18342,9 +18230,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'maxPoints' does not apply to a heatmap chart"
-        ]
+        "errorsContain": ["'maxPoints' does not apply to a heatmap chart"]
       },
       "client": {
         "chartType": "heatmap",
@@ -18371,9 +18257,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -18440,9 +18324,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "'yAxes' does not apply to a heatmap chart"
-        ]
+        "errorsContain": ["'yAxes' does not apply to a heatmap chart"]
       },
       "client": {
         "chartType": "heatmap",
@@ -18469,9 +18351,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -18514,16 +18394,12 @@
           {
             "id": "vt",
             "type": "virtual",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "pipeline": [
               {
                 "op": "aggregate",
                 "input": "q",
-                "groupBy": [
-                  "sym"
-                ],
+                "groupBy": ["sym"],
                 "aggregates": [
                   {
                     "id": "risk",
@@ -18596,9 +18472,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -18641,16 +18515,12 @@
           {
             "id": "vt",
             "type": "virtual",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "pipeline": [
               {
                 "op": "aggregate",
                 "input": "q",
-                "groupBy": [
-                  "sym"
-                ],
+                "groupBy": ["sym"],
                 "aggregates": [
                   {
                     "id": "risk",
@@ -18690,9 +18560,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "heatmap value column 'sym' must be one of"
-        ]
+        "errorsContain": ["heatmap value column 'sym' must be one of"]
       },
       "client": {
         "chartType": "heatmap"
@@ -18725,9 +18593,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -18770,16 +18636,12 @@
           {
             "id": "vt",
             "type": "virtual",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "pipeline": [
               {
                 "op": "aggregate",
                 "input": "q",
-                "groupBy": [
-                  "sym"
-                ],
+                "groupBy": ["sym"],
                 "aggregates": [
                   {
                     "id": "risk",
@@ -18847,9 +18709,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -18937,9 +18797,7 @@
             "id": "q",
             "type": "source",
             "source": "s1",
-            "key": [
-              "sym"
-            ],
+            "key": ["sym"],
             "columns": [
               {
                 "id": "sym",
@@ -19002,9 +18860,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": [
-          "heatmap limit must be an integer in 1..1000"
-        ]
+        "errorsContain": ["heatmap limit must be an integer in 1..1000"]
       },
       "client": {
         "chartType": "heatmap",

@@ -250,7 +250,7 @@ const viewConfig = obj(
     heatmap: obj('A heatmap binding (1.31).', {
       x: leaf('The column whose values are the x categories.'),
       y: leaf('The column whose values are the y categories.'),
-      value: leaf("The numeric column that colours each cell."),
+      value: leaf('The numeric column that colours each cell.'),
       min: leaf('The low end of a fixed colour scale, with max.'),
       max: leaf('The high end of a fixed colour scale, with min.'),
       limit: leaf('The most rows drawn, newest x first, 1..1000 (default 1000).'),

@@ -22,7 +22,7 @@ export interface MatrixSpec {
 }
 
 /** One drawn cell: category indices, the colour value (clamped into a fixed scale), the raw value. */
-export interface HeatmapCell {
+interface HeatmapCell {
   /** "<x label> · <y label>: <raw value>", the tooltip line (the `{b}` template HTML-encodes it). */
   name: string;
   value: [number, number, number, number];
@@ -45,7 +45,7 @@ export interface HeatmapMatrix {
  * the worker decodes it (and a timestamp) through `Number()`: beyond 2^53 two distinct values arrive
  * as one double, so such a category cannot be told apart and is not drawn.
  */
-export type CategoryKind = 'timestamp' | 'decimal' | 'int64';
+type CategoryKind = 'timestamp' | 'decimal' | 'int64';
 
 /**
  * A category's value. A finite number (and a `decimal` axis's numeric string) orders numerically;
@@ -203,7 +203,11 @@ function compare(collator: Intl.Collator): (a: Category, b: Category) => number 
  * day, the date as well once they span more than one (daily columns would otherwise all read 00:00:00).
  */
 function timeLabels(micros: readonly number[], locale?: string): (n: number) => string {
-  const day = new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit' });
+  const day = new Intl.DateTimeFormat(locale, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
   const days = new Set(micros.map((n) => day.format(n / 1000)));
   const format = new Intl.DateTimeFormat(locale, {
     ...(days.size > 1 ? { year: 'numeric', month: '2-digit', day: '2-digit' } : {}),

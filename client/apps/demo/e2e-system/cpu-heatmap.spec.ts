@@ -41,11 +41,11 @@ async function readHeatmap(page: Page): Promise<HeatmapSnapshot | undefined> {
       return undefined;
     }
     return {
-      xLabels: (o?.xAxis?.[0]?.data ?? []).map(String),
-      yLabels: (o?.yAxis?.[0]?.data ?? []).map(String),
+      xLabels: (o.xAxis?.[0]?.data ?? []).map(String),
+      yLabels: (o.yAxis?.[0]?.data ?? []).map(String),
       cells: (s.data ?? []) as { name: string; value: number[] }[],
-      visualMap: o?.visualMap?.[0],
-      tooltip: o?.tooltip?.[0]?.formatter,
+      visualMap: o.visualMap?.[0],
+      tooltip: o.tooltip?.[0]?.formatter,
     };
   }, PANEL);
 }

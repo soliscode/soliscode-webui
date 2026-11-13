@@ -1377,7 +1377,9 @@ describe('the heatmap (heatmap.md T31, #126)', () => {
     });
 
   /** The SolisChart element inside the latest render (wrapped in the note band's column). */
-  const latestChart = (root: RootStub): ReactElement<{
+  const latestChart = (
+    root: RootStub
+  ): ReactElement<{
     config: ChartViewConfig;
     onRowNote?: (note: unknown) => void;
   }> => {
@@ -1450,9 +1452,9 @@ describe('the heatmap (heatmap.md T31, #126)', () => {
     expect(amended?.yKind).toBeUndefined();
 
     // A readopt re-points y at a decimal column: the retained schema re-derives both kinds.
-    expect(
-      mounted.readopt?.(chartView({ chartConfig: heatmapConfig({ y: 'level' }) }))
-    ).toBe('adopted');
+    expect(mounted.readopt?.(chartView({ chartConfig: heatmapConfig({ y: 'level' }) }))).toBe(
+      'adopted'
+    );
     const readopted = latestChart(h.root).props.config.heatmap;
     expect(readopted?.xKind).toBe('timestamp');
     expect(readopted?.yKind).toBe('decimal');

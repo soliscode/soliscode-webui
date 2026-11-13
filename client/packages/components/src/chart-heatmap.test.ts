@@ -84,13 +84,23 @@ describe('buildHeatmapMatrix (heatmap.md T31, #126)', () => {
       'en-US'
     );
     // 1.0 / 1.00 / 1e0 are one value; 0.1 and 0.10000000000000000001 are equal as doubles, not as decimals.
-    expect(out.xLabels).toEqual(['-5', '-3', '0.1', '0.10000000000000000001', '1.0', '1.10', '1.9']);
+    expect(out.xLabels).toEqual([
+      '-5',
+      '-3',
+      '0.1',
+      '0.10000000000000000001',
+      '1.0',
+      '1.10',
+      '1.9',
+    ]);
     expect(out.notDrawn).toBe(2);
   });
 
   it('on a decimal axis, is exact beyond the double range: no overflow to text, exact order', () => {
     const out = buildHeatmapMatrix(
-      ['1e400', '-1e400', '10e399', '1e-400', '0', '0.1', '-5'].map((x) => row({ x, y: 'a', v: 1 })),
+      ['1e400', '-1e400', '10e399', '1e-400', '0', '0.1', '-5'].map((x) =>
+        row({ x, y: 'a', v: 1 })
+      ),
       { ...SPEC, xKind: 'decimal' },
       'en-US'
     );
@@ -184,7 +194,11 @@ describe('buildHeatmapMatrix (heatmap.md T31, #126)', () => {
   it('adds the date to timestamp labels once the categories span more than one local day', () => {
     const t0 = new Date(2026, 0, 1, 0, 0, 0).getTime() * 1000;
     const day = 86_400_000_000;
-    const oneDay = buildHeatmapMatrix([row({ x: t0, y: 'a', v: 1 })], { ...SPEC, xKind: 'timestamp' }, 'en-US');
+    const oneDay = buildHeatmapMatrix(
+      [row({ x: t0, y: 'a', v: 1 })],
+      { ...SPEC, xKind: 'timestamp' },
+      'en-US'
+    );
     const days = buildHeatmapMatrix(
       [row({ x: t0, y: 'a', v: 1 }), row({ x: t0 + day, y: 'a', v: 1 })],
       { ...SPEC, xKind: 'timestamp' },
