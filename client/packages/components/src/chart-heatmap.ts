@@ -38,6 +38,8 @@ export interface HeatmapMatrix {
   /** The colour scale: the fixed range, or the drawn values' extent (`[v − 0.5, v + 0.5]` when flat). */
   lo: number;
   hi: number;
+  /** The colour key's end labels, `[high, low]` (ECharts' `visualMap.text` order), unhalved. */
+  scaleLabels: [string, string];
 }
 
 /**
@@ -61,7 +63,7 @@ type Category =
       /** A decimal's canonical form: it orders by this exactly, never by `n` (±1e400 is no double). */
       exact?: string;
     }
-  | { kind: 'text'; label: string };
+  | { kind: 'text'; label: string; raw: string };
 
 /** The parts of `[+-]digits[.digits][(e|E)[+-]digits]`, by hand: one linear pass, no regex to audit. */
 function splitDecimal(
@@ -118,14 +120,22 @@ export function canonicalDecimal(raw: string): string | undefined {
   if (int === '' && frac === '') {
     return undefined;
   }
-  let digits = (int + frac).replace(/^0+/, '');
-  let exponent = Number(exp) - frac.length;
-  if (digits === '') {
+  // Index loops, not regexes: an unanchored `/0+$/` retries from every zero of an inner run and is
+  // quadratic on a long decimal like 1000…0001, which a data source can send (review, measured).
+  const all = int + frac;
+  let start = 0;
+  while (start < all.length && all[start] === '0') {
+    start += 1;
+  }
+  let end = all.length;
+  while (end > start && all[end - 1] === '0') {
+    end -= 1;
+  }
+  if (start === end) {
     return '0'; // every zero, -0 included
   }
-  const trailing = /0+$/.exec(digits)?.[0].length ?? 0;
-  digits = digits.slice(0, digits.length - trailing);
-  exponent += trailing;
+  const digits = all.slice(start, end);
+  const exponent = Number(exp) - frac.length + (all.length - end);
   return `${negative ? '-' : ''}${digits}e${String(exponent)}`;
 }
 
@@ -212,12 +222,13 @@ function categoryOf(raw: unknown, kind: CategoryKind | undefined): Category | un
       return { kind: 'number', n: Number(raw), id, text: label, time: false, exact: id };
     }
   }
-  return { kind: 'text', label: label === '' ? '(blank)' : label };
+  return { kind: 'text', label: label === '' ? '(blank)' : label, raw: label };
 }
 
 /** The identity of a category: two rows with the same value share a column. */
 function identity(category: Category): string {
-  return category.kind === 'number' ? `n:${category.id}` : `t:${category.label}`;
+  // The raw text, not the display label: an empty string and a literal "(blank)" are two values.
+  return category.kind === 'number' ? `n:${category.id}` : `t:${category.raw}`;
 }
 
 /**
@@ -357,11 +368,18 @@ export function buildHeatmapMatrix(
     return {
       // The whole tooltip line: the option's `{b}` template, which ECharts HTML-encodes. The value is
       // the `finiteOf` number, so nothing un-encoded from data reaches the tooltip.
-      name: `${xAxis.labels[xi] ?? ''} · ${yAxis.labels[yi] ?? ''}: ${String(cell.value)}`,
+      // `$` is doubled because ECharts substitutes the name with `String.replace`, where `$&` and the
+      // like are patterns; the template's replacement turns `$$` back into one `$`.
+      name: `${xAxis.labels[xi] ?? ''} · ${yAxis.labels[yi] ?? ''}: ${String(cell.value)}`.replace(
+        /\$/g,
+        '$$$$'
+      ),
       value: [xi, yi, shrink(colour), cell.value],
     };
   });
+  // The colour key's end labels read the scale as the data has it, before any halving.
+  const scaleLabels: [string, string] = [String(hi), String(lo)];
   lo = shrink(lo);
   hi = shrink(hi);
-  return { xLabels: xAxis.labels, yLabels: yAxis.labels, cells, notDrawn, lo, hi };
+  return { xLabels: xAxis.labels, yLabels: yAxis.labels, cells, notDrawn, lo, hi, scaleLabels };
 }

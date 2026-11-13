@@ -964,6 +964,8 @@ export function createHeatmapFeed(
           min: matrix.lo,
           max: matrix.hi,
           inRange: { color: [hue], colorAlpha: HEATMAP_ALPHA },
+          // The key's end values, so it reads without hovering (a bare gradient has no numbers).
+          text: matrix.scaleLabels,
           ...(text !== undefined ? { textStyle: { color: text } } : {}),
         },
         graphic: [

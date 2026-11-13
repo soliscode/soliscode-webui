@@ -29,7 +29,8 @@ and histogram); T-numbers are globally scoped to the charts area.
     first, `1e-400` sits between `0` and `0.1`); every other type
     (`string`, `enum`, `bool`) keeps its string identity and orders with `Intl.Collator` `numeric: true`,
     so on a string column `"007"` and `"7"`, or two digit-only ids beyond 2^53, stay distinct. An empty
-    string labels as `(blank)` (the pie's rule). A NaN or infinite number is no category: that row is
+    string labels as `(blank)` (the pie's rule) but keeps its own identity, apart from a literal
+    `"(blank)"`. A NaN or infinite number is no category: that row is
     not drawn. Nor is an `int64` or `timestamp` category outside the safe-integer range (|v| ≥ 2^53): the worker decodes both carriers
     through `Number()` (`decodeFieldValue`), so `9007199254740992` and `9007199254740993` arrive as one
     double and could not be told apart — drawing one would silently merge two cells, while not drawing
@@ -93,14 +94,15 @@ and histogram); T-numbers are globally scoped to the charts area.
   nothing, while dropping it would blank a real measurement (a core at 100.4%).
 - **Rendering.** A whole-option builder (the gauge/pie/histogram seam, `registerChartOptionBuilder`): two
   `category` axes whose labels the feed supplies through the flush's option patch, one `heatmap` series,
-  a continuous `visualMap` on the right edge (a colour key is part of reading a heatmap: without one,
-  colours have no values), `animation: false`. The colour ramp is the theme's (T15): the first series
+  a continuous `visualMap` on the right edge, labelled with its high and low values (a colour key is
+  part of reading a heatmap: without one, or with a bare gradient, colours have no values), `animation: false`. The colour ramp is the theme's (T15): the first series
   colour, with its alpha rising from 0.15 at the low end to opaque at the high end (`visualMap`
   `inRange.colorAlpha`), re-derived on a theme switch. A low cell is faint but tinted, so a measured 0%
   stays distinct from an absent (blank) cell. The tooltip is
   `trigger: 'item'`: "*x* · *y*: *value*", the RAW value unformatted (the pie's rule: no format
   vocabulary is implemented in the client). The labels are data, so the line is precomputed into the
-  cell's `name` and shown through the `{b}` STRING template, which ECharts HTML-encodes
+  cell's `name` (each `$` doubled: ECharts substitutes it through `String.replace`, where `$&` is a
+  pattern) and shown through the `{b}` STRING template, which ECharts HTML-encodes
   (`TooltipView` → `formatTpl(…, true)`), as the pie and histogram tooltips already are; a function
   formatter's return value would be inserted as raw HTML.
 - **Degenerate states.** No drawn cell (an empty window, or every row not drawn) renders the explicit

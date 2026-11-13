@@ -240,8 +240,8 @@ export function mountChartView(
   // can legally carry `xAxis.ranges` — and a range control over a dial or a pie would do nothing.
   const rangeOptionsFor = (viewConfig: ChartViewConfig): ChartRangeOption[] => {
     const spans = viewConfig.xAxis.rangeSpans;
-    // Scatter and histogram (#280) plot current rows: a trailing window has no meaning for them, and
-    // the interpreter already drops their spans; the type check holds even if it did not.
+    // Scatter, histogram (#280) and heatmap (#126) plot current rows: a trailing window has no meaning
+    // for them, and the interpreter already drops their spans; the type check holds even if it did not.
     const noRange = ['gauge', 'pie', 'scatter', 'histogram', 'heatmap'];
     if (spans === undefined || noRange.includes(viewConfig.chartType)) {
       return [];

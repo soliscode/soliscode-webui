@@ -132,8 +132,17 @@ describe('buildHeatmapMatrix (heatmap.md T31, #126)', () => {
     expect(canonicalDecimal('--1')).toBeUndefined();
     expect(canonicalDecimal('1e+21')).toBe(canonicalDecimal(String(1e21)));
     expect(canonicalDecimal('+2E-3')).toBe(canonicalDecimal('0.002'));
-    // Linear on a long hostile input: no backtracking to time out.
     expect(canonicalDecimal('1'.repeat(100_000) + 'x')).toBeUndefined();
+  });
+
+  it('canonicalises a long VALID decimal with inner zeros in linear time (review: /0+$/ was quadratic)', () => {
+    // 200k inner zeros reach the zero-stripping; the old regex took ~13 s at 100k.
+    const zeros = '0'.repeat(200_000);
+    const started = performance.now();
+    expect(canonicalDecimal(`1${zeros}1`)).toBe(`1${zeros}1e0`);
+    expect(canonicalDecimal(`1.${zeros}1`)).toBe(`1${zeros}1e-200001`);
+    expect(canonicalDecimal(`${zeros}1${zeros}`)).toBe('1e200000');
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('compares canonical decimals by exact value, signs and magnitudes included', () => {
@@ -168,6 +177,31 @@ describe('buildHeatmapMatrix (heatmap.md T31, #126)', () => {
     );
     expect(out.cells.map((c) => c.value[3])).toEqual([4]);
     expect(out.notDrawn).toBe(1);
+  });
+
+  it('keeps an empty string and a literal "(blank)" as two categories', () => {
+    const out = buildHeatmapMatrix(
+      [row({ x: '', y: 'a', v: 1 }), row({ x: '(blank)', y: 'a', v: 2 })],
+      SPEC,
+      'en-US'
+    );
+    expect(out.cells).toHaveLength(2);
+    expect(out.notDrawn).toBe(0);
+  });
+
+  it('doubles a $ in the cell name, so the {b} template cannot read it as a pattern', () => {
+    const out = buildHeatmapMatrix([row({ x: '$&', y: 'a', v: 1 })], SPEC, 'en-US');
+    expect(out.cells[0]?.name).toBe('$$& · a: 1');
+    // What ECharts' String.replace substitution then shows.
+    expect('{b}'.replace('{b}', out.cells[0]?.name ?? '')).toBe('$& · a: 1');
+  });
+
+  it('labels the colour key with the unhalved scale', () => {
+    const out = buildHeatmapMatrix(
+      [row({ x: 1, y: 'a', v: -1e308 }), row({ x: 2, y: 'a', v: 1e308 })],
+      SPEC
+    );
+    expect(out.scaleLabels).toEqual(['1e+308', '-1e+308']);
   });
 
   it('cannot forge a pair with a separator inside a label', () => {

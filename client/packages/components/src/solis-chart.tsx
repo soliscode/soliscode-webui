@@ -127,6 +127,22 @@ export function rowNoteKind(chartType: string): ChartRowNote['kind'] | undefined
   }
 }
 
+/**
+ * The chart's T30 note reporter: a real one for a type that draws a population and has a callback to
+ * report to, else a no-op. The mount's ONLY note gate, kept pure so a test pins it per type.
+ */
+export function noteReporterFor(
+  chartType: string,
+  store: Pick<PanelStore, 'size' | 'total'>,
+  feeds: readonly Pick<SeriesFeed, 'notDrawn'>[],
+  onRowNote: ((note: ChartRowNote | undefined) => void) | undefined
+): () => void {
+  const kind = rowNoteKind(chartType);
+  return onRowNote !== undefined && kind !== undefined
+    ? createRowNoteReporter(store, feeds, kind, onRowNote)
+    : (): void => undefined;
+}
+
 /** The registered name of the token-derived ECharts theme (charts.md §Theming). */
 const ACTIVE_THEME = 'sc-active';
 
@@ -569,13 +585,9 @@ export function SolisChart({
           ? controller.feeds
           : createSeriesFeeds(store, config);
 
-    const noteKind = rowNoteKind(config.chartType);
     // The T30 note: only a row-window chart draws a population, so only it reports one. Recomputed on
     // every store change (the feeds' own listeners ran first: they registered earlier).
-    const reportNote =
-      onRowNote !== undefined && noteKind !== undefined
-        ? createRowNoteReporter(store, feeds, noteKind, onRowNote)
-        : (): void => undefined;
+    const reportNote = noteReporterFor(config.chartType, store, feeds, onRowNote);
     const offNote = store.onChange(reportNote);
     reportNote();
 

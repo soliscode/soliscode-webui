@@ -152,7 +152,9 @@ type:
   `{ name: "<x> · <y>: <raw>", value: [xi, yi, colourValue, raw] }`: category indices (so equal-looking
   labels stay distinct), the value clamped into a fixed scale for the colour, and the raw `finiteOf`
   value. The first DRAWABLE row in window order wins a shared (x, y); later rows count in `notDrawn`.
-  Its `optionPatch()` carries both axes' `data`, the `visualMap` `min`/`max` and its theme colour
+  Its `optionPatch()` carries both axes' `data`, the `visualMap` `min`/`max`, its end labels (`text`,
+  the unhalved `[high, low]`: with `calculable: false` ECharts draws no values on a key otherwise) and
+  its theme colour
   (`inRange: { color: [<first series colour>], colorAlpha: [0.15, 1] }`, from a token thunk like the
   pie's), and the no-data `graphic` toggle — on every paint, so a re-init re-supplies all of it.
 - *Category kinds.* `HeatmapBinding` carries `xKind?`/`yKind?` (`'timestamp' | 'decimal' | 'int64'`,
@@ -174,10 +176,11 @@ type:
   `ChartType` union, a `v131` gate, `isNonCartesian` at mount, the interpreter's refused-key site (as
   histogram: no `series`, `xAxis.column`, `seriesKey`, `seriesCap`, `maxPoints`, range), the range
   control's exclusion, BOTH note sites — `chart-view`'s `rowWindowType` (now a `ROW_WINDOW_TYPES` set,
-  which renders the band) and `SolisChart`'s `createRowNoteReporter` gate (which feeds it) — and the
+  which renders the band) and `SolisChart`'s note gate (which feeds it; a pure `noteReporterFor(chartType, …)`) — and the
   app-schema `SUGGESTIONS.chartTypes`. The T30 note's `kind` gains `'rows'` ("*n* rows not drawn"); a
-  `chart-view` test asserts the band for a heatmap whose total exceeds its rows, so reverting either
-  note site fails it.
+  `chart-view` test pins the band site (it calls the chart's `onRowNote` by hand: `SolisChart` does not
+  mount under jsdom) and a `noteReporterFor` test pins the gate site for `heatmap`, so reverting
+  either fails a test.
 
 Server side, every chart rule now lives in `ChartRules` beside `ChartColumns`: `validateChart` and the
 x-axis range, `legendPosition`, `titlePosition`, gauge and pie rules moved there with the 1.30 ones, and

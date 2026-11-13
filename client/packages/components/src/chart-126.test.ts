@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildChartOption, HEATMAP_NO_DATA_ID } from './chart-options.js';
 import { createFlushScheduler, createHeatmapFeed, type ChartTarget } from './chart-stream.js';
-import { rowNoteKind } from './solis-chart.js';
+import { noteReporterFor, rowNoteKind } from './solis-chart.js';
 
 function delta(partial: Partial<DecodedDelta>): DecodedDelta {
   return { upserts: [], patches: [], deletes: [], moves: [], totalRows: 0, ...partial };
@@ -64,6 +64,7 @@ describe('createHeatmapFeed (T31)', () => {
       min: 0,
       max: 100,
       inRange: { color: ['#123456'], colorAlpha: [0.15, 1] },
+      text: ['100', '0'],
       textStyle: { color: '#abc' },
     });
     expect(call?.['graphic']).toEqual([
@@ -125,6 +126,19 @@ describe('the heatmap option (T31)', () => {
     // A function formatter's return value is inserted as raw HTML, and the cell name carries labels
     // from data: this must stay a template.
     expect(option.tooltip).toEqual({ trigger: 'item', formatter: '{b}' });
+  });
+});
+
+describe("noteReporterFor: the mount's note gate (T30)", () => {
+  it("reports a heatmap's rows, and nothing for a chart without a population", () => {
+    const store = { size: () => 1000, total: () => 6600 };
+    const feeds = [{ notDrawn: () => 2 }];
+    const seen: unknown[] = [];
+    noteReporterFor('heatmap', store, feeds, (note) => seen.push(note))();
+    expect(seen).toEqual([{ kind: 'rows', shown: 1000, total: 6600, notDrawn: 2 }]);
+    noteReporterFor('line', store, feeds, (note) => seen.push(note))();
+    noteReporterFor('heatmap', store, feeds, undefined)();
+    expect(seen).toHaveLength(1);
   });
 });
 
