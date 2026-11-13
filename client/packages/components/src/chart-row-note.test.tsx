@@ -16,6 +16,12 @@ describe('formatRowNote (charts.md T30, #280)', () => {
     expect(formatRowNote({ kind: 'values', shown: 5, total: 5, notDrawn: 1 }, 'en-US')).toBe(
       '1 value not counted'
     );
+    expect(formatRowNote({ kind: 'rows', shown: 5, total: 5, notDrawn: 2 }, 'en-US')).toBe(
+      '2 rows not drawn'
+    );
+    expect(formatRowNote({ kind: 'rows', shown: 5, total: 5, notDrawn: 1 }, 'en-US')).toBe(
+      '1 row not drawn'
+    );
   });
 
   it('joins both', () => {

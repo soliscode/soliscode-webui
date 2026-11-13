@@ -110,6 +110,23 @@ export function createRowNoteReporter(
   };
 }
 
+/**
+ * The T30 note's kind for a chart type, or undefined for a type that draws no population (features/
+ * charts.md T30): scatter counts points, histogram values, heatmap rows (heatmap.md T31).
+ */
+export function rowNoteKind(chartType: string): ChartRowNote['kind'] | undefined {
+  switch (chartType) {
+    case 'scatter':
+      return 'points';
+    case 'histogram':
+      return 'values';
+    case 'heatmap':
+      return 'rows';
+    default:
+      return undefined;
+  }
+}
+
 /** The registered name of the token-derived ECharts theme (charts.md §Theming). */
 const ACTIVE_THEME = 'sc-active';
 
@@ -552,16 +569,12 @@ export function SolisChart({
           ? controller.feeds
           : createSeriesFeeds(store, config);
 
+    const noteKind = rowNoteKind(config.chartType);
     // The T30 note: only a row-window chart draws a population, so only it reports one. Recomputed on
     // every store change (the feeds' own listeners ran first: they registered earlier).
     const reportNote =
-      onRowNote !== undefined && (isScatter || isHistogram || isHeatmap)
-        ? createRowNoteReporter(
-            store,
-            feeds,
-            isScatter ? 'points' : isHeatmap ? 'rows' : 'values',
-            onRowNote
-          )
+      onRowNote !== undefined && noteKind !== undefined
+        ? createRowNoteReporter(store, feeds, noteKind, onRowNote)
         : (): void => undefined;
     const offNote = store.onChange(reportNote);
     reportNote();
