@@ -28,7 +28,7 @@ and histogram); T-numbers are globally scoped to the charts area.
     (`string`, `enum`, `bool`) keeps its string identity and orders with `Intl.Collator` `numeric: true`,
     so on a string column `"007"` and `"7"`, or two digit-only ids beyond 2^53, stay distinct. An empty
     string labels as `(blank)` (the pie's rule). A NaN or infinite number is no category: that row is
-    not drawn. Nor is an `int64` or `timestamp` category beyond 2^53: the worker decodes both carriers
+    not drawn. Nor is an `int64` or `timestamp` category outside the safe-integer range (|v| ≥ 2^53): the worker decodes both carriers
     through `Number()` (`decodeFieldValue`), so `9007199254740992` and `9007199254740993` arrive as one
     double and could not be told apart — drawing one would silently merge two cells, while not drawing
     it says so in the note. (A `float64` is exact as itself, so a large double stays a category. A
@@ -150,7 +150,8 @@ the client does not know a virtual table's column types at interpretation time (
 decoded value cannot say (a `decimal` and a `string` both arrive as strings). The kinds ride the binding, are re-derived on a readopt from the retained schema (the #111 `microsToMillis` path in
 `chart-view`), and a change re-renders the chart, which rebuilds its feeds in a passive effect. As for
 #111, nothing orders that effect before the first delta's paint, so a timestamp axis can show raw micros
-(and order or merge a decimal axis as text) for a transient paint at mount; every later paint is right.
+(order or merge a decimal axis as text, or merge two int64 categories beyond the safe range) for a
+transient paint at mount; every later paint is right.
 
 Vector cases (`metadata/vectors/charts`), each with its client expectation (the binding absent, the
 `limit` clamp, the data-extent fallback for a bad `min`/`max`): accept (source table; a virtual table

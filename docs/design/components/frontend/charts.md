@@ -158,9 +158,10 @@ type:
 - *Category kinds.* `HeatmapBinding` carries `xKind?`/`yKind?` (`'timestamp' | 'decimal' | 'int64'`,
   else absent), set by `chart-view` from the SUBSCRIBED schema (`TIMESTAMP_COLUMN_TYPE`, and new
   `DECIMAL_COLUMN_TYPE` and `INT64_COLUMN_TYPE` beside it in `@soliscode/connection`, each pinned to the
-  generated `ColumnType` by a test), an int64 or timestamp category beyond 2^53 not drawn, re-derived from the retained schema on a
+  generated `ColumnType` by a test), re-derived from the retained schema on a
   readopt, beside the #111 `microsToMillis` amendment; a change re-renders. The interpreter does not
-  set them. Only a `decimal` axis reads a string as a number, by `canonicalDecimal` identity with
+  set them. An int64 or timestamp category outside the safe-integer range (|v| ≥ 2^53) is not drawn.
+  Only a `decimal` axis reads a string as a number, by `canonicalDecimal` identity with
   `compareCanonical` breaking a tie on the double.
 - *Option.* `registerChartOptionBuilder('heatmap', …)`: two category axes (`yAxis.inverse`), a
   `heatmap` series, a continuous `visualMap` on the right (`dimension: 2`, `calculable: false`), an
