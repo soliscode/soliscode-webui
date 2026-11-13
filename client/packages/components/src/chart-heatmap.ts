@@ -148,7 +148,16 @@ function categoryOf(raw: unknown, kind: CategoryKind | undefined): Category | un
     if (!Number.isFinite(raw) || (integral && !Number.isSafeInteger(raw))) {
       return undefined;
     }
-    return { kind: 'number', n: raw, id: String(raw), text: String(raw), time: kind === 'timestamp' };
+    // On a decimal axis even a plain number takes the exact form, so the comparator never mixes orders.
+    const exact = kind === 'decimal' ? canonicalDecimal(String(raw)) : undefined;
+    return {
+      kind: 'number',
+      n: raw,
+      id: exact ?? String(raw),
+      text: String(raw),
+      time: kind === 'timestamp',
+      ...(exact !== undefined ? { exact } : {}),
+    };
   }
   const label = String(raw);
   if (kind === 'decimal' && typeof raw === 'string') {
