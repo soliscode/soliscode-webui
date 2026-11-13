@@ -88,6 +88,17 @@ describe('buildHeatmapMatrix (heatmap.md T31, #126)', () => {
     expect(out.notDrawn).toBe(2);
   });
 
+  it('on a decimal axis, is exact beyond the double range: no overflow to text, exact order', () => {
+    const out = buildHeatmapMatrix(
+      ['1e400', '-1e400', '10e399', '1e-400', '0', '0.1', '-5'].map((x) => row({ x, y: 'a', v: 1 })),
+      { ...SPEC, xKind: 'decimal' },
+      'en-US'
+    );
+    // 1e400 and 10e399 are one value; -1e400 sorts first, 1e-400 between 0 and 0.1.
+    expect(out.xLabels).toEqual(['-1e400', '-5', '0', '1e-400', '0.1', '1e400']);
+    expect(out.notDrawn).toBe(1);
+  });
+
   it('on a string axis, keeps numeric-looking values distinct ("007" vs "7", ids beyond 2^53)', () => {
     const ids = ['007', '7', '0x10', '16', '12345678901234567890', '12345678901234567891'];
     const out = buildHeatmapMatrix(

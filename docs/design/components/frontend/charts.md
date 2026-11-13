@@ -161,8 +161,8 @@ type:
   generated `ColumnType` by a test), re-derived from the retained schema on a
   readopt, beside the #111 `microsToMillis` amendment; a change re-renders. The interpreter does not
   set them. An int64 or timestamp category outside the safe-integer range (|v| ≥ 2^53) is not drawn.
-  Only a `decimal` axis reads a string as a number, by `canonicalDecimal` identity with
-  `compareCanonical` breaking a tie on the double.
+  Only a `decimal` axis reads a string as a number, by `canonicalDecimal` identity and
+  `compareCanonical` order, both exact over the whole decimal range (no double on either path).
 - *Option.* `registerChartOptionBuilder('heatmap', …)`: two category axes (`yAxis.inverse`), a
   `heatmap` series, a continuous `visualMap` on the right (`dimension: 2`, `calculable: false`), an
   item tooltip on the `{b}` string template, which ECharts HTML-encodes (a function formatter would not

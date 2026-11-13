@@ -24,7 +24,9 @@ and histogram); T-numbers are globally scoped to the charts area.
     server's typed sort does: a number (`int64`, `float64`, a timestamp) orders numerically; a `decimal`
     (it arrives as a numeric string) orders numerically and merges by EXACT value — a canonical decimal
     form, so `1.0`, `1.00` and `1e0` are one category (labelled by the first spelling seen) while `0.1`
-    and `0.10000000000000000001`, equal as doubles, stay two, ordered exactly; every other type
+    and `0.10000000000000000001`, equal as doubles, stay two; a decimal ORDERS exactly too, over the whole
+    `BigDecimal` range, never through a double (`1e400` and `10e399` are one category, `-1e400` sorts
+    first, `1e-400` sits between `0` and `0.1`); every other type
     (`string`, `enum`, `bool`) keeps its string identity and orders with `Intl.Collator` `numeric: true`,
     so on a string column `"007"` and `"7"`, or two digit-only ids beyond 2^53, stay distinct. An empty
     string labels as `(blank)` (the pie's rule). A NaN or infinite number is no category: that row is
@@ -145,7 +147,7 @@ design (row-window feeds, the option patch, `buildHeatmapMatrix`). The type and 
 | unknown `heatmap` key | refused | ignored |
 | `xAxis`, `series`, `seriesKey`, `seriesCap`, `historyDepth`, `maxPoints`, `yAxes`, `stack` | refused | ignored: the heatmap is non-cartesian at mount (it joins gauge, pie and histogram), so no cartesian feed, `seriesKey` controller or range control is built |
 
-Which categories are timestamps or decimals is read from the **SUBSCRIBED schema**, not the interpreter:
+Which categories are timestamps, decimals or `int64` is read from the **SUBSCRIBED schema**, not the interpreter:
 the client does not know a virtual table's column types at interpretation time (histogram.md), and the
 decoded value cannot say (a `decimal` and a `string` both arrive as strings). The kinds ride the binding, are re-derived on a readopt from the retained schema (the #111 `microsToMillis` path in
 `chart-view`), and a change re-renders the chart, which rebuilds its feeds in a passive effect. As for

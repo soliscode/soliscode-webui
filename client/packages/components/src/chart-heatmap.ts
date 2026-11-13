@@ -52,7 +52,15 @@ export type CategoryKind = 'timestamp' | 'decimal' | 'int64';
  * anything else is text. `id` is the exact identity: two rows with the same id share a column.
  */
 type Category =
-  | { kind: 'number'; n: number; id: string; text: string; time: boolean }
+  | {
+      kind: 'number';
+      n: number;
+      id: string;
+      text: string;
+      time: boolean;
+      /** A decimal's canonical form: it orders by this exactly, never by `n` (±1e400 is no double). */
+      exact?: string;
+    }
   | { kind: 'text'; label: string };
 
 const DECIMAL = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
@@ -94,8 +102,8 @@ function collatorFor(locale?: string): Intl.Collator {
 }
 
 /**
- * Compare two {@link canonicalDecimal} forms exactly. Needed only for decimals equal as doubles, so a
- * tie on the double still orders by true value rather than by spelling.
+ * Compare two {@link canonicalDecimal} forms exactly, over the whole decimal range (a double would
+ * read 1e400 as Infinity and equate decimals that differ beyond its precision).
  */
 export function compareCanonical(a: string, b: string): number {
   const parse = (c: string): { sign: number; digits: string; magnitude: number } => {
@@ -144,10 +152,11 @@ function categoryOf(raw: unknown, kind: CategoryKind | undefined): Category | un
   }
   const label = String(raw);
   if (kind === 'decimal' && typeof raw === 'string') {
+    // Exact over the WHOLE decimal range: a BigDecimal is not bounded by a double, so neither identity
+    // nor order may go through `Number` (which reads 1e400 as Infinity and 1e-400 as 0).
     const id = canonicalDecimal(raw);
-    const n = finiteOf(raw);
-    if (id !== undefined && n !== undefined) {
-      return { kind: 'number', n, id, text: label, time: false };
+    if (id !== undefined) {
+      return { kind: 'number', n: Number(raw), id, text: label, time: false, exact: id };
     }
   }
   return { kind: 'text', label: label === '' ? '(blank)' : label };
@@ -160,12 +169,15 @@ function identity(category: Category): string {
 
 /**
  * Ascending: numbers numerically, before text; text with a numeric collator (`cpu2` < `cpu10`). Two
- * distinct decimals equal as doubles tie on `n` and are ordered exactly by {@link compareCanonical}.
+ * decimals compare exactly by {@link compareCanonical}, whatever their doubles read.
  */
 function compare(collator: Intl.Collator): (a: Category, b: Category) => number {
   return (a, b) => {
     if (a.kind === 'number' && b.kind === 'number') {
-      return a.n - b.n || compareCanonical(a.id, b.id);
+      if (a.exact !== undefined && b.exact !== undefined) {
+        return compareCanonical(a.exact, b.exact);
+      }
+      return a.n - b.n;
     }
     if (a.kind === 'number') {
       return -1;
