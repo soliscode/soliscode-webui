@@ -78,7 +78,7 @@
     <!-- Keep in lockstep with the pinned buf protocolbuffers/java plugin (buf.gen.yaml). -->
     <protobuf.version>4.35.1</protobuf.version>
     <jackson.version>2.19.0</jackson.version>
-    <testcontainers.version>1.21.3</testcontainers.version>
+    <testcontainers.version>2.0.5</testcontainers.version>
     <jqwik.version>1.9.3</jqwik.version>
     <archunit.version>1.4.1</archunit.version>
     <!-- TEST SCOPE ONLY (ADR-0034 §6): the reference implementation the shared number-pattern
@@ -133,13 +133,16 @@
   <dependencyManagement>
     <dependencies>
       <!-- BEFORE spring-boot-dependencies, deliberately (#144). For dependencyManagement imports
-           the FIRST declaration wins, and Boot 4.1's BOM manages org.testcontainers:testcontainers at
-           2.0.5 — while every per-technology module we actually use (kafka, postgresql, junit-jupiter,
-           jdbc, database-commons) is a 404 at 2.0.5, because Testcontainers 2.x moved them off these
-           coordinates. Imported after Boot, the result was a cross-major split: our modules at 1.21.3
-           against Boot's core at 2.0.5, in all six Testcontainers-using modules. Ordering this first
-           makes ${testcontainers.version} authoritative for the whole group, which is the only
-           self-consistent option until 2.x is adopted deliberately. Held by requireSameVersions below. -->
+           the FIRST declaration wins, and Boot 4.1's BOM manages org.testcontainers:testcontainers too.
+           Imported after Boot, a ${testcontainers.version} that differs from Boot's is silently
+           overridden by Boot's wherever Boot's BOM lists the artifact, or split across two majors where
+           it does not: at 1.21.3 our per-technology modules resolved at 1.x against Boot's core at
+           2.0.5, in all six Testcontainers-using modules. Ordering this first makes
+           ${testcontainers.version} authoritative for the whole group whatever Boot manages. Since #346 it is 2.0.5, Boot's own
+           version: 1.21.3's docker-java client sent API 1.32, which Docker 29 refuses (minimum 1.40).
+           2.x renamed the per-technology modules (testcontainers-kafka, testcontainers-postgresql,
+           testcontainers-junit-jupiter) and moved PostgreSQLContainer to org.testcontainers.postgresql.
+           Held by requireSameVersions below. -->
       <dependency>
         <groupId>org.testcontainers</groupId>
         <artifactId>testcontainers-bom</artifactId>
@@ -529,7 +532,9 @@
                 <!-- #144: dependencyConvergence is per-ARTIFACT, so it cannot see a whole library
                      resolving at two different majors at once — org.testcontainers:kafka at 1.21.3
                      against org.testcontainers:testcontainers at 2.0.5 converged perfectly well and
-                     was still an unsupported combination. This is the rule that does see it. -->
+                     was still an unsupported combination. This is the rule that does see it. At 2.x
+                     a split can still come from a module pinning one artifact's version directly, or
+                     from the BOM order reversing while one BOM lists an artifact the other does not. -->
                 <requireSameVersions>
                   <dependencies>
                     <dependency>org.testcontainers:*</dependency>

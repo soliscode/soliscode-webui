@@ -2,9 +2,9 @@ package com.soliscode.webui.repository.sql;
 
 import javax.sql.DataSource;
 
-import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
  * The notification-history portability contract on real PostgreSQL (Testcontainers) — the other half
@@ -17,8 +17,8 @@ final class SqlNotificationHistoryPostgresTest extends AbstractNotificationHisto
 
     @Container
     @SuppressWarnings("resource") // Testcontainers manages the container lifecycle.
-    private static final PostgreSQLContainer<?> POSTGRES =
-            new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer POSTGRES =
+            new PostgreSQLContainer("postgres:16-alpine");
 
     @Override
     protected DataSource dataSource() {
