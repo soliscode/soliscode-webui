@@ -67,10 +67,10 @@ release=$(git log --format='%H %P %s' origin/main \
 [[ -n "$release" ]] || die "soliscode-parent's main has no 'Release $version' commit"
 [[ "$(git rev-parse "$release^")" == "$commit" ]] \
     || die "RELEASES.md gives $version's commit as $short, but the parent of 'Release $version' is $(git rev-parse --short "$release^")"
-changed=$(git diff --name-only "$commit" "$release")
-grep -qx 'RELEASES.md' <<< "$changed" \
+changed=$(git diff --no-renames --name-only "$commit" "$release")
+grep -qFx 'RELEASES.md' <<< "$changed" \
     || die "the 'Release $version' commit does not change RELEASES.md"
-extra=$(grep -vx -e 'RELEASES.md' -e '.claude-plugin/marketplace.json' -e 'claude-plugin/.claude-plugin/plugin.json' \
+extra=$(grep -vFx -e 'RELEASES.md' -e '.claude-plugin/marketplace.json' -e 'claude-plugin/.claude-plugin/plugin.json' \
     <<< "$changed" || true)
 [[ -z "$extra" ]] \
     || die "the 'Release $version' commit changes more than RELEASES.md and the plugin manifests: ${extra//$'\n'/, }"
