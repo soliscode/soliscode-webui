@@ -58,16 +58,22 @@ short=$(awk -v v="$version" '
 [[ -n "$short" ]] || die "soliscode-parent's RELEASES.md has no entry with a commit for $version"
 commit=$(git rev-parse --verify --quiet "$short^{commit}") \
     || die "RELEASES.md gives $version's commit as $short, which names no single commit in soliscode-parent's history"
-# release.sh builds at HEAD, then commits "Release 0.1.N" (RELEASES.md only) on top: the recorded commit is
-# that commit's parent. Checked here, so a hand-edited entry cannot build other gates under the version.
+# release.sh builds at HEAD, then commits "Release 0.1.N" on top: the recorded commit is that commit's parent.
+# That commit changes RELEASES.md and, from 0.1.8, pins the Claude Code plugin's two manifests, which are not
+# build inputs. Checked here, so a hand-edited entry cannot build other gates under the version.
 # awk reads to the end: an early exit would SIGPIPE git log, and pipefail would end the script without a message.
 release=$(git log --format='%H %P %s' origin/main \
     | awk -v v="$version" '!found && $3 == "Release" && $4 == v && NF == 4 { print $1; found = 1 }')
 [[ -n "$release" ]] || die "soliscode-parent's main has no 'Release $version' commit"
 [[ "$(git rev-parse "$release^")" == "$commit" ]] \
     || die "RELEASES.md gives $version's commit as $short, but the parent of 'Release $version' is $(git rev-parse --short "$release^")"
-[[ "$(git diff --name-only "$commit" "$release")" == "RELEASES.md" ]] \
-    || die "the 'Release $version' commit changes more than RELEASES.md"
+changed=$(git diff --no-renames --name-only "$commit" "$release")
+grep -qFx 'RELEASES.md' <<< "$changed" \
+    || die "the 'Release $version' commit does not change RELEASES.md"
+extra=$(grep -vFx -e 'RELEASES.md' -e '.claude-plugin/marketplace.json' -e 'claude-plugin/.claude-plugin/plugin.json' \
+    <<< "$changed" || true)
+[[ -z "$extra" ]] \
+    || die "the 'Release $version' commit changes more than RELEASES.md and the plugin manifests: ${extra//$'\n'/, }"
 
 git checkout --quiet --detach "$commit"
 echo "install-soliscode-parent.sh: building soliscode-parent $version from $short into $repo_local"
