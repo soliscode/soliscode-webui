@@ -89,9 +89,12 @@ template is in no reactor and has no parent by design (it is shaped like an out-
 
 ## Repository facts
 
-- Kafka tests use Testcontainers `apache/kafka:4.2.1`. The `testcontainers-bom` import sits BEFORE
-  `spring-boot-dependencies` in the root POM on purpose (#144: first declaration wins, and Boot pins a
-  2.x without our per-technology modules). A `requireSameVersions` rule fails the build if they split.
+- Kafka tests use Testcontainers `apache/kafka:4.2.1`. Testcontainers is 2.x (#346; 1.x's Docker
+  client is refused by Docker 29): modules are `testcontainers-kafka`, `testcontainers-postgresql`,
+  `testcontainers-junit-jupiter`, and PostgreSQL is `org.testcontainers.postgresql.PostgreSQLContainer`.
+  The `testcontainers-bom` import sits BEFORE `spring-boot-dependencies` in the root POM on purpose
+  (#144: first declaration wins, so `testcontainers.version` governs even if Boot's pin drifts). A
+  `requireSameVersions` rule fails the build if the group splits.
 - Spring Boot 4 splits auto-configuration into per-technology modules (`spring-boot-flyway`,
   `spring-boot-jdbc`, …); a library that needs one must depend on it.
 - Every pom's version is `${revision}` (ADR-0043). Sibling dependencies are `${project.version}`,

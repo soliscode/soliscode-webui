@@ -2,9 +2,9 @@ package com.soliscode.webui.audit;
 
 import javax.sql.DataSource;
 
-import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import com.soliscode.webui.repository.sql.DataSources;
 
@@ -18,8 +18,8 @@ final class SqlAuditSinkPostgresTest extends AbstractAuditSinkContract {
 
     @Container
     @SuppressWarnings("resource") // Testcontainers manages the container lifecycle.
-    private static final PostgreSQLContainer<?> POSTGRES =
-            new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer POSTGRES =
+            new PostgreSQLContainer("postgres:16-alpine");
 
     @Override
     protected DataSource dataSource() {
