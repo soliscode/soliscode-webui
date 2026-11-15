@@ -172,6 +172,27 @@ describe('createSeriesKeyController', () => {
     expect(data[data.length - 1]?.[0]).toBe(5); // last kept
   });
 
+  it('keeps maxPoints as the cap after setWindow, which mount and every resize call (#341)', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, lineConfig({ maxPoints: 3 }));
+    store.applyDelta(
+      delta({ upserts: [row(0, 'AAA', { symbol: 'AAA', ts: 1, price: 10 })], totalRows: 1 })
+    );
+    controller.reconcile();
+    for (let ts = 2; ts <= 10; ts++) {
+      store.applyDelta(
+        delta({
+          patches: [row(0, 'AAA', { symbol: 'AAA', ts, price: 10 + (ts % 3) })],
+          totalRows: 1,
+        })
+      );
+    }
+    controller.setWindow(400); // the width budget would be 800
+    const [feed] = controller.feeds;
+    expect(feed?.budget?.()).toBe(3);
+    expect(feed?.renderData()).toHaveLength(3);
+  });
+
   it('reconcile is incremental: returns only newly-seen values, accumulating instances()', () => {
     const store = new PanelStore(immediateRaf);
     const controller = createSeriesKeyController(store, lineConfig());

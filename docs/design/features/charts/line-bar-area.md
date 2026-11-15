@@ -51,9 +51,8 @@ these types' spec); T-numbers are globally scoped to the charts area.
     members, the top member stacks to 100 + 1, not to NaN);
   - when the grid is longer than the group's render budget it is thinned evenly by position, always
     keeping the newest x, and the as-of values are read at the kept grid points. The budget is the
-    largest of the members' own effective budgets (`SeriesBuffer`'s budget, which `setWindow` sets to
-    2 × the panel width: after mount the `maxPoints` option no longer reaches it,
-    `series-buffer.ts` `setWindow`, a separate defect filed as a follow-up);
+    largest of the members' own effective budgets (`SeriesBuffer`'s budget,
+    `min(maxPoints, 2 × panel width)`, charts.md T6);
   - all members of a group repaint together, even when only one changed, because every member's
     aligned array depends on every other member's x values.
 
