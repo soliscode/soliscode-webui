@@ -84,8 +84,9 @@ template is in no reactor and has no parent by design (it is shaped like an out-
   comfortable floor hid a skipped case once. If a kit change legitimately moves a count, check which
   case stopped running before updating the number.
 - `--released 0.1.N --repo <url>` builds against a release and asserts every framework artifact
-  records the template's repository id, `webui-plugin-release` (#292). That proves `<url>` only while
-  no `~/.m2/settings.xml` repository reuses the id (#293).
+  records the template's repository id, `webui-plugin-release` (#292). On Maven 3.9 that proves `<url>`
+  only while no `~/.m2/settings.xml` repository reuses the id (#293); on Maven 3.10 the record,
+  `<id>-<sha1(url)>`, binds the URL too (#347).
 
 ## Repository facts
 

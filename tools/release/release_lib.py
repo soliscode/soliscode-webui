@@ -1300,6 +1300,18 @@ def selftest():
         check("an id that only starts with REPO_ID fails", len(recorded("r-extra", "r-")), 2)
         check("each bad record is named once, beside a good one",
               recorded("r", f"r-{sha(url)}", "r-extra"), ["webui-a-0.1.3.jar>r-extra="])
+        # The CLI path the callers take hashes the REPO_URL it was given.
+        with open(os.devnull, "w") as null:
+            out, sys.stdout = sys.stdout, null
+            try:
+                recorded(f"r-{sha(url)}")
+                right = main(["resolved-from", m2, "0.1.3", "r", url])
+                recorded(f"r-{sha('file:///elsewhere')}")
+                wrong = main(["resolved-from", m2, "0.1.3", "r", url])
+            finally:
+                sys.stdout = out
+        check("resolved-from on the CLI passes the 3.10 form for its REPO_URL", right, 0)
+        check("resolved-from on the CLI fails the 3.10 form for another URL", wrong, 1)
         with open(os.devnull, "w") as null:
             err, sys.stderr = sys.stderr, null
             try:
