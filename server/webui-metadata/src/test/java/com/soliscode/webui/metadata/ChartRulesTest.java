@@ -150,4 +150,20 @@ class ChartRulesTest {
                   "pie": { "category": "k", "value": "a" } }
                 """), "/panels/0/view/config/chartType", "unknown chart type: radar");
     }
+
+    @Test
+    void everyCartesianAndHistoryKeyOnAPieOrGaugeIsRefusedOnceAtItsOwnPath() {
+        final String refused = """
+                "xAxis": { "column": "x" }, "series": [ { "id": "s", "column": "a" } ],
+                "seriesKey": "k", "seriesCap": 4, "historyDepth": 50, "maxPoints": 200 }""";
+        final List<String> paths = List.of("/panels/0/view/config/xAxis", "/panels/0/view/config/series",
+                "/panels/0/view/config/seriesKey", "/panels/0/view/config/seriesCap",
+                "/panels/0/view/config/historyDepth", "/panels/0/view/config/maxPoints");
+        for (final String binding : List.of("""
+                { "chartType": "pie", "pie": { "category": "k", "value": "a" },""", """
+                { "chartType": "gauge", "gauge": { "keyValue": "k", "column": "a" },""")) {
+            final List<MetadataError> errors = validate(binding + refused);
+            assertEquals(paths, errors.stream().map(MetadataError::path).toList(), () -> String.valueOf(errors));
+        }
+    }
 }

@@ -34,7 +34,8 @@ import com.fasterxml.jackson.databind.JsonNode;
  * {@code heatmap}) is refused on every chart type but its own (#343). Below 1.30 a foreign {@code gauge}
  * or {@code pie} block stays accepted and ignored, as it was when those versions were current; the other
  * three are keys no pre-1.30 document had (scatter and histogram 1.30, heatmap 1.31), so they are refused
- * at every version.
+ * at every version. The same 1.30 fence holds for the cartesian ({@code xAxis}, {@code series}) and history
+ * keys on a pie or gauge (#348), which the histogram and heatmap refuse at every version.
  */
 final class ChartRules {
 
@@ -58,7 +59,9 @@ final class ChartRules {
     private static final Set<String> SCATTER_KEYS = Set.of("label", "limit");
     private static final Set<String> HISTOGRAM_KEYS = Set.of("column", "bins", "min", "max", "limit");
     private static final Set<String> HEATMAP_KEYS = Set.of("x", "y", "value", "min", "max", "limit");
-    /** Cartesian keys a row-window chart (scatter, histogram, heatmap) has no use for (T30). */
+    /** The cartesian binding a whole-option type (pie, gauge, histogram, heatmap) replaces with its own block. */
+    private static final List<String> CARTESIAN_KEYS = List.of("xAxis", "series");
+    /** History keys no chart but a line, area or bar has a use for (T30; pie and gauge from 1.30, #348). */
     private static final List<String> NO_HISTORY_KEYS = List.of("seriesKey", "seriesCap", "historyDepth", "maxPoints");
     /** Each chart type's own binding block, refused on every other type (doc 16 G2, #343). */
     private static final List<String> TYPE_BLOCKS = List.of("gauge", "pie", "scatter", "histogram", "heatmap");
@@ -347,7 +350,7 @@ final class ChartRules {
      * data's own extent. It is not cartesian, so every cartesian key is refused (doc 16 G2).
      */
     private void validateHistogram(final JsonNode config, final String table, final String base) {
-        refuse(config, List.of("xAxis", "series"), "histogram", base);
+        refuse(config, CARTESIAN_KEYS, "histogram", base);
         refuse(config, NO_HISTORY_KEYS, "histogram", base);
         final JsonNode block = config.path("histogram");
         final String path = base + "/config/histogram";
@@ -379,7 +382,7 @@ final class ChartRules {
      * {@code xAxis}/{@code series}, so the cartesian keys are refused (doc 16 G2).
      */
     private void validateHeatmap(final JsonNode config, final String table, final String base) {
-        refuse(config, List.of("xAxis", "series"), "heatmap", base);
+        refuse(config, CARTESIAN_KEYS, "heatmap", base);
         refuse(config, NO_HISTORY_KEYS, "heatmap", base);
         final JsonNode block = config.path("heatmap");
         final String path = base + "/config/heatmap";
@@ -458,6 +461,17 @@ final class ChartRules {
             if (present(config.path(key))) {
                 err.accept(base + "/config/" + key, "'" + key + "' does not apply to a " + chartType + " chart");
             }
+        }
+    }
+
+    /**
+     * The cartesian and history keys on a pie or gauge (#348): refused from 1.30, and below it accepted and
+     * ignored, as they were when those versions were current (the #343 fence for a foreign pie or gauge block).
+     */
+    private void refuseCartesianFrom130(final JsonNode config, final String chartType, final String base) {
+        if (!below130()) {
+            refuse(config, CARTESIAN_KEYS, chartType, base);
+            refuse(config, NO_HISTORY_KEYS, chartType, base);
         }
     }
 
@@ -647,6 +661,7 @@ final class ChartRules {
      * single-value dial has no scope for a link to re-point.
      */
     private void validateGauge(final JsonNode view, final JsonNode config, final String table, final String base) {
+        refuseCartesianFrom130(config, "gauge", base);
         final JsonNode gauge = config.path("gauge");
         if (!gauge.isObject()) {
             err.accept(base + "/config/gauge", "a gauge chart requires a 'gauge' binding");
@@ -711,6 +726,7 @@ final class ChartRules {
      * columns must be declared and {@code value} numeric.
      */
     private void validatePie(final JsonNode config, final String table, final String base) {
+        refuseCartesianFrom130(config, "pie", base);
         final JsonNode pie = config.path("pie");
         if (!pie.isObject()) {
             err.accept(base + "/config/pie", "a pie chart requires a 'pie' binding");
