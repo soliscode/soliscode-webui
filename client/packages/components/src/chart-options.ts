@@ -145,9 +145,9 @@ function nameLabel(params: DefaultLabelFormatterCallbackParams): string {
  * `{name, value, itemStyle}` data. `stillShowZeroSum: false` — the ECharts default draws N
  * EQUAL slices from all-zero data (a confident chart of nothing); with it off, the feed's
  * empty/degenerate emission shows the muted empty circle as the explicit no-data state. The
- * tooltip is "name: value" ({@link nameValueTooltip}) — name + RAW value; `{d}` percentages are FORBIDDEN (computed over the
- * shown top-N, they'd read as a share of the whole — the no-other-bucket decision's
- * counterpart).
+ * tooltip is "name: value" ({@link nameValueTooltip}) — name + RAW value; `{d}` percentages are
+ * FORBIDDEN (computed over the shown top-N, they'd read as a share of the whole — the
+ * no-other-bucket decision's counterpart).
  */
 function buildPieOption(): EChartsOption {
   return {

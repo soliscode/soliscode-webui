@@ -52,9 +52,10 @@ async function readHeatmap(page: Page): Promise<HeatmapSnapshot | undefined> {
 }
 
 /**
- * Show the first cell's tooltip and read what ECharts rendered, in one synchronous step so the cell
- * read is the cell shown (`showDelay` is 0). The tooltip is the chart element's child that holds no
- * canvas; its arrow carries no text.
+ * Show the first cell's tooltip and read what ECharts rendered (`showDelay` is 0). The option read
+ * can be a frame ahead of the cell shown: the flush's `setOption(…, { lazyUpdate: true })` merges the
+ * option at once and installs the data on the next frame, so the caller polls for agreement. The
+ * tooltip is the chart element's child that holds no canvas; its arrow carries no text.
  */
 async function showFirstCellTip(page: Page): Promise<{ name: string; shown: string } | undefined> {
   return page.evaluate((panel) => {
@@ -143,7 +144,13 @@ test('the CPU heatmap draws one cell per core per sweep, newest sweeps kept', as
   // The tooltip, a function formatter that HTML-encodes the cell's name (#349): rendered by ECharts
   // into the page, it reads back as exactly that name.
   expect(map.tooltip).toBe('function');
-  const tip = await showFirstCellTip(page);
-  expect(tip?.name).toContain(' · ');
-  expect(tip?.shown).toBe(tip?.name);
+  await expect
+    .poll(
+      async () => {
+        const tip = await showFirstCellTip(page);
+        return tip !== undefined && tip.name.includes(' · ') && tip.shown === tip.name;
+      },
+      { timeout: 10_000 }
+    )
+    .toBe(true);
 });
