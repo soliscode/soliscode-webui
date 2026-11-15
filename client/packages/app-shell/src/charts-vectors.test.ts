@@ -67,6 +67,8 @@ interface ChartCase {
     yAxesRightName?: string;
     scatterLabel?: string;
     scatterLabelAbsent?: boolean;
+    /** No scatter binding: a `scatter` block on another chart type is ignored (#343). */
+    scatterBindingAbsent?: boolean;
     scatterLimit?: number;
     histogramColumn?: string;
     histogramBins?: number;
@@ -229,6 +231,9 @@ function assertChart280(config: ChartViewConfig, want: ChartCase['client']): voi
   }
   if (want.scatterLimit !== undefined) {
     expect(config.scatter?.limit).toBe(want.scatterLimit);
+  }
+  if (want.scatterBindingAbsent === true) {
+    expect(config.scatter).toBeUndefined();
   }
   if (want.histogramColumn !== undefined) {
     expect(config.histogram?.column).toBe(want.histogramColumn);
