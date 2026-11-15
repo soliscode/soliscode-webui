@@ -126,8 +126,11 @@ export class SeriesBuffer {
   constructor(opts: SeriesBufferOptions) {
     this.cap = Math.max(1, Math.floor(opts.historyDepth));
     this.mode = opts.mode ?? 'append';
+    // A non-finite maxPoints is no cap: NaN would otherwise survive every min() in setWindow.
     this.maxPoints =
-      opts.maxPoints === undefined ? undefined : Math.max(2, Math.floor(opts.maxPoints));
+      opts.maxPoints === undefined || !Number.isFinite(opts.maxPoints)
+        ? undefined
+        : Math.max(2, Math.floor(opts.maxPoints));
     this.budget = this.maxPoints ?? Math.max(2, this.cap);
   }
 

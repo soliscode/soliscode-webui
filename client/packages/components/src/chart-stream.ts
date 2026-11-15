@@ -137,7 +137,10 @@ interface FeedSpec {
   x: string;
   /** Raw retention ring bound (`historyDepth`). */
   depth: number;
-  /** Render budget for append-mode LTTB (`maxPoints`); ignored by `update` mode. */
+  /**
+   * Caps the render budget (`maxPoints`, features/charts.md T6): append-mode LTTB and a stack group's
+   * thinning use it (line-bar-area.md T26); an unstacked `update`-mode series ignores it.
+   */
   maxPoints?: number;
   /** Restrict the feed to one row by key (the `seriesKey` fan-out scopes each series to its row). */
   keyFilter?: string;

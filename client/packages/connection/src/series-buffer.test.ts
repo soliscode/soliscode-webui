@@ -482,4 +482,13 @@ describe('SeriesBuffer.alignPoints (#280, line-bar-area.md T26)', () => {
     expect(buf.renderBudget).toBe(20);
     expect(buf.renderData()).toHaveLength(20);
   });
+
+  it('treats a non-finite maxPoints as no cap, so a NaN cannot stick past setWindow', () => {
+    for (const maxPoints of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      const buf = new SeriesBuffer({ historyDepth: 10, maxPoints });
+      expect(buf.renderBudget).toBe(10);
+      buf.setWindow(300);
+      expect(buf.renderBudget).toBe(600);
+    }
+  });
 });

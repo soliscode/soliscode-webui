@@ -72,8 +72,8 @@ New T-numbers are allocated HERE (globally scoped anchors; allocated: T1–T31, 
 - T6. When a series buffer exceeds its point budget, the PanelStore downsamples with LTTB before
   handing data to ECharts; the raw retained history is bounded by `historyDepth`. The budget is
   `min(maxPoints, 2 × panel pixel width)`: the width sets it, and a view's `maxPoints` caps it on
-  every resize, including the one at mount (#341). Without `maxPoints` the width alone sets it, and
-  before the first width is known the budget is `maxPoints`, else `historyDepth`.
+  every resize, including the one at mount (#341). Without `maxPoints` the width alone sets it.
+  Before the first width is known, the budget is `maxPoints`, or `historyDepth` without one.
 - T7. Conflated cadence applies as for grids (`updateCadenceMs`, default 100 ms); under overload
   the cadence degrades per D2 but the latest value is never dropped.
 - T8. The panel status strip shows live/stale/gap identically to tables (driven by
