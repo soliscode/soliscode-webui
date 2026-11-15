@@ -2,7 +2,7 @@
  * The heatmap's matrix (features/charts/heatmap.md T31, #126). Pure, so it unit-tests without ECharts:
  * the feed hands it the window's rows in window order and paints what it returns.
  */
-import { finiteOf } from './chart-histogram.js';
+import { finiteOf, tplName } from './chart-histogram.js';
 
 /** The binding fields the matrix reads. */
 export interface MatrixSpec {
@@ -368,12 +368,8 @@ export function buildHeatmapMatrix(
     return {
       // The whole tooltip line: the option's `{b}` template, which ECharts HTML-encodes. The value is
       // the `finiteOf` number, so nothing un-encoded from data reaches the tooltip.
-      // `$` is doubled because ECharts substitutes the name with `String.replace`, where `$&` and the
-      // like are patterns; the template's replacement turns `$$` back into one `$`.
-      name: `${xAxis.labels[xi] ?? ''} · ${yAxis.labels[yi] ?? ''}: ${String(cell.value)}`.replace(
-        /\$/g,
-        '$$$$'
-      ),
+      // `tplName` keeps a `$` in a label from reading as a replacement pattern.
+      name: tplName(`${xAxis.labels[xi] ?? ''} · ${yAxis.labels[yi] ?? ''}: ${String(cell.value)}`),
       value: [xi, yi, shrink(colour), cell.value],
     };
   });

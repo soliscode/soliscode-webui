@@ -47,10 +47,11 @@ are globally scoped to the charts area.
   `Intl.NumberFormat` in compact notation in the running locale, with enough significant digits that
   adjacent edges never format alike: the fewest significant digits, from 2 up, at which no two
   adjacent edges collide (compact notation at a fixed precision would label 1200 and 1240 both
-  "1.2K"). The tooltip names the bin's interval (half-open, and closed
-  for the last bin) and its count. The bin edges are computed by the feed, not by ECharts, so labels
-  and counts come from one calculation; the feed hands the labels to the axis through the flush's
-  option patch (components/frontend/charts.md), on every paint that carries the counts, and re-supplies
+  "1.2K"). The tooltip names the bin's interval (half-open, and closed for the last bin) and its
+  count, through the `{b}` template (the bar's `name` has each `$` doubled, as the heatmap's does,
+  #344; Intl numerals carry none today). The bin edges are computed by the feed, not by ECharts, so
+  labels and counts come from one calculation; the feed hands the labels to the axis through the
+  flush's option patch (components/frontend/charts.md), on every paint that carries the counts, and re-supplies
   both after a chart re-init (a theme switch resets `xAxis.data`: the pie's #123 lesson).
 - **Degenerate states.** No counted value (an empty window, or every value not counted) renders the
   explicit centred no-data state, "awaiting data", never an empty axis pair that looks like a
