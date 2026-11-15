@@ -13,13 +13,10 @@ import { tplName } from './chart-histogram.js';
 
 // The histogram's intervals are Intl numerals, which carry no `$`; the mock stands in for a bin
 // label that does, so the feed's own use of `tplName` is pinned.
-vi.mock('./chart-histogram.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./chart-histogram.js')>();
-  return {
-    ...actual,
-    binHistogram: () => ({ labels: ['$&'], intervals: ["[$&, $')"], counts: [1], notCounted: 0 }),
-  };
-});
+vi.mock('./chart-histogram.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  binHistogram: () => ({ labels: ['$&'], intervals: ["[$&, $')"], counts: [1], notCounted: 0 }),
+}));
 
 function delta(partial: Partial<DecodedDelta>): DecodedDelta {
   return { upserts: [], patches: [], deletes: [], moves: [], totalRows: 0, ...partial };
