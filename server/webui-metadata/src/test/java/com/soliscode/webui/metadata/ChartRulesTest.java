@@ -166,4 +166,16 @@ class ChartRulesTest {
             assertEquals(paths, errors.stream().map(MetadataError::path).toList(), () -> String.valueOf(errors));
         }
     }
+
+    @Test
+    void aPieOrGaugeMissingItsBlockIsStillToldItsCartesianKeysDoNotApply() {
+        for (final String chartType : List.of("pie", "gauge")) {
+            final List<MetadataError> errors = validate("""
+                    { "chartType": "%s", "xAxis": { "column": "x" }, "series": [ { "id": "s", "column": "a" } ] }
+                    """.formatted(chartType));
+            assertEquals(List.of("/panels/0/view/config/xAxis", "/panels/0/view/config/series",
+                    "/panels/0/view/config/" + chartType), errors.stream().map(MetadataError::path).toList(),
+                    () -> String.valueOf(errors));
+        }
+    }
 }
