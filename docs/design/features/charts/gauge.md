@@ -17,7 +17,9 @@ theming, and metadata behavior apply); T-numbers are globally scoped to the char
   `column` of a **numeric type** (the validator's column index widens from an id-set to
   id→type to check this — the first step of the column-ref hardening; since #272 both checks also
   run on virtual tables, against their compiled output schema); `keyValue` non-empty;
-  `xAxis`/`series` NOT required for this type; and BOTH link overlay reactions
+  `xAxis`/`series` NOT required for this type, and from metadata 1.30 refused, with the history keys
+  `seriesKey`/`seriesCap`/`historyDepth`/`maxPoints` (doc 16 G2, #348; below 1.30 they stay accepted
+  and ignored); and BOTH link overlay reactions
   (`consumes[].reaction: "resubscribe" | "filter"`) are rejected on gauge views (the
   subscription filter IS the row binding — a single-value dial has no scope for a link to
   re-point). `min < max` is validated (defaults 0/100); `unit` is a short

@@ -266,6 +266,9 @@ Publish refuses a per-type block on any chart type but its own (doc 16 G2, #343)
 `line` chart would be accepted and ignored. The `scatter` and `histogram` (1.30) and `heatmap` (1.31)
 blocks are keys no pre-1.30 document had, so they are refused on a foreign type at every version; a foreign `gauge` or `pie` block is refused from
 metadata 1.30, and below it stays accepted and ignored, as it was when those versions were current.
+The same fence holds for the cartesian `xAxis`/`series` and the history keys (`seriesKey`, `seriesCap`,
+`historyDepth`, `maxPoints`) on a `pie` or `gauge` (#348), which a histogram or heatmap refuses at
+every version.
 Known chart types are pinned cross-language
 by `metadata/vectors/charts` (#122); authoritative schema: doc 07. Contributed `settings` may expose e.g.
 follow-mode default. Themes supply token sets consumed per T15.

@@ -51,7 +51,9 @@ T-numbers are globally scoped to the charts area.
   `desc` — effectively out of the window.
 - Publish validation: `category` and `value` required; for source tables both must be declared
   columns with `value` numeric (virtual tables too, against their compiled schema since #272); `limit` an
-  integer in 1..50 when present; `xAxis`/`series` NOT required; `legendPosition` validated for
+  integer in 1..50 when present; `xAxis`/`series` NOT required, and from metadata 1.30 refused, with
+  the history keys `seriesKey`/`seriesCap`/`historyDepth`/`maxPoints` (doc 16 G2, #348; below 1.30 they
+  stay accepted and ignored); `legendPosition` validated for
   shape but ignored at render (gauge parity). Unlike gauge, link overlay consumes
   (`filter`/`resubscribe`) are **allowed**: the pie's own subscription uses SORT + window,
   never the filter — a linked filter overlay legitimately scopes the slice population. A pie

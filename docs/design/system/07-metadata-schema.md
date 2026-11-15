@@ -434,6 +434,8 @@ mirror of `legendPosition`, which gauge and pie validate but ignore (they have n
 (metadataVersion 1.4+, features/charts/pie.md T18) binds
 `pie: { category, value, limit? }` INSTEAD of `xAxis`/`series` — rows-as-slices, top-N by the
 numeric `value` column via the server-sorted subscription window (`limit` 1..50, default 10).
+From 1.30 a pie or gauge refuses `xAxis`, `series`, `seriesKey`, `seriesCap`, `historyDepth` and
+`maxPoints` (doc 16 G2, #348); below 1.30 they stay accepted and ignored.
 From **metadataVersion 1.30** (#280): a `scatter` chart (features/charts/scatter.md T28) keeps the
 cartesian `xAxis`/`series` and adds an optional `scatter: { label?, limit? }` (rows-as-points; `label` a
 column of any type but `bytes`, `limit` 1..1000, default 1000); it refuses `seriesKey`, `xAxis.range`,

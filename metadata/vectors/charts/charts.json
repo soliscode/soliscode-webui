@@ -19602,6 +19602,463 @@
         "chartType": "line",
         "scatterBindingAbsent": true
       }
+    },
+    {
+      "name": "#348 xAxis and series on a pie chart are refused from 1.30 (doc 16 G2: not accepted and ignored)",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "core",
+                  "value": "percent",
+                  "limit": 5
+                },
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "'xAxis' does not apply to a pie chart",
+          "'series' does not apply to a pie chart"
+        ]
+      },
+      "client": {
+        "chartType": "pie",
+        "pieCategory": "core"
+      }
+    },
+    {
+      "name": "#348 the history keys on a pie chart are each refused from 1.30",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "core",
+                  "value": "percent",
+                  "limit": 5
+                },
+                "seriesKey": "core",
+                "seriesCap": 4,
+                "historyDepth": 50,
+                "maxPoints": 200
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "'seriesKey' does not apply to a pie chart",
+          "'seriesCap' does not apply to a pie chart",
+          "'historyDepth' does not apply to a pie chart",
+          "'maxPoints' does not apply to a pie chart"
+        ]
+      },
+      "client": {
+        "chartType": "pie",
+        "pieCategory": "core"
+      }
+    },
+    {
+      "name": "#348 xAxis and series on a gauge chart are refused from 1.30",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "total",
+                  "column": "percent"
+                },
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "'xAxis' does not apply to a gauge chart",
+          "'series' does not apply to a gauge chart"
+        ]
+      },
+      "client": {
+        "chartType": "gauge",
+        "gaugeKeyValue": "total"
+      }
+    },
+    {
+      "name": "#348 the history keys on a gauge chart are each refused from 1.30",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "total",
+                  "column": "percent"
+                },
+                "seriesKey": "core",
+                "seriesCap": 4,
+                "historyDepth": 50,
+                "maxPoints": 200
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "'seriesKey' does not apply to a gauge chart",
+          "'seriesCap' does not apply to a gauge chart",
+          "'historyDepth' does not apply to a gauge chart",
+          "'maxPoints' does not apply to a gauge chart"
+        ]
+      },
+      "client": {
+        "chartType": "gauge",
+        "gaugeKeyValue": "total"
+      }
+    },
+    {
+      "name": "#348 below 1.30 the cartesian and history keys on a pie stay accepted and ignored, as they were",
+      "metadata": {
+        "metadataVersion": "1.29",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "core",
+                  "value": "percent",
+                  "limit": 5
+                },
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "core",
+                "seriesCap": 4,
+                "historyDepth": 50,
+                "maxPoints": 200
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "pie",
+        "pieCategory": "core"
+      }
+    },
+    {
+      "name": "#348 below 1.30 the cartesian and history keys on a gauge stay accepted and ignored, as they were",
+      "metadata": {
+        "metadataVersion": "1.3",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "total",
+                  "column": "percent"
+                },
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "seriesKey": "core",
+                "seriesCap": 4,
+                "historyDepth": 50,
+                "maxPoints": 200
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "gauge",
+        "gaugeKeyValue": "total"
+      }
     }
   ]
 }
