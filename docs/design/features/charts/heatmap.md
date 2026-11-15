@@ -101,10 +101,14 @@ and histogram); T-numbers are globally scoped to the charts area.
   stays distinct from an absent (blank) cell. The tooltip is
   `trigger: 'item'`: "*x* · *y*: *value*", the RAW value unformatted (the pie's rule: no format
   vocabulary is implemented in the client). The labels are data, so the line is precomputed into the
-  cell's `name` (each `$` doubled: ECharts substitutes it through `String.replace`, where `$&` is a
-  pattern) and shown through the `{b}` STRING template, which ECharts HTML-encodes
-  (`TooltipView` → `formatTpl(…, true)`), as the pie and histogram tooltips already are; a function
-  formatter's return value would be inserted as raw HTML.
+  cell's `name` and shown through a function formatter that HTML-encodes it (`tooltipText`, the
+  five characters ECharts' own `encodeHTML` encodes), since `TooltipView` inserts a function
+  formatter's return value as raw HTML. A string template is not used: ECharts' `formatTpl`
+  substitutes each placeholder with `String.replace`, in turn, so a `$&` or a later placeholder
+  (`{c0}`) in a label would be read as template syntax, and the template has no escape (#344, #349).
+  The pie and histogram tooltips share the encoder through a second formatter, which encodes
+  "*name*: *value*". Both formatters take `trigger: 'item'` params, a single datum; the array form
+  (an axis trigger, never produced here) renders its first element.
 - **Degenerate states.** No drawn cell (an empty window, or every row not drawn) renders the explicit
   centred no-data state, "awaiting data" — the histogram's `graphic` text, toggled through the same
   option patch — never an empty pair of axes that looks like a matrix of nothing.

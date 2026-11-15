@@ -167,10 +167,11 @@ type:
   `compareCanonical` order, both exact over the whole decimal range (no double on either path).
 - *Option.* `registerChartOptionBuilder('heatmap', …)`: two category axes (`yAxis.inverse`), a
   `heatmap` series, a continuous `visualMap` on the right (`dimension: 2`, `calculable: false`), an
-  item tooltip on the `{b}` string template, which ECharts HTML-encodes (a function formatter would not
-  be). `HeatmapChart` and
-  `VisualMapContinuousComponent` join the tree-shaken `echarts.use` set (bundle line items every app
-  pays).
+  item tooltip on a function formatter that HTML-encodes the cell's name itself with `tooltipText`,
+  the encoder the pie and histogram tooltips share (a function formatter's return value is inserted
+  as raw HTML; a `{b}` string template would read `$` or `{c0}` in a label as template syntax, #349).
+  `HeatmapChart` and `VisualMapContinuousComponent` join the tree-shaken `echarts.use` set (bundle
+  line items every app pays).
 - *Guards.* Every client site keyed on the type (`git grep -n "'histogram'" -- 'client/packages/*/src/*.ts*'`
   on main lists them): `heatmap` joins `CHART_TYPES` (the charts vectors pin the list) and the
   `ChartType` union, a `v131` gate, `isNonCartesian` at mount, the interpreter's refused-key site (as
