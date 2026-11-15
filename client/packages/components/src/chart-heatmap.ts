@@ -2,7 +2,7 @@
  * The heatmap's matrix (features/charts/heatmap.md T31, #126). Pure, so it unit-tests without ECharts:
  * the feed hands it the window's rows in window order and paints what it returns.
  */
-import { finiteOf, tplName } from './chart-histogram.js';
+import { finiteOf } from './chart-histogram.js';
 
 /** The binding fields the matrix reads. */
 export interface MatrixSpec {
@@ -23,7 +23,7 @@ export interface MatrixSpec {
 
 /** One drawn cell: category indices, the colour value (clamped into a fixed scale), the raw value. */
 interface HeatmapCell {
-  /** "<x label> · <y label>: <raw value>", the tooltip line (the `{b}` template HTML-encodes it). */
+  /** "<x label> · <y label>: <raw value>", the tooltip line (`nameTooltip` HTML-encodes it). */
   name: string;
   value: [number, number, number, number];
 }
@@ -366,10 +366,8 @@ export function buildHeatmapMatrix(
     // Outside a fixed scale the cell is still drawn, at the edge colour; the raw value stays readable.
     const colour = fixed ? Math.min(hi, Math.max(lo, cell.value)) : cell.value;
     return {
-      // The whole tooltip line: the option's `{b}` template, which ECharts HTML-encodes. The value is
-      // the `finiteOf` number, so nothing un-encoded from data reaches the tooltip.
-      // `tplName` keeps a `$` in a label from reading as a replacement pattern.
-      name: tplName(`${xAxis.labels[xi] ?? ''} · ${yAxis.labels[yi] ?? ''}: ${String(cell.value)}`),
+      // The whole tooltip line, as plain text: the option's `nameTooltip` HTML-encodes all of it.
+      name: `${xAxis.labels[xi] ?? ''} · ${yAxis.labels[yi] ?? ''}: ${String(cell.value)}`,
       value: [xi, yi, shrink(colour), cell.value],
     };
   });

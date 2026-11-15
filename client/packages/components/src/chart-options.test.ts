@@ -6,6 +6,7 @@ import {
   gaugeLabelPatch,
   gaugeLabelWidth,
   GAUGE_SERIES_ID,
+  nameValueTooltip,
   PIE_SERIES_ID,
   buildSeries,
   registerChartType,
@@ -235,7 +236,7 @@ describe('buildChartOption', () => {
     expect(gaugeLabelWidth('bottom', 380, 390)).toBe(234);
   });
 
-  it('pie: self-contained option — zero-sum off, {b}:{c} tooltip (no {d}), no cartesian chrome (#124)', () => {
+  it('pie: self-contained option — zero-sum off, name: value tooltip (no {d}), no cartesian chrome (#124)', () => {
     const option = buildChartOption(
       config({ chartType: 'pie', pie: { category: 'name', value: 'rssTotal', limit: 10 } })
     );
@@ -255,8 +256,9 @@ describe('buildChartOption', () => {
     expect(s.stillShowZeroSum).toBe(false);
     expect(s.data).toEqual([]);
     // {d} percentages are FORBIDDEN (top-N share would read as share of the whole — T18).
-    const tooltip = option.tooltip as { formatter?: string };
-    expect(tooltip.formatter).toBe('{b}: {c}');
+    const tooltip = option.tooltip as { formatter?: unknown };
+    expect(tooltip.formatter).toBe(nameValueTooltip);
+    expect(nameValueTooltip({ name: 'a', value: 5, percent: 50 } as never)).toBe('a: 5');
     expect(JSON.stringify(option)).not.toContain('{d}');
   });
 });
