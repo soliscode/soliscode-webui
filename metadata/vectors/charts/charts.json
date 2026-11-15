@@ -18866,6 +18866,731 @@
         "chartType": "heatmap",
         "heatmapLimit": 1000
       }
+    },
+    {
+      "name": "#343 a heatmap block on a line chart is refused (doc 16 G2: not accepted and ignored)",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'heatmap' does not apply to a line chart"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#343 a gauge block on a pie chart is refused from 1.30",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "core",
+                  "value": "percent",
+                  "limit": 5
+                },
+                "gauge": {
+                  "keyValue": "total",
+                  "column": "percent"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'gauge' does not apply to a pie chart"]
+      },
+      "client": {
+        "chartType": "pie"
+      }
+    },
+    {
+      "name": "#343 a pie block on a gauge chart is refused from 1.30",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "total",
+                  "column": "percent"
+                },
+                "pie": {
+                  "category": "core",
+                  "value": "percent",
+                  "limit": 5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'pie' does not apply to a gauge chart"]
+      },
+      "client": {
+        "chartType": "gauge"
+      }
+    },
+    {
+      "name": "#343 a pie block on a scatter chart is refused",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "scatter",
+                "xAxis": {
+                  "column": "risk",
+                  "type": "value"
+                },
+                "series": [
+                  {
+                    "id": "r",
+                    "column": "ret"
+                  }
+                ],
+                "scatter": {
+                  "label": "sym",
+                  "limit": 500
+                },
+                "pie": {
+                  "category": "core",
+                  "value": "percent",
+                  "limit": 5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'pie' does not apply to a scatter chart"]
+      },
+      "client": {
+        "chartType": "scatter"
+      }
+    },
+    {
+      "name": "#343 histogram and scatter blocks on a heatmap are each refused",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "heatmap",
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret"
+                },
+                "histogram": {
+                  "column": "ret"
+                },
+                "scatter": {
+                  "label": "sym",
+                  "limit": 500
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "'histogram' does not apply to a heatmap chart",
+          "'scatter' does not apply to a heatmap chart"
+        ]
+      },
+      "client": {
+        "chartType": "heatmap"
+      }
+    },
+    {
+      "name": "#343 a heatmap block on a histogram is refused",
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "q",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              },
+              {
+                "id": "risk",
+                "type": "float64"
+              },
+              {
+                "id": "ret",
+                "type": "float64"
+              },
+              {
+                "id": "size",
+                "type": "int64"
+              },
+              {
+                "id": "px",
+                "type": "decimal"
+              },
+              {
+                "id": "t",
+                "type": "timestamp"
+              },
+              {
+                "id": "blob",
+                "type": "bytes"
+              },
+              {
+                "id": "flag",
+                "type": "bool"
+              },
+              {
+                "id": "kind",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "q",
+              "config": {
+                "chartType": "histogram",
+                "histogram": {
+                  "column": "ret"
+                },
+                "heatmap": {
+                  "x": "t",
+                  "y": "sym",
+                  "value": "ret"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'heatmap' does not apply to a histogram chart"]
+      },
+      "client": {
+        "chartType": "histogram"
+      }
+    },
+    {
+      "name": "#343 a pie block on a line chart is refused at 1.30, the boundary",
+      "metadata": {
+        "metadataVersion": "1.30",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "pie": {
+                  "category": "core",
+                  "value": "percent",
+                  "limit": 5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'pie' does not apply to a line chart"]
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#343 below 1.30 a foreign pie or gauge block stays accepted and ignored, as it was",
+      "metadata": {
+        "metadataVersion": "1.4",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "pie": {
+                  "category": "core",
+                  "value": "percent",
+                  "limit": 5
+                },
+                "gauge": {
+                  "keyValue": "total",
+                  "column": "percent"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line"
+      }
+    },
+    {
+      "name": "#343 below 1.30 a foreign scatter block is still refused: it is a 1.30 key",
+      "metadata": {
+        "metadataVersion": "1.4",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "scatter": {
+                  "label": "sym",
+                  "limit": 500
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'scatter' does not apply to a line chart"]
+      },
+      "client": {
+        "chartType": "line"
+      }
     }
   ]
 }

@@ -262,6 +262,10 @@ position: [charts/gauge](charts/gauge.md) T16, and the shared top-level `titlePo
 the pie binding + its 1.4 position: [charts/pie](charts/pie.md) T18; the `scatter` and `histogram`
 blocks, metadata 1.30: [charts/scatter](charts/scatter.md) T28, [charts/histogram](charts/histogram.md)
 T29; the `heatmap` block, metadata 1.31: [charts/heatmap](charts/heatmap.md) T31 — one home per rule).
+Publish refuses a per-type block on any chart type but its own (doc 16 G2, #343): a `heatmap` block on a
+`line` chart would be accepted and ignored. The `scatter`, `histogram` and `heatmap` blocks are 1.30+
+keys, refused on a foreign type at every version; a foreign `gauge` or `pie` block is refused from
+metadata 1.30, and below it stays accepted and ignored, as it was when those versions were current.
 Known chart types are pinned cross-language
 by `metadata/vectors/charts` (#122); authoritative schema: doc 07. Contributed `settings` may expose e.g.
 follow-mode default. Themes supply token sets consumed per T15.

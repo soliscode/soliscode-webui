@@ -164,8 +164,8 @@ against the compiled schema (a string `value`); the 1.30 fence; missing block, m
 `x`/`y`/`value`; unknown, bytes-typed and non-string bindings; a string or timestamp `value` refused;
 `int64`/`decimal` values and string/enum/bool/numeric categories accepted; a timestamp `x` and `y`
 accepted; the `min`/`max` rules; `limit` 0, 1001, 2.5 and beyond a long; an unknown block key; a
-non-object block; each refused cartesian key above. A per-type block on ANOTHER chart type is still
-accepted and ignored, as `histogram`/`pie` blocks are today (#343).
+non-object block; each refused cartesian key above. A `heatmap` block on any other chart type is
+refused (charts.md, #343).
 
 ## Consumers
 

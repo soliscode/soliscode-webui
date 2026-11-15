@@ -130,4 +130,24 @@ class ChartRulesTest {
                   "limit": 1 }, "titlePosition": "top" }
                 """));
     }
+
+    @Test
+    void everyForeignBlockIsRefusedOnceAtItsOwnPathAndTheOwnBlockIsNot() {
+        final List<MetadataError> errors = validate("""
+                { "chartType": "histogram", "histogram": { "column": "b" },
+                  "gauge": { "keyValue": "k", "column": "a" }, "pie": { "category": "k", "value": "a" },
+                  "scatter": { "limit": 10 }, "heatmap": { "x": "k", "y": "k", "value": "a" } }
+                """);
+        assertEquals(List.of("/panels/0/view/config/gauge", "/panels/0/view/config/pie",
+                "/panels/0/view/config/scatter", "/panels/0/view/config/heatmap"),
+                errors.stream().map(MetadataError::path).toList(), () -> String.valueOf(errors));
+    }
+
+    @Test
+    void anUnknownChartTypeIsNotAlsoToldItsBlocksDoNotApply() {
+        assertOnly(validate("""
+                { "chartType": "radar", "xAxis": { "column": "x" }, "series": [ { "id": "s", "column": "a" } ],
+                  "pie": { "category": "k", "value": "a" } }
+                """), "/panels/0/view/config/chartType", "unknown chart type: radar");
+    }
 }

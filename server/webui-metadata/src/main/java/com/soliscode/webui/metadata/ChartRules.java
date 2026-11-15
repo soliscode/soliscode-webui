@@ -29,6 +29,11 @@ import com.fasterxml.jackson.databind.JsonNode;
  * {@code xAxis.range} 1.7 precedent for a new chart field). The series-level {@code stack} and
  * {@code yAxis} and the view-level {@code yAxes} are checked for EVERY chart type, before the gauge
  * and pie bindings return early, so a stack on a pie series is refused rather than skipped.
+ *
+ * <p>Each per-type binding block ({@code gauge}, {@code pie}, {@code scatter}, {@code histogram},
+ * {@code heatmap}) is refused on every chart type but its own (#343). Below 1.30 a foreign {@code gauge}
+ * or {@code pie} block stays accepted and ignored, as it was when those versions were current; the other
+ * three are 1.30+ keys, so they are refused at every version.
  */
 final class ChartRules {
 
@@ -54,6 +59,10 @@ final class ChartRules {
     private static final Set<String> HEATMAP_KEYS = Set.of("x", "y", "value", "min", "max", "limit");
     /** Cartesian keys a row-window chart (scatter, histogram, heatmap) has no use for (T30). */
     private static final List<String> NO_HISTORY_KEYS = List.of("seriesKey", "seriesCap", "historyDepth", "maxPoints");
+    /** Each chart type's own binding block, refused on every other type (doc 16 G2, #343). */
+    private static final List<String> TYPE_BLOCKS = List.of("gauge", "pie", "scatter", "histogram", "heatmap");
+    /** The blocks that predate 1.30, which a pre-1.30 document may still carry, ignored, on another type. */
+    private static final Set<String> PRE_130_BLOCKS = Set.of("gauge", "pie");
     /** The largest row window a scatter or histogram may ask for (T30: the default viewport cap). */
     private static final int MAX_ROW_LIMIT = 1000;
     private static final int MAX_BINS = 100;
@@ -124,6 +133,7 @@ final class ChartRules {
         checkSeriesOptions(config, chartType, base);
         validateLegendPosition(config, base);
         validateTitlePosition(config, base);
+        refuseForeignBlocks(config, chartType, base);
         switch (chartType) {
             case "pie" -> {
                 // The category→value snapshot binding (features/charts/pie.md T18, metadataVersion 1.4): pie
@@ -446,6 +456,18 @@ final class ChartRules {
         for (final String key : refused) {
             if (present(config.path(key))) {
                 err.accept(base + "/config/" + key, "'" + key + "' does not apply to a " + chartType + " chart");
+            }
+        }
+    }
+
+    /** Another chart type's binding block (#343); an unknown chart type is already refused above. */
+    private void refuseForeignBlocks(final JsonNode config, final String chartType, final String base) {
+        if (!CHART_TYPES.contains(chartType)) {
+            return;
+        }
+        for (final String block : TYPE_BLOCKS) {
+            if (!block.equals(chartType) && !(below130() && PRE_130_BLOCKS.contains(block))) {
+                refuse(config, List.of(block), chartType, base);
             }
         }
     }
