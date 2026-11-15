@@ -21,8 +21,9 @@ so it can be selftested (`release_lib.py selftest`) instead of living in shell o
     parent-publishable STAGING REPO_URL  ADR-0051 D6: REPO's parent version is absent or exactly staging's
     pack-zip PACKDIR OUT          ADR-0046 D3: zip a built pack's dist/ as <id>/..., reproducibly
     pack-pom ID V OUT             ADR-0046 D3: render tools/release/pack-pom.xml; refuse anything uninterpolated
-    resolved-from M2 V REPO_ID [G:A:V]  #292: every com.soliscode.webui:*:V in the local repo M2 came from
-                                  REPO_ID; and so did G:A:V, when given (the parent, ADR-0051 D6)
+    resolved-from M2 V REPO_ID REPO_URL [G:A:V]  #292: every com.soliscode.webui:*:V in the local repo M2
+                                  came from REPO_ID at REPO_URL (#347); and so did G:A:V, when given (the
+                                  parent, ADR-0051 D6)
     issues FROM TO                D8: the issues merged in FROM..TO, from first-parent merge subjects
     selftest
 """
@@ -883,10 +884,19 @@ def issues(log):
     return out
 
 
-def resolved_from_problems(m2, version, repo_id, extra=()):
+def recorded_repo_ids(repo_id, repo_url):
+    """The ids `_remote.repositories` records for the repository REPO_ID at REPO_URL (#347): the bare id
+    (Maven 3.9 and earlier), or `<id>-<sha1(url)>` (Maven 3.10, for every repository), whose hash is of
+    the effective URL, after interpolation and exactly as written, so a trailing slash changes it. The
+    3.10 form binds the URL too: a settings repository reusing the id at another URL records another
+    hash (#293's gap, closed on 3.10 only)."""
+    return {repo_id, f"{repo_id}-{hashlib.sha1(repo_url.encode('utf-8')).hexdigest()}"}
+
+
+def resolved_from_problems(m2, version, repo_id, repo_url, extra=()):
     """(count, problems): the com.soliscode.webui:*:V directories in the local repository M2, plus each
     (G, A, V) in EXTRA, and every file in them that Maven's `_remote.repositories` records as fetched from
-    a repository other than REPO_ID.
+    a repository other than REPO_ID at REPO_URL (`recorded_repo_ids`).
 
     A check that resolves from a repository it was GIVEN must prove that repository was asked. A
     ~/.m2/settings.xml repository with the same id REPLACES a POM's (#292), and a settings repository or
@@ -901,6 +911,7 @@ def resolved_from_problems(m2, version, repo_id, extra=()):
     if not dirs:
         return 0, [f"no {GROUP}:*:{version} in {m2}: nothing was resolved"]
     problems = []
+    accepted = recorded_repo_ids(repo_id, repo_url)
     for g, a, v in extra:
         d = os.path.join(m2, *g.split("."), a, v)
         if os.path.isdir(d):
@@ -917,19 +928,22 @@ def resolved_from_problems(m2, version, repo_id, extra=()):
         if not records:
             problems.append(f"{artifact}: no _remote.repositories record (installed locally, not resolved)")
         for record in records:
-            if record.split(">", 1)[1].rstrip("=") != repo_id:
+            if record.split(">", 1)[1].rstrip("=") not in accepted:
                 problems.append(record)
     return len(dirs), problems
 
 
-def cmd_resolved_from(m2, version, repo_id, gav=None):
+def cmd_resolved_from(m2, version, repo_id, repo_url, gav=None):
+    # A caller of the old `M2 V REPO_ID [G:A:V]` form would pass the G:A:V here, and drop the parent check.
+    if not re.match(r"[a-z][a-z0-9+.-]*://", repo_url):
+        die(f"resolved-from: REPO_URL {repo_url!r} is not a URL")
     extra = [tuple(gav.split(":"))] if gav else []
     if any(len(c) != 3 or not all(c) for c in extra):
         die(f"resolved-from: {gav!r} is not G:A:V")
-    count, problems = resolved_from_problems(m2, version, repo_id, extra)
+    count, problems = resolved_from_problems(m2, version, repo_id, repo_url, extra)
     for p in problems:
         print(f"    {p}")
-    print(f"    {count} artifact(s) checked; each must record the repository {repo_id}")
+    print(f"    {count} artifact(s) checked; each must record the repository {repo_id} at {repo_url}")
     return 1 if problems else 0
 
 
@@ -1217,8 +1231,9 @@ def selftest():
         check("check-parent refuses when the parent is not installed",
               refuses(parent_repo_problems, repo, os.path.join(tmp, "empty"), parent), True)
     # #292
+    url = "file:///release/maven"
     with tempfile.TemporaryDirectory() as m2:
-        check("nothing resolved is a problem", len(resolved_from_problems(m2, "0.1.3", "r")[1]), 1)
+        check("nothing resolved is a problem", len(resolved_from_problems(m2, "0.1.3", "r", url)[1]), 1)
         def resolved(art, *records):
             d = os.path.join(m2, "com", "soliscode", "webui", art, "0.1.3")
             os.makedirs(d)
@@ -1228,38 +1243,84 @@ def selftest():
         resolved("webui-a", "webui-a-0.1.3.jar>r=", "webui-a-0.1.3.pom>r=")
         resolved("webui-b", "webui-b-0.1.3.pom>r=")
         os.makedirs(os.path.join(m2, "com", "soliscode", "webui", "webui-a", "0.1.2"))  # another version
-        check("every record naming the repository passes", resolved_from_problems(m2, "0.1.3", "r"), (2, []))
+        check("every record naming the repository passes", resolved_from_problems(m2, "0.1.3", "r", url), (2, []))
         resolved("webui-c", "webui-c-0.1.3.jar>r=", "webui-c-0.1.3.pom>webui-release=")
         check("one file from another repository fails, by name",
-              resolved_from_problems(m2, "0.1.3", "r")[1], ["webui-c-0.1.3.pom>webui-release="])
+              resolved_from_problems(m2, "0.1.3", "r", url)[1], ["webui-c-0.1.3.pom>webui-release="])
         resolved("webui-d")
         check("an artifact with no record (installed, not resolved) fails",
-              len(resolved_from_problems(m2, "0.1.3", "r")[1]), 2)
+              len(resolved_from_problems(m2, "0.1.3", "r", url)[1]), 2)
     with tempfile.TemporaryDirectory() as m2:
         os.makedirs(os.path.join(m2, "com", "soliscode", "webui", "webui-a", "0.1.3"))
         open(os.path.join(m2, "com", "soliscode", "webui", "webui-a", "0.1.3", "_remote.repositories"),
              "w").write("webui-a-0.1.3.pom>r=\n")
-        check("a parent that was not resolved at all fails", len(resolved_from_problems(m2, "0.1.3", "r", [parent])[1]), 1)
+        check("a parent that was not resolved at all fails", len(resolved_from_problems(m2, "0.1.3", "r", url, [parent])[1]), 1)
         pd = os.path.join(m2, "com", "soliscode", "soliscode-parent", "0.1.7")
         os.makedirs(pd)
         open(os.path.join(pd, "_remote.repositories"), "w").write("soliscode-parent-0.1.7.pom>=\n")
         check("a locally INSTALLED parent (served for any id) fails",
-              resolved_from_problems(m2, "0.1.3", "r", [parent])[1], ["soliscode-parent-0.1.7.pom>="])
+              resolved_from_problems(m2, "0.1.3", "r", url, [parent])[1], ["soliscode-parent-0.1.7.pom>="])
         open(os.path.join(pd, "_remote.repositories"), "w").write("soliscode-parent-0.1.7.pom>r=\n")
-        check("a parent resolved from the repository passes", resolved_from_problems(m2, "0.1.3", "r", [parent]), (2, []))
+        check("a parent resolved from the repository passes", resolved_from_problems(m2, "0.1.3", "r", url, [parent]), (2, []))
         # The CLI path: the G:A:V argument reaches the check (an installed `>=` parent fails), and a
         # malformed one is refused.
         open(os.path.join(pd, "_remote.repositories"), "w").write("soliscode-parent-0.1.7.pom>=\n")
         with open(os.devnull, "w") as null:
             out, sys.stdout = sys.stdout, null
             try:
-                code = main(["resolved-from", m2, "0.1.3", "r", "com.soliscode:soliscode-parent:0.1.7"])
-                plain = main(["resolved-from", m2, "0.1.3", "r"])
+                code = main(["resolved-from", m2, "0.1.3", "r", url, "com.soliscode:soliscode-parent:0.1.7"])
+                plain = main(["resolved-from", m2, "0.1.3", "r", url])
             finally:
                 sys.stdout = out
         check("resolved-from G:A:V on the CLI fails an installed parent", code, 1)
         check("resolved-from without G:A:V still passes the same repo", plain, 0)
-        check("resolved-from refuses a malformed G:A:V", refuses(main, ["resolved-from", m2, "0.1.3", "r", "a:b"]), True)
+        check("resolved-from refuses a malformed G:A:V", refuses(main, ["resolved-from", m2, "0.1.3", "r", url, "a:b"]), True)
+    # #347: Maven 3.10 records `<id>-<sha1(url)>`. Two records it wrote, the release's and central's.
+    check("Maven 3.10's record of the 0.1.2 staging repository is accepted",
+          "webui-release-staging-0.1.2-7bd174754b6ec754e525c389756f357311917470" in recorded_repo_ids(
+              "webui-release-staging-0.1.2", "file:///Users/evan/.soliscode/release/0.1.2/maven"), True)
+    check("Maven 3.10's record of central is accepted",
+          "central-8fac3ebd6edbaca3c794783fa38088af0aa128e7" in recorded_repo_ids(
+              "central", "https://repo.maven.apache.org/maven2"), True)
+    sha = lambda u: hashlib.sha1(u.encode("utf-8")).hexdigest()
+    with tempfile.TemporaryDirectory() as m2:
+        def recorded(*records):
+            d = os.path.join(m2, "com", "soliscode", "webui", "webui-a", "0.1.3")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "_remote.repositories"), "w") as f:
+                f.write("".join(f"webui-a-0.1.3.jar>{r}=\n" for r in records))
+            return resolved_from_problems(m2, "0.1.3", "r", url)[1]
+        check("the 3.10 form for this id and URL passes", recorded(f"r-{sha(url)}"), [])
+        check("the 3.10 form for another URL (a settings repository reusing the id) fails",
+              len(recorded(f"r-{sha('file:///elsewhere')}")), 1)
+        check("the hash of the URL with a trailing slash is another URL, and fails", len(recorded(f"r-{sha(url + '/')}")), 1)
+        check("a URL given with a trailing slash is hashed with it, as Maven 3.10 does",
+              f"r-{sha('file:///release/maven/')}" in recorded_repo_ids("r", "file:///release/maven/"), True)
+        check("another id with this URL's hash fails", len(recorded(f"rr-{sha(url)}")), 1)
+        check("an id that only starts with REPO_ID fails", len(recorded("r-extra", "r-")), 2)
+        check("each bad record is named once, beside a good one",
+              recorded("r", f"r-{sha(url)}", "r-extra"), ["webui-a-0.1.3.jar>r-extra="])
+        # The CLI path the callers take hashes the REPO_URL it was given.
+        with open(os.devnull, "w") as null:
+            out, sys.stdout = sys.stdout, null
+            try:
+                recorded(f"r-{sha(url)}")
+                right = main(["resolved-from", m2, "0.1.3", "r", url])
+                recorded(f"r-{sha('file:///elsewhere')}")
+                wrong = main(["resolved-from", m2, "0.1.3", "r", url])
+            finally:
+                sys.stdout = out
+        check("resolved-from on the CLI passes the 3.10 form for its REPO_URL", right, 0)
+        check("resolved-from on the CLI fails the 3.10 form for another URL", wrong, 1)
+        with open(os.devnull, "w") as null:
+            err, sys.stderr = sys.stderr, null
+            try:
+                code = main(["resolved-from", m2, "0.1.3", "r"])
+            finally:
+                sys.stderr = err
+        check("resolved-from without REPO_URL is a usage error", code, 2)
+        check("the old form, a G:A:V where REPO_URL goes, is refused",
+              refuses(main, ["resolved-from", m2, "0.1.3", "r", "com.soliscode:soliscode-parent:0.1.7"]), True)
     meta = ("<metadata><groupId>com.soliscode</groupId><artifactId>soliscode-parent</artifactId><versioning>"
             "<latest>0.1.8</latest><release>0.1.8</release><versions><version>0.1.7</version><version>0.1.8"
             "</version></versions><lastUpdated>1</lastUpdated></versioning></metadata>")
@@ -1291,7 +1352,7 @@ def main(argv):
         "npm-check-staging": (cmd_npm_check_staging, 3), "npm-consumer": (cmd_npm_consumer, 3),
         "npm-check-installed": (cmd_npm_check_installed, 2), "maven-publish": (cmd_maven_publish, 3),
         "issues": (cmd_issues, 2), "tsc-check": (cmd_tsc_check, 1), "selftest": (selftest, 0),
-        "pack-zip": (cmd_pack_zip, 2), "pack-pom": (cmd_pack_pom, 3), "resolved-from": (cmd_resolved_from, (3, 4)),
+        "pack-zip": (cmd_pack_zip, 2), "pack-pom": (cmd_pack_pom, 3), "resolved-from": (cmd_resolved_from, (4, 5)),
         "parent-gav": (cmd_parent_gav, 0), "parent-pom": (cmd_parent_pom, 1), "check-parent": (cmd_check_parent, 2),
         "parent-publishable": (cmd_parent_publishable, 2),
     }

@@ -176,7 +176,7 @@ fi
 if [ -n "$RELEASED" ]; then
     note "== 4. every webui $RELEASED artifact came from $REPO (the template's repository id)"
     if python3 -I "$ROOT/tools/release/release_lib.py" resolved-from \
-            "${MAVEN_REPO_LOCAL:-$HOME/.m2/repository}" "$RELEASED" webui-plugin-release
+            "${MAVEN_REPO_LOCAL:-$HOME/.m2/repository}" "$RELEASED" webui-plugin-release "$REPO"
     then
         pass "each one records the repository webui-plugin-release, i.e. $REPO"
     else
