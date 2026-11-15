@@ -22,6 +22,15 @@ export interface HistogramBins {
   notCounted: number;
 }
 
+/**
+ * A data name for a `{b}` template (the pie's tooltip and label, the histogram's and heatmap's
+ * tooltip, #344). ECharts substitutes the name with `String.replace`, where `$&`, `` $` `` and `$'`
+ * are patterns; doubling every `$` makes the replacement put each one back as a single `$`.
+ */
+export function tplName(name: string): string {
+  return name.replace(/\$/g, '$$$$');
+}
+
 /** A finite number from a decoded field (a decimal arrives as a numeric string), else undefined. */
 export function finiteOf(raw: unknown): number | undefined {
   if (typeof raw === 'number') {

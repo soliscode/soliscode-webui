@@ -31,7 +31,8 @@ T-numbers are globally scoped to the charts area.
   the client by construction). **Percentage readouts are forbidden by default**: an ECharts
   `{d}` percent is computed over the shown top-N and would read as "% of the whole" — the
   false whole the no-bucket decision avoids. The label shows the category string; the tooltip
-  shows label + the RAW value — deliberately unformatted: no format-id vocabulary is
+  shows label + the RAW value (both through `{b}` templates, so the slice's `name` has each `$`
+  doubled, as the heatmap's does, #344) — deliberately unformatted: no format-id vocabulary is
   implemented in the client today (declared `format` fields are carried but unconsumed
   everywhere), so this slice specs only what renders; human units (bytes etc.) are the
   format-catalog follow-up recorded on demo-system slice 4.
