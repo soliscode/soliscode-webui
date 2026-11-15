@@ -82,7 +82,7 @@ install() {
 install 1
 install 2   # a reinstall of the same version, as an upgrade's re-run would be
 echo "  ok    ${ids[*]} installed by the documented recipe, twice"
-python3 -I "$root/tools/release/release_lib.py" resolved-from "$M2" "$VERSION" webui-pack-install \
+python3 -I "$root/tools/release/release_lib.py" resolved-from "$M2" "$VERSION" webui-pack-install "$REPO" \
   || fail "a webui $VERSION artifact came from another repository (listed above), not $REPO"
 echo "  ok    every webui $VERSION artifact came from $REPO (the install pom's repository)"
 

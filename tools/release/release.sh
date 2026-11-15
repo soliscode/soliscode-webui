@@ -303,7 +303,7 @@ maven_consumer_check() {
     -DoutputFile="$out/deps.txt" > "$out/list.log" 2>&1 \
     || { tail -30 "$out/list.log"; die "$VERSION does not resolve from $url as a consumer's dependency graph"; }
   "${src_lib[@]}" check-deps "$out/deps.txt" "$VERSION"
-  "${src_lib[@]}" resolved-from "$out/m2" "$VERSION" "webui-release-staging-$VERSION" "$parent" \
+  "${src_lib[@]}" resolved-from "$out/m2" "$VERSION" "webui-release-staging-$VERSION" "$url" "$parent" \
     || die "the consumer check resolved a webui $VERSION artifact or $parent from somewhere other than $url (above)"
   "${src_lib[@]}" check-parent "$url" "$reference"
 }
