@@ -14,7 +14,8 @@ interface HeatmapSnapshot {
   yLabels: string[];
   cells: { name: string; value: number[] }[];
   visualMap: { min?: number; max?: number; dimension?: number } | undefined;
-  tooltip: unknown;
+  /** `typeof` the tooltip formatter: a function, which `page.evaluate` cannot carry across itself. */
+  tooltip: string;
 }
 
 /** The heatmap's option, read through the __SC_CHART_DEBUG seam, or undefined until it mounts. */
@@ -45,8 +46,38 @@ async function readHeatmap(page: Page): Promise<HeatmapSnapshot | undefined> {
       yLabels: (o.yAxis?.[0]?.data ?? []).map(String),
       cells: (s.data ?? []) as { name: string; value: number[] }[],
       visualMap: o.visualMap?.[0],
-      tooltip: o.tooltip?.[0]?.formatter,
+      tooltip: typeof o.tooltip?.[0]?.formatter,
     };
+  }, PANEL);
+}
+
+/**
+ * Show the first cell's tooltip and read what ECharts rendered (`showDelay` is 0). The option read
+ * can be a frame ahead of the cell shown: the flush's `setOption(…, { lazyUpdate: true })` merges the
+ * option at once and installs the data on the next frame, so the caller polls for agreement. The
+ * tooltip is the chart element's child that holds no canvas; its arrow carries no text.
+ */
+async function showFirstCellTip(page: Page): Promise<{ name: string; shown: string } | undefined> {
+  return page.evaluate((panel) => {
+    const root = document.querySelector(`[data-sc-panel="${panel}"]`);
+    type ChartElement = Element & {
+      __scChart?: {
+        getOption(): unknown;
+        dispatchAction(a: { type: string; seriesIndex: number; dataIndex: number }): void;
+      };
+    };
+    const el = [...(root?.querySelectorAll<ChartElement>('.sc-chart, .sc-chart *') ?? [])].find(
+      (d) => d.__scChart !== undefined
+    );
+    const chart = el?.__scChart;
+    const o = chart?.getOption() as { series?: { data?: { name?: string }[] }[] } | undefined;
+    const name = o?.series?.[0]?.data?.[0]?.name;
+    if (!el || !chart || name === undefined) {
+      return undefined;
+    }
+    chart.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: 0 });
+    const tip = [...el.children].find((c) => c.querySelector('canvas') === null);
+    return { name, shown: tip?.textContent ?? '' };
   }, PANEL);
 }
 
@@ -108,7 +139,18 @@ test('the CPU heatmap draws one cell per core per sweep, newest sweeps kept', as
   }
   expect(Math.max(...perColumn.values())).toBe(map.yLabels.length);
 
-  // The colour key, on the colour dimension, with the fixed scale; the tooltip a string template.
+  // The colour key, on the colour dimension, with the fixed scale.
   expect(map.visualMap).toMatchObject({ min: 0, max: 100, dimension: 2 });
-  expect(map.tooltip).toBe('{b}');
+  // The tooltip, a function formatter that HTML-encodes the cell's name (#349): rendered by ECharts
+  // into the page, it reads back as exactly that name.
+  expect(map.tooltip).toBe('function');
+  await expect
+    .poll(
+      async () => {
+        const tip = await showFirstCellTip(page);
+        return tip !== undefined && tip.name.includes(' · ') && tip.shown === tip.name;
+      },
+      { timeout: 10_000 }
+    )
+    .toBe(true);
 });

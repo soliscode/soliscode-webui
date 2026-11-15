@@ -189,11 +189,9 @@ describe('buildHeatmapMatrix (heatmap.md T31, #126)', () => {
     expect(out.notDrawn).toBe(0);
   });
 
-  it('doubles a $ in the cell name, so the {b} template cannot read it as a pattern', () => {
-    const out = buildHeatmapMatrix([row({ x: '$&', y: 'a', v: 1 })], SPEC, 'en-US');
-    expect(out.cells[0]?.name).toBe('$$& · a: 1');
-    // What ECharts' String.replace substitution then shows.
-    expect('{b}'.replace('{b}', out.cells[0]?.name ?? '')).toBe('$& · a: 1');
+  it('keeps template syntax in the cell name as written (#349: no template reads it)', () => {
+    const out = buildHeatmapMatrix([row({ x: '$&', y: '{c0}', v: 1 })], SPEC, 'en-US');
+    expect(out.cells[0]?.name).toBe('$& · {c0}: 1');
   });
 
   it('labels the colour key with the unhalved scale', () => {
@@ -299,7 +297,7 @@ describe('buildHeatmapMatrix (heatmap.md T31, #126)', () => {
     expect(buildHeatmapMatrix([row({ x: unsafe, y: 'a', v: 1 })], SPEC).cells).toHaveLength(1);
   });
 
-  it('carries a hostile label as plain text in the name, for the tooltip template to encode', () => {
+  it('carries a hostile label as plain text in the name, for the tooltip formatter to encode', () => {
     const out = buildHeatmapMatrix(
       [row({ x: 1, y: '<img src=x onerror=alert(1)>', v: 2 })],
       SPEC,

@@ -31,11 +31,13 @@ T-numbers are globally scoped to the charts area.
   the client by construction). **Percentage readouts are forbidden by default**: an ECharts
   `{d}` percent is computed over the shown top-N and would read as "% of the whole" — the
   false whole the no-bucket decision avoids. The label shows the category string; the tooltip
-  shows label + the RAW value (both through `{b}` templates, so the slice's `name` has each `$`
-  doubled, as the heatmap's does, #344) — deliberately unformatted: no format-id vocabulary is
-  implemented in the client today (declared `format` fields are carried but unconsumed
-  everywhere), so this slice specs only what renders; human units (bytes etc.) are the
-  format-catalog follow-up recorded on demo-system slice 4.
+  shows label + the RAW value (both through function formatters: the tooltip's HTML-encodes its
+  text with the heatmap's `tooltipText`; the label returns the name as is, since it is canvas text,
+  not HTML, and sets no `rich` styles to parse `{style|…}` tokens; a string template would read
+  `$`, `{c0}` or `{@…}` in a category as template syntax, #344/#349) — deliberately
+  unformatted: no format-id vocabulary is implemented in the client today (declared `format`
+  fields are carried but unconsumed everywhere), so this slice specs only what renders; human
+  units (bytes etc.) are the format-catalog follow-up recorded on demo-system slice 4.
 - **Degenerate states**: `stillShowZeroSum: false` — an empty window, or one with no POSITIVE
   value (all zero, non-finite, or negative — a negative slice angle is meaningless), renders an
   explicit centered **no-data** state ("awaiting data"), never

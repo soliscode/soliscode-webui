@@ -14,9 +14,11 @@
  */
 import type {
   BarSeriesOption,
+  DefaultLabelFormatterCallbackParams,
   EChartsOption,
   LineSeriesOption,
   ScatterSeriesOption,
+  TooltipComponentFormatterCallbackParams,
   YAXisComponentOption,
 } from 'echarts';
 
@@ -84,25 +86,79 @@ export const GAUGE_SERIES_ID = 'gauge-value';
 /** The pie's single series id — same merge-by-id coupling as the gauge. */
 export const PIE_SERIES_ID = 'pie-slices';
 
+/** The characters ECharts' own `encodeHTML` encodes, and their entities. */
+const HTML_ENTITIES: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
+/**
+ * Tooltip text as HTML: `TooltipView` inserts a function formatter's return value as raw HTML, so a
+ * formatter over data encodes it here (the same five characters as ECharts' `encodeHTML`; the content
+ * is element content, never an attribute). A string template would encode for us, but `formatTpl`
+ * substitutes each placeholder with `String.replace` in turn, so a `$&` or a `{c0}` in a name reads
+ * as template syntax, and the template has no escape (#344, #349).
+ */
+export function tooltipText(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => HTML_ENTITIES[c] ?? c);
+}
+
+/** The one datum of an item tooltip; an array (an axis trigger, never set here) shows its first. */
+function itemOf(
+  params: TooltipComponentFormatterCallbackParams
+): DefaultLabelFormatterCallbackParams | undefined {
+  return Array.isArray(params) ? params[0] : params;
+}
+
+/**
+ * The pie's and histogram's item tooltip: "<name>: <raw value>", HTML-encoded. Their values are
+ * numbers; any other value (an array or object datum, never fed to these charts) shows as blank.
+ */
+export function nameValueTooltip(params: TooltipComponentFormatterCallbackParams): string {
+  const item = itemOf(params);
+  if (item === undefined) {
+    return '';
+  }
+  const value = typeof item.value === 'number' || typeof item.value === 'string' ? item.value : '';
+  return tooltipText(`${item.name}: ${String(value)}`);
+}
+
+/** The heatmap's item tooltip: the cell's name, which carries the whole line, HTML-encoded. */
+export function nameTooltip(params: TooltipComponentFormatterCallbackParams): string {
+  const item = itemOf(params);
+  return item === undefined ? '' : tooltipText(item.name);
+}
+
+/**
+ * The pie's slice label: the name as is. A label is canvas text, not HTML, and it sets no `rich`
+ * styles, so zrender parses no `{style|…}` token in it; a `{b}` template would read `{c0}` or `{@…}`.
+ */
+function nameLabel(params: DefaultLabelFormatterCallbackParams): string {
+  return params.name;
+}
+
 /**
  * The pie option (features/charts/pie.md T18): rows-as-slices with the feed supplying keyed
  * `{name, value, itemStyle}` data. `stillShowZeroSum: false` — the ECharts default draws N
  * EQUAL slices from all-zero data (a confident chart of nothing); with it off, the feed's
  * empty/degenerate emission shows the muted empty circle as the explicit no-data state. The
- * tooltip is `{b}: {c}` — name + RAW value; `{d}` percentages are FORBIDDEN (computed over the
- * shown top-N, they'd read as a share of the whole — the no-other-bucket decision's
- * counterpart).
+ * tooltip is "name: value" ({@link nameValueTooltip}) — name + RAW value; `{d}` percentages are
+ * FORBIDDEN (computed over the shown top-N, they'd read as a share of the whole — the
+ * no-other-bucket decision's counterpart).
  */
 function buildPieOption(): EChartsOption {
   return {
     animation: false,
-    tooltip: { trigger: 'item', formatter: '{b}: {c}' },
+    tooltip: { trigger: 'item', formatter: nameValueTooltip },
     series: [
       {
         id: PIE_SERIES_ID,
         type: 'pie',
         stillShowZeroSum: false,
-        label: { show: true, formatter: '{b}' },
+        label: { show: true, formatter: nameLabel },
         data: [],
       },
     ],
@@ -128,7 +184,7 @@ function buildHistogramOption(): EChartsOption {
   return {
     animation: false,
     grid: { left: 8, right: 8, top: 12, bottom: 8, containLabel: true },
-    tooltip: { trigger: 'item', formatter: '{b}: {c}' },
+    tooltip: { trigger: 'item', formatter: nameValueTooltip },
     xAxis: { type: 'category', data: [] },
     yAxis: { type: 'value', minInterval: 1 },
     series: [
@@ -167,9 +223,8 @@ function buildHeatmapOption(): EChartsOption {
   return {
     animation: false,
     grid: { left: 8, right: 72, top: 12, bottom: 8, containLabel: true },
-    // `{b}`, a STRING template: ECharts HTML-encodes its values, and a cell's name carries category
-    // labels from data. A function formatter's return value is inserted as raw HTML.
-    tooltip: { trigger: 'item', formatter: '{b}' },
+    // A cell's name carries category labels from data: `nameTooltip` HTML-encodes it.
+    tooltip: { trigger: 'item', formatter: nameTooltip },
     xAxis: { type: 'category', data: [], splitArea: { show: false } },
     yAxis: { type: 'category', data: [], inverse: true, splitArea: { show: false } },
     visualMap: {

@@ -10,7 +10,7 @@ import type { PanelRow, PanelStore, SeriesBuffer } from '@soliscode/connection';
 
 import type { ChartSeries, ChartViewConfig } from './chart-config.js';
 import { buildHeatmapMatrix, type MatrixSpec } from './chart-heatmap.js';
-import { binHistogram, finiteOf, tplName } from './chart-histogram.js';
+import { binHistogram, finiteOf } from './chart-histogram.js';
 import { alignStack, stackKeyOf, type AlignMember } from './stack-align.js';
 
 /** Default per-key series cap when a `seriesKey` view doesn't set one (matches the subscription window). */
@@ -673,10 +673,9 @@ export function createPieFeed(
         anyPositive = true;
       }
       next.push({
-        // `tplName`: the option's `{b}` tooltip and label templates read a `$` as a pattern (#344).
-        name: tplName(
-          rawCategory === undefined || String(rawCategory) === '' ? '(blank)' : String(rawCategory)
-        ),
+        // Plain text: the option's tooltip formatter encodes it, and the label is canvas text.
+        name:
+          rawCategory === undefined || String(rawCategory) === '' ? '(blank)' : String(rawCategory),
         value,
         itemStyle: { color: palette[rampIndex(row.key)] ?? '#888' },
       });
@@ -889,8 +888,7 @@ export function createHistogramFeed(
     },
     renderData(): ChartDatum[] {
       dirtyFlag = false;
-      // `tplName` for the `{b}` tooltip (#344). Intl's numerals carry no `$` today; a formatter may.
-      return bins.counts.map((value, i) => ({ name: tplName(bins.intervals[i] ?? ''), value }));
+      return bins.counts.map((value, i) => ({ name: bins.intervals[i] ?? '', value }));
     },
     optionPatch(): Record<string, unknown> {
       const counted = bins.counts.some((count) => count > 0);

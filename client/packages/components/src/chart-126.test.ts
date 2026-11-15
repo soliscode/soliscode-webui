@@ -6,7 +6,7 @@ import { PanelStore } from '@soliscode/connection';
 import type { DecodedDelta, DecodedRow } from '@soliscode/connection';
 import { describe, expect, it } from 'vitest';
 
-import { buildChartOption, HEATMAP_NO_DATA_ID } from './chart-options.js';
+import { buildChartOption, HEATMAP_NO_DATA_ID, nameTooltip } from './chart-options.js';
 import { createFlushScheduler, createHeatmapFeed, type ChartTarget } from './chart-stream.js';
 import { noteReporterFor, rowNoteKind } from './solis-chart.js';
 
@@ -122,10 +122,10 @@ describe('the heatmap option (T31)', () => {
     expect(option.dataZoom).toBeUndefined();
   });
 
-  it('shows the tooltip through the {b} STRING template, which ECharts HTML-encodes', () => {
+  it('shows the tooltip through nameTooltip, which HTML-encodes the cell name (#349)', () => {
     // A function formatter's return value is inserted as raw HTML, and the cell name carries labels
-    // from data: this must stay a template.
-    expect(option.tooltip).toEqual({ trigger: 'item', formatter: '{b}' });
+    // from data: chart-349.test.ts pins the encoding.
+    expect(option.tooltip).toEqual({ trigger: 'item', formatter: nameTooltip });
   });
 });
 
