@@ -18938,7 +18938,8 @@
         "errorsContain": ["'heatmap' does not apply to a line chart"]
       },
       "client": {
-        "chartType": "line"
+        "chartType": "line",
+        "heatmapBindingAbsent": true
       }
     },
     {
@@ -19006,7 +19007,8 @@
         "errorsContain": ["'gauge' does not apply to a pie chart"]
       },
       "client": {
-        "chartType": "pie"
+        "chartType": "pie",
+        "gaugeBindingAbsent": true
       }
     },
     {
@@ -19074,7 +19076,8 @@
         "errorsContain": ["'pie' does not apply to a gauge chart"]
       },
       "client": {
-        "chartType": "gauge"
+        "chartType": "gauge",
+        "pieBindingAbsent": true
       }
     },
     {
@@ -19176,7 +19179,8 @@
         "errorsContain": ["'pie' does not apply to a scatter chart"]
       },
       "client": {
-        "chartType": "scatter"
+        "chartType": "scatter",
+        "pieBindingAbsent": true
       }
     },
     {
@@ -19274,7 +19278,9 @@
         ]
       },
       "client": {
-        "chartType": "heatmap"
+        "chartType": "heatmap",
+        "scatterBindingAbsent": true,
+        "histogramBindingAbsent": true
       }
     },
     {
@@ -19365,7 +19371,8 @@
         "errorsContain": ["'heatmap' does not apply to a histogram chart"]
       },
       "client": {
-        "chartType": "histogram"
+        "chartType": "histogram",
+        "heatmapBindingAbsent": true
       }
     },
     {
@@ -19439,7 +19446,8 @@
         "errorsContain": ["'pie' does not apply to a line chart"]
       },
       "client": {
-        "chartType": "line"
+        "chartType": "line",
+        "pieBindingAbsent": true
       }
     },
     {
@@ -19516,7 +19524,9 @@
         "valid": true
       },
       "client": {
-        "chartType": "line"
+        "chartType": "line",
+        "gaugeBindingAbsent": true,
+        "pieBindingAbsent": true
       }
     },
     {
@@ -19589,7 +19599,8 @@
         "errorsContain": ["'scatter' does not apply to a line chart"]
       },
       "client": {
-        "chartType": "line"
+        "chartType": "line",
+        "scatterBindingAbsent": true
       }
     }
   ]

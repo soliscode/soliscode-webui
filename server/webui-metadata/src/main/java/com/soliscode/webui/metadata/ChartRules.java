@@ -33,7 +33,8 @@ import com.fasterxml.jackson.databind.JsonNode;
  * <p>Each per-type binding block ({@code gauge}, {@code pie}, {@code scatter}, {@code histogram},
  * {@code heatmap}) is refused on every chart type but its own (#343). Below 1.30 a foreign {@code gauge}
  * or {@code pie} block stays accepted and ignored, as it was when those versions were current; the other
- * three are 1.30+ keys, so they are refused at every version.
+ * three are keys no pre-1.30 document had (scatter and histogram 1.30, heatmap 1.31), so they are refused
+ * at every version.
  */
 final class ChartRules {
 
