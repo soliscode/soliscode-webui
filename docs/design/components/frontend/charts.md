@@ -275,9 +275,10 @@ with every other panel (D2), the paint trailing its store flush by at most a fra
 is already buffered).
 
 **Downsampling handoff.** LTTB downsampling lives in the data layer's `SeriesBuffer`, not here:
-the buffer downsamples raw points to ≈ 2× the panel's pixel width and `renderData()` returns the
-render array. The wrapper feeds width changes (`resize`) and zoom ranges back via
-`buf.setWindow(widthPx, range?)` so zooming re-downsamples from raw retention. ECharts'
+the buffer downsamples raw points to ≈ 2× the panel's pixel width, capped by `maxPoints`
+(features/charts.md T6), and `renderData()` returns the render array. The wrapper feeds width
+changes (`resize`) back via `buf.setWindow(widthPx)` and zoom ranges via `buf.setClip(range)`, so
+zooming re-downsamples from raw retention. ECharts'
 `sampling:'lttb'` option is left **off** — downsampling once, upstream, keeps `setOption`
 payloads small.
 
@@ -438,7 +439,7 @@ region's accessible name (layout-and-windowing.md T20).
 ## Performance notes
 
 L3/R2: ≤ 1 `setOption` per chart per frame, `lazyUpdate:true`, animations off, downsampled
-payloads ≈ 2× pixel width regardless of raw rate; canvas renderer. L6: visual cadence follows
+payloads ≈ 2× pixel width (capped by `maxPoints`) regardless of raw rate; canvas renderer. L6: visual cadence follows
 the shared scheduler (D2 cohort skipping applies to charts too). R1: raw retention bounded by
 `historyDepth`; render arrays reused. Contributes to `client.long_frames`, `client.freshness`.
 

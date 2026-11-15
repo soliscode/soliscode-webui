@@ -27,7 +27,10 @@ export interface SeriesBufferOptions {
   historyDepth: number;
   /** Append (time-series) vs update (keyed/category) semantics (features/charts.md T5). */
   mode?: 'append' | 'update';
-  /** Initial render budget (max points after downsampling); `setWindow` overrides it. */
+  /**
+   * The most points rendered after downsampling (view config `maxPoints`). Before the first
+   * `setWindow` it is the budget; after, it caps the width-derived one (charts.md T6, #341).
+   */
   maxPoints?: number;
 }
 
@@ -105,6 +108,8 @@ export class SeriesBuffer {
   /** x → y, insertion-ordered (update mode). */
   private readonly keyed = new Map<number, number>();
   private budget: number;
+  /** The configured `maxPoints` ceiling, or undefined when the width alone sets the budget (#341). */
+  private readonly maxPoints: number | undefined;
   private range: SeriesRange | undefined;
   private dirtyFlag = true;
   /** Count of append-mode points ignored for arriving with an older x than the newest retained point. */
@@ -121,7 +126,12 @@ export class SeriesBuffer {
   constructor(opts: SeriesBufferOptions) {
     this.cap = Math.max(1, Math.floor(opts.historyDepth));
     this.mode = opts.mode ?? 'append';
-    this.budget = Math.max(2, Math.floor(opts.maxPoints ?? this.cap));
+    // A non-finite maxPoints is no cap: NaN would otherwise survive every min() in setWindow.
+    this.maxPoints =
+      opts.maxPoints === undefined || !Number.isFinite(opts.maxPoints)
+        ? undefined
+        : Math.max(2, Math.floor(opts.maxPoints));
+    this.budget = this.maxPoints ?? Math.max(2, this.cap);
   }
 
   /** Append/update a point (semantics per the buffer's mode). */
@@ -243,15 +253,18 @@ export class SeriesBuffer {
   }
 
   /**
-   * Set the render budget from the panel's pixel width (≈ 2× width, charts.md downsampling handoff).
-   * Marks the buffer dirty so the next `renderData` re-downsamples.
+   * Set the render budget from the panel's pixel width (≈ 2× width, charts.md downsampling handoff),
+   * capped by `maxPoints` when the view sets one (T6: `min(maxPoints, 2 · width)`). It used to
+   * replace `maxPoints` outright, so the option stopped applying at the first resize, which runs at
+   * mount (#341). Marks the buffer dirty so the next `renderData` re-downsamples.
    *
    * <p>Deliberately does NOT touch the clip. It used to take an optional range and assign it
    * unconditionally, so a RESIZE — which never has one to pass — silently cleared the chart's active
    * range (#137). The clip has exactly one owner, {@link setClip}.
    */
   setWindow(widthPx: number): void {
-    this.budget = Math.max(2, Math.ceil(widthPx * 2));
+    const byWidth = Math.max(2, Math.ceil(widthPx * 2));
+    this.budget = this.maxPoints === undefined ? byWidth : Math.min(this.maxPoints, byWidth);
     this.dirtyFlag = true;
   }
 

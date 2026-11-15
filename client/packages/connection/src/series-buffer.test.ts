@@ -469,4 +469,26 @@ describe('SeriesBuffer.alignPoints (#280, line-bar-area.md T26)', () => {
     buf.setWindow(300);
     expect(buf.renderBudget).toBe(600);
   });
+
+  it('caps the width budget by maxPoints: min(maxPoints, 2 × width) (#341, charts.md T6)', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10_000, maxPoints: 50 });
+    for (let x = 0; x < 4000; x++) {
+      buf.push(x, Math.sin(x / 20));
+    }
+    buf.setWindow(400); // 2 × 400 = 800 > 50: maxPoints still governs after a resize
+    expect(buf.renderBudget).toBe(50);
+    expect(buf.renderData().length).toBeLessThanOrEqual(50);
+    buf.setWindow(10); // 2 × 10 = 20 < 50: a narrow panel still draws fewer
+    expect(buf.renderBudget).toBe(20);
+    expect(buf.renderData()).toHaveLength(20);
+  });
+
+  it('treats a non-finite maxPoints as no cap, so a NaN cannot stick past setWindow', () => {
+    for (const maxPoints of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      const buf = new SeriesBuffer({ historyDepth: 10, maxPoints });
+      expect(buf.renderBudget).toBe(10);
+      buf.setWindow(300);
+      expect(buf.renderBudget).toBe(600);
+    }
+  });
 });
