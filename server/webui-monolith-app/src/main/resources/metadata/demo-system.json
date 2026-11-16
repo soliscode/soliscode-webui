@@ -295,12 +295,8 @@
     {
       "id": "cpu-total-history",
       "type": "virtual",
-      "key": [
-        "sampleId"
-      ],
-      "requiredRoles": [
-        "system.read"
-      ],
+      "key": ["sampleId"],
+      "requiredRoles": ["system.read"],
       "pipeline": [
         {
           "op": "filter",

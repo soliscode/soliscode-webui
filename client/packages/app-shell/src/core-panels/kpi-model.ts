@@ -8,8 +8,8 @@
  */
 import { MAX_DECIMAL_LENGTH, type SlotRow, type SlotValue } from '@soliscode/panel-sdk';
 
-export type ChangeMode = 'percent' | 'absolute' | 'both' | 'none';
-export type GoodDirection = 'up' | 'down' | 'none';
+type ChangeMode = 'percent' | 'absolute' | 'both' | 'none';
+type GoodDirection = 'up' | 'down' | 'none';
 
 export interface KpiOptions {
   readonly label: string;
@@ -23,7 +23,7 @@ export interface KpiOptions {
   readonly trendPoints: number;
 }
 
-export type Direction = 'up' | 'down' | 'zero';
+type Direction = 'up' | 'down' | 'zero';
 export type Tone = 'good' | 'bad' | 'neutral';
 
 export interface KpiChange {

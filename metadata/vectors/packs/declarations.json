@@ -4807,7 +4807,12 @@
         "version": "1.0.0",
         "contract": 1,
         "viewTypes": [
-          { "name": "tile", "title": "Tile", "data": { "mode": "rows" }, "slots": { "v": { "types": ["int64"], "required": true } } }
+          {
+            "name": "tile",
+            "title": "Tile",
+            "data": { "mode": "rows" },
+            "slots": { "v": { "types": ["int64"], "required": true } }
+          }
         ]
       },
       "valid": false

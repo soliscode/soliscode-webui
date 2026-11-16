@@ -30,7 +30,7 @@ const TONE_TOKENS: Record<Tone, string> = {
 };
 
 /** A theme colour the tile may paint, or '' (inherit): only a value the browser parses as a colour (T4). */
-export function paintable(value: string | undefined): string {
+function paintable(value: string | undefined): string {
   if (value === undefined || value === '') {
     return '';
   }
