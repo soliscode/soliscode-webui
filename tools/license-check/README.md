@@ -12,7 +12,11 @@ OSI allowlist enforcement (Q1, assumption A2 — docs/design/system/03-nfr-and-s
   `The Apache License, Version 2.0`) because upstream POMs name licenses inconsistently.
   A variant is added only for a license ALREADY allowed under another spelling: e.g.
   `BSD 2-Clause License` (#252) is how `com.github.luben:zstd-jni` (via kafka-clients) spells
-  `BSD-2-Clause`. A license not yet on the list is a policy decision, not a spelling.
+  `BSD-2-Clause`. A license not yet on the list is a policy decision, not a spelling. A name
+  that does not say which license it is (`BSD License`, which could be the non-OSI BSD-4-Clause;
+  `GNU Lesser General Public License`, with no version) is not a spelling of any one license, so
+  it is never added (#253): the plugin matches names exactly, and every dependency declaring it
+  would pass.
 - **Client**: pnpm-side enforcement (e.g. `license-checker-rseidelsohn` over the workspace)
   is added when the first runtime dependency lands; dev-tooling-only packages are out of
   scope for the shipped-artifact check.
