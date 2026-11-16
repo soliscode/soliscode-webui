@@ -113,7 +113,7 @@ Established by reconnaissance on 2026-10-22. What exists and what is missing:
 | Item | Today | Needed |
 |---|---|---|
 | License | No LICENSE file anywhere. The root `pom.xml` declares Apache-2.0, `webui-bom` declares none, and no `package.json` has a `license` field. | A LICENSE file (Apache-2.0, as the POM already declares; confirm before release), and the license declared in every published artifact. |
-| Client dependency license check | None: "pnpm-side enforcement … is added when the first runtime dependency lands" (`tools/license-check/README.md:16-18`) | One, since React, antd and ECharts are runtime dependencies of published packages. |
+| Client dependency license check | None: "pnpm-side enforcement … is added when the first runtime dependency lands" (`tools/license-check/README.md`, "Client") | One, since React, antd and ECharts are runtime dependencies of published packages. |
 | Maven Central | Sources and javadoc jars exist (`consumer-artifacts` profile). No signing, no `<url>`/`<developers>`/`<scm>`, no publishing plugin, no verified namespace. | All of those. The `com.soliscode` namespace needs verifying on Central. |
 | npmjs | Nine `@soliscode/*` packages, not private, published only to the local Verdaccio (ADR-0043). No `repository`/`homepage`/`license`. The ADR-0043 registry design assumes a closed scope. | Claim the `@soliscode` org on npmjs; package metadata; revisit ADR-0043's closed-scope assumption for a public registry (a new ADR that amends it). |
 | Release tooling | `tools/release/` publishes to `file://` Maven and Verdaccio only (`release.sh:107`). | A public publishing path, run from the same gates. |
@@ -128,7 +128,7 @@ Open issues proposed as release blockers (to be confirmed). Each stays its own i
 - **#237**: two concurrent resumes can interleave replayed frames.
 - **#194**: a hung plugin snapshot is unbounded, while the table reports LIVE.
 - **#200**: the REST plugin takes a decimal's scale straight from remote JSON.
-- **#253**: the license allowlist admits a non-OSI BSD variant.
+- ~~**#253**: the license allowlist admits a non-OSI BSD variant.~~ Removed: `BSD License`, `The BSD License` and `GNU Lesser General Public License` named no variant (`tools/license-check/README.md`).
 
 The MVP acceptance gate (doc 02 §MVP acceptance gate) and the M8 hardening task (plan task 28) still
 apply as written.

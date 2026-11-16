@@ -28,7 +28,6 @@ UPL-1.0
 MPL-2.0
 MPL 2.0
 Mozilla Public License Version 2.0
-GNU Lesser General Public License
 GNU Lesser General Public License, Version 2.1
 LGPL-2.1
 LGPL-2.1-or-later
