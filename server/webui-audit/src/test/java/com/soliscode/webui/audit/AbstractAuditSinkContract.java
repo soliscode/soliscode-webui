@@ -34,7 +34,6 @@ abstract class AbstractAuditSinkContract {
                 detail);
     }
 
-
     @Test
     void persistsSyncAndBatchEventsAndReadsThemBack() {
         final DataSource ds = dataSource();

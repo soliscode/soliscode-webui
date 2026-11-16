@@ -613,6 +613,13 @@ class SwpAuthIntegrationTest {
                 .queryForObject("SELECT COUNT(*) FROM audit_event WHERE action = ?", Integer.class, action);
     }
 
+    /** The newest row's source address (ADR-0053): every socket here is loopback, so 127.0.0.1. */
+    private String newestSource(final String action) {
+        return new org.springframework.jdbc.core.JdbcTemplate(dataSource).queryForObject(
+                "SELECT source_ip FROM audit_event WHERE action = ? ORDER BY server_ts DESC LIMIT 1",
+                String.class, action);
+    }
+
     private String newestDetail(final String action) {
         return new org.springframework.jdbc.core.JdbcTemplate(dataSource).queryForObject(
                 "SELECT detail_json FROM audit_event WHERE action = ? ORDER BY server_ts DESC LIMIT 1",
@@ -647,13 +654,17 @@ class SwpAuthIntegrationTest {
         ledger.tick();
         assertEquals(windowsBefore + 1, auditRows("auth.failure.window"));
         // EXACTLY this test's failure: one expired HELLO, and no refresh phase at all.
-        final com.fasterxml.jackson.databind.JsonNode byPhase = new com.fasterxml.jackson.databind.ObjectMapper()
-                .readTree(newestDetail("auth.failure.window")).path("byPhase");
-        assertEquals("{\"hello\":{\"expired\":1}}", byPhase.toString(), "the window says what failed");
+        final com.fasterxml.jackson.databind.JsonNode window = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(newestDetail("auth.failure.window"));
+        assertEquals("{\"hello\":{\"expired\":1}}", window.path("byPhase").toString(),
+                "the window says what failed");
+        // ...and where from: the endpoint hands the ledger its socket's address (ADR-0053 D6).
+        assertEquals("127.0.0.1", window.path("sources").path("top").path(0).path("address").asText());
     }
 
     @Test
     void aRefusedRefreshIsAuditedOncePerSocketWithTheSessionsIdentity() throws Exception {
+        ledger.tick(); // drain: the next window then holds exactly this test's refresh failure
         final int before = auditRows("auth.refresh.rejected");
         final double countedBefore = meter(com.soliscode.webui.observability.Metrics.AUTH_FAILURES,
                 "phase", "refresh", "reason", "expired");
@@ -681,6 +692,12 @@ class SwpAuthIntegrationTest {
                 "SELECT user_id FROM audit_event WHERE action = 'auth.refresh.rejected' ORDER BY server_ts DESC"
                         + " LIMIT 1", String.class);
         assertEquals("u-1", user, "a refresh failure carries the identity the session already has");
+        assertEquals("127.0.0.1", newestSource("auth.refresh.rejected"), "and its socket's address (ADR-0053)");
+        ledger.tick();
+        final com.fasterxml.jackson.databind.JsonNode sources = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(newestDetail("auth.failure.window")).path("sources");
+        assertEquals("[{\"address\":\"127.0.0.1\",\"count\":1}]", sources.path("top").toString(),
+                "the refresh failure is counted against its socket's address too (ADR-0053 D6)");
     }
 
     @Test
@@ -815,6 +832,8 @@ class SwpAuthIntegrationTest {
             // No DELTA follows the terminal reject on that sub (deregistered before the reject was sent).
             assertNull(await(client, MsgType.MSG_TYPE_DELTA, 500),
                     "no delta may stream after the unauthorized drop");
+            // The token-refresh revocation names the bound socket (ADR-0053 D5), audited before the reject.
+            assertEquals("127.0.0.1", newestSource("subscription.revoked"));
         } finally {
             session.close();
         }
@@ -1048,6 +1067,8 @@ class SwpAuthIntegrationTest {
             assertEquals(subId, reject.subId());
             assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
                     ((SubscribeReject) reject.payload()).getCode());
+            // reauthorizeNow's revocation names the bound socket (ADR-0053 D5).
+            assertEquals("127.0.0.1", newestSource("subscription.revoked"));
         } finally {
             republish(document(MarketDataBackend.TABLE_REF, false));
             session.close();

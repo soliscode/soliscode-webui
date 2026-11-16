@@ -47,6 +47,7 @@ class SourceAddressTest {
                 "unknown", "evil-host", "cafe",       // no separator, or not hex
                 "203.0.113.9 ", "203.0.113.9\n", "203.0.113.9,198.51.100.7",
                 "[2001:db8::1", "[2001:db8::1]:x", "[2001:db8::1]:443:1", "203.0.113.9:44x",
+                "203.0.113.9:44a", "1.2.3.4:ab", "203.0.113.9:", "[::1]:ab", // a hex suffix is no port
                 "fe80::1%", "fe80::1%eth 0", "fe80::1%<b>",
                 "\u0663.\u0663.\u0663.\u0663",        // Arabic-Indic digits: Character.digit accepts them
                 "1.2.3.4:\u0663\u0663");              // likewise in a port

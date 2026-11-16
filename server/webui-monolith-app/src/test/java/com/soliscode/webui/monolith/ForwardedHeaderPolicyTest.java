@@ -63,6 +63,22 @@ class ForwardedHeaderPolicyTest {
     }
 
     /**
+     * In a real boot, under the shipped {@code none}, setting only {@code protocol-header} makes Spring Boot
+     * install the valve, and the check (ordered after Boot's customizer) sees it. Order it first, or key it
+     * on the strategy property, and this WARN never comes.
+     */
+    @Test
+    void theApplicationWarnsWhenAProtocolHeaderAloneInstallsTheValve() {
+        try (CapturedLog captured = CapturedLog.of(ForwardedHeaderPolicy.class)) {
+            new SpringApplicationBuilder(WebuiMonolithApplication.class)
+                    .run("--server.port=0", "--server.tomcat.remoteip.protocol-header=X-Forwarded-Proto")
+                    .close();
+            assertTrue(captured.lines().stream().anyMatch(l -> l.startsWith("WARN X-Forwarded-For is trusted")),
+                    String.valueOf(captured.lines()));
+        }
+    }
+
+    /**
      * The customizer is really applied: the application itself refuses to start under {@code framework}.
      * Drop the check (or let the customizer's type stop matching the factory) and it starts.
      */

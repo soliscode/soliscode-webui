@@ -1656,7 +1656,7 @@ final class ResumableSession {
             // The socket is read ONCE: written to, and its address recorded, so the row names the socket
             // the outcome went to even if a rebind swaps `this.socket` meanwhile (ADR-0053 D5).
             final Session sock = this.socket;
-            if (!attached() || sock == null) {
+            if (sock == null || !bound || closed || !sock.isOpen()) { // attached(), on the same read
                 return;
             }
             writtenTo = SourceAddress.of(sock);

@@ -85,11 +85,14 @@ final class SourceAddress {
             return INVALID;
         }
         final String bare = stripPort(raw);
-        return isLiteral(bare) ? bare : INVALID;
+        return bare != null && isLiteral(bare) ? bare : INVALID;
     }
 
-    /** {@code [v6]} and {@code [v6]:port} lose brackets and port; {@code a.b.c.d:port} loses its port. */
-    private static String stripPort(final String value) {
+    /**
+     * {@code [v6]} and {@code [v6]:port} lose brackets and port; {@code a.b.c.d:port} loses its port. Null
+     * when an IPv4 form's suffix is not a port: {@code :ab} or {@code :} would otherwise pass the alphabet.
+     */
+    private static @Nullable String stripPort(final String value) {
         if (value.startsWith("[")) {
             final int close = value.indexOf(']');
             if (close < 0) {
@@ -100,7 +103,7 @@ final class SourceAddress {
         }
         final int colon = value.indexOf(':');
         if (colon > 0 && colon == value.lastIndexOf(':') && value.substring(0, colon).indexOf('.') >= 0) {
-            return isPort(value.substring(colon)) ? value.substring(0, colon) : value;
+            return isPort(value.substring(colon)) ? value.substring(0, colon) : null;
         }
         return value;
     }

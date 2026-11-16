@@ -117,7 +117,7 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
   refresh) was counted:
   severity WARNING, with no identity (there is none before authentication) and
   `detail: {windowStartMicros, windowEndMicros, byPhase:{hello|refresh:{reason:count}},
-  sources:{distinct, top:[{address, count}], saturated?}}` (ADR-0053 D6: a Space-Saving summary of
+  sources:{distinct, top:[{address, count, error?}], saturated?}}` (ADR-0053 D6: a Space-Saving summary of
   1024 counters per window, so a heavy hitter is never crowded out; the top five recorded).
   `auth.refresh.rejected` is written per refused token refresh, with the session's identity and
   `detail: {reason}`. Both go on the sync path; `audit.session.fallback` counts a degrade of either.
