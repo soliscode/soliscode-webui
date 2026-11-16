@@ -91,7 +91,8 @@ A `resubscribe` consume works as it does for a pack view; `params` are refused, 
 **T3. The change** (`change` ≠ `none`, and `reference` bound and finite in the same row):
 - absolute: `value − reference`, formatted by T6's change rule;
 - percent: `(value − reference) / |reference| × 100`, rounded to two fraction digits. A zero reference
-  has no percent: `percent` then shows nothing, and `both` shows the absolute only;
+  has no percent: `percent` then shows nothing, and `both` shows the absolute only. A difference or a
+  percent that is not finite (an overflow, a subnormal reference) is not shown either;
 - **the direction is decided after rounding**: a change that rounds to zero (in every part shown) is
   zero. A zero change shows `0` (or `0.00%`), no arrow, and the neutral colour. Otherwise the sign is
   Intl's (`signDisplay: "exceptZero"`, so the locale's own minus) and the arrow is ▲ or ▼.

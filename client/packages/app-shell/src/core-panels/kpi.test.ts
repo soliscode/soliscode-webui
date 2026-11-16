@@ -179,7 +179,7 @@ describe('kpi mount', () => {
   });
 
   it('T4: an empty token leaves the change in the inherited colour', () => {
-    vi.stubGlobal('CSS', { supports: () => true });
+    vi.stubGlobal('CSS', { supports: (_p: string, v: string) => v !== '' });
     const f = fake({}, ['value', 'reference']);
     f.setTokens({ '--sc-color-success': '' });
     mountKpi(el, f.ctx);
