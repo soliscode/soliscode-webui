@@ -4,10 +4,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import com.nimbusds.jose.jwk.source.RateLimitReachedException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -17,6 +21,10 @@ class OidcTokenValidatorTest {
 
     private static final String ISSUER = "https://idp.test/realms/webui";
     private static final String AUDIENCE = "webui-api";
+
+    /** #269: the shipped JWKS chain at Nimbus's ratios, faster — a 2 s cache TTL, a 200 ms rate-limit window. */
+    private static final long TIME_DIVISOR = 150;
+    private static final long TTL_MILLIS = 300_000 / TIME_DIVISOR;
 
     private MockOidc idp;
     private OidcTokenValidator validator;
@@ -144,11 +152,124 @@ class OidcTokenValidatorTest {
                 final TokenValidationException refused = assertThrows(TokenValidationException.class,
                         () -> validator.validate(forger.mint("u-1", "trader", List.of("trader"), AUDIENCE, soon())));
                 assertEquals(TokenValidationException.Reason.KEY_NOT_FOUND, refused.reason(), "attempt " + i);
-                rateLimited |= refused.getCause() instanceof com.nimbusds.jose.jwk.source.RateLimitReachedException;
+                rateLimited |= refused.getCause() instanceof RateLimitReachedException;
             }
         }
         // Without this the loop could pass on the no-key path alone and never test the rate-limited one.
         assertTrue(rateLimited, "no attempt reached the rate limiter; the second half of this mapping is untested");
+    }
+
+    // ── #269: a forged-kid flood against the shipped JWKS chain, with time divided by 150 ──
+
+    private static OidcTokenValidator scaled(final MockOidc issuer) throws Exception {
+        return new OidcTokenValidator(ISSUER, AUDIENCE, OidcTokenValidator.jwkSource(issuer.jwksUri(), TIME_DIVISOR),
+                subjectOnly());
+    }
+
+    /** Two threads presenting a forged-{@code kid} token as fast as they can, counting rate-limited refusals. */
+    private static final class Flood implements AutoCloseable {
+        private final AtomicBoolean stop = new AtomicBoolean();
+        private final AtomicInteger rateLimited = new AtomicInteger();
+        private final List<Thread> attackers;
+
+        Flood(final OidcTokenValidator target, final String forged) {
+            final Runnable attack = () -> {
+                while (!stop.get()) {
+                    try {
+                        target.validate(forged);
+                    } catch (final TokenValidationException e) {
+                        if (e.getCause() instanceof RateLimitReachedException) {
+                            rateLimited.incrementAndGet();
+                        }
+                    }
+                }
+            };
+            attackers = List.of(Thread.ofPlatform().daemon().start(attack), Thread.ofPlatform().daemon().start(attack));
+        }
+
+        int rateLimited() {
+            return rateLimited.get();
+        }
+
+        @Override
+        public void close() throws InterruptedException {
+            stop.set(true);
+            for (final Thread attacker : attackers) {
+                attacker.join();
+            }
+        }
+    }
+
+    @Test
+    void aForgedKidFloodAcrossSeveralCacheLifetimesRefusesNoValidToken() throws Exception {
+        // The issue's premise: the flood spends the refetch budget, the cache then expires, and its reload
+        // is rate-limited, refusing valid tokens. Measured, it does not happen: every fetch the flood wins
+        // re-caches the JWKS with a fresh TTL, so the cache never expires while the budget is spent.
+        final OidcTokenValidator shipped = scaled(idp);
+        final String valid = idp.mint("u-1", "trader", List.of("trader"), AUDIENCE, soon());
+        shipped.validate(valid);
+        int accepted = 0;
+        TokenValidationException firstRefusal = null;
+        int refusals = 0;
+        final int flooded;
+        try (MockOidc forger = new MockOidc(ISSUER, "forged-kid");
+                Flood flood = new Flood(shipped, forger.mint("u-1", "trader", List.of("trader"), AUDIENCE, soon()))) {
+            final long end = System.nanoTime() + Duration.ofMillis(TTL_MILLIS * 5 / 2).toNanos();
+            while (System.nanoTime() < end) {
+                try {
+                    shipped.validate(valid);
+                    accepted++;
+                } catch (final TokenValidationException e) {
+                    refusals++;
+                    firstRefusal = firstRefusal == null ? e : firstRefusal;
+                }
+            }
+            flooded = flood.rateLimited();
+        }
+        final TokenValidationException first = firstRefusal;
+        assertEquals(0, refusals, () -> "valid tokens refused during the flood; first: " + first);
+        assertTrue(accepted > 0);
+        // Without these the test could pass with the budget never spent, or with the cache never due.
+        assertTrue(flooded > 0, "the flood never reached the rate limiter");
+        assertTrue(idp.jwksFetches() > 5, "the flood won too few fetches to have outlived a cache lifetime: "
+                + idp.jwksFetches());
+    }
+
+    @Test
+    void duringAFloodATokenUnderAJustRotatedKeyWaitsAtMostAboutOneRateLimitWindow() throws Exception {
+        // What #269 does leave: the new kid needs a refetch, and the flood holds the budget, so the token is
+        // refused (key_not_found) until the next window opens — measured 50–200 ms of a 200 ms window, i.e.
+        // up to 30 s at Nimbus's defaults. Bounded by the window, not by the cache's 5 min lifetime.
+        final OidcTokenValidator shipped = scaled(idp);
+        shipped.validate(idp.mint("u-1", "trader", List.of("trader"), AUDIENCE, soon()));
+        int refusedRounds = 0;
+        try (MockOidc forger = new MockOidc(ISSUER, "forged-kid");
+                Flood flood = new Flood(shipped, forger.mint("u-1", "trader", List.of("trader"), AUDIENCE, soon()))) {
+            for (int round = 0; round < 3; round++) {
+                idp.rotate("rotated-" + round);
+                final String underNewKey = idp.mint("u-1", "trader", List.of("trader"), AUDIENCE, soon());
+                final long start = System.nanoTime();
+                final long deadline = start + Duration.ofMillis(TTL_MILLIS).toNanos();
+                boolean refused = false;
+                while (true) {
+                    try {
+                        shipped.validate(underNewKey);
+                        break;
+                    } catch (final TokenValidationException e) {
+                        assertEquals(TokenValidationException.Reason.KEY_NOT_FOUND, e.reason(), "round " + round);
+                        assertTrue(System.nanoTime() < deadline, "round " + round + ": still refused after a TTL");
+                        refused = true;
+                    }
+                }
+                final long waitedMillis = Duration.ofNanos(System.nanoTime() - start).toMillis();
+                assertTrue(waitedMillis < TTL_MILLIS / 2,
+                        "round " + round + ": waited " + waitedMillis + " ms, beyond a few rate-limit windows");
+                refusedRounds += refused ? 1 : 0;
+            }
+            assertTrue(flood.rateLimited() > 0, "the flood never reached the rate limiter");
+        }
+        // The exposure is real, not hypothetical: the flood held the budget when the new key arrived.
+        assertTrue(refusedRounds > 0, "no rotation was ever refused; the window this test bounds was never open");
     }
 
     @Test

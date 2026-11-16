@@ -56,9 +56,13 @@ public final class OidcTokenValidator {
      */
     public OidcTokenValidator(final String issuer, final String audience, final URL jwkSetUri,
             final SessionClaims claimModel) {
+        this(issuer, audience, jwkSource(jwkSetUri, 1), claimModel);
+    }
+
+    /** Over a given key source: {@link #jwkSource} with its time scaled down, for the JWKS-flood tests (#269). */
+    OidcTokenValidator(final String issuer, final String audience, final JWKSource<SecurityContext> jwkSource,
+            final SessionClaims claimModel) {
         this.sessionClaims = claimModel;
-        requireSecureJwks(jwkSetUri);
-        final JWKSource<SecurityContext> jwkSource = JWKSourceBuilder.create(jwkSetUri).build();
         // RS256-only key selector: the processor gives no verifier path to HS* tokens (key
         // confusion) and rejects unsigned/plain JWTs (alg:none).
         final JWSKeySelector<SecurityContext> keySelector =
@@ -72,6 +76,28 @@ public final class OidcTokenValidator {
                 new JWTClaimsSet.Builder().issuer(issuer).build(),
                 Set.of("sub", "exp", "aud")));
         this.processor = jwtProcessor;
+    }
+
+    /**
+     * Nimbus's default JWKS chain — a 5 min cache, a refresh 30 s ahead of expiry, and at most two
+     * fetches per 30 s — spelled out so that a test can run this same chain with every interval divided
+     * by {@code timeDivisor}; production passes 1.
+     *
+     * <p>A forged-{@code kid} flood cannot starve a valid token here (#269, measured by
+     * {@code OidcTokenValidatorTest}). The rate limiter spends its budget only on a fetch, and every
+     * fetch that succeeds re-caches the JWKS with a fresh time-to-live, so the flood keeps the cache
+     * fresh and it never expires while the budget is spent. What remains: during a flood, a token signed
+     * with a key the IdP has only just rotated in waits up to one rate-limit window for the refetch
+     * that finds it (ADR-0044, {@code key_not_found}).
+     */
+    static JWKSource<SecurityContext> jwkSource(final URL jwkSetUri, final long timeDivisor) {
+        requireSecureJwks(jwkSetUri);
+        return JWKSourceBuilder.create(jwkSetUri)
+                .cache(JWKSourceBuilder.DEFAULT_CACHE_TIME_TO_LIVE / timeDivisor,
+                        JWKSourceBuilder.DEFAULT_CACHE_REFRESH_TIMEOUT / timeDivisor)
+                .refreshAheadCache(JWKSourceBuilder.DEFAULT_REFRESH_AHEAD_TIME / timeDivisor, false)
+                .rateLimited(JWKSourceBuilder.DEFAULT_RATE_LIMIT_MIN_INTERVAL / timeDivisor)
+                .build();
     }
 
     /** The JWKS must be fetched over TLS in production; only loopback is allowed in the clear (tests). */
