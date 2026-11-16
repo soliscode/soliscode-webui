@@ -91,7 +91,8 @@ public final class RestPlugin implements DataSourcePlugin {
     /** The one reason given for a table whose endpoint is missing or misconfigured. */
     static final String NO_ENDPOINT = "this table has no usable endpoint configured";
     /**
-     * The longest number, in characters, a response may carry; a longer one refuses the response.
+     * The most digits a number in a response may carry, exponent digits included (Jackson's count: a
+     * sign, a point or an exponent marker is not counted); a longer number refuses the response.
      *
      * <p>A response is a remote party's text, so its numbers are bounded before they are parsed —
      * {@code BigInteger} parsing is superlinear in the digit count (see {@code DecimalValues}). This

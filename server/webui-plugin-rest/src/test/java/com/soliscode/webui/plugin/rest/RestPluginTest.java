@@ -167,6 +167,8 @@ class RestPluginTest {
         wireMock.stubFor(get(urlPathEqualTo("/hostile")).willReturn(okJson("[{\"n\":" + digits + "}]")));
         final BigDecimal value = drain(new QuerySpec("hostile", FieldMap.empty(), 10)).get(0).getDecimal("n");
         assertEquals(new BigDecimal(digits), value);
+        // Guards a change of node type only: BigIntegerNode.decimalValue() is scale 0 too, so scale 0
+        // "by construction" rests on BigDecimal(BigInteger) itself, not on this line.
         assertEquals(0, value.scale());
     }
 
