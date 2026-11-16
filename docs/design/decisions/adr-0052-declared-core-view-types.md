@@ -1,6 +1,7 @@
 # ADR-0052 — core view types declared on the panel contract
 
-**Status**: Proposed (#278)
+**Status**: Accepted (#278), 2026-11-15. Design gate: 3 rounds, the stand-in reviewer; Codex was at its
+usage limit, so a retroactive Codex design review is owed (#308)
 **Issue**: [#278](https://gitlab.com/soliscode/soliscode-webui/-/issues/278) (doc 16 G1/G4: the KPI tile)
 **Feature spec**: [features/kpi-tile.md](../features/kpi-tile.md)
 
@@ -131,7 +132,7 @@ A new holder class, **`DeclaredCoreTypes`**, owns the declared core types:
   `ViewTypeCatalog.declaredType` consults it **per call**, and no constructor or static initialiser
   touches it (`CORE` is built in `ViewTypeCatalog`'s static initialiser, before
   `CORE_CONSUMED_SETTINGS`, so a constructor that read the holder would re-form fact 8's cycle). The
-  constraint is commented at the site, and a test in its own forked JVM loads `ViewTypeCatalog` first.
+  constraint is commented at the site, and a test loads `ViewTypeCatalog` first in a fresh, isolated class loader.
   A broken resource fails at first use.
 
 `ViewTypeCatalog.packType(type)` becomes **`declaredType(type)`**: a pack type's declaration, or a

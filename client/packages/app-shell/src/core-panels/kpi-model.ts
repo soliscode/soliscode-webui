@@ -200,6 +200,10 @@ export function changeOf(
     return undefined;
   }
   const delta = value - reference;
+  // An overflowing difference is no change to show: the tile never prints "+∞".
+  if (!Number.isFinite(delta)) {
+    return undefined;
+  }
   const digits = options.decimals ?? Math.min(shown.digits, MAX_FLOAT_DIGITS);
   const absolute = signed(
     new Intl.NumberFormat(locale, {
@@ -209,8 +213,10 @@ export function changeOf(
     }),
     delta
   );
+  const ratio = delta / Math.abs(reference);
+  // A zero reference has no percent; nor does a subnormal one, whose ratio overflows.
   const percent =
-    reference === 0
+    reference === 0 || !Number.isFinite(ratio)
       ? undefined
       : signed(
           new Intl.NumberFormat(locale, {
@@ -219,7 +225,7 @@ export function changeOf(
             maximumFractionDigits: 2,
             signDisplay: 'exceptZero',
           }),
-          delta / Math.abs(reference)
+          ratio
         );
   const parts =
     options.change === 'absolute'

@@ -165,9 +165,26 @@ describe('kpi mount', () => {
     expect(text('.sc-kpi-value')).toBe('No value');
     f.setVisible(true);
     expect(text('.sc-kpi-value')).toBe('7');
+  });
+
+  it('T10: a theme change repaints with the new token', () => {
     vi.stubGlobal('CSS', { supports: () => true });
-    f.setTokens({ '--sc-color-text-secondary': '#123456' });
-    expect(q('.sc-kpi')).not.toBeNull();
+    const f = fake({ change: 'both' }, ['value', 'reference']);
+    mountKpi(el, f.ctx);
+    f.setRows([row({ value: 110, reference: 100 })]);
+    const change = q('.sc-kpi-change') as HTMLElement;
+    expect(change.style.color).toBe('');
+    f.setTokens({ '--sc-color-success': '#123456' });
+    expect(change.style.color).toBe('rgb(18, 52, 86)');
+  });
+
+  it('T4: an empty token leaves the change in the inherited colour', () => {
+    vi.stubGlobal('CSS', { supports: () => true });
+    const f = fake({}, ['value', 'reference']);
+    f.setTokens({ '--sc-color-success': '' });
+    mountKpi(el, f.ctx);
+    f.setRows([row({ value: 110, reference: 100 })]);
+    expect((q('.sc-kpi-change') as HTMLElement).style.color).toBe('');
   });
 
   it('T11: a paint that throws reports once, then the tile stops painting', () => {

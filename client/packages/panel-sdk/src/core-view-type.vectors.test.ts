@@ -1,6 +1,6 @@
 /**
  * The TS half of the declared-core-type parse (ADR-0052 D1, #278): the SAME
- * `metadata/vectors/view-types/core-view-type-cases.json` Java's `CoreViewTypeVectorTest` runs, plus the
+ * `metadata/vectors/view-types/core-view-type-cases.json` Java's `DeclaredCoreTypesTest.parseVectors` runs, plus the
  * shipped declarations in `core-view-types.json`, which must all parse and whose names must be reserved.
  */
 import { readFileSync } from 'node:fs';

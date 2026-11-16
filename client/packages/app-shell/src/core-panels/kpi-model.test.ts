@@ -150,6 +150,12 @@ describe('T3/T4: the change', () => {
     expect(change({ value: 5, reference: 0 }, { change: 'both' })?.text).toBe('+5');
   });
 
+  it('an overflowing change is no change, and a subnormal reference has no percent', () => {
+    expect(change({ value: 1.797e308, reference: -1.797e308 }, { change: 'both' })).toBeUndefined();
+    expect(change({ value: 1, reference: 5e-324 })).toBeUndefined();
+    expect(change({ value: 1, reference: 5e-324 }, { change: 'both' })?.text).toBe('+1');
+  });
+
   it('no reference, or a non-finite one, is no change', () => {
     expect(change({ value: 5 })).toBeUndefined();
     expect(change({ value: 5, reference: Number.NaN })).toBeUndefined();

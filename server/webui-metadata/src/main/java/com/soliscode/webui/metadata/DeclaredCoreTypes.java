@@ -24,7 +24,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * static initialiser: {@code ViewTypeCatalog.CORE} is built in its class's static initialiser, before
  * {@code CORE_CONSUMED_SETTINGS}, and {@code PackDeclaration}'s initialiser reads that map, so parsing from
  * there would run the parser with its constant sets still unassigned. {@code DeclaredCoreTypesInitTest}
- * loads the classes in that order in a fresh JVM.
+ * loads the classes in that order in a fresh, isolated class loader.
  */
 final class DeclaredCoreTypes {
 
@@ -54,7 +54,7 @@ final class DeclaredCoreTypes {
         static final Map<String, PackDeclaration.CoreViewType> TYPES = load();
     }
 
-    static Map<String, PackDeclaration.CoreViewType> load() {
+    private static Map<String, PackDeclaration.CoreViewType> load() {
         final JsonNode root;
         try (InputStream in = DeclaredCoreTypes.class.getResourceAsStream("core-view-types.json")) {
             if (in == null) {

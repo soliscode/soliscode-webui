@@ -29,8 +29,11 @@ import { valueSchema, type Schema } from './values.js';
 export interface SchemaInputs {
   /** The settings each CORE view type consumes, by type (`metadata/vectors/view-types/consumed-settings.json`). */
   readonly coreConsumedSettings: Readonly<Record<string, readonly string[]>>;
-  /** The DECLARED core view types, raw `{ since, declaration }` entries (`core-view-types.json`, ADR-0052). */
-  readonly coreViewTypes: readonly unknown[];
+  /**
+   * The DECLARED core view types, raw `{ since, declaration }` entries (`core-view-types.json`, ADR-0052).
+   * Optional, so a 0.1.0 caller's inputs still work: without it the schema only leaves `kpi` open (laxer).
+   */
+  readonly coreViewTypes?: readonly unknown[];
   /** Raw `pack.json` declarations of every pack the deployment installs. */
   readonly packs: readonly unknown[];
 }
@@ -159,7 +162,7 @@ export function appDefinitionSchema(inputs: SchemaInputs): Record<string, unknow
     }
   });
   const declaredTypes: ViewTypeDeclaration[] = [];
-  inputs.coreViewTypes.forEach((raw, i) => {
+  (inputs.coreViewTypes ?? []).forEach((raw, i) => {
     const parsed = parseCoreViewType(raw);
     if (parsed.viewType === undefined) {
       problems.push(
