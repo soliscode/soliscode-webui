@@ -557,7 +557,7 @@ type consumes. Publish checks every one of those against the installed declarati
 ```
 
 - A pack view may not declare `params` in this release; linking re-scopes it, as it does a chart.
-- `bind` is for pack types only; a core type binds through its own config.
+- `bind` is for declared types only (pack types, and declared core types such as `kpi`); any other core type binds through its own config.
 - `settingDefaults` is allowed on **any** view: each key must be a setting the view type consumes (a
   core type's from `metadata/vectors/view-types/consumed-settings.json`, declared in `settings[]`; a pack
   type's from its declaration) and its value must satisfy that declaration. It replaces the declaration's
