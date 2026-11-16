@@ -82,13 +82,32 @@ public final class ViewTypeCatalog {
     }
 
     /**
-     * The pack view type {@code type} names, or null when it is not an installed pack's.
+     * The declaration of the view type {@code type} names: an installed pack's, or a declared core type's
+     * (ADR-0052), or null for any other type (the four undeclared core types included).
      *
-     * @param type a qualified view type, {@code <pack id>.<name>}
-     * @return its declaration, or null (always null for a core type)
+     * <p>Reads the declared core types per call, never in the constructor ({@link DeclaredCoreTypes}:
+     * {@link #CORE} is built in this class's static initialiser).
+     *
+     * @param type a qualified pack type ({@code <pack id>.<name>}) or a core type
+     * @return its declaration, or null
      */
-    public PackDeclaration.@Nullable ViewType packType(final String type) {
-        return packTypes.get(type);
+    public PackDeclaration.@Nullable ViewType declaredType(final String type) {
+        final PackDeclaration.ViewType pack = packTypes.get(type);
+        if (pack != null) {
+            return pack;
+        }
+        final PackDeclaration.CoreViewType core = DeclaredCoreTypes.get(type);
+        return core == null ? null : core.viewType();
+    }
+
+    /**
+     * The declared core type {@code type} names (ADR-0052), or null when it is not one.
+     *
+     * @param type a view type
+     * @return its declaration and the metadataVersion that introduces it, or null
+     */
+    public PackDeclaration.@Nullable CoreViewType coreType(final String type) {
+        return DeclaredCoreTypes.get(type);
     }
 
     /**

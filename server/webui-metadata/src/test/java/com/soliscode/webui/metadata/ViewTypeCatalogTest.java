@@ -60,7 +60,7 @@ class ViewTypeCatalogTest {
     @Test
     void aLoadedPackExposesItsQualifiedTypesAndNamespace() throws IOException {
         final ViewTypeCatalog c = ViewTypeCatalog.fromDeclarations(Map.of("probe", probe()));
-        assertNotNull(c.packType("probe.bars"));
+        assertNotNull(c.declaredType("probe.bars"));
         assertEquals(List.of("probe"), List.copyOf(c.packIds()));
         assertEquals(List.of("grid.flashDurationMs"), c.coreConsumedSettings("table"));
     }

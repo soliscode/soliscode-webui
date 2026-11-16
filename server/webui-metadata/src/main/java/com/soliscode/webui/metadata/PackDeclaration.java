@@ -52,6 +52,7 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
     /** The client evaluator never reads these members (expr FORBIDDEN_KEYS), so no intent param may be one. */
     static final Set<String> UNREADABLE_PARAM_IDS = Set.of("constructor", "prototype");
     private static final Pattern VERSION = Pattern.compile("[0-9]+\\.[0-9]+\\.[0-9]+");
+    private static final Pattern SINCE = Pattern.compile("[0-9]+\\.[0-9]+");
     private static final int MAX_WINDOW = 10_000;
     private static final int MAX_INTENTS = 16;
     private static final int MAX_INTENT_PARAMS = 16;
@@ -117,6 +118,23 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
     public record Parsed(@Nullable PackDeclaration declaration, List<MetadataError> errors) { }
 
     /**
+     * A declared core view type (ADR-0052 D1): a view-type declaration with an unqualified name, and the
+     * metadataVersion that introduces it.
+     *
+     * @param since    the metadataVersion ({@code major.minor}) from which publish accepts the type
+     * @param viewType its declaration; its {@link ViewType#name()} is the type
+     */
+    public record CoreViewType(String since, ViewType viewType) { }
+
+    /**
+     * A parse of one declared core view type: the type, or why not (exactly one is present).
+     *
+     * @param coreType the parsed type, or null when it is invalid
+     * @param errors   every reason it is invalid; empty when it is valid
+     */
+    record CoreParsed(@Nullable CoreViewType coreType, List<MetadataError> errors) { }
+
+    /**
      * Parse and validate a declaration. Never throws on bad input.
      *
      * @param root the parsed {@code pack.json}; a non-object is reported as an error
@@ -162,6 +180,36 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
         return errors.isEmpty()
                 ? new Parsed(new PackDeclaration(id, version, contract, viewTypes), List.of())
                 : new Parsed(null, List.copyOf(errors));
+    }
+
+    /**
+     * Parse one declared core view type, {@code { since, declaration }} (ADR-0052 D1): the pack view-type
+     * rules with the name as the namespace, contract 1 (no {@code commands}) and no {@code settings}. The
+     * framework's own declarations only (a pack never has one). Never throws on bad input.
+     *
+     * @param entry one entry of {@code core-view-types.json}
+     * @return the type, or every error found in it
+     */
+    static CoreParsed parseCoreViewType(final JsonNode entry) {
+        final List<MetadataError> errors = new ArrayList<>();
+        final BiConsumer<String, String> err = (path, message) -> errors.add(new MetadataError(path, message));
+        if (!entry.isObject()) {
+            return new CoreParsed(null, List.of(new MetadataError("/", "a core view type must be an object")));
+        }
+        onlyKeys(entry, "", Set.of("since", "declaration"), err);
+        final String since = text(entry, "since");
+        if (!SINCE.matcher(since).matches()) {
+            err.accept("/since", "since must be a metadataVersion MAJOR.MINOR: " + entry.path("since"));
+        }
+        final JsonNode node = entry.path("declaration");
+        final JsonNode settings = node.path("settings");
+        if (!settings.isMissingNode() && !(settings.isArray() && settings.isEmpty())) {
+            err.accept("/declaration/settings", "a declared core view type declares no settings (ADR-0052 D1)");
+        }
+        final ViewType vt = viewType(node, "/declaration", text(node, "name"), 1, new HashSet<>(), err);
+        return vt != null && errors.isEmpty()
+                ? new CoreParsed(new CoreViewType(since, vt), List.of())
+                : new CoreParsed(null, List.copyOf(errors));
     }
 
     /**
@@ -481,13 +529,15 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
     }
 
     /**
-     * Ids a pack may not take: the core view types (incl. withdrawn), the reserved setting prefixes, and the
+     * Ids a pack may not take: the core view types (incl. withdrawn, and the declared ones), the reserved
+     * setting prefixes, and the
      * namespaces of the settings core view types consume ({@code grid.*}): a pack owning one would make every
      * application that declares {@code grid.flashDurationMs} unpublishable (#273 review).
      */
     private static Set<String> reservedIds() {
         final Set<String> ids = new HashSet<>(Set.of("table", "chart", "form", "record", "custom",
                 "editor", "chrome", "theme", "dialog", "sound"));
+        ids.addAll(DeclaredCoreTypes.NAMES); // a literal: reading it parses nothing (ADR-0052 D3)
         ViewTypeCatalog.CORE_CONSUMED_SETTINGS.values().forEach(settings -> settings.forEach(
                 id -> ids.add(id.substring(0, Math.max(0, id.indexOf('.'))))));
         ids.remove("");
