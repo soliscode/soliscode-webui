@@ -180,9 +180,10 @@ because each reads a declaration's slots, options and intents, never its pack (f
 - **Unchanged**: `interpretPackCommands` and `interpretLinking`'s `onUnlink` gate keep `isPackViewType`
   (no commands, no `keep`, D3), and `view-settings.ts`'s fallback asks the unwrapped window registry, which answers empty for a
   core name, as the wrapper would.
-- `mountPackView` is unchanged, except that its own wording (*"a pack view requires…"*, *"Loading panel
-  pack…"*) is made type-neutral. A declared core type's declaration is always known (fact 2), so its
-  panels never wait for, or depend on, `/packs/index.json`.
+- `mountPackView` is unchanged. Every message a core view can reach is already type-neutral (it names
+  the view type's `title`); the pack-specific ones (*"Loading panel pack…"*, *"No installed panel pack
+  provides…"*, the index messages) are reached only for a type with no declaration. A declared core type's
+  declaration is always known (fact 2), so its panels never wait for, or depend on, `/packs/index.json`.
 
 ### D5. Version
 

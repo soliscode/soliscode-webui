@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.31",
+  "metadataVersion": "1.32",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
@@ -289,6 +289,23 @@
               "by": "sampleTime"
             }
           ]
+        }
+      ]
+    },
+    {
+      "id": "cpu-total-history",
+      "type": "virtual",
+      "key": [
+        "sampleId"
+      ],
+      "requiredRoles": [
+        "system.read"
+      ],
+      "pipeline": [
+        {
+          "op": "filter",
+          "input": "cpu-history",
+          "expr": "core == 'total'"
         }
       ]
     },
@@ -896,6 +913,26 @@
             "max": 100,
             "limit": 1000
           }
+        }
+      }
+    },
+    {
+      "id": "panel.cpu-load",
+      "title": "CPU Load",
+      "view": {
+        "type": "kpi",
+        "table": "cpu-total-history",
+        "bind": {
+          "value": "percent",
+          "time": "sampleTime"
+        },
+        "config": {
+          "label": "CPU, all cores",
+          "suffix": "%",
+          "decimals": 1,
+          "change": "none",
+          "goodDirection": "down",
+          "trendPoints": 120
         }
       }
     }
