@@ -36,6 +36,7 @@ public interface CommandAudit {
      * durable sink groups the N rows of one user action by it.
      *
      * @param sessionId the submitting session
+     * @param sourceIp the submitting socket's source address (ADR-0053), or empty
      * @param userId the authenticated user behind the session
      * @param appId the application the submitting session is bound to
      * @param commandId the submitted command id, as sent by the client (it may name no known command)
@@ -45,8 +46,8 @@ public interface CommandAudit {
      *     the command is unknown)
      * @param groupId the bulk fan-out's correlation id, or blank for an ungrouped command
      */
-    record Submission(String sessionId, String userId, String appId, String commandId, UUID routeId,
-            FieldMap redactedParams, String groupId) {
+    record Submission(String sessionId, String sourceIp, String userId, String appId, String commandId,
+            UUID routeId, FieldMap redactedParams, String groupId) {
     }
 
     /**

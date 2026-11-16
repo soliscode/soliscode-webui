@@ -94,7 +94,7 @@ class AuthFailureLedgerTest {
         final AuthFailureLedger ledger = idle();
         ledger.refused("unauthenticated");
         ledger.refused("unauthenticated");
-        ledger.authFailed(Metrics.PHASE_HELLO, TokenValidationException.Reason.EXPIRED);
+        ledger.authFailed(Metrics.PHASE_HELLO, TokenValidationException.Reason.EXPIRED, "203.0.113.9");
         assertEquals(2.0, registry.counter(Metrics.SWP_HANDSHAKE_REFUSED, Metrics.TAG_REASON, "unauthenticated")
                 .count());
         assertEquals(1.0, registry.counter(Metrics.AUTH_FAILURES, Metrics.TAG_PHASE, Metrics.PHASE_HELLO,
@@ -109,10 +109,10 @@ class AuthFailureLedgerTest {
         assertTrue(windows().isEmpty(), "an empty window writes nothing");
 
         for (int i = 0; i < 3; i++) {
-            ledger.authFailed(Metrics.PHASE_HELLO, TokenValidationException.Reason.KEY_NOT_FOUND);
+            ledger.authFailed(Metrics.PHASE_HELLO, TokenValidationException.Reason.KEY_NOT_FOUND, "203.0.113.9");
         }
-        ledger.authFailed(Metrics.PHASE_HELLO, TokenValidationException.Reason.EXPIRED);
-        ledger.authFailed(Metrics.PHASE_REFRESH, TokenValidationException.Reason.IDENTITY_MISMATCH);
+        ledger.authFailed(Metrics.PHASE_HELLO, TokenValidationException.Reason.EXPIRED, "203.0.113.9");
+        ledger.authFailed(Metrics.PHASE_REFRESH, TokenValidationException.Reason.IDENTITY_MISMATCH, "203.0.113.9");
         nowMicros.addAndGet(60_000_000L);
         ledger.tick();
 
@@ -150,7 +150,7 @@ class AuthFailureLedgerTest {
                     return;
                 }
                 for (int i = 0; i < each; i++) {
-                    ledger.authFailed(Metrics.PHASE_HELLO, TokenValidationException.Reason.MISSING);
+                    ledger.authFailed(Metrics.PHASE_HELLO, TokenValidationException.Reason.MISSING, "203.0.113.9");
                 }
             });
         }
@@ -196,7 +196,7 @@ class AuthFailureLedgerTest {
     void shutdownWritesTheLastPartialWindowAndUnregistersOnlyItself() {
         final AuthFailureLedger other = live(600_000L);
         final AuthFailureLedger closing = live(600_000L);
-        closing.authFailed(Metrics.PHASE_HELLO, TokenValidationException.Reason.MALFORMED);
+        closing.authFailed(Metrics.PHASE_HELLO, TokenValidationException.Reason.MALFORMED, "203.0.113.9");
         AuthFailureLedger.registerForTest(other);   // a newer context is live now
         closing.stop();
         started.remove(closing);
@@ -238,5 +238,38 @@ class AuthFailureLedgerTest {
         // `ticking` is null until start() schedules it; asking before then is refused by name, not an NPE.
         final IllegalStateException refused = assertThrows(IllegalStateException.class, idle()::nextTickDelayMs);
         assertEquals("no tick is scheduled before start()", refused.getMessage());
+    }
+
+    /** ADR-0053 D6: the row names where its failures came from, bounded, and carries no address itself. */
+    @Test
+    void aWindowCountsItsSourcesAndTheHeavyHitterLeadsEvenPastTheCap() throws Exception {
+        final AuthFailureLedger ledger = idle();
+        for (int i = 0; i < SourceSummary.CAPACITY; i++) {
+            ledger.authFailed(Metrics.PHASE_HELLO, TokenValidationException.Reason.MALFORMED, "10.0." + i / 256
+                    + "." + i % 256);
+        }
+        for (int i = 0; i < 50; i++) {
+            ledger.authFailed(Metrics.PHASE_HELLO, TokenValidationException.Reason.EXPIRED, "203.0.113.9");
+        }
+        ledger.authFailed(Metrics.PHASE_REFRESH, TokenValidationException.Reason.EXPIRED, "203.0.113.9");
+        ledger.tick();
+
+        final AuditEvent row = windows().get(0);
+        assertEquals("", row.sourceIp(), "a window has no one socket");
+        final JsonNode sources = new ObjectMapper().readTree(row.detailJson()).path("sources");
+        assertEquals(SourceSummary.CAPACITY, sources.path("distinct").asInt());
+        assertTrue(sources.path("saturated").asBoolean());
+        assertEquals(SourceSummary.TOP, sources.path("top").size());
+        final JsonNode top = sources.path("top").get(0);
+        assertEquals("203.0.113.9", top.path("address").asText());
+        assertEquals(51, top.path("count").asLong() - top.path("error").asLong(),
+                "both phases count, and its floor is exactly its own failures");
+
+        ledger.authFailed(Metrics.PHASE_HELLO, TokenValidationException.Reason.EXPIRED, "198.51.100.7");
+        ledger.tick();
+        final JsonNode next = new ObjectMapper().readTree(windows().get(1).detailJson()).path("sources");
+        assertEquals(1, next.path("distinct").asInt(), "the next window starts fresh");
+        assertTrue(next.path("saturated").isMissingNode(), "and exact");
+        assertTrue(next.path("top").get(0).path("error").isMissingNode(), "no error while exact");
     }
 }

@@ -123,7 +123,7 @@ Established by reconnaissance on 2026-10-22. What exists and what is missing:
 
 Open issues proposed as release blockers (to be confirmed). Each stays its own issue; this list is the gate.
 
-- **#268**: audit events carry no source IP, though doc 09 says they do.
+- ~~**#268**: audit events carry no source IP, though doc 09 says they do.~~ Done: session-scoped rows record their socket's source address, and `auth.failure.window` its top sources. `X-Forwarded-For` is trusted only through Tomcat's `RemoteIpValve`, which ships off; the `framework` strategy refuses boot (ADR-0053).
 - ~~**#269**: forged key ids can spend the JWKS refetch budget so valid tokens are refused.~~ Measured: they cannot, except a token under a just-rotated key, for up to one 30 s window (ADR-0044, `key_not_found`).
 - **#237**: two concurrent resumes can interleave replayed frames.
 - **#194**: a hung plugin snapshot is unbounded, while the table reports LIVE.

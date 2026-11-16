@@ -11,19 +11,22 @@ import java.util.Set;
  * otherwise the caller needs at least one matching role.
  *
  * @param sessionId the submitting session; also the scope of correlation idempotency and the in-flight limit
+ * @param sourceIp the source address of the socket the command arrived on, for its audit row (ADR-0053);
+ *     empty when there is none
  * @param userId the authenticated user behind the session
  * @param appId the application the session is bound to
  * @param roles the caller's roles, snapshotted at submission, checked against a command's required roles
  * @param traceContext the trace-propagation headers forwarded to the adapter with the command
  * @param outbound where the command's lifecycle events are delivered
  */
-public record CommandContext(String sessionId, String userId, String appId, Set<String> roles,
+public record CommandContext(String sessionId, String sourceIp, String userId, String appId, Set<String> roles,
         Map<String, String> traceContext, CommandOutbound outbound) {
 
     /**
      * Rejects a null component and copies {@code roles} and {@code traceContext} immutably.
      *
      * @param sessionId the submitting session
+     * @param sourceIp the submitting socket's source address
      * @param userId the authenticated user
      * @param appId the session's application
      * @param roles the caller's role snapshot
@@ -34,6 +37,7 @@ public record CommandContext(String sessionId, String userId, String appId, Set<
      */
     public CommandContext {
         Objects.requireNonNull(sessionId, "sessionId");
+        Objects.requireNonNull(sourceIp, "sourceIp");
         Objects.requireNonNull(userId, "userId");
         Objects.requireNonNull(appId, "appId");
         Objects.requireNonNull(outbound, "outbound");

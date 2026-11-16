@@ -135,7 +135,7 @@ inherited, so `count - error` is its guaranteed floor.
 - **A `session.resume` row.** `session.start` is written only on create, so a RESUME from a new address
   shows only as later rows carrying a different `source_ip`. A resume is authenticated, so a sync row
   would not be the attacker's to multiply, but it is a new event, not an address on an existing one:
-  a follow-up issue, filed with this change.
+  [#352](https://gitlab.com/soliscode/soliscode-webui/-/issues/352).
 - **A full IP parse.** D3 bounds the value; it does not prove it routable.
 
 ## Verification

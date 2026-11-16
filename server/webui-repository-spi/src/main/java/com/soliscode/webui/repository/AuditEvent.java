@@ -14,6 +14,9 @@ import java.util.UUID;
  * @param serverTsMicros server receive time, epoch microseconds (the audit-order key)
  * @param userId      authenticated subject (OIDC {@code sub}); empty for pre-auth events
  * @param sessionId   originating SWP session id; empty if none
+ * @param sourceIp    the socket's source address as the container resolved it (ADR-0053): an IP literal,
+ *                    {@code "invalid"} if the container's value was not one, or empty when the row has no
+ *                    one socket
  * @param appId       application id the action occurred under; empty if not app-scoped
  * @param action      semantic action key, e.g. {@code "panel.open"}, {@code "command.submit"}
  * @param severity    {@link AuditSeverity}
@@ -25,6 +28,7 @@ public record AuditEvent(
         long serverTsMicros,
         String userId,
         String sessionId,
+        String sourceIp,
         String appId,
         String action,
         AuditSeverity severity,
