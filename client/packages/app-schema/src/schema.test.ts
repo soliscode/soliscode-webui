@@ -434,3 +434,24 @@ describe('composing packs refuses what the server’s boot refuses', () => {
     );
   });
 });
+
+describe('a declared core view (ADR-0052, #278)', () => {
+  const kpi = (view: Record<string, unknown>): Doc => ({
+    metadataVersion: '1.32',
+    app: { id: 'a', version: '1' },
+    tables: [],
+    panels: [
+      { id: 'p', title: 'P', view: { type: 'kpi', table: 't', bind: { value: 'v' }, ...view } },
+    ],
+  });
+
+  it('accepts a kpi view', () => {
+    expect(shown(validate(kpi({ config: { decimals: 2 } }), []))).toBe('');
+  });
+
+  it('refuses even an EMPTY commands, as publish does (the pack closure alone would admit {})', () => {
+    expect(validate(kpi({ commands: {} }), []).map((e) => e.instancePath)).toContain(
+      '/panels/0/view'
+    );
+  });
+});

@@ -9122,6 +9122,69 @@
         "coreDeclared": true,
         "panelDefaults": {}
       }
+    },
+    {
+      "name": "kpi: even an EMPTY commands is refused",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              },
+              "commands": {}
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["'commands' is for pack view types"] },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "v", "reference": "r", "time": "t" },
+        "options": {
+          "label": "Equity",
+          "prefix": "$",
+          "suffix": "",
+          "decimals": 2,
+          "change": "both",
+          "goodDirection": "down",
+          "trend": true,
+          "trendPoints": 120
+        },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
     }
   ]
 }
