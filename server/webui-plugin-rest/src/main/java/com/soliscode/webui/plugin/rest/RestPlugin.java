@@ -29,6 +29,8 @@ import java.util.regex.Pattern;
 
 import org.jspecify.annotations.Nullable;
 
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.common.field.FieldMap;
@@ -88,9 +90,20 @@ public final class RestPlugin implements DataSourcePlugin {
     static final int MAX_FIELD_ERRORS = 50;
     /** The one reason given for a table whose endpoint is missing or misconfigured. */
     static final String NO_ENDPOINT = "this table has no usable endpoint configured";
+    /**
+     * The longest number, in characters, a response may carry; a longer one refuses the response.
+     *
+     * <p>A response is a remote party's text, so its numbers are bounded before they are parsed —
+     * {@code BigInteger} parsing is superlinear in the digit count (see {@code DecimalValues}). This
+     * is Jackson's own default, stated here so that a Jackson upgrade cannot move it. The other cost
+     * of a decimal, its scale, cannot arise: see {@link #jsonToFieldMap}.
+     */
+    static final int MAX_NUMBER_TEXT = 1000;
 
     private static final System.Logger LOG = System.getLogger(RestPlugin.class.getName());
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = new ObjectMapper(JsonFactory.builder()
+            .streamReadConstraints(StreamReadConstraints.builder().maxNumberLength(MAX_NUMBER_TEXT).build())
+            .build());
 
     /** W3C trace-propagation headers forwarded from a command's trace context (allowlist). */
     private static final Set<String> TRACE_HEADERS = Set.of("traceparent", "tracestate", "baggage");
@@ -686,6 +699,15 @@ public final class RestPlugin implements DataSourcePlugin {
         }
     }
 
+    /**
+     * One row from one JSON object.
+     *
+     * <p>A {@code DECIMAL} column comes only from an integral number too big for a {@code long}, and
+     * is built from its {@code BigInteger}, so its scale is 0 by construction: a remote party cannot
+     * choose a scale whose {@code toPlainString()} is billions of characters (#200). A number written
+     * with an exponent or a fraction, such as {@code 1E-2000000000}, is not integral and becomes a
+     * {@code FLOAT64}, which carries no scale.
+     */
     private static FieldMap jsonToFieldMap(final JsonNode node) {
         final FieldMap.Builder builder = FieldMap.builder();
         node.properties().forEach(entry -> {
@@ -699,10 +721,10 @@ public final class RestPlugin implements DataSourcePlugin {
                 if (value.canConvertToLong()) {
                     builder.int64(name, value.asLong());
                 } else {
-                    builder.decimal(name, value.decimalValue());   // too big for long → keep as decimal
+                    builder.decimal(name, new BigDecimal(value.bigIntegerValue()));   // too big for long; scale 0
                 }
             } else if (value.isNumber()) {
-                builder.float64(name, value.asDouble());            // finite for valid JSON (MVP: double precision)
+                builder.float64(name, value.asDouble());            // past double's range → ±Infinity
             } else if (!value.isNull()) {
                 builder.string(name, value.toString());             // nested object/array carried as JSON text
             }

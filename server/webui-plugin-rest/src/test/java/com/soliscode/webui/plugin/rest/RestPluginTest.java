@@ -68,6 +68,7 @@ class RestPluginTest {
                 Map.entry("query.garbage.url", "/garbage"),
                 Map.entry("query.notarray.url", "/notarray"),
                 Map.entry("query.bigint.url", "/bigint"),
+                Map.entry("query.hostile.url", "/hostile"),
                 Map.entry("query.evil.url", "http://localhost:1/evil"),
                 Map.entry("command.act.url", "/act"),
                 Map.entry("command.trace.url", "/trace"),
@@ -147,6 +148,34 @@ class RestPluginTest {
         wireMock.stubFor(get(urlPathEqualTo("/bigint")).willReturn(okJson("[{\"big\":" + big + "}]")));
         final List<FieldMap> rows = drain(new QuerySpec("bigint", FieldMap.empty(), 10));
         assertEquals(new BigDecimal(big), rows.get(0).getDecimal("big"));
+    }
+
+    @Test
+    void queryReadsAnExponentAsAFloatSoNoScaleReachesARow() {
+        // Thirteen characters whose plain string, as a decimal, would be two billion (#200).
+        wireMock.stubFor(get(urlPathEqualTo("/hostile")).willReturn(okJson(
+                "[{\"tiny\":1E-2000000000,\"huge\":1e2000000000,\"neg\":-1E-2000000000}]")));
+        final FieldMap row = drain(new QuerySpec("hostile", FieldMap.empty(), 10)).get(0);
+        assertEquals(0.0, row.get("tiny"));
+        assertEquals(Double.POSITIVE_INFINITY, row.get("huge"));
+        assertEquals(-0.0, row.get("neg"));
+    }
+
+    @Test
+    void queryKeepsAnIntegerAtTheNumberBoundAsAScaleZeroDecimal() {
+        final String digits = "9".repeat(RestPlugin.MAX_NUMBER_TEXT);
+        wireMock.stubFor(get(urlPathEqualTo("/hostile")).willReturn(okJson("[{\"n\":" + digits + "}]")));
+        final BigDecimal value = drain(new QuerySpec("hostile", FieldMap.empty(), 10)).get(0).getDecimal("n");
+        assertEquals(new BigDecimal(digits), value);
+        assertEquals(0, value.scale());
+    }
+
+    @Test
+    void queryRefusesAResponseWithANumberPastTheBound() {
+        final String digits = "9".repeat(RestPlugin.MAX_NUMBER_TEXT + 1);
+        wireMock.stubFor(get(urlPathEqualTo("/hostile")).willReturn(okJson("[{\"n\":" + digits + "}]")));
+        assertEquals("invalid JSON response", assertThrows(IllegalStateException.class,
+                () -> drain(new QuerySpec("hostile", FieldMap.empty(), 10))).getMessage());
     }
 
     @Test
