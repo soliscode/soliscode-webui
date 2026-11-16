@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -29,7 +30,9 @@ import com.sun.net.httpserver.HttpServer;
 final class MockOidc implements AutoCloseable {
 
     private final String issuer;
-    private final RSAKey signingKey;
+    private volatile RSAKey signingKey;
+    private volatile byte[] jwks;
+    private final AtomicInteger fetches = new AtomicInteger();
     private final HttpServer server;
 
     MockOidc(final String issuerUri) throws Exception {
@@ -43,16 +46,34 @@ final class MockOidc implements AutoCloseable {
                 .keyID(keyId)
                 .algorithm(JWSAlgorithm.RS256)
                 .generate();
-        final byte[] jwks = new JWKSet(signingKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
+        this.jwks = new JWKSet(signingKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
         this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         this.server.createContext("/jwks", exchange -> {
+            fetches.incrementAndGet();
+            final byte[] served = this.jwks;
             exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, jwks.length);
+            exchange.sendResponseHeaders(200, served.length);
             try (var body = exchange.getResponseBody()) {
-                body.write(jwks);
+                body.write(served);
             }
         });
         this.server.start();
+    }
+
+    /** How many times the JWKS endpoint has been fetched (#269). */
+    int jwksFetches() {
+        return fetches.get();
+    }
+
+    /**
+     * Rotates to a new signing key with id {@code keyId}, as an IdP does: the JWKS publishes the new
+     * key beside the old one, and tokens minted from now on carry the new {@code kid} (#269).
+     */
+    void rotate(final String keyId) throws Exception {
+        final RSAKey next = new RSAKeyGenerator(2048).keyID(keyId).algorithm(JWSAlgorithm.RS256).generate();
+        this.jwks = new JWKSet(List.of(next.toPublicJWK(), signingKey.toPublicJWK()))
+                .toString().getBytes(StandardCharsets.UTF_8);
+        this.signingKey = next;
     }
 
     URL jwksUri() throws Exception {
