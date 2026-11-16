@@ -4799,6 +4799,18 @@
         ]
       },
       "valid": false
+    },
+    {
+      "name": "a pack id that is a declared core type is reserved (kpi, ADR-0052 D3)",
+      "declaration": {
+        "id": "kpi",
+        "version": "1.0.0",
+        "contract": 1,
+        "viewTypes": [
+          { "name": "tile", "title": "Tile", "data": { "mode": "rows" }, "slots": { "v": { "types": ["int64"], "required": true } } }
+        ]
+      },
+      "valid": false
     }
   ]
 }

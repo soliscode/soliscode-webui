@@ -1,0 +1,278 @@
+{
+  "description": "parseCoreViewType (ADR-0052 D1, #278): accept/reject parity for one declared-core entry { since, declaration }, run by Java's PackDeclaration test and panel-sdk's. A declared core type is a pack view-type declaration with an unqualified name, no commands, no settings, and a major.minor 'since'.",
+  "cases": [
+    {
+      "name": "a minimal declared core type",
+      "entry": {
+        "since": "1.32",
+        "declaration": {
+          "name": "tile",
+          "title": "Tile",
+          "data": {
+            "mode": "rows"
+          },
+          "slots": {
+            "v": {
+              "types": ["int64"],
+              "required": true
+            }
+          }
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "since missing",
+      "entry": {
+        "declaration": {
+          "name": "tile",
+          "title": "Tile",
+          "data": {
+            "mode": "rows"
+          },
+          "slots": {
+            "v": {
+              "types": ["int64"]
+            }
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "since not major.minor",
+      "entry": {
+        "since": "1.32.0",
+        "declaration": {
+          "name": "tile",
+          "title": "Tile",
+          "data": {
+            "mode": "rows"
+          },
+          "slots": {
+            "v": {
+              "types": ["int64"]
+            }
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "since not a string",
+      "entry": {
+        "since": 1.32,
+        "declaration": {
+          "name": "tile",
+          "title": "Tile",
+          "data": {
+            "mode": "rows"
+          },
+          "slots": {
+            "v": {
+              "types": ["int64"]
+            }
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "an unknown entry key",
+      "entry": {
+        "since": "1.32",
+        "extra": true,
+        "declaration": {
+          "name": "tile",
+          "title": "Tile",
+          "data": {
+            "mode": "rows"
+          },
+          "slots": {
+            "v": {
+              "types": ["int64"]
+            }
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "declaration not an object",
+      "entry": {
+        "since": "1.32",
+        "declaration": []
+      },
+      "valid": false
+    },
+    {
+      "name": "a declared core type may not declare settings",
+      "entry": {
+        "since": "1.32",
+        "declaration": {
+          "name": "tile",
+          "title": "Tile",
+          "data": {
+            "mode": "rows"
+          },
+          "slots": {
+            "v": {
+              "types": ["int64"]
+            }
+          },
+          "settings": [
+            {
+              "id": "tile.color",
+              "type": "color",
+              "scopes": ["global"]
+            }
+          ]
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "an empty settings list is no settings",
+      "entry": {
+        "since": "1.32",
+        "declaration": {
+          "name": "tile",
+          "title": "Tile",
+          "data": {
+            "mode": "rows"
+          },
+          "slots": {
+            "v": {
+              "types": ["int64"]
+            }
+          },
+          "settings": []
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "a declared core type may not declare commands",
+      "entry": {
+        "since": "1.32",
+        "declaration": {
+          "name": "tile",
+          "title": "Tile",
+          "data": {
+            "mode": "rows"
+          },
+          "slots": {
+            "v": {
+              "types": ["int64"]
+            }
+          },
+          "commands": [
+            {
+              "id": "go",
+              "title": "Go",
+              "params": [
+                {
+                  "id": "on",
+                  "type": "boolean"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "the view-type rules still apply (a bad name)",
+      "entry": {
+        "since": "1.32",
+        "declaration": {
+          "name": "Tile",
+          "title": "Tile",
+          "data": {
+            "mode": "rows"
+          },
+          "slots": {
+            "v": {
+              "types": ["int64"]
+            }
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "the view-type rules still apply (a sort on an undeclared slot)",
+      "entry": {
+        "since": "1.32",
+        "declaration": {
+          "name": "tile",
+          "title": "Tile",
+          "data": {
+            "mode": "rows",
+            "sort": {
+              "slot": "nope"
+            }
+          },
+          "slots": {
+            "v": {
+              "types": ["int64"]
+            }
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "the KPI tile as shipped",
+      "entry": {
+        "since": "1.32",
+        "declaration": {
+          "name": "kpi",
+          "title": "KPI",
+          "data": {
+            "mode": "rows",
+            "window": 240,
+            "sort": {
+              "slot": "time",
+              "dir": "desc"
+            }
+          },
+          "slots": {
+            "value": {
+              "types": ["int64", "float64", "decimal"],
+              "required": true
+            },
+            "reference": {
+              "types": ["int64", "float64", "decimal"],
+              "required": false
+            },
+            "time": {
+              "types": ["timestamp", "int64"],
+              "required": false
+            }
+          },
+          "options": [
+            {
+              "id": "label",
+              "type": "string"
+            },
+            {
+              "id": "decimals",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            },
+            {
+              "id": "change",
+              "type": "enum",
+              "values": ["percent", "absolute", "both", "none"],
+              "default": "percent"
+            }
+          ]
+        }
+      },
+      "valid": true
+    }
+  ]
+}
