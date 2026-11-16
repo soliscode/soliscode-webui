@@ -87,9 +87,9 @@ public final class OidcTokenValidator {
      * Nimbus's default JWKS chain — a 5 min cache, a refresh 30 s ahead of expiry, and at most two
      * fetches per 30 s — spelled out so that a test can run this same chain with its intervals divided
      * by {@code timeDivisor}; production passes 1. The wait for another thread's refresh is floored at
-     * the fetch's own HTTP timeouts, which are not scaled: production waits 15 s for a fetch bounded at
-     * 1 s, and a scaled chain must keep a waiter outlasting any fetch, or a descheduled fetch reads as
-     * an unreachable IdP.
+     * the fetch's own HTTP timeouts, which are not scaled: production waits 15 s for a fetch whose
+     * connect and read timeouts sum to 1 s, and a scaled chain must keep a waiter outlasting any fetch,
+     * or a descheduled fetch reads as an unreachable IdP.
      *
      * <p>A forged-{@code kid} flood cannot starve a token under a cached key (#269, measured by
      * {@code OidcTokenValidatorTest}). The rate limiter spends its budget only on a fetch, and while the

@@ -19,6 +19,7 @@ import com.nimbusds.jose.jwk.source.RefreshAheadCachingJWKSetSource;
 import com.nimbusds.jose.proc.SecurityContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -288,8 +289,8 @@ class OidcTokenValidatorTest {
             final var nimbusCache = (RefreshAheadCachingJWKSetSource<SecurityContext>) nimbus.getJWKSetSource();
             assertEquals(nimbusCache.getTimeToLive(), shippedCache.getTimeToLive());
             assertEquals(nimbusCache.getCacheRefreshTimeout(), shippedCache.getCacheRefreshTimeout());
-            assertEquals(null, shippedCache.getScheduledExecutorService());
-            assertEquals(null, nimbusCache.getScheduledExecutorService());
+            assertNull(shippedCache.getScheduledExecutorService());
+            assertNull(nimbusCache.getScheduledExecutorService());
             final var shippedLimit = (RateLimitedJWKSetSource<SecurityContext>) shippedCache.getSource();
             final var nimbusLimit = (RateLimitedJWKSetSource<SecurityContext>) nimbusCache.getSource();
             assertEquals(nimbusLimit.getMinTimeInterval(), shippedLimit.getMinTimeInterval());
