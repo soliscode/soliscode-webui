@@ -1,6 +1,7 @@
 # ADR-0044: auth failures are counted per refusal and audited per window, not written per attempt
 
-**Status**: Accepted (design gate: 3 rounds, stand-in reviewer)
+**Status**: Accepted (design gate: 3 rounds, stand-in reviewer); amended by
+[ADR-0053](adr-0053-audit-source-address.md) (`auth.failure.window` gains `sources`, D6)
 **Issue**: [#266](https://gitlab.com/soliscode/soliscode-webui/-/issues/266)
 **Amends**: [repository-and-audit.md §Synchronous path](../components/backend/repository-and-audit.md),
 which lists "auth failures" among the events written through `writeSync` **one per event, durable
@@ -202,8 +203,8 @@ before") changes to match.
 - **Source IP.** Doc 09 §Audit says audit events carry "source IP". No event written today does, and
   adding it means the container's remote address, a forwarded-header policy, a new `AuditEvent` column
   and a migration. That is
-  [#268](https://gitlab.com/soliscode/soliscode-webui/-/issues/268); until it is done, doc 09 says IP
-  is absent.
+  [#268](https://gitlab.com/soliscode/soliscode-webui/-/issues/268), decided in
+  [ADR-0053](adr-0053-audit-source-address.md).
 - **The post-handshake lines listed in #266.** These are the WS_PUT id at DEBUG, `ResumableSession`'s
   `tableRef` at INFO, and a malformed frame after the handshake reaching `onError`'s WARN. They are
   another blast radius, so they go in their own issue:

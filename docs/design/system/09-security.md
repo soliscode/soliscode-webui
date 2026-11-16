@@ -326,8 +326,14 @@ Dynamic analysis (ZAP baseline, fuzzing) remains M8 (#28).
 
 Security-relevant events — login/logout, auth failures, authorization denials, command
 submissions (with params, minus fields marked `sensitive` in metadata), metadata publishes,
-rate-limit violations — flow to the audit sink with user, session and server timestamps. **Source IP
-is not recorded yet** ([#268](https://gitlab.com/soliscode/soliscode-webui/-/issues/268)). Failed
+rate-limit violations — flow to the audit sink with user, session and server timestamps. A row written
+for a session also carries the source address of its socket, as the container resolves it; a row with no
+one socket (`command.outcome`, `auth.failure.window`) carries `''`, and the window counts its sources
+instead (ADR-0053 D5, D6). `X-Forwarded-For` is trusted only when Tomcat's `RemoteIpValve` is installed
+(`server.forward-headers-strategy: native`, or a `server.tomcat.remoteip.*-header` property), which an
+operator turns on behind their proxy; it ships off, a valve with the default trusted proxies WARNs at
+boot, and Spring's `ForwardedHeaderFilter`, which trusts the leftmost value from anyone, refuses boot
+(ADR-0053 D2, doc 11). Failed
 HELLOs are audited **per window**, not per attempt: anyone can cause one, so a row per attempt would be
 the attacker's to multiply. Refused token refreshes are audited per event (ADR-0044). Detail in doc 10.
 
