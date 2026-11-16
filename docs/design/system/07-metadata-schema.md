@@ -530,7 +530,8 @@ Below 1.24 both keys are IGNORED (they always were), by the validator and the cl
 
 A **declared core type** is a core view type with a pack-style declaration: unqualified, compiled into
 the framework, and written with `bind` and `config` exactly like a pack view, under the same publish
-rules (below). It takes no `commands`. The first is the KPI tile, `kpi` (features/kpi-tile.md), from
+rules (below). Beyond those, a declared core view refuses `commands`, `settingDefaults` (it consumes no
+setting), a `linking.emits` rule (it reports no selection) and `onUnlink: "keep"`. The first is the KPI tile, `kpi` (features/kpi-tile.md), from
 1.32 (*"view type 'kpi' requires metadataVersion 1.32+"* below it):
 
 ```json

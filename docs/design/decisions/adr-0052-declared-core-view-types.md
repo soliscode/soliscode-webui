@@ -87,7 +87,8 @@ differences:
   refuses a non-empty `settings`, so the path is built with the first type that needs it;
 - it carries **`since`**, the metadataVersion that introduces it (D5).
 
-**The parser entry point.** The SDK exports **`parseCoreViewType(entry)`** beside
+**The parser entry point.** The SDK exports **`parseCoreViewType(entry)`**, taking a fixture entry `{ since, declaration }` and checking `since`
+as a `major.minor`, beside
 `parsePackDeclaration`. It is public API (the advisory-schema CLI uses it too), documented as the
 framework's own, which a pack never needs. It runs the existing per-view-type parse (fact 7) with the
 name as the namespace, then returns the declaration with `type` set to the name. Java gains the same as
@@ -126,8 +127,12 @@ A new holder class, **`DeclaredCoreTypes`**, owns the declared core types:
 
 - **`NAMES`**, a literal set (`kpi`), which `PackDeclaration.reservedIds()` reads. It needs no parse,
   so fact 8's cycle cannot form. A test pins `NAMES` to the fixture's names.
-- **The parsed declarations**, built in a lazily initialised nested holder on first use. The first use
-  is after both classes are initialised, and a broken resource fails there.
+- **The parsed declarations**, built in a lazily initialised nested holder on first use.
+  `ViewTypeCatalog.declaredType` consults it **per call**, and no constructor or static initialiser
+  touches it (`CORE` is built in `ViewTypeCatalog`'s static initialiser, before
+  `CORE_CONSUMED_SETTINGS`, so a constructor that read the holder would re-form fact 8's cycle). The
+  constraint is commented at the site, and a test in its own forked JVM loads `ViewTypeCatalog` first.
+  A broken resource fails at first use.
 
 `ViewTypeCatalog.packType(type)` becomes **`declaredType(type)`**: a pack type's declaration, or a
 declared core type's (the same in every catalog, `CORE` included). Every reader keeps its meaning,
@@ -173,7 +178,8 @@ because each reads a declaration's slots, options and intents, never its pack (f
   view.coreDeclared === true`. So a 1.31 document naming `kpi` shows today's *"uses type kpi, which this
   client cannot render"* problem.
 - **Unchanged**: `interpretPackCommands` and `interpretLinking`'s `onUnlink` gate keep `isPackViewType`
-  (no commands, no `keep`, D3), and `view-settings.ts`'s fallback reaches the wrapper, which answers empty.
+  (no commands, no `keep`, D3), and `view-settings.ts`'s fallback asks the unwrapped window registry, which answers empty for a
+  core name, as the wrapper would.
 - `mountPackView` is unchanged, except that its own wording (*"a pack view requires…"*, *"Loading panel
   pack…"*) is made type-neutral. A declared core type's declaration is always known (fact 2), so its
   panels never wait for, or depend on, `/packs/index.json`.
