@@ -56,7 +56,7 @@ public final class OidcTokenValidator {
      */
     public OidcTokenValidator(final String issuer, final String audience, final URL jwkSetUri,
             final SessionClaims claimModel) {
-        this(issuer, audience, jwkSource(jwkSetUri, 1), claimModel);
+        this(issuer, audience, jwkSource(jwkSetUri), claimModel);
     }
 
     /** Over a given key source: {@link #jwkSource} with its time scaled down, for the JWKS-flood tests (#269). */
@@ -78,14 +78,22 @@ public final class OidcTokenValidator {
         this.processor = jwtProcessor;
     }
 
+    /** The JWKS chain production runs: {@link #jwkSource(URL, long)} at real time. */
+    static JWKSource<SecurityContext> jwkSource(final URL jwkSetUri) {
+        return jwkSource(jwkSetUri, 1);
+    }
+
     /**
      * Nimbus's default JWKS chain — a 5 min cache, a refresh 30 s ahead of expiry, and at most two
-     * fetches per 30 s — spelled out so that a test can run this same chain with every interval divided
-     * by {@code timeDivisor}; production passes 1.
+     * fetches per 30 s — spelled out so that a test can run this same chain with its intervals divided
+     * by {@code timeDivisor}; production passes 1. The wait for another thread's refresh is floored at
+     * the fetch's own HTTP timeouts, which are not scaled: production waits 15 s for a fetch bounded at
+     * 1 s, and a scaled chain must keep a waiter outlasting any fetch, or a descheduled fetch reads as
+     * an unreachable IdP.
      *
-     * <p>A forged-{@code kid} flood cannot starve a valid token here (#269, measured by
-     * {@code OidcTokenValidatorTest}). The rate limiter spends its budget only on a fetch, and every
-     * fetch that succeeds re-caches the JWKS with a fresh time-to-live, so the flood keeps the cache
+     * <p>A forged-{@code kid} flood cannot starve a token under a cached key (#269, measured by
+     * {@code OidcTokenValidatorTest}). The rate limiter spends its budget only on a fetch, and while the
+     * IdP answers, every fetch re-caches the JWKS with a fresh time-to-live, so the flood keeps the cache
      * fresh and it never expires while the budget is spent. What remains: during a flood, a token signed
      * with a key the IdP has only just rotated in waits up to one rate-limit window for the refetch
      * that finds it (ADR-0044, {@code key_not_found}).
@@ -94,7 +102,9 @@ public final class OidcTokenValidator {
         requireSecureJwks(jwkSetUri);
         return JWKSourceBuilder.create(jwkSetUri)
                 .cache(JWKSourceBuilder.DEFAULT_CACHE_TIME_TO_LIVE / timeDivisor,
-                        JWKSourceBuilder.DEFAULT_CACHE_REFRESH_TIMEOUT / timeDivisor)
+                        Math.max(JWKSourceBuilder.DEFAULT_CACHE_REFRESH_TIMEOUT / timeDivisor,
+                                JWKSourceBuilder.DEFAULT_HTTP_CONNECT_TIMEOUT
+                                        + JWKSourceBuilder.DEFAULT_HTTP_READ_TIMEOUT))
                 .refreshAheadCache(JWKSourceBuilder.DEFAULT_REFRESH_AHEAD_TIME / timeDivisor, false)
                 .rateLimited(JWKSourceBuilder.DEFAULT_RATE_LIMIT_MIN_INTERVAL / timeDivisor)
                 .build();

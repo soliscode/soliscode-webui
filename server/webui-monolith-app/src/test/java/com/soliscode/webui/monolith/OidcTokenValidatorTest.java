@@ -11,7 +11,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.nimbusds.jose.jwk.source.JWKSetBasedJWKSource;
+import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
 import com.nimbusds.jose.jwk.source.RateLimitReachedException;
+import com.nimbusds.jose.jwk.source.RateLimitedJWKSetSource;
+import com.nimbusds.jose.jwk.source.RefreshAheadCachingJWKSetSource;
+import com.nimbusds.jose.proc.SecurityContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -270,6 +275,26 @@ class OidcTokenValidatorTest {
         }
         // The exposure is real, not hypothetical: the flood held the budget when the new key arrived.
         assertTrue(refusedRounds > 0, "no rotation was ever refused; the window this test bounds was never open");
+    }
+
+    @Test
+    void theSpelledOutChainIsNimbusDefaultChain() throws Exception {
+        // The flood tests run jwkSource(uri, 150) as a stand-in for production; that holds only while
+        // the production jwkSource(uri) is what JWKSourceBuilder.build() makes. Walk both chains' public getters.
+        // Unverified here: the refresh-ahead time, which Nimbus does not expose.
+        try (var shipped = (JWKSetBasedJWKSource<SecurityContext>) OidcTokenValidator.jwkSource(idp.jwksUri());
+                var nimbus = (JWKSetBasedJWKSource<SecurityContext>) JWKSourceBuilder.create(idp.jwksUri()).build()) {
+            final var shippedCache = (RefreshAheadCachingJWKSetSource<SecurityContext>) shipped.getJWKSetSource();
+            final var nimbusCache = (RefreshAheadCachingJWKSetSource<SecurityContext>) nimbus.getJWKSetSource();
+            assertEquals(nimbusCache.getTimeToLive(), shippedCache.getTimeToLive());
+            assertEquals(nimbusCache.getCacheRefreshTimeout(), shippedCache.getCacheRefreshTimeout());
+            assertEquals(null, shippedCache.getScheduledExecutorService());
+            assertEquals(null, nimbusCache.getScheduledExecutorService());
+            final var shippedLimit = (RateLimitedJWKSetSource<SecurityContext>) shippedCache.getSource();
+            final var nimbusLimit = (RateLimitedJWKSetSource<SecurityContext>) nimbusCache.getSource();
+            assertEquals(nimbusLimit.getMinTimeInterval(), shippedLimit.getMinTimeInterval());
+            assertEquals(nimbusLimit.getSource().getClass(), shippedLimit.getSource().getClass());
+        }
     }
 
     @Test
