@@ -61,6 +61,12 @@ public final class AuthFailureLedger {
     private final LongSupplier clockMicros;
     private final Map<TokenValidationException.Reason, LongAdder> hello = cells();
     private final Map<TokenValidationException.Reason, LongAdder> refresh = cells();
+    /**
+     * Where this window's failures came from (ADR-0053 D6). Guarded by itself: {@link #authFailed} and the
+     * tick's drain each hold it briefly. The fixed cells above are NOT behind it, so the exact per-reason
+     * counts stay lock-free; a failure racing the tick can put its count and its source in adjacent windows.
+     */
+    private final SourceSummary sources = new SourceSummary();
     private long windowStartMicros;
     /** The scheduled tick: null until {@link #start()} schedules it. */
     private @Nullable ScheduledFuture<?> ticking;
@@ -142,12 +148,19 @@ public final class AuthFailureLedger {
         registry.counter(Metrics.SWP_HANDSHAKE_REFUSED, Metrics.TAG_REASON, refusalTag).increment();
     }
 
-    /** A token failure, counted now and audited in this window. Cannot throw. */
-    void authFailed(final String phase, final TokenValidationException.Reason reason) {
+    /**
+     * A token failure, counted now and audited in this window with its source. Cannot throw.
+     *
+     * @param sourceAddress the failing socket's normalised address ({@link SourceAddress#of})
+     */
+    void authFailed(final String phase, final TokenValidationException.Reason reason, final String sourceAddress) {
         registry.counter(Metrics.AUTH_FAILURES, Metrics.TAG_PHASE, phase, Metrics.TAG_REASON, reason.tag())
                 .increment();
         Objects.requireNonNull((Metrics.PHASE_REFRESH.equals(phase) ? refresh : hello).get(reason),
                 "cells() creates a cell for every Reason, and nothing adds or removes one").increment();
+        synchronized (sources) {
+            sources.add(sourceAddress);
+        }
     }
 
     /** How long until the next scheduled tick, for the test that pins the initial delay. */
@@ -176,7 +189,12 @@ public final class AuthFailureLedger {
         drain(Metrics.PHASE_HELLO, hello, byPhase);
         drain(Metrics.PHASE_REFRESH, refresh, byPhase);
         if (!byPhase.isEmpty()) {
-            gateway.recordAuthFailureWindow(windowStartMicros, end, byPhase);
+            // Drained only with a row to write: a source that raced ahead of its count stays for the next.
+            final SourceSummary.Snapshot from;
+            synchronized (sources) {
+                from = sources.drain();
+            }
+            gateway.recordAuthFailureWindow(windowStartMicros, end, byPhase, from);
         }
         windowStartMicros = end;
         if (takeDebt) {

@@ -61,7 +61,7 @@ class CommandPipelineIntegrationTest {
     }
 
     private static CommandContext context(final CommandOutbound outbound) {
-        return new CommandContext("sess-1", "user-1", "it", Set.of(), Map.of(), outbound);
+        return new CommandContext("sess-1", "", "user-1", "it", Set.of(), Map.of(), outbound);
     }
 
     private static void awaitActive(final DefaultPluginHost host, final String sourceId) {

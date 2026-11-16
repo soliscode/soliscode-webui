@@ -213,9 +213,9 @@ public final class CommandRouter implements AutoCloseable {
         }
         byRoute.put(routeId, fresh);
 
-        final CommandAudit.Submission submission = new CommandAudit.Submission(ctx.sessionId(), ctx.userId(),
-                ctx.appId(), frame.commandId(), routeId, redact(frame.params(), command.sensitiveParamIds()),
-                frame.groupId());
+        final CommandAudit.Submission submission = new CommandAudit.Submission(ctx.sessionId(), ctx.sourceIp(),
+                ctx.userId(), ctx.appId(), frame.commandId(), routeId,
+                redact(frame.params(), command.sensitiveParamIds()), frame.groupId());
         auditExecutor.execute(() -> {       // audit concurrently with the hand-off; ACK gates on both
             // The DISPOSITION matters, not just completion: a DROPPED submission audit must not ACK.
             CommandAudit.Disposition disposition;
@@ -252,8 +252,8 @@ public final class CommandRouter implements AutoCloseable {
     private void handleDuplicate(final CommandContext ctx, final CommandFrame frame, final CompiledCommand command,
             final CommandState existing, final int fingerprint) {
         final UUID auditRoute = UUID.randomUUID();
-        audit.captureSubmission(new CommandAudit.Submission(ctx.sessionId(), ctx.userId(), ctx.appId(),
-                frame.commandId(), auditRoute, redact(frame.params(), command.sensitiveParamIds()),
+        audit.captureSubmission(new CommandAudit.Submission(ctx.sessionId(), ctx.sourceIp(), ctx.userId(),
+                ctx.appId(), frame.commandId(), auditRoute, redact(frame.params(), command.sensitiveParamIds()),
                 frame.groupId()));
         if (existing.fingerprintDiffers(fingerprint)) {
             audit.recordOutcome(new CommandAudit.Outcome(auditRoute, "REJECT:" + PROTOCOL_VIOLATION));
@@ -284,8 +284,8 @@ public final class CommandRouter implements AutoCloseable {
         final UUID routeId = UUID.randomUUID();
         final FieldMap redacted = command == null ? FieldMap.empty()
                 : redact(frame.params(), command.sensitiveParamIds());
-        audit.captureSubmission(new CommandAudit.Submission(ctx.sessionId(), ctx.userId(), ctx.appId(),
-                frame.commandId(), routeId, redacted, frame.groupId()));
+        audit.captureSubmission(new CommandAudit.Submission(ctx.sessionId(), ctx.sourceIp(), ctx.userId(),
+                ctx.appId(), frame.commandId(), routeId, redacted, frame.groupId()));
         audit.recordOutcome(new CommandAudit.Outcome(routeId, "REJECT:" + code));
         ctx.outbound().emit(new CommandEvent.Reject(frame.correlation(), code, message, errors));
     }

@@ -46,7 +46,7 @@ class AuditGatewayTest {
 
     private CommandAudit.Submission submission() {
         return new CommandAudit.Submission(
-                "s-1", "u-1", "app", "order.submit", UUID.randomUUID(),
+                "s-1", "203.0.113.9", "u-1", "app", "order.submit", UUID.randomUUID(),
                 FieldMap.builder().string("symbol", "AAPL").build(), "grp-77");
     }
 
@@ -70,7 +70,7 @@ class AuditGatewayTest {
     void anUngroupedCommandSubmissionOmitsTheGroupIdFromTheAuditDetail() {
         // A blank group id (an ordinary single command) is not written into the detail JSON (#67).
         gateway.captureSubmission(new CommandAudit.Submission(
-                "s-2", "u-2", "app", "order.submit", UUID.randomUUID(), FieldMap.empty(), ""));
+                "s-2", "203.0.113.9", "u-2", "app", "order.submit", UUID.randomUUID(), FieldMap.empty(), ""));
         final String detail = jdbc.queryForObject(
                 "SELECT detail_json FROM audit_event WHERE action = 'command.submit'", String.class);
         assertFalse(detail.contains("groupId"), "an ungrouped submission has no groupId key");
@@ -80,7 +80,8 @@ class AuditGatewayTest {
     void aForcedSubscriptionDropIsDurablyAuditedAsSubscriptionRevoked() {
         // #101: a role downgrade that revokes an active subscription writes a durable authorization-denial
         // event (doc 09) carrying the sub, the table, and the post-change roles — not only an app log.
-        gateway.recordSubscriptionRevoked("s-9", "u-9", "app", 7, "prices", java.util.Set.of("viewer"));
+        gateway.recordSubscriptionRevoked("s-9", "203.0.113.9", "u-9", "app", 7, "prices",
+                java.util.Set.of("viewer"));
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM audit_event WHERE action = 'subscription.revoked'", Integer.class));
         final String detail = jdbc.queryForObject(
@@ -102,7 +103,7 @@ class AuditGatewayTest {
         for (int i = 0; i < 500; i++) {
             roles.add("r" + i + ctrl.repeat(30));
         }
-        gateway.recordSubscriptionRevoked("s-x", "u-x", "app", 3, "prices", roles);
+        gateway.recordSubscriptionRevoked("s-x", "203.0.113.9", "u-x", "app", 3, "prices", roles);
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM audit_event WHERE action = 'subscription.revoked'", Integer.class));
         final String detail = jdbc.queryForObject(
@@ -171,7 +172,7 @@ class AuditGatewayTest {
                 .setAction("panel.open")
                 .setDetail("{\"via\":\"menu\"}")
                 .build();
-        gateway.recordActions("session-9", "user-9", "market", List.of(open));
+        gateway.recordActions("session-9", "203.0.113.9", "user-9", "market", List.of(open));
 
         assertEquals(
                 1,
@@ -250,11 +251,47 @@ class AuditGatewayTest {
                         .count());
     }
 
+    /**
+     * ADR-0053 D5: each session-scoped write puts the address it was handed in {@code source_ip}, and the
+     * rows with no one socket carry {@code ''}. One address per method, so a write that dropped or swapped
+     * its argument fails here.
+     */
+    @Test
+    void everySessionRowCarriesItsSocketsAddressAndTheOthersCarryNone() {
+        gateway.recordSessionStart("s-a", "192.0.2.1", "u", "app");
+        gateway.recordSessionEnd("s-a", "192.0.2.2", "u", "app", "bye");
+        gateway.recordSubscriptionRevoked("s-a", "192.0.2.3", "u", "app", 1, "prices", java.util.Set.of());
+        gateway.recordTokenRefreshRejected("s-a", "192.0.2.4", "u", "app", "expired");
+        gateway.recordRefresh("s-a", "192.0.2.5", "u", "app", 1, "REFRESH_OUTCOME_APPLIED", "prices");
+        gateway.recordActions("s-a", "192.0.2.6", "u", "app",
+                List.of(ActionEvent.newBuilder().setAction("panel.open").setTsMicros(1).build()));
+        gateway.captureSubmission(new CommandAudit.Submission("s-a", "192.0.2.7", "u", "app", "order.submit",
+                UUID.randomUUID(), FieldMap.empty(), ""));
+        gateway.recordOutcome(new CommandAudit.Outcome(UUID.randomUUID(), "RESULT"));
+        gateway.recordAuthFailureWindow(1L, 2L, java.util.Map.of("hello", java.util.Map.of("expired", 1L)),
+                new SourceSummary.Snapshot(1, false, List.of(new SourceSummary.Entry("192.0.2.9", 1, 0))));
+
+        final java.util.Map<String, String> byAction = new java.util.TreeMap<>();
+        jdbc.query("SELECT action, source_ip FROM audit_event", rs -> {
+            byAction.put(rs.getString(1), rs.getString(2));
+        });
+        assertEquals(java.util.Map.of(
+                "session.start", "192.0.2.1",
+                "session.end", "192.0.2.2",
+                "subscription.revoked", "192.0.2.3",
+                "auth.refresh.rejected", "192.0.2.4",
+                "subscription.refresh", "192.0.2.5",
+                "panel.open", "192.0.2.6",
+                "command.submit", "192.0.2.7",
+                "command.outcome", "",
+                "auth.failure.window", ""), byAction);
+    }
+
     // ── #84: session lifecycle is SERVER-originated and durable ──────────────────────────────────
 
     @Test
     void recordsSessionStartDurablyOnTheSyncPath() {
-        gateway.recordSessionStart("s-1", "u-1", "app");
+        gateway.recordSessionStart("s-1", "203.0.113.9", "u-1", "app");
 
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM audit_event WHERE action = 'session.start'", Integer.class),
@@ -266,7 +303,7 @@ class AuditGatewayTest {
 
     @Test
     void recordsSessionEndWithItsReason() {
-        gateway.recordSessionEnd("s-1", "u-1", "app", "logout");
+        gateway.recordSessionEnd("s-1", "203.0.113.9", "u-1", "app", "logout");
 
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM audit_event WHERE action = 'session.end'", Integer.class));
@@ -282,7 +319,7 @@ class AuditGatewayTest {
     @Test
     void escapesAHostileSessionEndReason() throws Exception {
         final String hostile = "bad\"reason\nwith\\breaks\tand\u0007control\u0000chars";
-        gateway.recordSessionEnd("s-1", "u-1", "app", hostile);
+        gateway.recordSessionEnd("s-1", "203.0.113.9", "u-1", "app", hostile);
 
         final String detail = jdbc.queryForObject(
                 "SELECT detail_json FROM audit_event WHERE action = 'session.end'", String.class);
@@ -300,7 +337,7 @@ class AuditGatewayTest {
      */
     @Test
     void bucketsAForgedServerOriginatedActionIdUnderUnknownNotItsOwnName() {
-        gateway.recordActions("s-1", "u-1", "app", List.of(
+        gateway.recordActions("s-1", "203.0.113.9", "u-1", "app", List.of(
                 ActionEvent.newBuilder().setAction("session.start").setTsMicros(1).build(),
                 ActionEvent.newBuilder().setAction("session.end").setTsMicros(2).build(),
                 ActionEvent.newBuilder().setAction("panel.open").setTsMicros(3).build()));
@@ -318,7 +355,7 @@ class AuditGatewayTest {
 
     @Test
     void bucketsAnUnknownClientActionUnderUnknownWithItsClaimedIdInDetail() {
-        gateway.recordActions("s-1", "u-1", "app", List.of(
+        gateway.recordActions("s-1", "203.0.113.9", "u-1", "app", List.of(
                 // a synthetic id that looks like a framework action but isn't in the catalog
                 ActionEvent.newBuilder().setAction("panel.pwned").setTsMicros(1)
                         .setDetail("{\"x\":1}").build(),
@@ -341,7 +378,7 @@ class AuditGatewayTest {
     @Test
     void theBucketingLineCarriesTheClaimedIdEscaped() {
         try (CapturedLog captured = CapturedLog.of(AuditGateway.class, Level.DEBUG)) {
-            gateway.recordActions("s-1", "u-1", "app", List.of(ActionEvent.newBuilder()
+            gateway.recordActions("s-1", "203.0.113.9", "u-1", "app", List.of(ActionEvent.newBuilder()
                     .setAction("x\nFORGED \"q\"").setTsMicros(1).build()));
             assertEquals(List.of("DEBUG bucketed a non-catalog client ACTION_LOG id "
                     + "\"x\\u000AFORGED \\\"q\\\"\" as action.unknown"), captured.lines());
@@ -363,7 +400,7 @@ class AuditGatewayTest {
             events.add(ActionEvent.newBuilder().setAction(idNode.asText()).setTsMicros(++i).build());
         }
         assertTrue(!events.isEmpty(), "the fixture must list the framework action ids");
-        gateway.recordActions("s", "u", "app", events);
+        gateway.recordActions("s", "203.0.113.9", "u", "app", events);
 
         assertEquals(0, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM audit_event WHERE action = 'action.unknown'", Integer.class),
@@ -379,7 +416,7 @@ class AuditGatewayTest {
         // string could corrupt the JSON or cut off the forensic claimedAction; the detail must instead be
         // dropped so the bucketed row stays valid + attributable (#85, Codex review).
         final String huge = "{\"blob\":\"" + "x".repeat(20_000) + "\"}";
-        gateway.recordActions("s-1", "u-1", "app", List.of(
+        gateway.recordActions("s-1", "203.0.113.9", "u-1", "app", List.of(
                 ActionEvent.newBuilder().setAction("evil.synthetic").setTsMicros(1)
                         .setPanelId("panel.x").setDetail(huge).build()));
 
@@ -416,7 +453,7 @@ class AuditGatewayTest {
         final SimpleMeterRegistry reg = new SimpleMeterRegistry();
         final AuditGateway degraded = new AuditGateway(failsSync, reg);
 
-        degraded.recordSessionStart("s-1", "u-1", "app");
+        degraded.recordSessionStart("s-1", "203.0.113.9", "u-1", "app");
 
         assertEquals(1.0, reg.counter(Metrics.AUDIT_SESSION_FALLBACK, Metrics.TAG_DISPOSITION,
                         Metrics.DISPOSITION_DEGRADED).count(),

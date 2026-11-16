@@ -180,30 +180,34 @@ public final class AuditGateway implements CommandAudit {
      * counted rather than thrown, so an audit outage degrades observably instead of blocking logins.
      *
      * @param sessionId the server-assigned session id
+     * @param sourceIp the source address of the session's socket (ADR-0053 D5)
      * @param userId the authenticated subject
      * @param appId the server-derived application id; truncated to the {@code app_id} column width
      */
-    public void recordSessionStart(final String sessionId, final String userId, final String appId) {
-        recordSessionEvent(sessionId, userId, appId, "session.start", mapper.createObjectNode().toString());
+    public void recordSessionStart(final String sessionId, final String sourceIp, final String userId,
+            final String appId) {
+        recordSessionEvent(sessionId, sourceIp, userId, appId, "session.start",
+                mapper.createObjectNode().toString());
     }
 
     /**
      * Audit a session end with its cause ({@code bye}, a client-supplied BYE reason, …). See above.
      *
      * @param sessionId the server-assigned session id
+     * @param sourceIp the source address of the session's socket (ADR-0053 D5)
      * @param userId the authenticated subject
      * @param appId the server-derived application id; truncated to the {@code app_id} column width
      * @param reason why the session ended; client-supplied, so truncated to 128 characters and
      *     JSON-encoded into the detail
      */
-    public void recordSessionEnd(final String sessionId, final String userId, final String appId,
-            final String reason) {
+    public void recordSessionEnd(final String sessionId, final String sourceIp, final String userId,
+            final String appId, final String reason) {
         // Built through Jackson like every other detail document here — the reason is client-supplied, and
         // hand-rolled escaping would have to get control characters (\t, \b, \f, U+0000–U+001F) right to
         // avoid emitting invalid JSON. Let the mapper do it.
         final ObjectNode node = mapper.createObjectNode();
         node.put("reason", truncate(reason, MAX_ACTION));
-        recordSessionEvent(sessionId, userId, appId, "session.end", node.toString());
+        recordSessionEvent(sessionId, sourceIp, userId, appId, "session.end", node.toString());
     }
 
     /**
@@ -213,6 +217,7 @@ public final class AuditGateway implements CommandAudit {
      * from the validated token (bounded); each is truncated defensively, like {@code appId}.
      *
      * @param sessionId the server-assigned session id
+     * @param sourceIp the source address of the socket the revocation was decided for (ADR-0053 D5)
      * @param userId the authenticated subject
      * @param appId the server-derived application id; truncated to the {@code app_id} column width
      * @param subId the revoked subscription's id within the session
@@ -220,8 +225,8 @@ public final class AuditGateway implements CommandAudit {
      * @param roles the session's roles after the change; at most 32 are recorded, sorted, each truncated
      *     to 64 characters, and only their count if the detail would still be too long
      */
-    public void recordSubscriptionRevoked(final String sessionId, final String userId, final String appId,
-            final int subId, final String tableRef, final Set<String> roles) {
+    public void recordSubscriptionRevoked(final String sessionId, final String sourceIp, final String userId,
+            final String appId, final int subId, final String tableRef, final Set<String> roles) {
         final ObjectNode node = mapper.createObjectNode();
         node.put("subId", subId);
         node.put("tableRef", truncate(tableRef, MAX_APP_ID));
@@ -240,12 +245,12 @@ public final class AuditGateway implements CommandAudit {
             bounded.put("rolesDropped", "oversize");
             detail = bounded.toString();
         }
-        recordSessionEvent(sessionId, userId, appId, "subscription.revoked", detail);
+        recordSessionEvent(sessionId, sourceIp, userId, appId, "subscription.revoked", detail);
     }
 
-    private void recordSessionEvent(final String sessionId, final String userId, final String appId,
-            final String action, final String detail) {
-        recordSecurityEvent(sessionId, userId, appId, action, AuditSeverity.INFO, detail);
+    private void recordSessionEvent(final String sessionId, final String sourceIp, final String userId,
+            final String appId, final String action, final String detail) {
+        recordSecurityEvent(sessionId, sourceIp, userId, appId, action, AuditSeverity.INFO, detail);
     }
 
     /**
@@ -253,10 +258,10 @@ public final class AuditGateway implements CommandAudit {
      * the sink fails. {@code audit.session.fallback} counts the degrade for every event written here,
      * not only session lifecycle (ADR-0044 D3).
      */
-    private void recordSecurityEvent(final String sessionId, final String userId, final String appId,
-            final String action, final AuditSeverity severity, final String detail) {
+    private void recordSecurityEvent(final String sessionId, final String sourceIp, final String userId,
+            final String appId, final String action, final AuditSeverity severity, final String detail) {
         final AuditEvent event = new AuditEvent(UUID.randomUUID(), nowMicros(), nowMicros(), userId,
-                sessionId, truncate(appId, MAX_APP_ID), action, severity, detail);
+                sessionId, sourceIp, truncate(appId, MAX_APP_ID), action, severity, detail);
         try {
             auditSink.writeSync(event);
         } catch (final RuntimeException sync) {
@@ -286,15 +291,16 @@ public final class AuditGateway implements CommandAudit {
      * and the endpoint writes this at most once per socket.
      *
      * @param sessionId the server-assigned session id
+     * @param sourceIp the source address of the socket that sent the refresh (ADR-0053 D5)
      * @param userId the session's authenticated subject
      * @param appId the server-derived application id; truncated to the {@code app_id} column width
      * @param reasonTag the refusal's reason tag ({@code TokenValidationException.Reason#tag()})
      */
-    public void recordTokenRefreshRejected(final String sessionId, final String userId, final String appId,
-            final String reasonTag) {
+    public void recordTokenRefreshRejected(final String sessionId, final String sourceIp, final String userId,
+            final String appId, final String reasonTag) {
         final ObjectNode detail = mapper.createObjectNode();
         detail.put("reason", reasonTag);
-        recordSecurityEvent(sessionId, userId, appId, "auth.refresh.rejected", AuditSeverity.WARNING,
+        recordSecurityEvent(sessionId, sourceIp, userId, appId, "auth.refresh.rejected", AuditSeverity.WARNING,
                 detail.toString());
     }
 
@@ -306,9 +312,10 @@ public final class AuditGateway implements CommandAudit {
      * @param windowStartMicros the window's start, in epoch microseconds
      * @param windowEndMicros the window's end, in epoch microseconds
      * @param byPhase the failure counts, keyed by phase and then by reason tag
+     * @param sources where the window's failures came from (ADR-0053 D6)
      */
     public void recordAuthFailureWindow(final long windowStartMicros, final long windowEndMicros,
-            final Map<String, Map<String, Long>> byPhase) {
+            final Map<String, Map<String, Long>> byPhase, final SourceSummary.Snapshot sources) {
         final ObjectNode detail = mapper.createObjectNode();
         detail.put("windowStartMicros", windowStartMicros);
         detail.put("windowEndMicros", windowEndMicros);
@@ -317,7 +324,23 @@ public final class AuditGateway implements CommandAudit {
             final ObjectNode counts = phases.putObject(phase);
             reasons.forEach(counts::put);
         });
-        recordSecurityEvent("", "", "", "auth.failure.window", AuditSeverity.WARNING, detail.toString());
+        // Bounded by construction: TOP entries of at most 64-character addresses, so the detail stays far
+        // under MAX_DETAIL however many sources the window saw.
+        final ObjectNode from = detail.putObject("sources");
+        from.put("distinct", sources.distinct());
+        if (sources.saturated()) {
+            from.put("saturated", true);
+        }
+        final ArrayNode top = from.putArray("top");
+        for (final SourceSummary.Entry entry : sources.top()) {
+            final ObjectNode row = top.addObject();
+            row.put("address", entry.address());
+            row.put("count", entry.count());
+            if (sources.saturated()) {
+                row.put("error", entry.error());
+            }
+        }
+        recordSecurityEvent("", "", "", "", "auth.failure.window", AuditSeverity.WARNING, detail.toString());
     }
 
     // ── CommandAudit bridge (security-critical sync path; preserves the ACK-gating disposition) ────
@@ -326,7 +349,7 @@ public final class AuditGateway implements CommandAudit {
     public Disposition captureSubmission(final Submission submission) {
         final AuditEvent event = new AuditEvent(
                 UUID.randomUUID(), nowMicros(), nowMicros(), submission.userId(), submission.sessionId(),
-                truncate(submission.appId(), MAX_APP_ID), "command.submit", AuditSeverity.INFO,
+                submission.sourceIp(), truncate(submission.appId(), MAX_APP_ID), "command.submit", AuditSeverity.INFO,
                 commandDetail(submission));
         try {
             auditSink.writeSync(event);
@@ -359,7 +382,7 @@ public final class AuditGateway implements CommandAudit {
         detail.put("routeId", outcome.routeId().toString());
         detail.put("result", outcome.result());
         auditSink.write(List.of(new AuditEvent(
-                UUID.randomUUID(), nowMicros(), nowMicros(), "", "", "", "command.outcome",
+                UUID.randomUUID(), nowMicros(), nowMicros(), "", "", "", "", "command.outcome",
                 AuditSeverity.INFO, detail.toString())));
     }
 
@@ -388,6 +411,7 @@ public final class AuditGateway implements CommandAudit {
      * recorded at WARNING while a served one is INFO.
      *
      * @param sessionId the server-assigned session id
+     * @param sourceIp the source address of the socket the outcome was written to (ADR-0053 D5)
      * @param userId the session's authenticated subject
      * @param appId the active application id; truncated to the {@code app_id} column width
      * @param subId the subscription the refresh named
@@ -396,14 +420,14 @@ public final class AuditGateway implements CommandAudit {
      * @param tableId the subscription's table, or empty if the subscription is unknown; truncated to
      *     128 characters
      */
-    public void recordRefresh(final String sessionId, final String userId, final String appId,
-            final int subId, final String outcome, final String tableId) {
+    public void recordRefresh(final String sessionId, final String sourceIp, final String userId,
+            final String appId, final int subId, final String outcome, final String tableId) {
         final long now = nowMicros();
         final ObjectNode detail = mapper.createObjectNode();
         detail.put("subId", subId);
         detail.put("outcome", outcome);
         detail.put("table", truncate(tableId, MAX_APP_ID));
-        auditSink.write(List.of(new AuditEvent(UUID.randomUUID(), now, now, userId, sessionId,
+        auditSink.write(List.of(new AuditEvent(UUID.randomUUID(), now, now, userId, sessionId, sourceIp,
                 truncate(appId, MAX_APP_ID), REFRESH_ACTION,
                 "REFRESH_OUTCOME_APPLIED".equals(outcome) ? AuditSeverity.INFO : AuditSeverity.WARNING,
                 detail.toString())));
@@ -418,12 +442,14 @@ public final class AuditGateway implements CommandAudit {
      * {@code action.unknown}, with the claimed id kept in the detail.
      *
      * @param sessionId the server-assigned session id
+     * @param sourceIp the source address of the socket the batch arrived on (ADR-0053 D5)
      * @param userId the session's authenticated subject
      * @param appId the session's application id; truncated to the {@code app_id} column width
      * @param events the client's batch; an empty batch writes nothing
      */
     public void recordActions(
             final String sessionId,
+            final String sourceIp,
             final String userId,
             final String appId,
             final List<ActionEvent> events) {
@@ -445,7 +471,7 @@ public final class AuditGateway implements CommandAudit {
             // The action id is truncated to the column bound; the detail self-bounds (see actionDetail), so
             // one over-length client event can't make the whole batch insert fail (and lose the good rows).
             batch.add(new AuditEvent(
-                    UUID.randomUUID(), e.getTsMicros(), serverTs, userId, sessionId,
+                    UUID.randomUUID(), e.getTsMicros(), serverTs, userId, sessionId, sourceIp,
                     truncate(appId, MAX_APP_ID),
                     known ? e.getAction() : ACTION_UNKNOWN, AuditSeverity.INFO,
                     actionDetail(e, known)));

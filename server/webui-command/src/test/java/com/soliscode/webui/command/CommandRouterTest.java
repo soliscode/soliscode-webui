@@ -56,7 +56,7 @@ class CommandRouterTest {
     }
 
     private CommandContext ctx(final Set<String> roles) {
-        return new CommandContext("sess-1", "trader-1", "market-app", roles, Map.of(), outbound);
+        return new CommandContext("sess-1", "203.0.113.9", "trader-1", "market-app", roles, Map.of(), outbound);
     }
 
     private static CommandFrame validFrame() {
@@ -77,6 +77,20 @@ class CommandRouterTest {
 
             router.submit(ctx(Set.of("trader")), validFrame()); // ungrouped ⇒ blank group id
             assertEquals("", audit.submissionGroupIds.get(1));
+        }
+    }
+
+    @Test
+    void carriesTheSocketSourceAddressIntoEverySubmissionAudit() {
+        // ADR-0053 D5: the command.submit row names the socket the command arrived on. Each of the router's
+        // three submission captures is reached: routed, duplicate (same correlation), and rejected.
+        final RecordingAudit audit = new RecordingAudit();
+        try (CommandRouter router = new CommandRouter(catalog, client, CommandAdmission.ALLOW_ALL, audit,
+                scheduler, 256, Runnable::run)) {
+            router.submit(ctx(Set.of("trader")), validFrame());
+            router.submit(ctx(Set.of("trader")), validFrame());
+            router.submit(ctx(Set.of()), new CommandFrame(1, 99L, "cmd.submit-order", FieldMap.empty(), ""));
+            assertEquals(List.of("203.0.113.9", "203.0.113.9", "203.0.113.9"), audit.submissionSources);
         }
     }
 
@@ -119,7 +133,7 @@ class CommandRouterTest {
         });
         final CommandRouter router = router(CommandAdmission.ALLOW_ALL);
         router.submit(
-                new CommandContext("sess-1", "trader-1", "market-app", Set.of("trader"), Map.of(), race),
+                new CommandContext("sess-1", "203.0.113.9", "trader-1", "market-app", Set.of("trader"), Map.of(), race),
                 validFrame());
 
         assertEquals(2, race.events.size(), "exactly ACK + terminal");
@@ -284,7 +298,8 @@ class CommandRouterTest {
             final ManualScheduler sch = new ManualScheduler();
             final CommandRouter router = new CommandRouter(catalog, cl, CommandAdmission.ALLOW_ALL,
                     new RecordingAudit(), sch, 256, Runnable::run);
-            final CommandContext context = new CommandContext("s", "u", "market-app", Set.of("trader"), Map.of(), out);
+            final CommandContext context = new CommandContext("s", "", "u", "market-app", Set.of("trader"), Map.of(),
+                    out);
             router.submit(context, CommandFrame.ungrouped(1, i, "cmd.submit-order",
                     FieldMap.builder().string("symbol", "X").int64("qty", 1).build()));
             final UUID route = cl.lastRouteId();
@@ -531,7 +546,7 @@ class CommandRouterTest {
     }
 
     private static CommandContext ctxWith(final CommandOutbound sink) {
-        return new CommandContext("sess-1", "trader-1", "market-app", Set.of("trader"), Map.of(), sink);
+        return new CommandContext("sess-1", "203.0.113.9", "trader-1", "market-app", Set.of("trader"), Map.of(), sink);
     }
 
     private static CommandFrame secondFrame() {
@@ -665,6 +680,7 @@ class CommandRouterTest {
         private final boolean throwOnCapture;
         private final List<String> outcomes = new ArrayList<>();
         private final List<String> submissionGroupIds = new ArrayList<>();
+        private final List<String> submissionSources = new ArrayList<>();
 
         RecordingAudit() {
             this(Disposition.DURABLE, false);
@@ -678,6 +694,7 @@ class CommandRouterTest {
         @Override
         public Disposition captureSubmission(final Submission submission) {
             submissionGroupIds.add(submission.groupId());
+            submissionSources.add(submission.sourceIp());
             if (throwOnCapture) {
                 throw new IllegalStateException("audit backend down");
             }

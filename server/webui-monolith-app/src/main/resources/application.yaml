@@ -17,6 +17,11 @@ server:
   # requests finish within the lifecycle timeout. Spring flips readiness to REFUSING_TRAFFIC at this
   # point, and the DrainState ContextClosedEvent hook flips the monolith's own readiness contributor.
   shutdown: graceful
+  # Explicit, so Spring Boot does not turn on `native` by itself on Kubernetes: X-Forwarded-For is NOT
+  # trusted and getRemoteAddr() — the audit's source address — is the TCP peer. Behind a reverse proxy,
+  # set `native` and narrow server.tomcat.remoteip.internal-proxies to the proxy (doc 11, ADR-0053 D2).
+  # `framework` is refused at boot (ForwardedHeaderPolicy).
+  forward-headers-strategy: none
 
 # Authentication (doc 09). The shipped default is FAIL-CLOSED: with no issuer configured every
 # session is denied. A real deployment sets webui.oidc.issuer (+ audience + jwks-uri) to validate

@@ -148,7 +148,7 @@ final class CommandRefreshIntegrationTest {
 
     private CountDownLatch send(final String commandId, final List<CommandEvent> events) {
         final CountDownLatch terminal = new CountDownLatch(1);
-        service.submit(new CommandContext("sess-1", "user-1", "it", Set.of(), Map.of(), event -> {
+        service.submit(new CommandContext("sess-1", "", "user-1", "it", Set.of(), Map.of(), event -> {
             events.add(event);
             if (!(event instanceof CommandEvent.Ack)) {
                 terminal.countDown();

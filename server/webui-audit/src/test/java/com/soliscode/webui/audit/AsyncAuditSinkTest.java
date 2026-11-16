@@ -59,7 +59,7 @@ class AsyncAuditSinkTest {
 
     private static AuditEvent event(final int i) {
         return new AuditEvent(
-                UUID.randomUUID(), i, i, "u", "s", "app", "action", AuditSeverity.INFO, "");
+                UUID.randomUUID(), i, i, "u", "s", "", "app", "action", AuditSeverity.INFO, "");
     }
 
     private static void awaitUntil(final BooleanSupplier condition, final long timeoutMs) {

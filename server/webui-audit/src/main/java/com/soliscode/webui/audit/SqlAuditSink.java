@@ -24,8 +24,8 @@ public final class SqlAuditSink implements AuditSink {
 
     private static final String INSERT =
             "INSERT INTO audit_event "
-                    + "(id, ts, server_ts, user_id, session_id, app_id, action, severity, detail_json) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                    + "(id, ts, server_ts, user_id, session_id, source_ip, app_id, action, severity, detail_json) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     private final JdbcTemplate jdbc;
 
@@ -63,6 +63,7 @@ public final class SqlAuditSink implements AuditSink {
             e.serverTsMicros(),
             orEmpty(e.userId()),
             orEmpty(e.sessionId()),
+            orEmpty(e.sourceIp()),
             orEmpty(e.appId()),
             e.action(),
             e.severity().name(),

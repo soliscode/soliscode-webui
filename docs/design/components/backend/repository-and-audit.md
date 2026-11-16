@@ -59,7 +59,7 @@ public interface AuditSink {
 }
 
 record AuditEvent(UUID id, long ts, long serverTs, String userId, String sessionId,
-                  String appId, String action, Severity severity, JsonNode detail) {}
+                  String sourceIp, String appId, String action, Severity severity, JsonNode detail) {}
 ```
 
 ## Internal design
@@ -89,7 +89,9 @@ enforcement mechanism for "standard SQL", not a style guideline.
 ### Audit pipeline (`webui-audit`)
 
 **SQL sink schema** (doc 10): single append-only table
-`audit_event(id, ts, server_ts, user_id, session_id, app_id, action, severity, detail_json)` —
+`audit_event(id, ts, server_ts, user_id, session_id, source_ip, app_id, action, severity, detail_json)`
+(`source_ip` since V5, ADR-0053: `''` when there is no one socket, `invalid` when the container's value
+is not an IP literal) —
 **time-partitioned** via declarative partitioning on PostgreSQL (monthly partitions, created
 ahead by the retention job); plain table on H2 (dev scale). No updates, no deletes except
 retention; indexes on `(server_ts)`, `(user_id, server_ts)`, `(session_id)`.
@@ -124,7 +126,8 @@ anyone, so a row per attempt would be the attacker's to multiply. A sync row cos
 connection, and an async one competes for the buffer every other event shares. So failed HELLOs are
 **counted per refusal**, in `swp.handshake.refused` and `auth.failures`, which are never rate-limited.
 They are **audited once per window**: one sync `auth.failure.window` row (default 60 s, per instance)
-holding counts by phase and reason. A refused *token refresh* comes from a session that already has an
+holding counts by phase and reason, and its sources (ADR-0053 D6: a bounded Space-Saving summary, the
+top five addresses and how many distinct ones). A refused *token refresh* comes from a session that already has an
 identity, so it is still written per event (`auth.refresh.rejected`, sync), at most once per socket.
 
 **Retention jobs**: scheduled (per service instance, lease-guarded so one runs): drop audit

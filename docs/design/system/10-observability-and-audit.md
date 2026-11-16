@@ -104,7 +104,8 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
   intent) — only the explicit link/unlink is audited. Events are `{ts, windowId, panelId, action,
   detail}` — batched into `ACTION_LOG` frames (lowest-priority lane, ≤ 1 batch/s, local ring buffer
   with bounded loss-on-crash).
-- **Server enrichment**: session id, user id, roles, client IP, server receive time, app/version.
+- **Server enrichment**: session id, user id, roles, the socket's source address (`source_ip`,
+  ADR-0053), server receive time, app/version.
   Server-originated audit events (auth, authorization denials, command routing with outcome,
   metadata publishes, rate-limit hits) join the same stream.
 - **Session lifecycle is server-originated, not client-reported.** `session.start` is written on the
@@ -115,7 +116,9 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
 - **Auth failures (ADR-0044).** `auth.failure.window` is written once per window in which any auth failure (HELLO or
   refresh) was counted:
   severity WARNING, with no identity (there is none before authentication) and
-  `detail: {windowStartMicros, windowEndMicros, byPhase:{hello|refresh:{reason:count}}}`.
+  `detail: {windowStartMicros, windowEndMicros, byPhase:{hello|refresh:{reason:count}},
+  sources:{distinct, top:[{address, count, error?}], saturated?}}` (ADR-0053 D6: a Space-Saving summary of
+  1024 counters per window, so a heavy hitter is never crowded out; the top five recorded).
   `auth.refresh.rejected` is written per refused token refresh, with the session's identity and
   `detail: {reason}`. Both go on the sync path; `audit.session.fallback` counts a degrade of either.
 - **`ACTION_LOG` action ids are allow-listed** (the audit twin of the `CLIENT_METRICS` catalog): a client

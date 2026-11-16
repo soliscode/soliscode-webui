@@ -88,6 +88,35 @@ Application Definitions promote through the same pipeline as code (version-contr
 published via the Metadata Service API) with environment-specific source configs resolved by
 placeholders (doc 07).
 
+## Client addresses behind a proxy
+
+Audit rows record the socket's source address (ADR-0053), which is the upgrade request's
+`getRemoteAddr()`. The monolith ships `server.forward-headers-strategy: none`, set explicitly so that
+Spring Boot does not switch to `native` by itself on Kubernetes: `X-Forwarded-For` is not trusted, and
+behind a proxy every row records the proxy's address. Without an ingress, a Kubernetes Service with
+`externalTrafficPolicy: Cluster` SNATs, so the address is a node's. A deployment behind a reverse proxy
+or ingress sets (or `SERVER_FORWARDHEADERSSTRATEGY=native` and
+`SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES`):
+
+```yaml
+server:
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      internal-proxies: 10.0.0.5/32   # the proxy's addresses only: CIDR, or a regex if no '/'
+```
+
+`internal-proxies` defaults to every private, loopback, link-local and CGNAT range. Left at that, any
+in-cluster peer can write the address it is recorded under, so narrow it to the proxy; the server
+WARNs at boot when a valve is installed and `internal-proxies` was never set. Every hop of a chain (CDN → load balancer → ingress) must
+match it. Trust is on whenever the valve is installed: `native`, **or** any
+`server.tomcat.remoteip.*-header` property, whatever the strategy (setting `protocol-header` to get
+`X-Forwarded-Proto` back turns on `X-Forwarded-For` too). The boot check inspects the installed valve,
+not the property. `framework` (Spring's `ForwardedHeaderFilter`) is refused at boot: it takes the
+leftmost `X-Forwarded-For` value from anyone. A proxy that
+appends to a client-sent `X-Forwarded-For` is fine: the valve takes the rightmost address that is not a
+trusted proxy, which is the one the proxy appended.
+
 ## Security headers (the reverse proxy's job)
 
 doc 09 §Server-side hardening requires the app shell to be served with a strict CSP. **In the

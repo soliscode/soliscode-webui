@@ -170,11 +170,9 @@ final class ResumableSession {
      * enumerating a directory nobody is looking at.
      */
     private final Map<Integer, TableScope> scopes = new ConcurrentHashMap<>();
-    // SUBSCRIBE rate token-bucket (touched only on the single-threaded message path).
-    private double subscribeTokens;
-    private double refreshTokens;
-    private long lastRefreshRefillNanos = System.nanoTime();
-    private long lastRefillNanos;
+    // SUBSCRIBE and manual-REFRESH rate buckets (touched only on the single-threaded message path).
+    private final RateBucket subscribeTokens;
+    private final RateBucket refreshTokens;
     private final MarketDataBackend backend;
     private final SwpCodec codec = new SwpCodec();
     private final AtomicLong seq = new AtomicLong(0);
@@ -192,8 +190,7 @@ final class ResumableSession {
     // SHA-256 of the whole definition, all spent BEFORE a servicer is reached — so the only place a
     // bound bites is before the filter, and an in-flight slot cannot refuse the request a user
     // actually wants (the newest one) without inverting the client's own supersession rule.
-    private double actionParamsTokens = ACTION_PARAMS_PER_SECOND;
-    private long actionParamsRefillNanos = System.nanoTime();
+    private final RateBucket actionParamsTokens = new RateBucket(() -> ACTION_PARAMS_PER_SECOND);
     private volatile @Nullable ActionParamsService actionParams;   // null: this deployment services none
     // Per-subscription column types, so a SUBSCRIBE_UPDATE can recompile its user filter (tables.md T8).
     private final Map<Integer, Map<String, FieldType>> subFieldTypes = new ConcurrentHashMap<>();
@@ -293,9 +290,8 @@ final class ResumableSession {
         this.roles = principal.roles();
         this.authorizer = resourceAuthorizer;
         this.limits = sessionLimits;
-        this.subscribeTokens = sessionLimits.subscribesPerSecond();
-        this.refreshTokens = sessionLimits.refreshesPerSecond();
-        this.lastRefillNanos = System.nanoTime();
+        this.subscribeTokens = new RateBucket(sessionLimits::subscribesPerSecond);
+        this.refreshTokens = new RateBucket(sessionLimits::refreshesPerSecond);
         this.backend = dataBackend;
         this.resumeBuffer = new ResumeBuffer(bufferFrames, bufferBytes);
         this.conflation = new ConflationScheduler(this::onConflatedFlush);
@@ -348,8 +344,11 @@ final class ResumableSession {
         this.claims = newClaims;
         // UNCONDITIONAL since #233 (it was `if (changed)`): the answer can move without the roles moving,
         // because a republish changes what a subscription READS. `changed` is now only the #68 nudge.
+        // The caller's runIfCurrent holds lifecycleLock and this socket is bound: the address is the
+        // decision's, read under the same lock (ADR-0053 D5).
+        final String decidedFor = boundAddress();
         final SubscriptionSweep.Dropped dropped = dropForbiddenSubscriptions();
-        rejects.unauthorized(dropped.forbidden(), dropped.decidedUnder());
+        rejects.unauthorized(dropped.forbidden(), dropped.decidedUnder(), decidedFor);
         // Emission side differs from rebindAndReauthorize: this takes no lock itself and its caller
         // wraps it in `runIfCurrent`, so both emissions are INSIDE lifecycleLock. Pre-existing (the
         // unauthorized one always ran here), stated rather than called symmetric.
@@ -371,6 +370,9 @@ final class ResumableSession {
             final SessionClaimValues newClaims, final int negotiatedMinor) {
         final SubscriptionSweep.Dropped dropped;
         final List<DroppedSub> stale;
+        // The sweep runs while `this.socket` is null, deciding for the NEW socket: its address, not the
+        // old one's (ADR-0053 D5). Read from the socket in hand, so no later rebind can change it.
+        final String decidedFor = SourceAddress.of(newSocket);
         synchronized (lifecycleLock) {
             if (closed) {
                 return false; // torn down concurrently: the caller starts a fresh session
@@ -410,7 +412,7 @@ final class ResumableSession {
             stale = List.copyOf(queued);
             pendingStaleRejects.clear();
         }
-        rejects.unauthorized(dropped.forbidden(), dropped.decidedUnder());
+        rejects.unauthorized(dropped.forbidden(), dropped.decidedUnder(), decidedFor);
         rejects.stale(stale);
         return true;
     }
@@ -494,13 +496,15 @@ final class ResumableSession {
      */
     void reauthorizeNow() {
         final SubscriptionSweep.Dropped dropped;
+        final String decidedFor;
         synchronized (lifecycleLock) {
             if (closed || !bound) {
                 return;
             }
+            decidedFor = boundAddress(); // under the deciding lock, like decidedUnder (ADR-0053 D5)
             dropped = sweep.run();
         }
-        rejects.unauthorized(dropped.forbidden(), dropped.decidedUnder());
+        rejects.unauthorized(dropped.forbidden(), dropped.decidedUnder(), decidedFor);
     }
 
     /**
@@ -540,6 +544,12 @@ final class ResumableSession {
     boolean attached() {
         final Session sock = this.socket;
         return bound && !closed && sock != null && sock.isOpen();
+    }
+
+    /** The bound socket's source address, or {@code ""} while detached. Callers hold {@code lifecycleLock}. */
+    private String boundAddress() {
+        final Session sock = this.socket;
+        return sock == null ? "" : SourceAddress.of(sock);
     }
 
     /**
@@ -973,7 +983,11 @@ final class ResumableSession {
 
     /** Writes already-encoded bytes to the bound socket; a no-op while detached (buffer only). */
     private void writeBytes(final byte[] bytes) {
-        final Session sock = this.socket;
+        writeTo(this.socket, bytes);
+    }
+
+    /** Write to {@code sock}, read by the caller; nothing if it is null or closed. */
+    private void writeTo(final @Nullable Session sock, final byte[] bytes) {
         if (sock == null || !sock.isOpen()) {
             return;
         }
@@ -1118,7 +1132,7 @@ final class ResumableSession {
         }
         // Rate limit (doc 09) BEFORE the (more expensive) filter compile, so invalid-filter attempts
         // still consume a token and can't bypass the SUBSCRIBE limiter.
-        if (!allowSubscribe()) {
+        if (!subscribeTokens.tryTake()) {
             rejectLimit(subId, "subscribe rate exceeded");
             return;
         }
@@ -1456,12 +1470,7 @@ final class ResumableSession {
      * request is indistinguishable from a lost one, and the client would sit on it until its deadline.
      */
     boolean admitActionParams(final Session src, final long correlation, final long tenure) {
-        final long now = System.nanoTime();
-        actionParamsTokens = Math.min(ACTION_PARAMS_PER_SECOND, actionParamsTokens
-                + (now - actionParamsRefillNanos) / 1e9 * ACTION_PARAMS_PER_SECOND);
-        actionParamsRefillNanos = now;
-        if (actionParamsTokens >= 1.0) {
-            actionParamsTokens -= 1.0;
+        if (actionParamsTokens.tryTake()) {
             return true;
         }
         replyActionParamsError(src, correlation, tenure, "ACTION_PARAMS_RATE_LIMITED",
@@ -1582,7 +1591,7 @@ final class ResumableSession {
             replyRefreshed(subId, correlation, RefreshOutcome.REFRESH_OUTCOME_NOT_READY);
             return;
         }
-        if (!allowRefresh() || !backend.allowManualRefresh(scope)) {
+        if (!refreshTokens.tryTake() || !backend.allowManualRefresh(scope)) {
             replyRefreshed(subId, correlation, RefreshOutcome.REFRESH_OUTCOME_RATE_LIMITED);
             return;
         }
@@ -1642,11 +1651,16 @@ final class ResumableSession {
      */
     private void replyRefreshed(final int subId, final long correlation, final RefreshOutcome outcome) {
         final Refreshed frame = Refreshed.newBuilder().setOutcome(outcome).build();
+        final String writtenTo;
         synchronized (sendLock) {
-            if (!attached()) {
+            // The socket is read ONCE: written to, and its address recorded, so the row names the socket
+            // the outcome went to even if a rebind swaps `this.socket` meanwhile (ADR-0053 D5).
+            final Session sock = this.socket;
+            if (sock == null || !bound || closed || !sock.isOpen()) { // attached(), on the same read
                 return;
             }
-            writeBytes(codec.encodeProto(new SwpFrame(seq.incrementAndGet(),
+            writtenTo = SourceAddress.of(sock);
+            writeTo(sock, codec.encodeProto(new SwpFrame(seq.incrementAndGet(),
                     MsgType.MSG_TYPE_REFRESHED, subId, correlation, frame)));
         }
         frameMetrics.recordOut(MsgType.MSG_TYPE_REFRESHED);
@@ -1656,35 +1670,9 @@ final class ResumableSession {
         final AuditGateway audit = AuditGateway.instance();
         final MetadataService metadata = MetadataService.instance();
         if (audit != null) {
-            audit.recordRefresh(sessionId, subject, metadata == null ? "" : metadata.activeAppId(),
+            audit.recordRefresh(sessionId, writtenTo, subject, metadata == null ? "" : metadata.activeAppId(),
                     subId, outcome.name(), subTableRefs.getOrDefault(subId, ""));
         }
-    }
-
-    /** Token bucket for manual refreshes; false when one must be throttled (slice 4d). */
-    private boolean allowRefresh() {
-        final double rate = limits.refreshesPerSecond();
-        final long now = System.nanoTime();
-        refreshTokens = Math.min(rate, refreshTokens + (now - lastRefreshRefillNanos) / 1e9 * rate);
-        lastRefreshRefillNanos = now;
-        if (refreshTokens >= 1.0) {
-            refreshTokens -= 1.0;
-            return true;
-        }
-        return false;
-    }
-
-    /** Token bucket (capacity = configured subscribes/sec); false when a SUBSCRIBE must be throttled. */
-    private boolean allowSubscribe() {
-        final double rate = limits.subscribesPerSecond();
-        final long now = System.nanoTime();
-        subscribeTokens = Math.min(rate, subscribeTokens + (now - lastRefillNanos) / 1e9 * rate);
-        lastRefillNanos = now;
-        if (subscribeTokens >= 1.0) {
-            subscribeTokens -= 1.0;
-            return true;
-        }
-        return false;
     }
 
     void onSubscribeUpdate(final int subId, final SubscribeUpdate update) {

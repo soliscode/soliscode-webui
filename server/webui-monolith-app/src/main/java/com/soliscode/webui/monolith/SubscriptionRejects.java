@@ -49,7 +49,7 @@ record SubscriptionRejects(Emit send, String sessionId, String subject) {
      * {@code recordSubscriptionRevoked} never throws (it catches its own sink failures). The gateway is
      * null only before startup, and the app id comes from the metadata service singleton.
      */
-    void unauthorized(final List<DroppedSub> dropped, final Set<String> decidedUnder) {
+    void unauthorized(final List<DroppedSub> dropped, final Set<String> decidedUnder, final String decidedFor) {
         if (dropped.isEmpty()) {
             return;
         }
@@ -59,10 +59,12 @@ record SubscriptionRejects(Emit send, String sessionId, String subject) {
         // The roles the DECISION used, handed in rather than re-read here: this runs after the deciding
         // lock was released, so a TOKEN_REFRESH landing in between would otherwise make the audit record
         // roles that are not the roles the denial was computed from — possibly ones that would now pass.
+        // `decidedFor`, the socket's address, is handed in for the same reason (ADR-0053 D5).
         final Set<String> held = decidedUnder;
         for (final DroppedSub d : dropped) {
             if (audit != null) {
-                audit.recordSubscriptionRevoked(sessionId, subject, appId, d.subId(), d.tableRef(), held);
+                audit.recordSubscriptionRevoked(sessionId, decidedFor, subject, appId, d.subId(), d.tableRef(),
+                        held);
             }
             LOG.info("SWP forced subscription drop: session={} subject={} subId={} table={} roles={}",
                     sessionId, subject, d.subId(), d.tableRef(), held);

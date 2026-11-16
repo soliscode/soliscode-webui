@@ -87,7 +87,7 @@ import com.soliscode.webui.workspace.Workspace;
  * from their {@code instance()} holders ({@link MarketDataBackend}, {@link AuthService},
  * {@link SessionManager}).
  */
-@ServerEndpoint("/swp")
+@ServerEndpoint(value = "/swp", configurator = SourceAddress.Handshake.class)
 public final class SwpEndpoint {
 
     /**
@@ -130,6 +130,11 @@ public final class SwpEndpoint {
     /** This connection's session: null until the handshake, which sets it before {@link #handshaken}. */
     private @Nullable ResumableSession session;
     private String clientApp = "";
+    /**
+     * This connection's source address (ADR-0053 D5), read once at {@link #onOpen}: one endpoint per
+     * connection, so every row this endpoint writes names the socket its frame arrived on.
+     */
+    private String sourceAddress = "";
     /** Read by onError, which the container may call on another thread; only ever goes false → true. */
     private volatile boolean handshaken;
     /** Malformed frames this socket sent after its handshake; {@code @OnMessage} is single-threaded. */
@@ -189,6 +194,7 @@ public final class SwpEndpoint {
      */
     @OnOpen
     public void onOpen(final Session newSocket) {
+        this.sourceAddress = SourceAddress.of(newSocket);
         final MarketDataBackend backend = MarketDataBackend.instance();
         final AuthService auth = AuthService.instance();
         final SessionManager sessions = SessionManager.instance();
@@ -404,8 +410,9 @@ public final class SwpEndpoint {
                     "malformed command frame", List.of()));
             return;
         }
-        final CommandContext context = new CommandContext(session().sessionId(), principal().subject(),
-                trustedAppId(), principal().roles(), Map.of(), event -> emitCommand(subId, event));
+        final CommandContext context = new CommandContext(session().sessionId(), sourceAddress,
+                principal().subject(), trustedAppId(), principal().roles(), Map.of(),
+                event -> emitCommand(subId, event));
         commands.submit(context, parsed);
     }
 
@@ -417,8 +424,8 @@ public final class SwpEndpoint {
     private void onActionLog(final SwpFrame frame) {
         final AuditGateway gateway = AuditGateway.instance();
         if (gateway != null && frame.payload() instanceof final ActionLog actionLog) {
-            gateway.recordActions(session().sessionId(), principal().subject(), trustedAppId(),
-                    actionLog.getEventsList());
+            gateway.recordActions(session().sessionId(), sourceAddress, principal().subject(),
+                    trustedAppId(), actionLog.getEventsList());
         }
     }
 
@@ -491,7 +498,7 @@ public final class SwpEndpoint {
             // checked. Escaped and bounded, on the one budgeted line this refusal costs (#264).
             final AuthFailureLedger ledger = AuthFailureLedger.instance();
             if (ledger != null) {
-                ledger.authFailed(Metrics.PHASE_HELLO, e.reason());
+                ledger.authFailed(Metrics.PHASE_HELLO, e.reason(), sourceAddress);
             }
             refuse(src, Refusal.UNAUTHENTICATED, e.getMessage());
             return;
@@ -524,7 +531,8 @@ public final class SwpEndpoint {
         // path, which is what recordSessionStart uses.
         final AuditGateway startGateway = AuditGateway.instance();
         if (startGateway != null) {
-            startGateway.recordSessionStart(created.sessionId(), authenticated.subject(), trustedAppId());
+            startGateway.recordSessionStart(created.sessionId(), sourceAddress, authenticated.subject(),
+                    trustedAppId());
         }
         // The client label is diagnostic only (which client build connected) — server-side state is scoped
         // by trustedAppId(), never by this. Logged so the distinction is visible when they disagree.
@@ -946,7 +954,7 @@ public final class SwpEndpoint {
             final AuditGateway gateway = AuditGateway.instance();
             final AuthPrincipal who = principal;
             if (gateway != null && who != null) {
-                gateway.recordSessionEnd(current.sessionId(), who.subject(), trustedAppId(),
+                gateway.recordSessionEnd(current.sessionId(), sourceAddress, who.subject(), trustedAppId(),
                         reason.isBlank() ? "bye" : reason);
             }
             services().sessions().unregister(current);
@@ -1033,12 +1041,12 @@ public final class SwpEndpoint {
         refreshRejected = true;
         final AuthFailureLedger ledger = AuthFailureLedger.instance();
         if (ledger != null) {
-            ledger.authFailed(Metrics.PHASE_REFRESH, reason);
+            ledger.authFailed(Metrics.PHASE_REFRESH, reason, sourceAddress);
         }
         final AuditGateway gateway = AuditGateway.instance();
         if (gateway != null) {
-            gateway.recordTokenRefreshRejected(session().sessionId(), principal().subject(), trustedAppId(),
-                    reason.tag());
+            gateway.recordTokenRefreshRejected(session().sessionId(), sourceAddress, principal().subject(),
+                    trustedAppId(), reason.tag());
         }
     }
 
