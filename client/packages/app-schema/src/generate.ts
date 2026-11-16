@@ -17,6 +17,7 @@
  */
 import {
   COLUMN_TYPES,
+  parseCoreViewType,
   parsePackDeclaration,
   type PackDeclaration,
   type ViewTypeDeclaration,
@@ -28,6 +29,8 @@ import { valueSchema, type Schema } from './values.js';
 export interface SchemaInputs {
   /** The settings each CORE view type consumes, by type (`metadata/vectors/view-types/consumed-settings.json`). */
   readonly coreConsumedSettings: Readonly<Record<string, readonly string[]>>;
+  /** The DECLARED core view types, raw `{ since, declaration }` entries (`core-view-types.json`, ADR-0052). */
+  readonly coreViewTypes: readonly unknown[];
   /** Raw `pack.json` declarations of every pack the deployment installs. */
   readonly packs: readonly unknown[];
 }
@@ -155,17 +158,45 @@ export function appDefinitionSchema(inputs: SchemaInputs): Record<string, unknow
       packs.push(parsed.declaration);
     }
   });
+  const declaredTypes: ViewTypeDeclaration[] = [];
+  inputs.coreViewTypes.forEach((raw, i) => {
+    const parsed = parseCoreViewType(raw);
+    if (parsed.viewType === undefined) {
+      problems.push(
+        `declared core view type #${String(i + 1)}: ${parsed.errors.map((e) => `${e.path} ${e.message}`).join('; ')}`
+      );
+    } else {
+      declaredTypes.push(parsed.viewType.declaration);
+    }
+  });
   if (problems.length > 0) {
     throw new SchemaInputError(problems.join('\n'));
   }
   const coreTypes = Object.keys(inputs.coreConsumedSettings);
   const packTypes = packs.flatMap((p) => [...p.viewTypes.values()]);
   const { root, defs } = describedDocument({
-    viewTypes: [...coreTypes, ...packTypes.map((vt) => vt.type)],
+    viewTypes: [
+      ...coreTypes,
+      ...declaredTypes.map((vt) => vt.type),
+      ...packTypes.map((vt) => vt.type),
+    ],
     columnTypes: COLUMN_TYPES,
+    declaredOptions: declaredTypes.map((vt) => ({
+      type: vt.type,
+      options: vt.options.map((o) => ({
+        id: o.id,
+        ...(o.title !== undefined ? { title: o.title } : {}),
+      })),
+    })),
   });
   const rules: Schema[] = [
     ...coreTypes.map((t) => coreViewRule(t, inputs.coreConsumedSettings[t] ?? [])),
+    // A declared core type takes the pack rule, and publish refuses its `commands` (ADR-0052 D2/D3).
+    // Below its `since` publish refuses the type outright, so this is never stricter there.
+    ...declaredTypes.map((vt) => {
+      const rule = packViewRule(vt) as { if: Schema; then: Record<string, unknown> };
+      return { ...rule, then: { ...rule.then, not: { required: ['commands'] } } };
+    }),
     ...packTypes.map(packViewRule),
   ];
   const settings = root.properties?.['settings'] as Described;

@@ -212,6 +212,14 @@ const CLAIMED: Record<string, string> = {
   '#299 commands not an object': '/panels/0/view/commands',
   'on a virtual table whose schema is not given, slot COLUMNS are not checked but slot NAMES still are':
     '/panels/0/view/bind',
+  // A declared core type takes the pack closures, and refuses `commands` (ADR-0052 D2).
+  'kpi: the value slot is required': '/panels/0/view/bind',
+  'kpi: a slot it does not declare': '/panels/0/view/bind',
+  'kpi: an option it does not declare': '/panels/0/view/config',
+  'kpi: an option value outside its bounds': '/panels/0/view/config/trendPoints',
+  'kpi: an enum option value it does not list': '/panels/0/view/config/change',
+  'kpi: a settingDefaults entry (the type consumes no setting)': '/panels/0/view/settingDefaults',
+  'kpi: commands (a core view sends through its own config)': '/panels/0/view',
 };
 
 describe('the closures reject what the server rejects, where it does', () => {
@@ -380,9 +388,15 @@ describe('no pack is built in; a deployment composes finance like any pack (ADR-
   });
   const BIND = { time: 'barStart', open: 'open', high: 'high', low: 'low', close: 'close' };
 
-  it('the published schema offers only the core view types', () => {
+  it('the published schema offers only the core view types, declared ones included (ADR-0052)', () => {
     const view = (schemaFor([])['$defs'] as Record<string, Described>)['view'];
-    expect(view?.properties?.['type']?.examples).toEqual(['table', 'chart', 'form', 'record']);
+    expect(view?.properties?.['type']?.examples).toEqual([
+      'table',
+      'chart',
+      'form',
+      'record',
+      'kpi',
+    ]);
   });
 
   it('composed with the checked-in finance declaration, it offers and checks the candlestick', () => {

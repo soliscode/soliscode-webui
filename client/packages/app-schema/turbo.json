@@ -6,7 +6,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "../../../tools/client-version/client-version.mjs",
-        "../../../metadata/vectors/view-types/consumed-settings.json"
+        "../../../metadata/vectors/view-types/consumed-settings.json",
+        "../../../metadata/vectors/view-types/core-view-types.json"
       ]
     }
   }
