@@ -3,6 +3,7 @@
 **Status**: Accepted (design gate: 6 rounds, stand-in reviewer; Codex review owed)
 **Issue**: [#270](https://gitlab.com/soliscode/soliscode-webui/-/issues/270)
 **Release scope**: [16-first-public-release.md](../system/16-first-public-release.md)
+**Amended by** [ADR-0052](adr-0052-declared-core-view-types.md) (#278): a NEW core view type may be declared like a pack type and mount on `PanelContext` only, with `bind` and `config` (D4, D5), and its name is a reserved pack id (D2).
 **Amended by** [ADR-0048](adr-0048-pack-panel-commands.md) (#299): a view type may declare command
 intents, a pack view may map them to the application's commands, and contract 2's `PanelContext2` adds
 `commands` (contracts 1 and 2 are both accepted). It also REDEFINES the contract number (D4, "Version"

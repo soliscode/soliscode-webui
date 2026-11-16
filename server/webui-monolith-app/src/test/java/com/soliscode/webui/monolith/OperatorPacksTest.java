@@ -43,7 +43,7 @@ class OperatorPacksTest {
         assertEquals("probe-abc123.js", probe.bundle());
         assertNull(probe.problem());
         final ViewTypeCatalog catalog = ViewTypeConfiguration.load(packs);
-        assertNotNull(catalog.packType("probe.list"));
+        assertNotNull(catalog.declaredType("probe.list"));
         // Nothing else: no pack is on the classpath (ADR-0046 D5).
         assertEquals(List.of("probe"), List.copyOf(catalog.packIds()));
     }

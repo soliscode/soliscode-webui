@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import { bindingProblem, parsePackDeclaration, type ColumnType } from '@soliscode/panel-sdk';
 
+import { coreViewTypes } from './core-view-types.js';
 import { panelSettingDefaults, panelViews, parseAppModel } from './interpreter.js';
 
 const FIXTURE = join(
@@ -34,6 +35,8 @@ interface ViewCase {
     commands?: Record<string, { command: string; bind: Record<string, string> }>;
     /** The view's own command: absent on every pack view, since only a form reads one (#290). */
     command?: string;
+    /** A declared core view at or above its `since` (ADR-0052 D4); absent otherwise. */
+    coreDeclared?: boolean;
   };
 }
 
@@ -76,6 +79,7 @@ describe('pack-view vectors (shared with Java)', () => {
       expect(view?.settingDefaults).toEqual(c.client.settingDefaults);
       expect(commandsOf(view)).toEqual(c.client.commands);
       expect(view?.command).toBe(c.client.command);
+      expect(view?.coreDeclared).toBe(c.client.coreDeclared);
       const defaults = panelSettingDefaults(model.panels).get(panelId);
       expect(Object.fromEntries(defaults ?? [])).toEqual(c.client.panelDefaults);
     });
@@ -99,7 +103,13 @@ describe('pack-view vectors (shared with Java)', () => {
     const model = parseAppModel(JSON.stringify(c.metadata));
     const [, panel] = [...model.panels.entries()][0] ?? [];
     const view = panel === undefined ? undefined : panelViews(panel)[0];
-    const viewType = view === undefined ? undefined : declaration?.viewTypes.get(view.type);
+    // A declared core view's declaration is the framework's (ADR-0052): the same D8 rule applies.
+    const core = coreViewTypes().find((t) => t.declaration.type === view?.type)?.declaration;
+    const viewType =
+      view === undefined
+        ? undefined
+        : (declaration?.viewTypes.get(view.type) ??
+          (view.coreDeclared === true ? core : undefined));
     const table = view?.table === undefined ? undefined : model.tables.get(view.table);
     const bindRefused = (c.server.errorsContain ?? []).some((e) =>
       BIND_ERRORS.some((b) => e.includes(b))

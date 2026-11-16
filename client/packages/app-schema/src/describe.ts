@@ -374,7 +374,7 @@ const document: Described = obj(
     $schema: leaf('This schema, for editors. Publish ignores it.'),
     metadataVersion: leaf(
       'The document format version, `1.<minor>` (doc 07 §Versioning). Publish refuses one it does not know.',
-      ['1.31']
+      ['1.32']
     ),
     app: obj('The application.', {
       id: leaf('The application id.'),
@@ -621,6 +621,8 @@ const document: Described = obj(
 export function describedDocument(examples: {
   viewTypes: readonly string[];
   columnTypes: readonly string[];
+  /** Each DECLARED core type's options (ADR-0052), described under `config` beside the core keys. */
+  declaredOptions?: readonly { type: string; options: readonly { id: string; title?: string }[] }[];
 }): { root: Described; defs: Record<string, Described> } {
   const typed = (node: Described, list: readonly string[]): Described => ({
     ...node,
@@ -629,9 +631,23 @@ export function describedDocument(examples: {
   const v = view as { properties: Record<string, Described> };
   const t = (document.properties?.['tables']?.items as Described).properties;
   const column = (t?.['columns']?.items as { properties: Record<string, Described> }).properties;
+  const config = v.properties['config'] ?? {};
+  const declared: Record<string, Described> = {};
+  for (const { type, options } of examples.declaredOptions ?? []) {
+    for (const o of options) {
+      // A key a core config already describes keeps its description; this layer constrains nothing.
+      if (config.properties?.[o.id] === undefined && declared[o.id] === undefined) {
+        declared[o.id] = leaf(`A ${type} view: ${o.title ?? o.id}.`);
+      }
+    }
+  }
   const withView: Described = {
     ...view,
-    properties: { ...v.properties, type: typed(v.properties['type'] ?? {}, examples.viewTypes) },
+    properties: {
+      ...v.properties,
+      type: typed(v.properties['type'] ?? {}, examples.viewTypes),
+      config: { ...config, properties: { ...config.properties, ...declared } },
+    },
   };
   const tables = document.properties?.['tables'] as Described;
   const tableItem = tables.items as Described;

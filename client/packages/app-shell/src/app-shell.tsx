@@ -214,6 +214,7 @@ import {
 import { mountPackView, renderProblem } from './pack-view.js';
 import { PortalOutlet } from './portal-boundary.js';
 import { followPackSettings, startPackIndex, windowPacks, withPackSettings } from './packs.js';
+import { withCorePanels } from './core-view-types.js';
 import {
   MAIN_WINDOW_KEY,
   parseWorkspace,
@@ -386,6 +387,9 @@ export interface AppShellProps {
   packIndex?: string | false;
 }
 
+/** The window's pack registry with the declared core types answered first (ADR-0052 D4). */
+const corePanelRegistry = withCorePanels(windowPacks);
+
 /**
  * True when a panel's layout tree contains a `chart` view. Such panels open keep-alive (stay mounted
  * while hidden) so the chart pauses painting instead of being torn down + re-subscribed on every tab
@@ -395,7 +399,9 @@ function panelHasChart(panel: PanelModel): boolean {
   const has = (node: LayoutNode): boolean =>
     node.kind === 'view'
       ? // A pack view keeps its history buffers the same way a chart does (#273).
-        node.view.type === 'chart' || isPackViewType(node.view.type)
+        node.view.type === 'chart' ||
+        isPackViewType(node.view.type) ||
+        node.view.coreDeclared === true
       : node.children.some((child) => has(child.node));
   return has(panel.layout);
 }
@@ -1209,15 +1215,15 @@ function mountViewContent(
       () => {}
     );
   }
-  if (isPackViewType(view.type)) {
-    // A panel pack's view type (ADR-0045, #273): mounted from metadata alone, with only the public
+  if (isPackViewType(view.type) || view.coreDeclared === true) {
+    // A panel pack's view type (ADR-0045, #273), or a declared core type (ADR-0052, #278): mounted from metadata alone, with only the public
     // contract. An unknown pack, an unbound slot or a pack that fails is a problem shown in the panel.
     const host = makeHost(viewKey);
     // The services read the tracker per call, so a send while disconnected is `not-sent` (ADR-0048 D3),
     // rather than the mount losing its commands for good when it happened to mount disconnected.
     const commandServices = packCommandServices(editing, viewKey);
     const mounted = mountPackView(contentHost, view, {
-      registry: windowPacks,
+      registry: corePanelRegistry,
       connection,
       frames,
       theme: { tokens: () => theme.tokens(), onChange: (cb) => theme.onChange(cb) },

@@ -22,6 +22,7 @@ import {
 } from '@soliscode/panel-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { withCorePanels } from './core-view-types.js';
 import type { ViewModel } from './interpreter.js';
 import type { PackCommandServices } from './pack-commands.js';
 import { mountPackView } from './pack-view.js';
@@ -1125,5 +1126,53 @@ describe('pack view: contract 2 commands (ADR-0048, #299)', () => {
     );
     expect(seen?.commands.available('buy')).toBe(false);
     expect((await seen?.commands.send('buy', { symbol: 'S' }))?.status).toBe('not-sent');
+  });
+});
+
+describe('pack view: a declared core type (ADR-0052, #278)', () => {
+  // A PENDING pack index: a declared core type's declaration is the framework's, so it never waits.
+  const core = (): PackRegistry => withCorePanels(createPackRegistry());
+  const kpi = (bind: Record<string, string>): ViewModel =>
+    view({ type: 'kpi', bind, options: { suffix: '%' }, coreDeclared: true });
+
+  it('subscribes at once, with no sort when the sort slot (time) is unbound', () => {
+    const { h } = mount(core(), kpi({ value: 'v' }));
+    expect(h.specs).toHaveLength(1);
+    expect(h.specs[0]).toMatchObject({ tableRef: 't', first: 0, last: 239 });
+    expect(h.specs[0]?.sort).toBeUndefined();
+  });
+
+  it('sorts newest first by the bound time column', () => {
+    const { h } = mount(core(), kpi({ value: 'v', time: 'at' }));
+    expect(h.specs[0]?.sort).toEqual([{ column: 'at', dir: 'desc' }]);
+  });
+
+  it('mounts the tile on the public contract, which reads the window by slot', async () => {
+    const { h } = mount(core(), kpi({ value: 'v', time: 'at' }));
+    h.subscribed([
+      { id: 'v', type: FLOAT64 },
+      { id: 'at', type: TIMESTAMP },
+    ]);
+    await settle();
+    h.delta({
+      upserts: [
+        { key: 'b', index: 0, fields: { v: 12.5, at: 2_000_000 } },
+        { key: 'a', index: 1, fields: { v: 10, at: 1_000_000 } },
+      ],
+      totalRows: 2,
+    });
+    await vi.waitFor(() => {
+      expect(container.querySelector('.sc-kpi-value')?.textContent).toBe('12.5%');
+    });
+    expect(container.querySelector('.sc-kpi-trend polyline')?.getAttribute('points')).toBe(
+      '0.00,100.00 100.00,0.00'
+    );
+  });
+
+  it('shows the shell problem for a mistyped column, as any declared type does (D8)', async () => {
+    const { h } = mount(core(), kpi({ value: 'v' }));
+    h.subscribed([{ id: 'v', type: STRING }]);
+    await settle();
+    expect(problem()).toContain("'value'");
   });
 });

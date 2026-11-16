@@ -1,0 +1,58 @@
+{
+  "description": "The DECLARED core view types (ADR-0052 D2, #278): core types written on the public panel contract, each a pack-style view-type declaration with an unqualified name and the metadataVersion that introduces it. The runtime copies, Java's com/soliscode/webui/metadata/core-view-types.json and app-shell's core-view-types.ts, are each asserted deep-equal to this file.",
+  "viewTypes": [
+    {
+      "since": "1.32",
+      "declaration": {
+        "name": "kpi",
+        "title": "KPI",
+        "data": { "mode": "rows", "window": 240, "sort": { "slot": "time", "dir": "desc" } },
+        "slots": {
+          "value": { "types": ["int64", "float64", "decimal"], "required": true },
+          "reference": { "types": ["int64", "float64", "decimal"], "required": false },
+          "time": { "types": ["timestamp", "int64"], "required": false }
+        },
+        "options": [
+          { "id": "label", "type": "string", "title": "Caption above the value" },
+          { "id": "prefix", "type": "string", "default": "", "title": "Text before the value" },
+          { "id": "suffix", "type": "string", "default": "", "title": "Text after the value" },
+          {
+            "id": "decimals",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10,
+            "title": "Fraction digits"
+          },
+          {
+            "id": "change",
+            "type": "enum",
+            "values": ["percent", "absolute", "both", "none"],
+            "default": "percent",
+            "title": "Change against the reference"
+          },
+          {
+            "id": "goodDirection",
+            "type": "enum",
+            "values": ["up", "down", "none"],
+            "default": "up",
+            "title": "Which move is good"
+          },
+          {
+            "id": "trend",
+            "type": "boolean",
+            "default": true,
+            "title": "Draw the trend line (needs time bound)"
+          },
+          {
+            "id": "trendPoints",
+            "type": "integer",
+            "default": 60,
+            "minimum": 2,
+            "maximum": 240,
+            "title": "Rows in the trend line"
+          }
+        ]
+      }
+    }
+  ]
+}

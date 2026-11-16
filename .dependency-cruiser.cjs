@@ -73,6 +73,24 @@ module.exports = {
       },
     },
     {
+      // ADR-0052 D4: a DECLARED core view type (the KPI tile, #278) is the doc 16 G4 proof for core types,
+      // so its mount may import only the public contract and the shared modules, exactly as a pack may.
+      name: 'core-panels-use-only-the-public-contract',
+      severity: 'error',
+      from: {
+        path: '^client/packages/app-shell/src/core-panels/',
+        pathNot: '[.]test[.]tsx?$',
+      },
+      to: {
+        pathNot: [
+          '^client/packages/app-shell/src/core-panels/',
+          '^(client/packages/panel-sdk/|@soliscode/panel-sdk$)',
+          '(^|/)node_modules/(react|react-dom|antd|echarts)/',
+          '^(react|react-dom|antd|echarts)($|/)',
+        ],
+      },
+    },
+    {
       // ADR-0046 D2: a pack is installed into webui.packs.dir and loaded through /packs, never compiled
       // into anything. The bare name too: once the dependency is gone, a re-added import is recorded
       // unresolved, by its package name.

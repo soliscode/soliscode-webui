@@ -665,6 +665,17 @@ with 10 cores plus `total`), and once the retained history outgrows the window t
 it (`BundledMetadataValidityTest`). The e2e suite is `e2e-system/cpu-heatmap.spec.ts`, and it asserts only
 host-independent facts (heatmap.md §Consumers).
 
+## The CPU Load panel (#278 consumer)
+
+**`panel.cpu-load`** ("CPU Load", opened from Add panel, not in the `defaultWorkspace`) is the running
+consumer of the metadata 1.32 `kpi` view type (features/kpi-tile.md): the total CPU load as one number,
+with a trend line of its last 120 sweeps. It binds **`cpu-total-history`**, a virtual table that filters
+`cpu-history` to `core == 'total'`, so the window sorted by `sampleTime` (newest first) holds one series:
+`value: percent`, `time: sampleTime`, `suffix: "%"`, one decimal, no change line (the table has no
+reference column), and `goodDirection: down`. The document moves to metadata 1.32 for it. The e2e suite is
+`e2e-system/cpu-load.spec.ts`: it asserts the value's form and that the trend draws once two sweeps
+have arrived, never a host-dependent number.
+
 ## Later slices (roadmap, not designed here)
 
 5. **More tables** — filesystems, network interfaces, JVM runtime — exercising column formats

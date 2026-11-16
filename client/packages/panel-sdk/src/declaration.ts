@@ -32,6 +32,12 @@ export const COLUMN_TYPES = [
 ] as const;
 export type ColumnType = (typeof COLUMN_TYPES)[number];
 
+/**
+ * The names of the declared core view types (ADR-0052): core types the framework ships on this contract,
+ * which no pack may take as its id. Pinned to metadata/vectors/view-types/core-view-types.json by a test.
+ */
+export const DECLARED_CORE_NAMES: readonly string[] = ['kpi'];
+
 const NAME = /^[a-z][a-z0-9-]*$/;
 const SLOT = /^[a-zA-Z][a-zA-Z0-9]*$/;
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+$/;
@@ -52,6 +58,8 @@ const RESERVED_IDS = new Set([
   'theme',
   'dialog',
   'sound',
+  // The DECLARED core types (ADR-0052 D3): their names, pinned to core-view-types.json by a test.
+  ...DECLARED_CORE_NAMES,
 ]);
 const OPTION_TYPES = new Set(['string', 'integer', 'number', 'boolean', 'enum', 'color']);
 const SETTING_TYPES = new Set([
@@ -120,7 +128,7 @@ export interface IntentDeclaration {
 }
 
 export interface ViewTypeDeclaration {
-  /** The qualified type, `<packId>.<name>`. */
+  /** The qualified type, `<packId>.<name>`; a declared core type's is its bare name (ADR-0052). */
   readonly type: string;
   readonly name: string;
   readonly title: string;
@@ -211,6 +219,57 @@ export function parsePackDeclaration(root: unknown): ParsedDeclaration {
 }
 
 type Err = (path: string, message: string) => void;
+
+/** A declared core view type (ADR-0052 D1): its unqualified declaration and the metadataVersion that introduces it. */
+export interface CoreViewType {
+  /** The metadataVersion (`major.minor`) from which publish accepts the type and the client renders it. */
+  readonly since: string;
+  /** Its declaration; `type` is the unqualified name. */
+  readonly declaration: ViewTypeDeclaration;
+}
+
+export type ParsedCoreViewType =
+  | { readonly viewType: CoreViewType; readonly errors: readonly [] }
+  | { readonly viewType: undefined; readonly errors: readonly DeclarationError[] };
+
+const SINCE = /^[0-9]+\.[0-9]+$/;
+
+/**
+ * Parse one declared core view type, `{ since, declaration }` (ADR-0052 D1). The framework's own: a pack
+ * never needs it. The declaration follows the pack view-type rules, with an UNQUALIFIED type, contract 1
+ * (no `commands`) and, in this release, no `settings`. Never throws on bad input.
+ */
+export function parseCoreViewType(entry: unknown): ParsedCoreViewType {
+  const errors: DeclarationError[] = [];
+  const err = (path: string, message: string): void => {
+    errors.push({ path, message });
+  };
+  if (!isObject(entry)) {
+    return {
+      viewType: undefined,
+      errors: [{ path: '/', message: 'a core view type must be an object' }],
+    };
+  }
+  onlyKeys(entry, '', ['since', 'declaration'], err);
+  const since = text(entry, 'since');
+  if (!SINCE.test(since)) {
+    err('/since', `since must be a metadataVersion MAJOR.MINOR: ${JSON.stringify(entry['since'])}`);
+  }
+  const node = entry['declaration'];
+  if (isObject(node)) {
+    const settings = node['settings'];
+    if (settings !== undefined && !(Array.isArray(settings) && settings.length === 0)) {
+      err('/declaration/settings', 'a declared core view type declares no settings (ADR-0052 D1)');
+    }
+  }
+  // The name is the namespace: the settings rule never fires (none are allowed above).
+  const name = isObject(node) ? text(node, 'name') : '';
+  const vt = viewType(node, '/declaration', name, 1, err);
+  if (vt === undefined || errors.length > 0) {
+    return { viewType: undefined, errors };
+  }
+  return { viewType: { since, declaration: { ...vt, type: vt.name } }, errors: [] };
+}
 
 function viewType(
   node: unknown,

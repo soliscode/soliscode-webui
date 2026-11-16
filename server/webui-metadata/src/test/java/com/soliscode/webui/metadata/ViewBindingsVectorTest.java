@@ -15,6 +15,7 @@ import org.junit.jupiter.api.TestFactory;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -48,6 +49,9 @@ class ViewBindingsVectorTest {
                 return;
             }
             assertFalse(errors.isEmpty(), "expected errors");
+            if (server.has("errorCount")) {
+                assertEquals(server.path("errorCount").asInt(), errors.size(), () -> "errors: " + errors);
+            }
             for (final JsonNode want : server.path("errorsContain")) {
                 assertTrue(errors.stream().anyMatch(e -> e.message().contains(want.asText())),
                         () -> "expected an error containing \"" + want.asText() + "\" but got " + errors);

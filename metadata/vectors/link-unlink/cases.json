@@ -4382,6 +4382,123 @@
       "client": {
         "onUnlink": ["clear"]
       }
+    },
+    {
+      "name": "keep on a kpi's resubscribe rule is refused (ADR-0052 D3: the tile keeps no history), and the client drops it",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": { "sym": "id.ticker" },
+                    "onUnlink": "keep"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["onUnlink 'keep' is valid only on a chart or pack view"]
+      },
+      "client": { "onUnlink": ["clear"] }
+    },
+    {
+      "name": "clear on a kpi's resubscribe rule is valid",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": { "sym": "id.ticker" },
+                    "onUnlink": "clear"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": { "valid": true },
+      "client": { "onUnlink": ["clear"] }
     }
   ]
 }

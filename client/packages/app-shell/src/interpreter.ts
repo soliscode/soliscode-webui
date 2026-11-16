@@ -44,6 +44,7 @@ import {
   valueMatchesDeclaration,
 } from '@soliscode/settings';
 import type { Scope, SettingDeclaration, SettingType } from '@soliscode/settings';
+import { coreViewTypeSince } from './core-view-types.js';
 import { DEFAULT_COLOR_LIGHT, DEFAULT_DENSITY, type ThemeDefinition } from '@soliscode/theme';
 
 export interface AppInfo {
@@ -531,6 +532,12 @@ export interface ViewModel {
   options?: Readonly<Record<string, unknown>>;
   /** 1.22 (D7): the author's defaults for settings this view consumes; resolved per PANEL. */
   settingDefaults?: Readonly<Record<string, unknown>>;
+  /**
+   * A DECLARED core view (ADR-0052 D4): its type is a declared core type and the document is at or above
+   * that type's `since`. It then takes `bind`/`options` and mounts on the pack path; below `since` the
+   * type is unknown to this client.
+   */
+  coreDeclared?: true;
   /**
    * 1.23 (ADR-0048 D2, #299): a PACK view's command mappings, by intent. Each maps one of the view
    * type's declared intents to an application command, binding the command's params with expressions
@@ -1983,6 +1990,11 @@ interface SchemaGates {
   v130: boolean;
   /** 1.31+: the heatmap chart type (#126). */
   v131: boolean;
+  /**
+   * The document's metadata MINOR within major 1 (-1 when absent or unparseable), for a gate whose
+   * version is data rather than a field here: a declared core type's `since` (ADR-0052 D4).
+   */
+  minor: number;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -2132,6 +2144,7 @@ export function parseAppModel(json: string): AppModel {
     v127: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 27,
     v130: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 30,
     v131: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 31,
+    minor: versionMajor === '1' ? Number(versionParts?.[2] ?? '-1') : -1,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -3656,7 +3669,7 @@ function interpretView(
       v['linking'],
       gates.v125 && (type === 'chart' || isPackViewType(type))
     ),
-    ...(gates.v122 ? interpretPackKeys(v, type) : {}),
+    ...(gates.v122 ? interpretPackKeys(v, type, gates) : {}),
     ...(gates.v123 && isPackViewType(type) ? interpretPackCommands(v, id) : {}),
   };
 }
@@ -3759,13 +3772,18 @@ function interpretPackCommands(v: Json, viewId: string): Pick<ViewModel, 'comman
 /**
  * The 1.22 view keys (ADR-0045 D5/D7). Lenient per ADR-0015: a malformed entry is dropped, never thrown —
  * publish refuses it, and the pack mount reports what is left unbound in the panel (D8). `bind` and the
- * raw `options` belong to PACK types only (a core type binds through its config); `settingDefaults` to any.
+ * raw `options` belong to DECLARED types only: a pack type, or a declared core type from its `since`
+ * (ADR-0052 D4), which is then marked `coreDeclared`. Any other core type binds through its config.
+ * `settingDefaults` belong to any type.
  */
 function interpretPackKeys(
   v: Json,
-  type: string
-): Pick<ViewModel, 'bind' | 'options' | 'settingDefaults'> {
-  const isPack = isPackViewType(type);
+  type: string,
+  gates: SchemaGates
+): Pick<ViewModel, 'bind' | 'options' | 'settingDefaults' | 'coreDeclared'> {
+  const since = coreViewTypeSince(type);
+  const coreDeclared = since !== undefined && gates.minor >= since;
+  const isPack = isPackViewType(type) || coreDeclared;
   // A plain object only: `obj()` passes an array through, which would read `["t"]` as slot "0".
   const plain = (x: unknown): Json => (Array.isArray(x) ? {} : obj(x));
   const bind = Object.fromEntries(
@@ -3774,6 +3792,7 @@ function interpretPackKeys(
   const defaults = plain(v['settingDefaults']);
   return {
     ...(isPack ? { bind, options: { ...plain(v['config']) } } : {}),
+    ...(coreDeclared ? { coreDeclared: true as const } : {}),
     ...(Object.keys(defaults).length > 0 ? { settingDefaults: { ...defaults } } : {}),
   };
 }

@@ -3326,7 +3326,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": ["'bind' is for pack view types"]
+        "errorsContain": ["'bind' is for declared view types"]
       },
       "client": {
         "type": "table",
@@ -8128,6 +8128,1063 @@
         }
       },
       "comment": "Only a form view reads a command. Before #290 both sides read config.command on every view type, so the server refused 'fast' as an unknown command and the client set the view's command from it."
+    },
+    {
+      "name": "kpi (ADR-0052, 1.32): a declared core view with every slot and option, with no pack installed",
+      "comment": "The accept direction first. A declared core type needs no pack: its declaration is the framework's.",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              }
+            }
+          }
+        ]
+      },
+      "server": { "valid": true },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "v", "reference": "r", "time": "t" },
+        "options": {
+          "label": "Equity",
+          "prefix": "$",
+          "suffix": "",
+          "decimals": 2,
+          "change": "both",
+          "goodDirection": "down",
+          "trend": true,
+          "trendPoints": 120
+        },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "kpi (1.32): value alone is enough; every option has a default or is optional",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": { "type": "kpi", "table": "kpis", "bind": { "value": "n" } }
+          }
+        ]
+      },
+      "server": { "valid": true },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "n" },
+        "options": {},
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "kpi (1.32): a resubscribe consume is accepted",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": { "sym": "id.ticker" }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": { "valid": true },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "v", "reference": "r", "time": "t" },
+        "options": {
+          "label": "Equity",
+          "prefix": "$",
+          "suffix": "",
+          "decimals": 2,
+          "change": "both",
+          "goodDirection": "down",
+          "trend": true,
+          "trendPoints": 120
+        },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "kpi at 1.31 is refused with exactly ONE error, and the client does not treat it as declared",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.31",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["view type 'kpi' requires metadataVersion 1.32+"],
+        "errorCount": 1
+      },
+      "client": { "type": "kpi", "panelDefaults": {} }
+    },
+    {
+      "name": "kpi at 1.21 (below the 1.22 pack keys) is refused with exactly ONE error",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["view type 'kpi' requires metadataVersion 1.32+"],
+        "errorCount": 1
+      },
+      "client": { "type": "kpi", "panelDefaults": {} }
+    },
+    {
+      "name": "kpi: a table is required",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["a 'kpi' view requires a 'table'"] },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "v", "reference": "r", "time": "t" },
+        "options": {
+          "label": "Equity",
+          "prefix": "$",
+          "suffix": "",
+          "decimals": 2,
+          "change": "both",
+          "goodDirection": "down",
+          "trend": true,
+          "trendPoints": 120
+        },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "kpi: the value slot is required",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "time": "t" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["required slot 'value' is not bound"] },
+      "client": {
+        "type": "kpi",
+        "bind": { "time": "t" },
+        "options": {
+          "label": "Equity",
+          "prefix": "$",
+          "suffix": "",
+          "decimals": 2,
+          "change": "both",
+          "goodDirection": "down",
+          "trend": true,
+          "trendPoints": 120
+        },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "kpi: a slot it does not declare",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "colour": "sym" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["'colour' is not a slot of kpi"] },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "v", "colour": "sym" },
+        "options": {
+          "label": "Equity",
+          "prefix": "$",
+          "suffix": "",
+          "decimals": 2,
+          "change": "both",
+          "goodDirection": "down",
+          "trend": true,
+          "trendPoints": 120
+        },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "kpi: a column of a type the slot does not accept",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "sym" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["slot 'value' accepts"] },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "sym" },
+        "options": {
+          "label": "Equity",
+          "prefix": "$",
+          "suffix": "",
+          "decimals": 2,
+          "change": "both",
+          "goodDirection": "down",
+          "trend": true,
+          "trendPoints": 120
+        },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "kpi: an unknown column",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "missing" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["unknown column: missing"] },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "missing" },
+        "options": {
+          "label": "Equity",
+          "prefix": "$",
+          "suffix": "",
+          "decimals": 2,
+          "change": "both",
+          "goodDirection": "down",
+          "trend": true,
+          "trendPoints": 120
+        },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "kpi: an option it does not declare",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": { "colour": "red" }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["'colour' is not an option of kpi"] },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "v", "reference": "r", "time": "t" },
+        "options": { "colour": "red" },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "kpi: an option value outside its bounds",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": { "trendPoints": 241 }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["option 'trendPoints' does not accept"] },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "v", "reference": "r", "time": "t" },
+        "options": { "trendPoints": 241 },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "kpi: an enum option value it does not list",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": { "change": "delta" }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["option 'change' does not accept"] },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "v", "reference": "r", "time": "t" },
+        "options": { "change": "delta" },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "kpi: a settingDefaults entry (the type consumes no setting)",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              },
+              "settingDefaults": { "grid.flashDurationMs": 300 }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a 'kpi' view does not consume setting 'grid.flashDurationMs'"]
+      },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "v", "reference": "r", "time": "t" },
+        "options": {
+          "label": "Equity",
+          "prefix": "$",
+          "suffix": "",
+          "decimals": 2,
+          "change": "both",
+          "goodDirection": "down",
+          "trend": true,
+          "trendPoints": 120
+        },
+        "coreDeclared": true,
+        "panelDefaults": { "grid.flashDurationMs": 300 },
+        "settingDefaults": { "grid.flashDurationMs": 300 }
+      }
+    },
+    {
+      "name": "kpi: commands (a core view sends through its own config)",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              },
+              "commands": { "go": { "command": "c", "bind": {} } }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["'commands' is for pack view types"] },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "v", "reference": "r", "time": "t" },
+        "options": {
+          "label": "Equity",
+          "prefix": "$",
+          "suffix": "",
+          "decimals": 2,
+          "change": "both",
+          "goodDirection": "down",
+          "trend": true,
+          "trendPoints": 120
+        },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "kpi: a highlight consume",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "highlight",
+                    "fields": { "sym": "id.ticker" }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a 'kpi' view cannot declare a 'highlight' consume"]
+      },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "v", "reference": "r", "time": "t" },
+        "options": {
+          "label": "Equity",
+          "prefix": "$",
+          "suffix": "",
+          "decimals": 2,
+          "change": "both",
+          "goodDirection": "down",
+          "trend": true,
+          "trendPoints": 120
+        },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "kpi: an emit rule (the tile reports no selection, ADR-0052 D3)",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": { "id.ticker": "sym" }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a 'kpi' view reports no selection, so it cannot emit"]
+      },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "v", "reference": "r", "time": "t" },
+        "options": {
+          "label": "Equity",
+          "prefix": "$",
+          "suffix": "",
+          "decimals": 2,
+          "change": "both",
+          "goodDirection": "down",
+          "trend": true,
+          "trendPoints": 120
+        },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "kpi: even an EMPTY commands is refused",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "kpis",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym", "t"],
+            "columns": [
+              { "id": "t", "type": "timestamp" },
+              { "id": "v", "type": "float64" },
+              { "id": "r", "type": "decimal" },
+              { "id": "n", "type": "int64" },
+              { "id": "sym", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "kpi",
+              "table": "kpis",
+              "bind": { "value": "v", "reference": "r", "time": "t" },
+              "config": {
+                "label": "Equity",
+                "prefix": "$",
+                "suffix": "",
+                "decimals": 2,
+                "change": "both",
+                "goodDirection": "down",
+                "trend": true,
+                "trendPoints": 120
+              },
+              "commands": {}
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["'commands' is for pack view types"] },
+      "client": {
+        "type": "kpi",
+        "bind": { "value": "v", "reference": "r", "time": "t" },
+        "options": {
+          "label": "Equity",
+          "prefix": "$",
+          "suffix": "",
+          "decimals": 2,
+          "change": "both",
+          "goodDirection": "down",
+          "trend": true,
+          "trendPoints": 120
+        },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
     }
   ]
 }

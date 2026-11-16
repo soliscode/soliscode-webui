@@ -60,6 +60,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0049](adr-0049-first-run-and-event-log-from-metadata.md) | The first-run layout and the event log come from metadata (amends ADR-0031, ADR-0032) | Accepted |
 | [ADR-0050](adr-0050-kept-link-context.md) | A followed panel can keep its context when its links are cut: `onUnlink: keep \| clear` on `resubscribe`, persisted (amends ADR-0016, ADR-0031) | Accepted |
 | [ADR-0051](adr-0051-server-build-on-soliscode-parent.md) | The server build inherits soliscode-parent; webui keeps its stricter rules as its own executions, and releases carry the parent POM (amends ADR-0043) | Accepted |
+| [ADR-0052](adr-0052-declared-core-view-types.md) | A new core view type may be declared like a pack type (slots, options) and written on the public panel contract; the KPI tile is the first (amends ADR-0045 D2/D4/D5) | Accepted |
 
 ## Format
 

@@ -15,7 +15,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 /**
  * The metadataVersion 1.22 view rules (ADR-0045 D5–D7, #273): a pack view type's {@code bind} and
  * {@code config}, any view's {@code settingDefaults}, one default per panel, and app settings outside the
- * installed packs' namespaces.
+ * installed packs' namespaces. A declared core type (ADR-0052, #278) takes the pack-view rules from its
+ * own {@code since}, and refuses {@code linking.emits}.
  *
  * <p>Its own class because {@code MetadataValidator} is at its file-length cap. Everything here reads the
  * deployment's {@link ViewTypeCatalog}: a rule about a pack's slots cannot be evaluated without the pack's
@@ -26,9 +27,9 @@ final class ViewBindings {
     private ViewBindings() {
     }
 
-    /** Whether {@code type} is a type this deployment renders: core, or an installed pack's. */
+    /** Whether {@code type} is a type this deployment renders: core (declared or not), or an installed pack's. */
     static boolean known(final String type, final Set<String> coreTypes, final ViewTypeCatalog catalog) {
-        return coreTypes.contains(type) || catalog.packType(type) != null;
+        return coreTypes.contains(type) || catalog.declaredType(type) != null;
     }
 
     /**
@@ -43,7 +44,15 @@ final class ViewBindings {
             final Function<String, @Nullable Map<String, String>> columnsOf, final JsonNode appSettings,
             final BiConsumer<String, String> err) {
         final String type = view.path("type").asText("");
-        final PackDeclaration.@Nullable ViewType pack = catalog.packType(type);
+        final PackDeclaration.@Nullable CoreViewType core = catalog.coreType(type);
+        if (core != null && belowSince(version, core.since())) {
+            // ONE error, and no other rule of this method (ADR-0052 D3): below its version the type does
+            // not exist, so its slots and options mean nothing yet.
+            err.accept(base + "/type", "view type '" + type + "' requires metadataVersion " + core.since() + "+");
+            return;
+        }
+        // A pack type's declaration, or a declared core type's: both take the pack-view rules.
+        final PackDeclaration.@Nullable ViewType pack = catalog.declaredType(type);
         final boolean v122 = !MetadataVersions.below(version, 1, 22);
         if (!v122) {
             if (pack != null) {
@@ -57,19 +66,26 @@ final class ViewBindings {
             return;
         }
         if (pack != null) {
-            checkPackView(view, base, pack, tableIds, columnsOf, err);
+            checkPackView(view, base, core == null ? "a pack view" : "a '" + type + "' view", pack, tableIds,
+                    columnsOf, err);
         } else if (view.has("bind")) {
-            err.accept(base + "/bind", "'bind' is for pack view types; a core view binds through its config");
+            err.accept(base + "/bind", "'bind' is for declared view types; this core view binds through its config");
+        }
+        if (core != null && view.path("linking").path("emits").isArray()
+                && !view.path("linking").path("emits").isEmpty()) {
+            // A declared core type reports no selection in this release (ADR-0052 D3): an emit rule would
+            // publish clean and never fire.
+            err.accept(base + "/linking/emits", "a '" + type + "' view reports no selection, so it cannot emit");
         }
         checkSettingDefaults(view, base, type, pack, catalog, appSettings, err);
     }
 
-    private static void checkPackView(final JsonNode view, final String base, final PackDeclaration.ViewType pack,
-            final Set<String> tableIds, final Function<String, @Nullable Map<String, String>> columnsOf,
-            final BiConsumer<String, String> err) {
+    private static void checkPackView(final JsonNode view, final String base, final String noun,
+            final PackDeclaration.ViewType pack, final Set<String> tableIds,
+            final Function<String, @Nullable Map<String, String>> columnsOf, final BiConsumer<String, String> err) {
         final String table = view.path("table").asText("");
         if (table.isEmpty()) {
-            err.accept(base + "/table", "a pack view requires a 'table'");
+            err.accept(base + "/table", noun + " requires a 'table'");
         } else if (!tableIds.contains(table)) {
             err.accept(base + "/table", "unknown table: " + table);
         }
@@ -111,7 +127,7 @@ final class ViewBindings {
             if ("highlight".equals(consume.path("reaction").asText(""))) {
                 // The contract has no way to deliver an applied selection to a pack (D4): a highlight
                 // consume would publish clean and do nothing (#273 review).
-                err.accept(base + "/linking", "a pack view cannot declare a 'highlight' consume");
+                err.accept(base + "/linking", noun + " cannot declare a 'highlight' consume");
             }
         }
         final JsonNode config = view.path("config");
@@ -207,6 +223,13 @@ final class ViewBindings {
         if (layout.isObject() && layout.path("view").isObject()) {
             action.accept(layout.path("view"));
         }
+    }
+
+    /** Whether {@code version} is below a declared core type's {@code since} ({@code major.minor}, parse-checked). */
+    private static boolean belowSince(final String version, final String since) {
+        final int dot = since.indexOf('.');
+        return MetadataVersions.below(version, Integer.parseInt(since.substring(0, dot)),
+                Integer.parseInt(since.substring(dot + 1)));
     }
 
     private static String clip(final JsonNode value) {
