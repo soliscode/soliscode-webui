@@ -304,7 +304,7 @@ more **views**; the application controls that arrangement, while the user docks 
 (icon-registry token or safe `{asset}` ref — a same-origin relative path, ADR-0026) and
 `description` — shown by the panel-catalog
 dialog (ADR-0022); absent, the catalog shows the title alone. A **view** binds one view type to a table/command set with configuration and contributed settings: a
-core type (`table | chart | form | record`), or, from 1.22, a **pack view type** `<packId>.<name>` that an
+core type (`table | chart | form | record`, and from 1.32 `kpi`), or, from 1.22, a **pack view type** `<packId>.<name>` that an
 installed panel pack declares (ADR-0045; see *Pack view types* below). `custom` and `editor` are withdrawn
 (#273): no client renders either, so publish refuses them. A **`record`** view (1.11, ADR-0033)
 renders ONE row of its bound table as label/value pairs, scoped by its declared `params` — see
@@ -525,6 +525,19 @@ Below 1.24 both keys are IGNORED (they always were), by the validator and the cl
 - `MetadataFilter` removes it for a session whose roles miss a non-empty `requiredRoles`.
 - Publish refuses a non-object, an unknown key, or a `requiredRoles` the panel rule refuses (the
   same check as a panel's `requiredRoles`: an array of role strings) (1.24+).
+
+### Declared core view types: `kpi` (1.32, ADR-0052)
+
+A **declared core type** is a core view type with a pack-style declaration: unqualified, compiled into
+the framework, and written with `bind` and `config` exactly like a pack view, under the same publish
+rules (below). It takes no `commands`. The first is the KPI tile, `kpi` (features/kpi-tile.md), from
+1.32 (*"view type 'kpi' requires metadataVersion 1.32+"* below it):
+
+```json
+"view": { "type": "kpi", "table": "account-summary",
+          "bind": { "value": "equity", "reference": "openingEquity" },
+          "config": { "label": "Equity", "prefix": "$", "decimals": 2, "change": "both" } }
+```
 
 ### Pack view types, `bind`, `settingDefaults` (1.22, ADR-0045)
 
@@ -1405,7 +1418,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.31** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.32** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -1418,7 +1431,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
   ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217; **1.19** a view column's
   `searchable` must name a TEXT column, #223; **1.20** a view column's `hidden` — ADR-0042, #230;
   **1.21** a `literal` table param's `value` — ADR-0035 §6, #187; **1.22** panel-pack view types, `bind` and
-  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323; **1.27** a hierarchy table view may not be scoped by params, #324; **1.28** a hierarchy's `parentKey` must name a column of its source table, #325; **1.29** a command's `refreshes`, #316; **1.30** the `scatter` and `histogram` chart types, stacked series and a second y axis, #280; **1.31** the `heatmap` chart type, #126 — each extends ADR-0015): the server
+  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323; **1.27** a hierarchy table view may not be scoped by params, #324; **1.28** a hierarchy's `parentKey` must name a column of its source table, #325; **1.29** a command's `refreshes`, #316; **1.30** the `scatter` and `histogram` chart types, stacked series and a second y axis, #280; **1.31** the `heatmap` chart type, #126; **1.32** the `kpi` view type — ADR-0052, #278 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation

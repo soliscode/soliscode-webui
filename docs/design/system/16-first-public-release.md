@@ -77,7 +77,7 @@ Status as of 2026-10-28, established from `app-shell.tsx` `mountViewContent` (th
 | Line, area and bar charts (`chart`) | core | **have** | **done** (#280): stacked series (T26) and a second y-axis (T27), metadata 1.30; publish-time column checks done in #272 (T9) |
 | Pie or donut chart (`chart`) | core | **have** | none |
 | Gauge (`chart`) | core | **have** | none |
-| KPI or stat tile: one value, its change, a trend line | core | **gap** | new view type, on the public contract (G4) |
+| KPI or stat tile: one value, its change, a trend line | core | **done** (#278): `kpi`, metadata 1.32 | [features/kpi-tile.md](../features/kpi-tile.md); a declared core type on the public contract (ADR-0052) |
 | Scatter chart | core | **done** (#280) | [features/charts/scatter.md](../features/charts/scatter.md), metadata 1.30 |
 | Histogram | core | **done** (#280) | [features/charts/histogram.md](../features/charts/histogram.md), metadata 1.30 |
 | Text or Markdown panel | core | **gap** | new view type, on the public contract (G4). The Markdown is rendered without raw HTML, images follow the asset-ref rule (ADR-0026), and links are limited to `https:` and same-origin paths. |
