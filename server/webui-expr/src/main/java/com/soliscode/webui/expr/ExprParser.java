@@ -383,21 +383,7 @@ public final class ExprParser {
             // A number starts at a digit, or at a `.` immediately followed by a digit (so `.5` scans as a
             // number while a bare `.` scans as the member operator).
             if (isDigit(ch) || (ch == '.' && i + 1 < src.length() && isDigit(src.charAt(i + 1)))) {
-                final int start = i;
-                int dots = 0;
-                while (i < src.length() && (isDigit(src.charAt(i)) || src.charAt(i) == '.')) {
-                    if (src.charAt(i) == '.') {
-                        dots += 1;
-                    }
-                    i += 1;
-                }
-                final String value = src.substring(start, i);
-                if (dots > 1) {
-                    throw new ExprParseException("invalid number \"" + value + "\"", start);
-                }
-                // Validity only — the server never needs the numeric value, so no conversion is done
-                // (which also sidesteps any JS `Number` vs Java parsing divergence).
-                out.add(new Token(TokenType.NUM, value, start));
+                i = scanNumber(src, i, out);
                 continue;
             }
             if (ch == '"' || ch == '\'') {
@@ -405,11 +391,7 @@ public final class ExprParser {
                 continue;
             }
             if (isIdentStart(ch)) {
-                final int start = i;
-                while (i < src.length() && isIdentPart(src.charAt(i))) {
-                    i += 1;
-                }
-                out.add(new Token(TokenType.IDENT, src.substring(start, i), start));
+                i = scanIdent(src, i, out);
                 continue;
             }
             final String op = matchOperator(src, i);
@@ -421,6 +403,39 @@ public final class ExprParser {
         }
         out.add(new Token(TokenType.EOF, "", src.length()));
         return out;
+    }
+
+    /**
+     * Scan a number starting at {@code start}, appending its token; returns the index just past it. More
+     * than one {@code .} is refused.
+     */
+    private static int scanNumber(final String src, final int start, final List<Token> out) {
+        int i = start;
+        int dots = 0;
+        while (i < src.length() && (isDigit(src.charAt(i)) || src.charAt(i) == '.')) {
+            if (src.charAt(i) == '.') {
+                dots += 1;
+            }
+            i += 1;
+        }
+        final String value = src.substring(start, i);
+        if (dots > 1) {
+            throw new ExprParseException("invalid number \"" + value + "\"", start);
+        }
+        // Validity only — the server never needs the numeric value, so no conversion is done
+        // (which also sidesteps any JS `Number` vs Java parsing divergence).
+        out.add(new Token(TokenType.NUM, value, start));
+        return i;
+    }
+
+    /** Scan an identifier starting at {@code start}, appending its token; returns the index just past it. */
+    private static int scanIdent(final String src, final int start, final List<Token> out) {
+        int i = start;
+        while (i < src.length() && isIdentPart(src.charAt(i))) {
+            i += 1;
+        }
+        out.add(new Token(TokenType.IDENT, src.substring(start, i), start));
+        return i;
     }
 
     /**
