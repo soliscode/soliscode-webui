@@ -281,6 +281,8 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
 
         @Override
         public boolean tryAcquireOrRenew() {
+            // Unverified on its own: append refuses a closed manager as well, so no test tells this
+            // early return from append's guard (KafkaLeaseTest pins the outcome).
             if (closed) {
                 held = false;
                 return false;

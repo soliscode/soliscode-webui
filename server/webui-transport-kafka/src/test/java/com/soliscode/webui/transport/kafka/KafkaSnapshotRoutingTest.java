@@ -198,24 +198,30 @@ class KafkaSnapshotRoutingTest {
     }
 
     /**
-     * A holder superseded WHILE its provider reads answers nothing, neither the rows it read nor the error
-     * it then threw: the requester fails closed by timeout and re-routes. Superseded here as a step-down
-     * does it, by closing the registration. Mutations: drop the fence after the read → the rows arrive;
-     * drop the fence before the error chunk → the error arrives.
+     * A holder superseded WHILE its provider reads answers nothing, neither what it read nor the error it
+     * then threw: the requester fails closed by timeout and re-routes. Superseded here as a step-down does
+     * it, by closing the registration. The read returns no rows, so its one chunk is the empty terminal,
+     * which only the fence after the read stops (a row would also meet the per-chunk fence). Mutations:
+     * drop the fence after the read → the empty terminal arrives; drop the fence before the error chunk →
+     * the error arrives. The provider is asked once per round, so the timeout is not a lost request.
      */
     @Test
     void aHolderSupersededDuringItsReadAnswersNeitherRowsNorItsError() {
         final String ns = namespace();
         try (KafkaTransport adapter = newTransport(ns, "ui-adapter", Duration.ofSeconds(3));
                 KafkaTransport ui = newTransport(ns, "ui-client", Duration.ofSeconds(3))) {
+            final AtomicInteger asked = new AtomicInteger();
+            int rounds = 0;
             for (final boolean throwsAfter : new boolean[] {false, true}) {
+                rounds++;
                 final AtomicReference<SnapshotServer> registration = new AtomicReference<>();
                 registration.set(adapter.snapshotServer(TABLE, 1L, request -> {
+                    asked.incrementAndGet();
                     registration.get().close();   // stepped down while the read ran
                     if (throwsAfter) {
                         throw new IllegalStateException("read failed after the step-down");
                     }
-                    return List.of(row("a", 1));
+                    return List.of();
                 }));
 
                 final ExecutionException ex = assertThrows(ExecutionException.class,
@@ -223,6 +229,7 @@ class KafkaSnapshotRoutingTest {
                                 .toCompletableFuture().get(15, TimeUnit.SECONDS), "throwsAfter " + throwsAfter);
                 assertInstanceOf(TimeoutException.class, ex.getCause(),
                         "a superseded holder answered (throwsAfter " + throwsAfter + ")");
+                assertEquals(rounds, asked.get(), "the request reached the provider (throwsAfter " + throwsAfter + ")");
             }
         }
     }

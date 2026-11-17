@@ -358,8 +358,9 @@ class CommandRouterTest {
 
     /**
      * A hand-off that FAILS before the audit completes is the command's one terminal: the audit landing
-     * afterwards finds it terminal and ACKs nothing. Mutation: drop {@code terminal} from the gate → an
-     * ACK after the ROUTING_UNAVAILABLE reject.
+     * afterwards ACKs nothing. Before the ACK, the gate's {@code terminal} term is redundant with
+     * {@code !handoffDone} (a failed hand-off never sets it), so dropping either one alone survives.
+     * Mutation: drop both → an ACK after the ROUTING_UNAVAILABLE reject.
      */
     @Test
     void anAuditCompletingAfterAFailedHandoffDoesNotAck() {

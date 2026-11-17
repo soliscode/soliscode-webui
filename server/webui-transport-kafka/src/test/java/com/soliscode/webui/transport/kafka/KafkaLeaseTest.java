@@ -106,8 +106,9 @@ class KafkaLeaseTest {
 
     /**
      * A handle outlives its manager: once the transport is closed, the handle neither acquires nor claims
-     * to hold, even though its tenure is still live in the log. Mutation: drop the closed check → the
-     * handle appends on a closed producer, reads its stale tenure back, and answers true.
+     * to hold, even though its tenure is still live in the log. This pins the outcome, not the handle's
+     * own closed check: {@code append} refuses a closed manager too, and {@code close} drops the producer,
+     * so dropping the handle's check alone survives.
      */
     @Test
     void aHandleOfAClosedManagerNeitherAcquiresNorHolds() {

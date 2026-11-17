@@ -48,14 +48,14 @@ class OshiSystemSamplerSmokeTest {
     @Test
     void aRealThreadReadIsOneProcessesAndEmptyForAGonePid() {
         final long self = ProcessHandle.current().pid();
+        // No OS allows a pid this high (Linux caps pid_max at 2^22, macOS at 99999).
+        assertEquals(List.of(), sampler.threads(Integer.MAX_VALUE - 1L));
         final List<ThreadSample> threads = sampler.threads(self);
         assumeTrue(!threads.isEmpty(), "OSHI returned no thread details on this host; skipping");
         for (final ThreadSample thread : threads) {
             assertEquals(self, thread.pid(), "every row is the asked-about process's");
             assertTrue(!thread.state().isEmpty(), "a live thread has a state");
         }
-        // No OS allows a pid this high (Linux caps pid_max at 2^22, macOS at 99999).
-        assertEquals(List.of(), sampler.threads(Integer.MAX_VALUE - 1L));
     }
 
     @Test
