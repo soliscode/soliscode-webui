@@ -63,82 +63,9 @@ final class VirtualScopeChecks {
         final List<String> errors = new ArrayList<>();
         final JsonNode pipeline = node.path("pipeline");
 
-        // 1. This table's own params are §3's contract one level up: each names a column of its
-        //    OUTPUT, and that column is a key column. It is what a subscription narrows on, so a
-        //    param naming a column the pipeline does not emit is a table that cannot be scoped.
-        for (final ScopeParam param : params) {
-            final FieldType columnType = outputSchema.get(param.column());
-            if (columnType == null) {
-                errors.add(id + ": param '" + param.id() + "' names column '" + param.column()
-                        + "', which this pipeline does not emit");
-            } else if (!declaredAs(columnType).equals(param.type())) {
-                // Publish checks this for a SOURCE table against its declared columns; a virtual
-                // table has no columns to check against until here. Its failure is the silent kind:
-                // a Long scope never equals a String column, so the panel is empty forever — the
-                // same shape as the decimal-carrier problem, one type away.
-                errors.add(id + ": param '" + param.id() + "' is declared " + param.type()
-                        + " but column '" + param.column() + "' is "
-                        + declaredAs(columnType));
-            } else if (!outputKey.contains(param.column())) {
-                errors.add(id + ": param '" + param.id() + "' names column '" + param.column()
-                        + "', which is not in the key — two scopes' rows would merge");
-            }
-        }
-
-        // 2. Every input's REQUIRED param is supplied by something, and nothing maps a param an
-        //    input does not declare (a typo that would otherwise vanish silently).
-        for (int i = 0; i < stages.size(); i++) {
-            final JsonNode stageNode = pipeline.path(i);
-            for (final String input : stageInputs(stageNode, i)) {
-                // Wherever the map was declared: an author may put every input's mapping on the head
-                // stage, which reads better for a pipeline whose inputs all come from one scope.
-                final Map<String, Supplied> mapped = mappedFor(input, stages);
-                final List<ScopeParam> declared = paramsOf.apply(input);
-                final Set<String> declaredIds = new LinkedHashSet<>();
-                for (final ScopeParam param : declared) {
-                    declaredIds.add(param.id());
-                    final Supplied supplied = mapped.get(param.id());
-                    if (supplied == null) {
-                        // EVERY param, not only the required ones. `required` is a property of the
-                        // DECLARATION, not of the value, and nothing implements the default §1
-                        // gestures at — no `default` member is parsed anywhere — so an unmapped
-                        // param does not mean "the source's default", it means the input is
-                        // demanded with NO scope. For a `principal` param that is every principal's
-                        // rows; for any other it is §3's "all files" fabrication. If a default ever
-                        // arrives, this is the rule that relaxes.
-                        errors.add(id + ": input '" + input + "' declares param '" + param.id()
-                                + "', which nothing supplies — an unmapped param demands '" + input
-                                + "' with no scope at all"
-                                + ("literal".equals(param.provenance())
-                                        ? "; and a 'literal' param is filled from its declaration by"
-                                                + " the SUBSCRIBE path only — translated demand does"
-                                                + " not pass back through the resolver, so a pipeline"
-                                                + " cannot read a table whose literal param it does"
-                                                + " not supply"
-                                        : ""));
-                    }
-                    if (supplied != null) {
-                        checkProvenance(id, input, param, supplied, params, errors);
-                        checkType(id, input, param, supplied, params, errors);
-                        checkRequired(id, input, param, supplied, params, errors);
-                    }
-                }
-                mapped.keySet().stream().filter(p -> !declaredIds.contains(p)).forEach(p ->
-                        errors.add(id + ": input '" + input + "' declares no param '" + p + "'"));
-            }
-        }
-
-        // 3. A `ref` names one of THIS table's params; anything else is a reference to nothing.
-        final Set<String> ownIds = new LinkedHashSet<>();
-        params.forEach(param -> ownIds.add(param.id()));
-        for (final VirtualScopes.StageMap stage : stages) {
-            stage.byInput().forEach((input, mapped) -> mapped.forEach((param, supplied) -> {
-                if (supplied.ref() != null && !ownIds.contains(supplied.ref())) {
-                    errors.add(id + ": paramMap for '" + input + "' references param '"
-                            + supplied.ref() + "', which this table does not declare");
-                }
-            }));
-        }
+        checkOwnParams(id, params, outputKey, outputSchema, errors);
+        checkInputs(id, pipeline, params, stages, paramsOf, errors);
+        checkRefs(id, params, stages, errors);
 
         // 4. What the pipeline CARRIES, walked in stage order.
         //
@@ -181,6 +108,106 @@ final class VirtualScopeChecks {
         //    input name cannot say which use it means. Refused by name rather than resolved by guess.
         checkNoDoubleUse(id, pipeline, stages, errors);
         return errors;
+    }
+
+    /** Rule 1: each of this table's own params names an emitted key column of its declared type. */
+    private static void checkOwnParams(final String id, final List<ScopeParam> params,
+            final List<String> outputKey, final Map<String, FieldType> outputSchema, final List<String> errors) {
+        // 1. This table's own params are §3's contract one level up: each names a column of its
+        //    OUTPUT, and that column is a key column. It is what a subscription narrows on, so a
+        //    param naming a column the pipeline does not emit is a table that cannot be scoped.
+        for (final ScopeParam param : params) {
+            final FieldType columnType = outputSchema.get(param.column());
+            if (columnType == null) {
+                errors.add(id + ": param '" + param.id() + "' names column '" + param.column()
+                        + "', which this pipeline does not emit");
+            } else if (!declaredAs(columnType).equals(param.type())) {
+                // Publish checks this for a SOURCE table against its declared columns; a virtual
+                // table has no columns to check against until here. Its failure is the silent kind:
+                // a Long scope never equals a String column, so the panel is empty forever — the
+                // same shape as the decimal-carrier problem, one type away.
+                errors.add(id + ": param '" + param.id() + "' is declared " + param.type()
+                        + " but column '" + param.column() + "' is "
+                        + declaredAs(columnType));
+            } else if (!outputKey.contains(param.column())) {
+                errors.add(id + ": param '" + param.id() + "' names column '" + param.column()
+                        + "', which is not in the key — two scopes' rows would merge");
+            }
+        }
+    }
+
+    /** Rule 2, per stage and per input that stage reads. */
+    private static void checkInputs(final String id, final JsonNode pipeline, final List<ScopeParam> params,
+            final List<VirtualScopes.StageMap> stages, final Function<String, List<ScopeParam>> paramsOf,
+            final List<String> errors) {
+        // 2. Every input's REQUIRED param is supplied by something, and nothing maps a param an
+        //    input does not declare (a typo that would otherwise vanish silently).
+        for (int i = 0; i < stages.size(); i++) {
+            final JsonNode stageNode = pipeline.path(i);
+            for (final String input : stageInputs(stageNode, i)) {
+                checkInput(id, input, params, stages, paramsOf, errors);
+            }
+        }
+    }
+
+    /**
+     * Rule 2 for one input: each param it declares is supplied, and supplied soundly; and nothing maps a
+     * param it does not declare.
+     */
+    private static void checkInput(final String id, final String input, final List<ScopeParam> params,
+            final List<VirtualScopes.StageMap> stages, final Function<String, List<ScopeParam>> paramsOf,
+            final List<String> errors) {
+        // Wherever the map was declared: an author may put every input's mapping on the head
+        // stage, which reads better for a pipeline whose inputs all come from one scope.
+        final Map<String, Supplied> mapped = mappedFor(input, stages);
+        final List<ScopeParam> declared = paramsOf.apply(input);
+        final Set<String> declaredIds = new LinkedHashSet<>();
+        for (final ScopeParam param : declared) {
+            declaredIds.add(param.id());
+            final Supplied supplied = mapped.get(param.id());
+            if (supplied == null) {
+                // EVERY param, not only the required ones. `required` is a property of the
+                // DECLARATION, not of the value, and nothing implements the default §1
+                // gestures at — no `default` member is parsed anywhere — so an unmapped
+                // param does not mean "the source's default", it means the input is
+                // demanded with NO scope. For a `principal` param that is every principal's
+                // rows; for any other it is §3's "all files" fabrication. If a default ever
+                // arrives, this is the rule that relaxes.
+                errors.add(id + ": input '" + input + "' declares param '" + param.id()
+                        + "', which nothing supplies — an unmapped param demands '" + input
+                        + "' with no scope at all"
+                        + ("literal".equals(param.provenance())
+                                ? "; and a 'literal' param is filled from its declaration by"
+                                        + " the SUBSCRIBE path only — translated demand does"
+                                        + " not pass back through the resolver, so a pipeline"
+                                        + " cannot read a table whose literal param it does"
+                                        + " not supply"
+                                : ""));
+            }
+            if (supplied != null) {
+                checkProvenance(id, input, param, supplied, params, errors);
+                checkType(id, input, param, supplied, params, errors);
+                checkRequired(id, input, param, supplied, params, errors);
+            }
+        }
+        mapped.keySet().stream().filter(p -> !declaredIds.contains(p)).forEach(p ->
+                errors.add(id + ": input '" + input + "' declares no param '" + p + "'"));
+    }
+
+    /** Rule 3: a {@code ref} names one of THIS table's params. */
+    private static void checkRefs(final String id, final List<ScopeParam> params,
+            final List<VirtualScopes.StageMap> stages, final List<String> errors) {
+        // 3. A `ref` names one of THIS table's params; anything else is a reference to nothing.
+        final Set<String> ownIds = new LinkedHashSet<>();
+        params.forEach(param -> ownIds.add(param.id()));
+        for (final VirtualScopes.StageMap stage : stages) {
+            stage.byInput().forEach((input, mapped) -> mapped.forEach((param, supplied) -> {
+                if (supplied.ref() != null && !ownIds.contains(supplied.ref())) {
+                    errors.add(id + ": paramMap for '" + input + "' references param '"
+                            + supplied.ref() + "', which this table does not declare");
+                }
+            }));
+        }
     }
 
     /** What the HEAD stage's inputs carry: param → the column each supplies it in. */

@@ -110,11 +110,14 @@ public final class OidcTokenValidator {
                 .build();
     }
 
-    /** The JWKS must be fetched over TLS in production; only loopback is allowed in the clear (tests). */
+    /**
+     * The JWKS must be fetched over TLS in production; only loopback is allowed in the clear (tests). An
+     * IPv6 host is compared bracketed, because {@link URL#getHost} always returns it so.
+     */
     private static void requireSecureJwks(final URL jwkSetUri) {
         final String host = jwkSetUri.getHost();
         final boolean loopback = "localhost".equalsIgnoreCase(host)
-                || "127.0.0.1".equals(host) || "::1".equals(host) || "[::1]".equals(host);
+                || "127.0.0.1".equals(host) || "[::1]".equals(host);
         if (!"https".equalsIgnoreCase(jwkSetUri.getProtocol()) && !loopback) {
             throw new IllegalArgumentException("JWKS URI must use https: " + jwkSetUri);
         }

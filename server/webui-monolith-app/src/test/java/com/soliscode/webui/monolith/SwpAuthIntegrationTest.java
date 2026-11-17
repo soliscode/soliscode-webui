@@ -402,6 +402,53 @@ class SwpAuthIntegrationTest {
     }
 
     /**
+     * Before the handshake a WELL-FORMED frame of a type this server does not know is not a HELLO either:
+     * refused "expected HELLO" and closed 4400. After the handshake the same frame is answered and the
+     * socket kept ({@link #unknownFrameTypesAreAnsweredAndNeverCountTowardsAClose}); a stranger gets no
+     * such courtesy.
+     */
+    @Test
+    void anUnknownFrameTypeBeforeTheHandshakeIsRefusedAsNotAHello() throws Exception {
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            final byte[] unknown = com.soliscode.webui.protocol.generated.v1.Frame.newBuilder()
+                    .setSeq(1).setTypeValue(9_999).setCorrelation(7).build().toByteArray();
+            session.getBasicRemote().sendBinary(ByteBuffer.wrap(unknown));
+            assertTrue(client.closed.await(5, TimeUnit.SECONDS), "an unknown pre-handshake frame closes");
+            assertEquals(4400, client.closeReason.getCloseCode().getCode());
+            assertEquals("expected HELLO", client.closeReason.getReasonPhrase());
+        } finally {
+            session.close();
+        }
+    }
+
+    /**
+     * A refused HELLO while no auth-failure ledger is registered (the startup and shutdown windows) is
+     * still answered and closed 4401: the ledger counts refusals, it does not make them.
+     */
+    @Test
+    void aRefusedHelloWithNoLedgerIsStillRefused() throws Exception {
+        AuthFailureLedger.registerForTest(null);
+        try {
+            final Client client = new Client();
+            final Session session = connect(client);
+            try {
+                hello(session, "not-a-jwt");
+                final SwpFrame err = await(client, MsgType.MSG_TYPE_ERROR, 5_000);
+                assertNotNull(err, "expected ERROR");
+                assertEquals(ErrorCode.ERROR_CODE_UNAUTHENTICATED, ((Error) err.payload()).getCode());
+                assertTrue(client.closed.await(5, TimeUnit.SECONDS), "connection should close");
+                assertEquals(4401, client.closeReason.getCloseCode().getCode());
+            } finally {
+                session.close();
+            }
+        } finally {
+            AuthFailureLedger.registerForTest(ledger);
+        }
+    }
+
+    /**
      * After the handshake a frame that does not decode is answered {@code ERROR{MALFORMED}}, and the
      * {@code MALFORMED_FRAME_LIMIT}th closes the socket 4400 (gateway.md §Inbound path). Measured before
      * the change: each one reached {@code onError} as a WARN with a stack trace, the socket left open for

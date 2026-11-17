@@ -3,6 +3,7 @@ package com.soliscode.webui.monolith;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -22,6 +23,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 
+import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.generated.v1.Hello;
@@ -34,9 +36,11 @@ import com.soliscode.webui.protocol.generated.v1.Subscribe;
 import com.soliscode.webui.protocol.generated.v1.TableHealth;
 import com.soliscode.webui.protocol.generated.v1.Viewport;
 import com.soliscode.webui.protocol.generated.v1.Welcome;
+import com.soliscode.webui.transport.spi.TableScope;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -524,5 +528,18 @@ class SwpTableStatusIntegrationTest {
             LockSupport.parkNanos(10_000_000L);
         }
         fail("the server never saw the socket detach");
+    }
+
+    /**
+     * What a subscription READS: a source table reads its own scope; a table the backend neither serves
+     * nor has a contract for reads nothing.
+     */
+    @Test
+    void aSourceTableReadsItsOwnScopeAndAnUnknownTableNothing() {
+        final MarketDataBackend backend = MarketDataBackend.instance();
+        final TableScope prices = new TableScope(MarketDataBackend.TABLE_REF, FieldMap.empty());
+        assertEquals(new VirtualScopeContract.Reads(Set.of(prices), Set.of()),
+                backend.readsOf(MarketDataBackend.TABLE_REF, prices));
+        assertNull(backend.readsOf("no-such-table", new TableScope("no-such-table", FieldMap.empty())));
     }
 }

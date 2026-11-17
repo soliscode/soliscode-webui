@@ -2,9 +2,7 @@ package com.soliscode.webui.monolith;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.net.URLEncoder;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -65,14 +63,10 @@ import com.soliscode.webui.protocol.generated.v1.SubscribeUpdate;
 import com.soliscode.webui.protocol.generated.v1.TokenRefresh;
 import com.soliscode.webui.protocol.generated.v1.ViewportUpdate;
 import com.soliscode.webui.protocol.generated.v1.WsDelete;
-import com.soliscode.webui.protocol.generated.v1.WsEntry;
 import com.soliscode.webui.protocol.generated.v1.WsGet;
 import com.soliscode.webui.protocol.generated.v1.WsList;
 import com.soliscode.webui.protocol.generated.v1.WsPut;
 import com.soliscode.webui.protocol.generated.v1.WsResult;
-import com.soliscode.webui.repository.SettingDoc;
-import com.soliscode.webui.repository.ThemeDoc;
-import com.soliscode.webui.workspace.Workspace;
 
 /**
  * SWP WebSocket adapter — one prototype instance per connection. It is intentionally thin: it
@@ -106,13 +100,6 @@ public final class SwpEndpoint {
     private static final int CLOSE_NORMAL = 1000;
     private static final int CLOSE_PROTOCOL = 4400;
     private static final int CLOSE_UNAUTHORIZED = 4401;
-    // WS_* resource kinds (the frame's `resource` discriminator); an unknown kind degrades to an empty
-    // result (forward-compat). Workspaces + settings are subject-scoped; themes are (subject, app)-scoped.
-    // Settings persist one opaque document per scope path (`global` / `app:<appId>`), id-keyed like
-    // workspaces but LISTED with bodies like themes (the client hydrates its whole cascade in one trip).
-    private static final String WORKSPACE_RESOURCE = "workspace";
-    private static final String THEME_RESOURCE = "theme";
-    private static final String SETTINGS_RESOURCE = "settings";
 
     private final SwpCodec codec = new SwpCodec();
     // Seq for the handful of frames sent before a session exists (pre-handshake ERRORs).
@@ -122,9 +109,7 @@ public final class SwpEndpoint {
     private @Nullable Services services;
     // The optional services: each may be null briefly at startup, and every handler guards its own.
     private @Nullable MetadataService metadata;
-    private @Nullable WorkspaceService workspaces;
-    private @Nullable ThemeService themes;
-    private @Nullable SettingsService settings;
+    private WsResources resources = new WsResources(null, null, null);
     /** Who the HELLO authenticated: null until then, and assigned before {@link #session}. */
     private @Nullable AuthPrincipal principal;
     /** This connection's session: null until the handshake, which sets it before {@link #handshaken}. */
@@ -194,15 +179,20 @@ public final class SwpEndpoint {
      */
     @OnOpen
     public void onOpen(final Session newSocket) {
+        open(newSocket, MarketDataBackend.instance(), AuthService.instance(), SessionManager.instance(),
+                SessionLimits.instance());
+    }
+
+    /**
+     * {@link #onOpen} over the required services it looked up: package-private so a test can open a socket
+     * with one of them missing, which the statics a running context registers cannot arrange.
+     */
+    void open(final Session newSocket, final @Nullable MarketDataBackend backend, final @Nullable AuthService auth,
+            final @Nullable SessionManager sessions, final @Nullable SessionLimits limits) {
         this.sourceAddress = SourceAddress.of(newSocket);
-        final MarketDataBackend backend = MarketDataBackend.instance();
-        final AuthService auth = AuthService.instance();
-        final SessionManager sessions = SessionManager.instance();
-        final SessionLimits limits = SessionLimits.instance();
         this.metadata = MetadataService.instance(); // may be null briefly at startup — handled lazily
-        this.workspaces = WorkspaceService.instance(); // likewise — guarded per handler
-        this.themes = ThemeService.instance(); // likewise — guarded per handler
-        this.settings = SettingsService.instance(); // likewise — guarded per handler
+        this.resources = new WsResources(WorkspaceService.instance(), // likewise — guarded per handler
+                ThemeService.instance(), SettingsService.instance());
         if (backend == null || auth == null || sessions == null || limits == null) {
             // Startup/shutdown window: a required service is not available yet.
             refuse(newSocket, Refusal.SERVICE_UNAVAILABLE, null);
@@ -232,24 +222,7 @@ public final class SwpEndpoint {
         // resource limit (doc 09) is enforced by the container's binary buffer cap set in onOpen,
         // which rejects an oversized frame (close 1009) before it is fully buffered or reaches here.
         if (!handshaken) {
-            // Before the handshake a frame that does not decode is refused like any other non-HELLO,
-            // rather than thrown into onError, which logged a WARN and stack trace per frame and left the
-            // socket open for the next (#264).
-            final SwpFrame frame;
-            try {
-                frame = codec.decodeProto(data);
-            } catch (final SwpUnsupportedTypeException unknown) {
-                refuse(src, Refusal.EXPECTED_HELLO, null);   // well-formed, and still not a HELLO
-                return;
-            } catch (final SwpCodecException malformed) {
-                refuse(src, Refusal.MALFORMED_FRAME, null);
-                return;
-            }
-            if (frame.type() == MsgType.MSG_TYPE_HELLO) {
-                onHello(src, frame);
-            } else {
-                refuse(src, Refusal.EXPECTED_HELLO, null);
-            }
+            onPreHandshake(data, src);
             return;
         }
         // Handshaken, so the session is set: onHello binds it before it sets the flag.
@@ -273,55 +246,49 @@ public final class SwpEndpoint {
         if (!live.isCurrent(src)) {
             return;
         }
+        dispatch(src, live, frame);
+    }
+
+    /**
+     * A frame before the handshake: only a HELLO is accepted. A frame that does not decode is refused like
+     * any other non-HELLO, rather than thrown into onError, which logged a WARN and stack trace per frame and
+     * left the socket open for the next (#264).
+     */
+    private void onPreHandshake(final byte[] data, final Session src) {
+        final SwpFrame frame;
+        try {
+            frame = codec.decodeProto(data);
+        } catch (final SwpUnsupportedTypeException unknown) {
+            refuse(src, Refusal.EXPECTED_HELLO, null);   // well-formed, and still not a HELLO
+            return;
+        } catch (final SwpCodecException malformed) {
+            refuse(src, Refusal.MALFORMED_FRAME, null);
+            return;
+        }
+        if (frame.type() == MsgType.MSG_TYPE_HELLO) {
+            onHello(src, frame);
+        } else {
+            refuse(src, Refusal.EXPECTED_HELLO, null);
+        }
+    }
+
+    /**
+     * A decoded frame from the session's current socket, by type. The payload casts here and below cannot
+     * fail: {@code decodeProto} parses a type's payload with that type's own prototype.
+     */
+    private void dispatch(final Session src, final ResumableSession live, final SwpFrame frame) {
         switch (frame.type()) {
             case MSG_TYPE_PING -> live.send(0, MsgType.MSG_TYPE_PONG, pong(frame));
             case MSG_TYPE_TOKEN_REFRESH -> onTokenRefresh(src, frame);
-            case MSG_TYPE_BYE -> onBye(src, frame.payload() instanceof final Bye bye ? bye.getReason() : "");
-            case MSG_TYPE_SUBSCRIBE -> {
-                final Subscribe sub = (Subscribe) frame.payload();
-                live.runIfCurrent(src, () -> live.onSubscribe(frame.subId(), sub));
-            }
-            case MSG_TYPE_VIEWPORT -> {
-                if (frame.payload() instanceof final ViewportUpdate update) {
-                    live.runIfCurrent(src, () -> live.onViewport(frame.subId(), update));
-                }
-            }
-            case MSG_TYPE_SUBSCRIBE_UPDATE -> {
-                if (frame.payload() instanceof final SubscribeUpdate update) {
-                    live.runIfCurrent(src, () -> live.onSubscribeUpdate(frame.subId(), update));
-                }
-            }
-            case MSG_TYPE_UNSUBSCRIBE -> live.runIfCurrent(src, () -> live.onUnsubscribe(frame.subId()));
-            case MSG_TYPE_LOCATE -> {
-                // Correlated row-locator query on a subscription (full-table type-ahead, #53): replies LOCATED.
-                if (frame.payload() instanceof final Locate request) {
-                    live.runIfCurrent(src,
-                            () -> live.onLocate(frame.subId(), frame.correlation(), request));
-                }
-            }
-            case MSG_TYPE_REFRESH -> {
-                // Re-read this subscription's scope from its source (ADR-0035 slice 4d): replies
-                // REFRESHED, always, because a pending control with no answer is the failure the
-                // whole design is shaped around.
-                live.runIfCurrent(src, () -> live.onRefresh(frame.subId(), frame.correlation()));
-            }
-            case MSG_TYPE_ACTION_PARAMS_GET -> {
+            case MSG_TYPE_BYE -> onBye(src, ((Bye) frame.payload()).getReason());
+            case MSG_TYPE_SUBSCRIBE, MSG_TYPE_VIEWPORT, MSG_TYPE_SUBSCRIBE_UPDATE, MSG_TYPE_UNSUBSCRIBE,
+                    MSG_TYPE_LOCATE, MSG_TYPE_REFRESH, MSG_TYPE_RANGE -> onSubscriptionOp(src, live, frame);
+            case MSG_TYPE_ACTION_PARAMS_GET ->
                 // Server-supplied action parameter defaults + option lists (ADR-0029 §7): replies
                 // ACTION_PARAMS. Unlike LOCATE/RANGE it addresses no subscription, so it carries no
                 // sub_id to fence — and unlike the WS_* ops it does NOT run wholly under the
                 // lifecycle lock: see the handler for why.
-                if (frame.payload() instanceof final ActionParamsGet request) {
-                    onActionParams(src, live, frame.correlation(), request);
-                }
-            }
-            case MSG_TYPE_RANGE -> {
-                // Correlated key-range query on a subscription (selection across an unloaded anchor, #53
-                // slice 2): replies RANGED with the range's key set.
-                if (frame.payload() instanceof final Range request) {
-                    live.runIfCurrent(src,
-                            () -> live.onRange(frame.subId(), frame.correlation(), request));
-                }
-            }
+                onActionParams(src, live, frame.correlation(), (ActionParamsGet) frame.payload());
             // Commands route to the router (no owner-scoped state) and reply via the resumable session, so
             // they need no lifecycle lock — the onMessage isCurrent gate above already fenced a stale socket,
             // and holding the lock across the router's synchronous reject/audit path would block the session.
@@ -333,12 +300,49 @@ public final class SwpEndpoint {
             // WS_* read and mutate owner-scoped state and reply on this socket; guard atomically (like
             // the subscription ops) so a stale socket that loses the session to a reconnect mid-flight
             // can't still persist/serve through the newly bound one (runIfCurrent holds the lifecycleLock).
-            case MSG_TYPE_WS_GET -> live.runIfCurrent(src, () -> onWsGet(frame));
-            case MSG_TYPE_WS_PUT -> live.runIfCurrent(src, () -> onWsPut(frame));
-            case MSG_TYPE_WS_LIST -> live.runIfCurrent(src, () -> onWsList(frame));
-            case MSG_TYPE_WS_DELETE -> live.runIfCurrent(src, () -> onWsDelete(frame));
+            case MSG_TYPE_WS_GET, MSG_TYPE_WS_PUT, MSG_TYPE_WS_LIST, MSG_TYPE_WS_DELETE ->
+                    live.runIfCurrent(src, () -> onWsOp(frame));
             case MSG_TYPE_HELLO -> LOG.debug("SWP duplicate HELLO ignored");
             default -> LOG.debug("SWP ignoring {}", frame.type());
+        }
+    }
+
+    /**
+     * A subscription op: each runs under the session's lifecycle guard ({@code runIfCurrent}), so a socket
+     * that a reconnect has replaced cannot reach the session's subscriptions.
+     */
+    private static void onSubscriptionOp(final Session src, final ResumableSession live, final SwpFrame frame) {
+        switch (frame.type()) {
+            case MSG_TYPE_SUBSCRIBE -> {
+                final Subscribe sub = (Subscribe) frame.payload();
+                live.runIfCurrent(src, () -> live.onSubscribe(frame.subId(), sub));
+            }
+            case MSG_TYPE_VIEWPORT -> {
+                final ViewportUpdate update = (ViewportUpdate) frame.payload();
+                live.runIfCurrent(src, () -> live.onViewport(frame.subId(), update));
+            }
+            case MSG_TYPE_SUBSCRIBE_UPDATE -> {
+                final SubscribeUpdate update = (SubscribeUpdate) frame.payload();
+                live.runIfCurrent(src, () -> live.onSubscribeUpdate(frame.subId(), update));
+            }
+            case MSG_TYPE_UNSUBSCRIBE -> live.runIfCurrent(src, () -> live.onUnsubscribe(frame.subId()));
+            case MSG_TYPE_LOCATE -> {
+                // Correlated row-locator query on a subscription (full-table type-ahead, #53): replies LOCATED.
+                final Locate request = (Locate) frame.payload();
+                live.runIfCurrent(src, () -> live.onLocate(frame.subId(), frame.correlation(), request));
+            }
+            // Re-read this subscription's scope from its source (ADR-0035 slice 4d): replies
+            // REFRESHED, always, because a pending control with no answer is the failure the
+            // whole design is shaped around.
+            case MSG_TYPE_REFRESH -> live.runIfCurrent(src, () -> live.onRefresh(frame.subId(), frame.correlation()));
+            case MSG_TYPE_RANGE -> {
+                // Correlated key-range query on a subscription (selection across an unloaded anchor, #53
+                // slice 2): replies RANGED with the range's key set.
+                final Range request = (Range) frame.payload();
+                live.runIfCurrent(src, () -> live.onRange(frame.subId(), frame.correlation(), request));
+            }
+            // dispatch routes only the seven types above here.
+            default -> throw new IllegalArgumentException("not a subscription op: " + frame.type());
         }
     }
 
@@ -470,6 +474,8 @@ public final class SwpEndpoint {
             return;
         }
         if (!(frame.payload() instanceof final Hello hello)) {
+            // Cannot fire while decodeProto parses a HELLO with Hello's own prototype; kept, because
+            // ADR-0044 counts this refusal's tag and a decoder change would make it reachable.
             refuse(src, Refusal.MALFORMED_HELLO, null);
             return;
         }
@@ -487,9 +493,28 @@ public final class SwpEndpoint {
         // The HELLO client app is a NON-AUTHORITATIVE label (which client build connected). It must never
         // scope server-side state: see trustedAppId(). Kept only for diagnostics/logging.
         this.clientApp = hello.getClient().getApp();
-        final AuthPrincipal authenticated;
+        final AuthPrincipal authenticated = authenticate(src, svc, hello);
+        if (authenticated == null) {
+            return;
+        }
+        this.principal = authenticated;
+        // Reconnect path: rejoin the named session if it is still retained and ours.
+        // This HELLO's minor rides the bind/rebind atomically (a version-gated push racing the rebind
+        // must never gate on the previous binding's version, #51).
+        final int negotiatedMinor = hello.getProto().getMinor();
+        final Resume resume = hello.hasResume() ? hello.getResume() : null;
+        if (resume != null && !resume.getSessionToken().isEmpty()
+                && resumeSession(src, svc, authenticated, resume, negotiatedMinor)) {
+            return;
+        }
+        // Unknown/expired/foreign token: fall through to a fresh session (new WELCOME).
+        startSession(src, svc, authenticated, negotiatedMinor);
+    }
+
+    /** The HELLO's principal, or null once its token has been refused (answered, counted and closed 4401). */
+    private @Nullable AuthPrincipal authenticate(final Session src, final Services svc, final Hello hello) {
         try {
-            authenticated = svc.auth().authenticate(hello.getToken());
+            return svc.auth().authenticate(hello.getToken());
         } catch (final TokenValidationException e) {
             sendPreHandshake(src, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNAUTHENTICATED,
                     "authentication failed"));
@@ -501,42 +526,47 @@ public final class SwpEndpoint {
                 ledger.authFailed(Metrics.PHASE_HELLO, e.reason(), sourceAddress);
             }
             refuse(src, Refusal.UNAUTHENTICATED, e.getMessage());
-            return;
+            return null;
         }
-        this.principal = authenticated;
-        // Reconnect path: rejoin the named session if it is still retained and ours.
-        // This HELLO's minor rides the bind/rebind atomically (a version-gated push racing the rebind
-        // must never gate on the previous binding's version, #51).
-        final int negotiatedMinor = hello.getProto().getMinor();
-        final Resume resume = hello.hasResume() ? hello.getResume() : null;
-        if (resume != null && !resume.getSessionToken().isEmpty()) {
-            final SessionManager.Resumed rebound =
-                    svc.sessions().resume(resume.getSessionToken(), src, authenticated, negotiatedMinor);
-            if (rebound != null) {
-                final ResumableSession resumed = rebound.session();
-                this.session = resumed;
-                this.handshaken = true;
-                try {
-                    resumed.resume(resume.getLastSeqMap(), resume.getControlSeq());
-                } finally {
-                    // AFTER the replay, not before it as session.start precedes the WELCOME (#352): the new
-                    // socket is bound already, and flushes are held off only inside resume(), so a sync
-                    // audit write ahead of it would hold open the window in which a DELTA reaches the
-                    // client before RESUMED and is then replayed. In a finally, because the rebind has
-                    // happened even if a replay write throws (a client that drops mid-replay), and the row
-                    // records the rebind; the write catches its own failures, so it masks no exception.
-                    // UNCOVERED by a test, both: no seam can hold the write and time a flush into it, or
-                    // fail a replay write after RESUMED.
-                    final AuditGateway resumeGateway = AuditGateway.instance();
-                    if (resumeGateway != null) {
-                        resumeGateway.recordSessionResume(resumed.sessionId(), sourceAddress,
-                                authenticated.subject(), trustedAppId(), rebound.previousAddress());
-                    }
-                }
-                return;
+    }
+
+    /**
+     * Rejoin the session {@code resume} names, if it is still retained and ours: replayed, and audited as a
+     * resume. False, having done nothing, for an unknown, expired or foreign token.
+     */
+    private boolean resumeSession(final Session src, final Services svc, final AuthPrincipal authenticated,
+            final Resume resume, final int negotiatedMinor) {
+        final SessionManager.Resumed rebound =
+                svc.sessions().resume(resume.getSessionToken(), src, authenticated, negotiatedMinor);
+        if (rebound == null) {
+            return false;
+        }
+        final ResumableSession resumed = rebound.session();
+        this.session = resumed;
+        this.handshaken = true;
+        try {
+            resumed.resume(resume.getLastSeqMap(), resume.getControlSeq());
+        } finally {
+            // AFTER the replay, not before it as session.start precedes the WELCOME (#352): the new
+            // socket is bound already, and flushes are held off only inside resume(), so a sync
+            // audit write ahead of it would hold open the window in which a DELTA reaches the
+            // client before RESUMED and is then replayed. In a finally, because the rebind has
+            // happened even if a replay write throws (a client that drops mid-replay), and the row
+            // records the rebind; the write catches its own failures, so it masks no exception.
+            // UNCOVERED by a test, both: no seam can hold the write and time a flush into it, or
+            // fail a replay write after RESUMED.
+            final AuditGateway resumeGateway = AuditGateway.instance();
+            if (resumeGateway != null) {
+                resumeGateway.recordSessionResume(resumed.sessionId(), sourceAddress,
+                        authenticated.subject(), trustedAppId(), rebound.previousAddress());
             }
-            // Unknown/expired/foreign token: fall through to a fresh session (new WELCOME).
         }
+        return true;
+    }
+
+    /** A fresh session for {@code authenticated}: audited as a start, then WELCOMEd. */
+    private void startSession(final Session src, final Services svc, final AuthPrincipal authenticated,
+            final int negotiatedMinor) {
         final ResumableSession created = svc.sessions().create(src, authenticated, svc.backend(), negotiatedMinor);
         this.session = created;
         this.handshaken = true;
@@ -653,34 +683,6 @@ public final class SwpEndpoint {
             this.metadata = current;
         }
         return current == null ? "" : current.activeAppId();
-    }
-
-    /**
-     * Whether a settings scope-path id is one this session may address.
-     *
-     * <p>Settings persist one document per scope path — {@code global} or {@code app:<appId>}. The id is
-     * client-supplied, so without this check a client could read, overwrite, or delete {@code app:anything}
-     * within its own subject, and a LIST would return every app's settings for that user. Only the
-     * server's ACTIVE app is addressable, for the same reason theme storage is scoped by
-     * {@link #trustedAppId()}: the client does not get to choose which app's state it touches.
-     *
-     * <p>Cross-USER isolation is separately guaranteed by {@code session.subject()}; this is the
-     * cross-APP boundary.
-     */
-    private boolean isAddressableSettingsScope(final String id) {
-        if ("global".equals(id)) {
-            return true;
-        }
-        final String app = trustedAppId();
-        if (app.isBlank()) {
-            return false;   // no trusted app ⇒ only `global` is addressable (handled above)
-        }
-        // The client encodes the id with encodeURIComponent; URLEncoder is form-encoding and differs for a
-        // few characters, so accept BOTH forms rather than locking out a legitimate id on an encoding
-        // mismatch. App ids are a restricted charset anyway, so in practice these coincide.
-        final String raw = "app:" + app;
-        final String encoded = "app:" + URLEncoder.encode(app, StandardCharsets.UTF_8);
-        return raw.equals(id) || encoded.equals(id);
     }
 
     /**
@@ -806,172 +808,62 @@ public final class SwpEndpoint {
                 () -> session().send(0, MsgType.MSG_TYPE_NOTIFICATIONS, frame.correlation(), reply));
     }
 
-    // Owner-scoped resource CRUD (doc 08 §workspace; doc 09 §Tenancy). Every op is scoped to the
-    // authenticated session's subject (`sub`), so a user only ever reaches their own resources — the
-    // ownership check is the repository key, never a value the client supplies. Replies are WS_RESULT
-    // with the request's correlation echoed. The "workspace", "theme", and "settings" kinds are served;
-    // an unknown kind yields an empty result (forward-compat: a newer client's kind degrades, not errors).
-    private void onWsGet(final SwpFrame frame) {
-        final WsGet get = frame.payload() instanceof final WsGet g ? g : WsGet.getDefaultInstance();
-        final WsResult.Builder reply = WsResult.newBuilder().setResource(get.getResource());
-        if (workspaces != null && WORKSPACE_RESOURCE.equals(get.getResource())) {
-            workspaces.get(session().subject(), get.getId())
-                    .ifPresent(workspace -> reply.addEntries(entry(workspace, true)));
-        } else if (themes != null && THEME_RESOURCE.equals(get.getResource()) && !trustedAppId().isBlank()) {
-            themes.get(session().subject(), trustedAppId(), get.getId())
-                    .ifPresent(theme -> reply.addEntries(entry(theme, true)));
-        } else if (settings != null && SETTINGS_RESOURCE.equals(get.getResource())
-                && isAddressableSettingsScope(get.getId())) {
-            settings.get(session().subject(), get.getId())
-                    .ifPresent(doc -> reply.addEntries(entry(doc, true)));
+    // Owner-scoped resource CRUD (doc 08 §workspace; doc 09 §Tenancy), decided by WsResources: every op is
+    // scoped to the authenticated session's subject. Replies are WS_RESULT with the request's correlation
+    // echoed. The payload casts cannot fail: decodeProto parses a type's payload with that type's prototype.
+    private void onWsOp(final SwpFrame frame) {
+        switch (frame.type()) {
+            case MSG_TYPE_WS_GET -> onWsGet(frame);
+            case MSG_TYPE_WS_PUT -> onWsPut(frame);
+            case MSG_TYPE_WS_LIST -> onWsList(frame);
+            case MSG_TYPE_WS_DELETE -> onWsDelete(frame);
+            // dispatch routes only the four types above here.
+            default -> throw new IllegalArgumentException("not a WS_* op: " + frame.type());
         }
-        session().send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
+    }
+
+    private void onWsGet(final SwpFrame frame) {
+        session().send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(),
+                resources.get(session().subject(), this::trustedAppId, (WsGet) frame.payload()));
     }
 
     private void onWsPut(final SwpFrame frame) {
-        final WsPut put = frame.payload() instanceof final WsPut p ? p : WsPut.getDefaultInstance();
-        final WsResult.Builder reply = WsResult.newBuilder().setResource(put.getResource());
-        // Empty result ⇒ rejected (oversized or at the per-user cap, doc 09); the client treats a
-        // PUT that returns no entry as "not saved". A resource this server does not serve logs nothing.
-        boolean served = true;
-        Optional<WsEntry> stored = Optional.empty();
-        if (workspaces != null && WORKSPACE_RESOURCE.equals(put.getResource())
-                && !put.getId().isBlank()) {
-            stored = workspaces.put(session().subject(), put.getId(), put.getName(), put.getDocument())
-                    .map(w -> entry(w, true));
-        } else if (themes != null && THEME_RESOURCE.equals(put.getResource()) && !put.getId().isBlank()
-                && !trustedAppId().isBlank()) {
-            // owner = session.subject(), app = trustedAppId() are the tenancy invariants (BOTH
-            // server-derived); the client document is stored verbatim and is never trusted for
-            // owner/provenance/app scope.
-            stored = themes.put(session().subject(), trustedAppId(),
-                            new ThemeDoc(put.getId(), put.getName(), put.getDocument(), 0L, 0L))
-                    .map(t -> entry(t, true));
-        } else if (settings != null && SETTINGS_RESOURCE.equals(put.getResource())
-                && !put.getId().isBlank() && isAddressableSettingsScope(put.getId())) {
-            // owner = session.subject() is the tenancy invariant (server-derived); the client document
-            // (a {settingId: value} map for one scope path) is stored verbatim and never parsed here.
-            stored = settings.put(session().subject(),
-                            new SettingDoc(put.getId(), put.getName(), put.getDocument(), 0L, 0L))
-                    .map(d -> entry(d, true));
-        } else {
-            served = false;
-        }
-        if (served) {
-            // ONE line for all three, so no resource can be the one left logging the id raw (#267). The
-            // resource is one of the three constants here; the id is the client's.
-            stored.ifPresentOrElse(reply::addEntries, () -> LOG.debug(
-                    "WS_PUT {} rejected (resource limit or content) for id \"{}\"", put.getResource(),
-                    UntrustedText.forLog(put.getId(), UntrustedText.LOG_LIMIT)));
-        }
-        session().send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
+        session().send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(),
+                resources.put(session().subject(), this::trustedAppId, (WsPut) frame.payload()));
     }
 
     private void onWsList(final SwpFrame frame) {
-        final WsList list = frame.payload() instanceof final WsList l ? l : WsList.getDefaultInstance();
-        final WsResult.Builder reply = WsResult.newBuilder().setResource(list.getResource());
-        if (workspaces != null && WORKSPACE_RESOURCE.equals(list.getResource())) {
-            // Workspace listings carry metadata only; the document body is fetched per-resource via WS_GET.
-            for (final Workspace workspace : workspaces.list(session().subject())) {
-                reply.addEntries(entry(workspace, false));
-            }
-        } else if (themes != null && THEME_RESOURCE.equals(list.getResource())) {
-            // A blank trusted app id must NOT resolve as a successful empty list: the client's
-            // loadUserThemes() treats an empty result as "no saved themes", marks itself loaded, and never
-            // retries — hiding the user's themes for the whole session. Refuse the frame instead so the
-            // client sees a failure it can retry. (The MetadataService init reorder makes this unlikely,
-            // but "unlikely" is not "impossible", and the silent-loss mode is the bad one.)
-            if (trustedAppId().isBlank()) {
-                // Correlated so the failure is attributable to this request: a correlated ERROR frame is the
-                // resource protocol's failure channel (WS_RESULT has no success/failure discriminator), and
-                // the worker now routes it to the pending request as an immediate rejection (#96) — not a
-                // successful-looking empty list, which loadUserThemes() would latch as "no themes".
-                LOG.warn("WS_LIST theme refused: no active app id yet");
-                session().send(0, MsgType.MSG_TYPE_ERROR, frame.correlation(),
-                        error(ErrorCode.ERROR_CODE_INTERNAL, "theme storage unavailable"));
-                return;
-            }
-            // Themes are few + small, so the listing carries the full document — the client theme store
-            // needs the complete definitions to populate the picker (theme-engine.md).
-            for (final ThemeDoc theme : themes.list(session().subject(), trustedAppId())) {
-                reply.addEntries(entry(theme, true));
-            }
-        } else if (settings != null && SETTINGS_RESOURCE.equals(list.getResource())) {
-            // Settings documents are few (global + one per app) + small, so the listing carries the full
-            // body — the client hydrates its whole settings cascade from this one round trip at login.
-            for (final SettingDoc doc : settings.list(session().subject())) {
-                // Filter to the scopes this session may address: a stored document for some OTHER app
-                // (e.g. written before this boundary existed) must not leak into the cascade.
-                if (isAddressableSettingsScope(doc.id())) {
-                    reply.addEntries(entry(doc, true));
-                }
-            }
+        final WsResult reply = resources.list(session().subject(), this::trustedAppId, (WsList) frame.payload());
+        if (reply == null) {
+            // A theme listing with no trusted app id yet (see WsResources.list). Correlated so the failure is
+            // attributable to this request: a correlated ERROR frame is the resource protocol's failure
+            // channel (WS_RESULT has no success/failure discriminator), and the worker now routes it to the
+            // pending request as an immediate rejection (#96) — not a successful-looking empty list, which
+            // loadUserThemes() would latch as "no themes".
+            LOG.warn("WS_LIST theme refused: no active app id yet");
+            session().send(0, MsgType.MSG_TYPE_ERROR, frame.correlation(),
+                    error(ErrorCode.ERROR_CODE_INTERNAL, "theme storage unavailable"));
+            return;
         }
-        session().send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
+        session().send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply);
     }
 
     private void onWsDelete(final SwpFrame frame) {
-        final WsDelete del =
-                frame.payload() instanceof final WsDelete d ? d : WsDelete.getDefaultInstance();
-        final WsResult.Builder reply = WsResult.newBuilder().setResource(del.getResource());
-        if (workspaces != null && WORKSPACE_RESOURCE.equals(del.getResource())) {
-            workspaces.delete(session().subject(), del.getId()); // idempotent; empty result either way
-        } else if (themes != null && THEME_RESOURCE.equals(del.getResource()) && !trustedAppId().isBlank()) {
-            themes.delete(session().subject(), trustedAppId(), del.getId()); // idempotent
-        } else if (settings != null && SETTINGS_RESOURCE.equals(del.getResource())
-                && isAddressableSettingsScope(del.getId())) {
-            settings.delete(session().subject(), del.getId()); // idempotent
-        }
-        session().send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
-    }
-
-    private static WsEntry entry(final Workspace workspace, final boolean includeDocument) {
-        final WsEntry.Builder entry = WsEntry.newBuilder()
-                .setId(workspace.id())
-                .setName(workspace.name())
-                .setRevision(workspace.revision())
-                .setModifiedMs(workspace.modifiedMs());
-        if (includeDocument) {
-            entry.setDocument(workspace.document());
-        }
-        return entry.build();
-    }
-
-    private static WsEntry entry(final ThemeDoc theme, final boolean includeDocument) {
-        final WsEntry.Builder entry = WsEntry.newBuilder()
-                .setId(theme.id())
-                .setName(theme.name())
-                .setRevision(theme.revision())
-                .setModifiedMs(theme.modifiedMs());
-        if (includeDocument) {
-            entry.setDocument(theme.documentJson());
-        }
-        return entry.build();
-    }
-
-    private static WsEntry entry(final SettingDoc doc, final boolean includeDocument) {
-        final WsEntry.Builder entry = WsEntry.newBuilder()
-                .setId(doc.id())
-                .setName(doc.name())
-                .setRevision(doc.revision())
-                .setModifiedMs(doc.modifiedMs());
-        if (includeDocument) {
-            entry.setDocument(doc.documentJson());
-        }
-        return entry.build();
+        session().send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(),
+                resources.delete(session().subject(), this::trustedAppId, (WsDelete) frame.payload()));
     }
 
     private void onBye(final Session src, final String reason) {
         // End only if this socket still owns the session (atomic wrt a concurrent reconnect rebind);
-        // an old socket's stray BYE must not tear down the session a newer socket just resumed.
-        final ResumableSession current = session;
-        if (current != null && current.endIfCurrent(src)) {
+        // an old socket's stray BYE must not tear down the session a newer socket just resumed. Reached
+        // only after the handshake, which sets the principal and then the session.
+        final ResumableSession current = session();
+        if (current.endIfCurrent(src)) {
             // Audit the session end HERE, where endIfCurrent has won — not in @OnClose, which only
             // detaches for the resume window and would fire on every transient disconnect (#84).
             final AuditGateway gateway = AuditGateway.instance();
-            final AuthPrincipal who = principal;
-            if (gateway != null && who != null) {
-                gateway.recordSessionEnd(current.sessionId(), sourceAddress, who.subject(), trustedAppId(),
+            if (gateway != null) {
+                gateway.recordSessionEnd(current.sessionId(), sourceAddress, principal().subject(), trustedAppId(),
                         reason.isBlank() ? "bye" : reason);
             }
             services().sessions().unregister(current);

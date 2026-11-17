@@ -571,6 +571,36 @@ class SwpSubscriptionTest {
         }
     }
 
+    /** A TREE view takes no filter, on an update as at SUBSCRIBE: the update is refused. */
+    @Test
+    void aFilterUpdateOnATreeViewIsRejected() throws Exception {
+        final int sub = 18;
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO,
+                    Hello.newBuilder().setToken("dev")
+                            .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 5_000), "no WELCOME");
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, sub, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.TREE_TABLE_REF)
+                    .setHierarchy(Hierarchy.newBuilder().setParentKey(MarketDataBackend.TREE_PARENT_COLUMN))
+                    .build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, sub, 5_000), "no SUBSCRIBED");
+
+            send(session, new SwpFrame(3, MsgType.MSG_TYPE_SUBSCRIBE_UPDATE, sub, 0, SubscribeUpdate.newBuilder()
+                    .setFilter("{\"all\":[{\"col\":\"label\",\"op\":\"contains\",\"values\":[\"x\"]}]}")
+                    .build()));
+            final SwpFrame reject = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, sub, 5_000);
+            assertNotNull(reject, "no reject for a filter update on a tree");
+            final SubscribeReject payload = (SubscribeReject) reject.payload();
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_FILTER, payload.getCode());
+            assertEquals("invalid filter: filter is not supported on this view", payload.getMessage());
+        } finally {
+            session.close();
+        }
+    }
+
     @Test
     void badFilterUpdateRejectsButKeepsTheSubscriptionLive() throws Exception {
         final int sub = 17;

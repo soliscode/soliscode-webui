@@ -44,7 +44,7 @@ declining. It is not. Two facts kill it:
   `panel.processes` header silently change another in a different window — while
   `features/settings.md` T2 defines `panel` as **"one panel instance (stored in panel view state)"**.
 - **The settings resource is not addressable at panel scope, by design.**
-  `SwpEndpoint.isAddressableSettingsScope` admits only `global` and `app:<trustedAppId>`, because
+  `WsResources.isAddressableSettingsScope` (moved from `SwpEndpoint`, #358) admits only `global` and `app:<trustedAppId>`, because
   *"the client does not get to choose which app's state it touches"*. A `panel:` path is rejected at
   the boundary, and loosening that gate to admit it would open the cross-app boundary it exists to
   hold.

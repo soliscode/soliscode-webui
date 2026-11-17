@@ -98,6 +98,33 @@ class AuditWiringIntegrationTest {
                 .contains("logout"), "the BYE reason is carried into the audit detail");
     }
 
+    /** A BYE that gives no reason is audited with the default one, {@code bye}: the row never says nothing. */
+    @Test
+    void aByeWithNoReasonIsAuditedAsBye() throws Exception {
+        final JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        final int byesBefore = byeEnds(jdbc);
+        final ResumeTestClient client = ResumeTestClient.connect(port);
+        try {
+            client.hello(null);
+            assertTrue(client.await(MsgType.MSG_TYPE_WELCOME, 5_000) != null, "no WELCOME");
+            client.bye("");
+        } finally {
+            client.close();
+        }
+        // Counted by content, not read back as "the latest row": two rows can share a server_ts.
+        final long deadline = System.nanoTime() + 5_000_000_000L;
+        while (byeEnds(jdbc) == byesBefore && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        assertEquals(byesBefore + 1, byeEnds(jdbc), "the BYE's session.end carries the default reason");
+    }
+
+    private static int byeEnds(final JdbcTemplate jdbc) {
+        final Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE action = 'session.end'"
+                + " AND detail_json = '{\"reason\":\"bye\"}'", Integer.class);
+        return n == null ? 0 : n;
+    }
+
     private static int count(final JdbcTemplate jdbc, final String action) {
         final Integer n = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM audit_event WHERE action = ?", Integer.class, action);

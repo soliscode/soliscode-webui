@@ -94,7 +94,7 @@ round 1 are posted there too.
   holds.
 - **F9. The server stores the workspace document opaquely**, capped at 128 KiB of UTF-8
   (`WorkspaceRepository.MAX_DOCUMENT_BYTES`, `utf8Length`), with no schema. An over-cap save is
-  refused with no notice to the user (`SwpEndpoint.onWsPut`). Any bound on what the client stores is
+  refused with no notice to the user (`SwpEndpoint.onWsPut`, deciding in `WsResources.put`). Any bound on what the client stores is
   the client's.
 - **F10. `setPath` follows `__proto__`** (`link-coordinator.ts:447-471`). Rebuilding a context from
   stored keys would let a tampered document write to `Object.prototype`; the round-1 probe confirmed

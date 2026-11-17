@@ -1,12 +1,19 @@
 package com.soliscode.webui.monolith;
 
+import java.util.List;
+import java.util.Map;
+
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.webui.protocol.generated.v1.ActionParams;
 import com.soliscode.webui.protocol.generated.v1.ActionParamsGet;
+import com.soliscode.webui.protocol.generated.v1.FieldValue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The ACTION_PARAMS_GET decision rules (ADR-0029 §7, #148 slice 6).
@@ -283,5 +290,35 @@ class ActionParamsRulesTest {
         final ActionParamsRules.Rejection rejection = classify(request().build(), false);
         assertNotNull(rejection);
         assertEquals("ACTION_PARAMS_UNAVAILABLE", rejection.code());
+    }
+
+    /** A servicer that answers nothing at all is reported as a failure, not encoded as an empty answer. */
+    @Test
+    void aMissingAnswerIsEncodedAsAFailure() {
+        final ActionParams reply = ActionParamsRules.build(null);
+        assertTrue(reply.hasError());
+        assertEquals("ACTION_PARAMS_FAILED", reply.getError().getCode());
+        assertEquals("the servicer answered nothing", reply.getError().getMessage());
+    }
+
+    /** A servicer's own failure travels as its code and message, and carries no defaults. */
+    @Test
+    void aServicersFailureIsEncodedAsItsOwnCodeAndMessage() {
+        final ActionParams reply = ActionParamsRules.build(ActionParamsService.Answer.failed("NO_DESK", "no desk"));
+        assertTrue(reply.hasError());
+        assertEquals("NO_DESK", reply.getError().getCode());
+        assertEquals("no desk", reply.getError().getMessage());
+        assertEquals(0, reply.getDefaultsCount());
+    }
+
+    /** A successful answer carries its defaults and option lists, and no error. */
+    @Test
+    void anAnswerIsEncodedAsItsDefaultsAndOptions() {
+        final ActionParams reply = ActionParamsRules.build(ActionParamsService.Answer.of(
+                Map.of("qty", 100L), Map.of("side", List.of("BUY", "SELL"))));
+        assertFalse(reply.hasError());
+        assertEquals(100L, reply.getDefaultsOrThrow("qty").getInt64Value());
+        assertEquals(List.of("BUY", "SELL"), reply.getOptionsOrThrow("side").getValuesList().stream()
+                .map(FieldValue::getStringValue).toList());
     }
 }

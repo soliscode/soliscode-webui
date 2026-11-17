@@ -728,6 +728,33 @@ final class ScopeResolutionTest {
                         + " equals exists for");
     }
 
+    /**
+     * Every component is part of a param's identity, each on its own: a republish that changes any one
+     * of them must not look unchanged to {@code VirtualTableService.unchanged()}. The pattern compares by
+     * its SOURCE, so two compilations of one regex stay equal.
+     */
+    @Test
+    void eachComponentOfAParamIsPartOfItsIdentity() {
+        final ScopeParam base = new ScopeParam("dir", "dir", "string", true, "client", List.of("/a"),
+                Pattern.compile("/.*"), null);
+        assertEquals(base, new ScopeParam("dir", "dir", "string", true, "client", List.of("/a"),
+                Pattern.compile("/.*"), null), "the same declaration, its pattern compiled twice");
+        final List<ScopeParam> variants = List.of(
+                new ScopeParam("folder", "dir", "string", true, "client", List.of("/a"), Pattern.compile("/.*"), null),
+                new ScopeParam("dir", "path", "string", true, "client", List.of("/a"), Pattern.compile("/.*"), null),
+                new ScopeParam("dir", "dir", "int64", true, "client", List.of("/a"), Pattern.compile("/.*"), null),
+                new ScopeParam("dir", "dir", "string", false, "client", List.of("/a"), Pattern.compile("/.*"), null),
+                new ScopeParam("dir", "dir", "string", true, "principal", List.of("/a"), Pattern.compile("/.*"), null),
+                new ScopeParam("dir", "dir", "string", true, "client", List.of("/b"), Pattern.compile("/.*"), null),
+                new ScopeParam("dir", "dir", "string", true, "client", List.of("/a"), Pattern.compile("/x"), null),
+                new ScopeParam("dir", "dir", "string", true, "client", List.of("/a"), null, null),
+                new ScopeParam("dir", "dir", "string", true, "client", List.of("/a"), Pattern.compile("/.*"), "/a"));
+        for (final ScopeParam variant : variants) {
+            assertNotEquals(base, variant, variant.toString());
+        }
+        assertNotEquals(base, (Object) "dir", "not a param at all");
+    }
+
     @Test
     void aScopeResultCarriesAScopeOrARejectionAndNeverBothOrNeither() {
         // The subscribe path reads a result with no rejection as one that carries its scope (M8.330).

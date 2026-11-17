@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.webui.datasource.spi.NotificationSeverity;
 import com.soliscode.webui.monolith.notification.NotificationEvent;
 import com.soliscode.webui.monolith.notification.Severity;
 import com.soliscode.webui.transport.spi.BusNotification;
@@ -53,5 +54,19 @@ class NotificationGatewayTest {
         assertFalse(NotificationGateway.gapCapable(14), "a 1.14 client cannot decode MsgType 71");
         assertTrue(NotificationGateway.gapCapable(15), "the introducing minor");
         assertTrue(NotificationGateway.gapCapable(16), "and every later minor (additive)");
+    }
+
+    /**
+     * Every severity keeps its level across both mappings: a plugin's into the domain's, and the domain's
+     * onto the wire. A level that fell through to another would raise a CRITICAL as something calmer.
+     */
+    @Test
+    void everySeverityKeepsItsLevelFromThePluginToTheWire() {
+        assertEquals(NotificationSeverity.values().length, Severity.values().length);
+        for (final NotificationSeverity spi : NotificationSeverity.values()) {
+            final Severity domain = NotificationGateway.fromSpi(spi);
+            assertEquals(spi.name(), domain.name());
+            assertEquals("SEVERITY_" + spi.name(), NotificationGateway.toProtoSeverity(domain).name());
+        }
     }
 }

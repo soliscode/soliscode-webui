@@ -2888,12 +2888,12 @@ to re-read.
    | The executor-plus-deadline shape exists, with ONE deadline — absolute from submission — across the calls of a single invocation. | `DefaultPluginHost.runActions` |
    | The reject code exists; its documented meaning does **not** yet cover this — five framework-side cases, none of them "the source refused". | `SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_PARAMS` and its comment |
    | `ResumableSession` reaches the host only through `backend`, whose forwarders all guard `host == null`. | `MarketDataBackend.host`, `.isPullTable`, `.allowManualRefresh` |
-   | A rejection at the chosen point leaves a live re-SUBSCRIBEd sub id untouched, because the teardown is later. **Position is the claim here, so it is cited by position**: in `ResumableSession.onSubscribe`, `scopeContract().refuse` → the scope ask → the filter compile → the teardown → `SUBSCRIBED`, in that order. | `ResumableSession.onSubscribe`, read top to bottom |
+   | A rejection at the chosen point leaves a live re-SUBSCRIBEd sub id untouched, because the teardown is later. **Position is the claim here, so it is cited by position**: in `ResumableSession.onSubscribe`, `scopeContract().refuse` → the scope ask → the filter compile → the teardown → `SUBSCRIBED`, in that order (since #358 the first two are its `refusedForInputs` and the last two its `install`, called in that order). | `ResumableSession.onSubscribe`, read top to bottom |
    | **No client change**, end to end: a reject before `SUBSCRIBED` is terminal, and the panel renders the message. | `worker-core.ts` `MsgType.SUBSCRIBE_REJECT` (`terminal = !confirmedSubs.has(...)`); `table-view.ts` `channel.onReject` |
 
    #### Placement
 
-   In `ResumableSession.onSubscribe`, immediately after `backend.scopeContract().refuse` returns null
+   In `ResumableSession.onSubscribe` (its `refusedForInputs`, since #358), immediately after `backend.scopeContract().refuse` returns null
    and **before** the filter compile — the same position, and for the same two reasons, as the check
    it follows: a rejected scope should not pay for a filter compile, and nothing may be torn down
    before a rejection that must leave the live subscription intact. It is before `SUBSCRIBED`, so the
