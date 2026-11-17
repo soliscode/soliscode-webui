@@ -95,28 +95,7 @@ final class ViewBindings {
         }
         final @Nullable Map<String, String> columns = tableIds.contains(table) ? columnsOf.apply(table) : null;
         for (final Map.Entry<String, JsonNode> e : bind.properties()) {
-            final String path = base + "/bind/" + e.getKey();
-            final PackDeclaration.Slot slot = pack.slots().get(e.getKey());
-            if (slot == null) {
-                err.accept(path, "'" + e.getKey() + "' is not a slot of " + pack.name()
-                        + " (slots: " + pack.slots().keySet() + ")");
-                continue;
-            }
-            if (!e.getValue().isTextual() || e.getValue().asText().isEmpty()) {
-                err.accept(path, "a slot binding must be a column id");
-                continue;
-            }
-            final String column = e.getValue().asText();
-            if (columns == null) {
-                continue; // a virtual table validated without its schema: not checkable here
-            }
-            final String colType = columns.get(column);
-            if (colType == null) {
-                err.accept(path, "unknown column: " + column);
-            } else if (MetadataValidator.COLUMN_TYPES.contains(colType) && !slot.types().contains(colType)) {
-                err.accept(path, "slot '" + e.getKey() + "' accepts " + slot.types() + ", column '" + column
-                        + "' is " + colType);
-            }
+            checkSlotBinding(e.getKey(), e.getValue(), base + "/bind/" + e.getKey(), pack, columns, err);
         }
         pack.slots().forEach((name, slot) -> {
             if (slot.required() && !bind.has(name)) {
@@ -130,7 +109,42 @@ final class ViewBindings {
                 err.accept(base + "/linking", noun + " cannot declare a 'highlight' consume");
             }
         }
-        final JsonNode config = view.path("config");
+        checkPackConfig(view.path("config"), base, pack, err);
+    }
+
+    /**
+     * One {@code bind} entry: a slot of the pack, bound to a column id, whose declared type the slot
+     * accepts — the column checks only when the table's schema is known ({@code columns} non-null).
+     */
+    private static void checkSlotBinding(final String name, final JsonNode value, final String path,
+            final PackDeclaration.ViewType pack, final @Nullable Map<String, String> columns,
+            final BiConsumer<String, String> err) {
+        final PackDeclaration.Slot slot = pack.slots().get(name);
+        if (slot == null) {
+            err.accept(path, "'" + name + "' is not a slot of " + pack.name()
+                    + " (slots: " + pack.slots().keySet() + ")");
+            return;
+        }
+        if (!value.isTextual() || value.asText().isEmpty()) {
+            err.accept(path, "a slot binding must be a column id");
+            return;
+        }
+        final String column = value.asText();
+        if (columns == null) {
+            return; // a virtual table validated without its schema: not checkable here
+        }
+        final String colType = columns.get(column);
+        if (colType == null) {
+            err.accept(path, "unknown column: " + column);
+        } else if (MetadataValidator.COLUMN_TYPES.contains(colType) && !slot.types().contains(colType)) {
+            err.accept(path, "slot '" + name + "' accepts " + slot.types() + ", column '" + column
+                    + "' is " + colType);
+        }
+    }
+
+    /** A pack view's {@code config}: an object of the pack's declared options, each a value it accepts. */
+    private static void checkPackConfig(final JsonNode config, final String base, final PackDeclaration.ViewType pack,
+            final BiConsumer<String, String> err) {
         if (!config.isMissingNode() && !config.isObject()) {
             err.accept(base + "/config", "'config' must be an object of option → value");
         }
