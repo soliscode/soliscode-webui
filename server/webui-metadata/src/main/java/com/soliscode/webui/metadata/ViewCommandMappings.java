@@ -98,6 +98,15 @@ final class ViewCommandMappings {
         if (!CommandBinds.check(bind, path + "/bind", commandId, shape.params(), err)) {
             return;
         }
+        checkBound(bind, path, intent, commandId, shape, err);
+    }
+
+    /**
+     * A well-formed {@code bind}: each source reads only the intent's declared params, and every param
+     * the command requires is bound, since a mapping has no form to supply one.
+     */
+    private static void checkBound(final JsonNode bind, final String path, final PackDeclaration.Intent intent,
+            final String commandId, final CommandShape shape, final BiConsumer<String, String> err) {
         bind.properties().forEach(e -> {
             // Only a source that parses: one that does not was already refused by CommandBinds, and a
             // second complaint about a string nobody can read would mislead (code review of !490).
