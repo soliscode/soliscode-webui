@@ -125,6 +125,11 @@ final class SourceAddress {
     private static boolean isLiteral(final String value) {
         final int zone = value.indexOf('%');
         final String address = zone < 0 ? value : value.substring(0, zone);
+        return isAddress(address) && (zone < 0 || isZoneId(value.substring(zone + 1)));
+    }
+
+    /** Hex digits, {@code .} and {@code :}; at least one {@code .} or {@code :}. */
+    private static boolean isAddress(final String address) {
         boolean separator = false;
         for (int i = 0; i < address.length(); i++) {
             final char c = address.charAt(i);
@@ -134,20 +139,19 @@ final class SourceAddress {
                 return false;
             }
         }
-        if (!separator) {
+        return separator;
+    }
+
+    /** A zone id: one or more ASCII letters, digits, {@code _}, {@code .} or {@code -}. */
+    private static boolean isZoneId(final String id) {
+        if (id.isEmpty()) {
             return false;
         }
-        if (zone >= 0) {
-            final String id = value.substring(zone + 1);
-            if (id.isEmpty()) {
+        for (int i = 0; i < id.length(); i++) {
+            final char c = id.charAt(i);
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                    || c == '_' || c == '.' || c == '-')) {
                 return false;
-            }
-            for (int i = 0; i < id.length(); i++) {
-                final char c = id.charAt(i);
-                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-                        || c == '_' || c == '.' || c == '-')) {
-                    return false;
-                }
             }
         }
         return true;

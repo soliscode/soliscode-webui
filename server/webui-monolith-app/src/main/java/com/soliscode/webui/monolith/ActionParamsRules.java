@@ -102,17 +102,9 @@ final class ActionParamsRules {
             return new Rejection("ACTION_PARAMS_TOO_MANY_KEYS",
                     "at most " + MAX_ACTION_PARAM_KEYS + " selection keys");
         }
-        if (!request.getMetadataVersion().isEmpty()
-                && !request.getMetadataVersion().equals(activeVersion)) {
-            return new Rejection("ACTION_PARAMS_STALE_METADATA",
-                    "the client resolved against metadata version " + request.getMetadataVersion()
-                            + "; the active version is " + activeVersion);
-        }
-        if (!request.getMetadataEtag().isEmpty() && !request.getMetadataEtag().equals(activeEtag)) {
-            // Same version, different ETAG: the client sees a different ENTITLEMENT-filtered view of
-            // it than this session does, so an id resolved there may not mean the same thing here.
-            return new Rejection("ACTION_PARAMS_STALE_METADATA",
-                    "the client resolved against a different filtered view of this version");
+        final Rejection stale = staleMetadata(request, activeVersion, activeEtag);
+        if (stale != null) {
+            return stale;
         }
         // ONE lookup, used by every check below it. Two — a `contains` here and an `entry` later —
         // would make the later one's non-nullness an invariant held by the ORDER of the checks, and
@@ -165,6 +157,24 @@ final class ActionParamsRules {
             // never gives up on a caller that is still waiting.
             return new Rejection("ACTION_PARAMS_DEADLINE_EXCEEDED",
                     "the caller's " + deadlineMs + "ms deadline passed before a servicer ran");
+        }
+        return null;
+    }
+
+    /** Whether the client resolved against other metadata than the active document: its version, or its ETAG. */
+    private static @Nullable Rejection staleMetadata(final ActionParamsGet request, final String activeVersion,
+            final String activeEtag) {
+        if (!request.getMetadataVersion().isEmpty()
+                && !request.getMetadataVersion().equals(activeVersion)) {
+            return new Rejection("ACTION_PARAMS_STALE_METADATA",
+                    "the client resolved against metadata version " + request.getMetadataVersion()
+                            + "; the active version is " + activeVersion);
+        }
+        if (!request.getMetadataEtag().isEmpty() && !request.getMetadataEtag().equals(activeEtag)) {
+            // Same version, different ETAG: the client sees a different ENTITLEMENT-filtered view of
+            // it than this session does, so an id resolved there may not mean the same thing here.
+            return new Rejection("ACTION_PARAMS_STALE_METADATA",
+                    "the client resolved against a different filtered view of this version");
         }
         return null;
     }

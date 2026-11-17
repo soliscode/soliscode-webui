@@ -57,10 +57,7 @@ final class ServedSourceTables {
     /** Derive the served set for {@code adapterGroup} from {@code definition}; throws on a broken one. */
     static ServedSourceTables derive(final AppDefinition definition, final String adapterGroup) {
         final JsonNode root = read(definition);
-        final Map<String, String> groupBySource = new LinkedHashMap<>();
-        for (final JsonNode dataSource : root.path("dataSources")) {
-            groupBySource.put(dataSource.path("id").asText(""), dataSource.path("adapterGroup").asText(""));
-        }
+        final Map<String, String> groupBySource = groupBySource(root);
         final Map<String, List<ColumnSchema>> served = new LinkedHashMap<>();
         final Map<String, List<ScopeParam>> declaredParams = new LinkedHashMap<>();
         List<ColumnSchema> treeColumns = null;
@@ -98,15 +95,29 @@ final class ServedSourceTables {
             // `principal`, since a client sends nothing for one by design. Publish refuses such a
             // document today, so this is a belt behind a working gate; it is ordered this way so the
             // invariant holds structurally rather than by argument about who validated first.
-            final List<ScopeParam> params = table.path("params").isArray()
-                    ? table.path("params").valueStream().map(ScopeParam::of).toList()
-                    : List.of();
+            final List<ScopeParam> params = declaredParams(table);
             served.put(id, columns(definition, table));
             if (!params.isEmpty()) {
                 declaredParams.put(id, params);
             }
         }
         return new ServedSourceTables(served, declaredParams, treeColumns);
+    }
+
+    /** Each declared dataSource's id → its adapter group. */
+    private static Map<String, String> groupBySource(final JsonNode root) {
+        final Map<String, String> groupBySource = new LinkedHashMap<>();
+        for (final JsonNode dataSource : root.path("dataSources")) {
+            groupBySource.put(dataSource.path("id").asText(""), dataSource.path("adapterGroup").asText(""));
+        }
+        return groupBySource;
+    }
+
+    /** A table's declared scope params, none when it has no {@code params} array. */
+    private static List<ScopeParam> declaredParams(final JsonNode table) {
+        return table.path("params").isArray()
+                ? table.path("params").valueStream().map(ScopeParam::of).toList()
+                : List.of();
     }
 
     /** The bus-fed tables to serve, in declaration order: table id → announced column schema. */

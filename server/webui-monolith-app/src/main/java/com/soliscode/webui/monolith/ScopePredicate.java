@@ -32,7 +32,7 @@ final class ScopePredicate {
      */
     static RowFilter and(final RowFilter userFilter, final FieldMap scope,
             final MarketDataBackend.@Nullable TableHandle handle, final Map<String, FieldType> fieldTypes) {
-        if (scope == null || scope.size() == 0) {
+        if (scope.size() == 0) {
             return userFilter;
         }
         if (handle == null) {
@@ -40,17 +40,7 @@ final class ScopePredicate {
             // that is the fail-OPEN direction, and it un-scopes a live subscription silently.
             throw new IllegalStateException("cannot apply a scope without its table handle");
         }
-        final Map<String, String> columnById = new LinkedHashMap<>();
-        for (final ScopeParam param : handle.params()) {
-            columnById.put(param.id(), param.column());
-        }
-        final Map<String, Object> byColumn = new LinkedHashMap<>();
-        for (final String id : scope.columns()) {
-            final String column = columnById.getOrDefault(id, id);
-            if (fieldTypes.containsKey(column)) {
-                byColumn.put(column, scope.get(id));
-            }
-        }
+        final Map<String, Object> byColumn = byColumn(scope, handle, fieldTypes);
         if (byColumn.isEmpty()) {
             return userFilter;
         }
@@ -64,8 +54,23 @@ final class ScopePredicate {
             }
             return true;
         };
-        return userFilter == null
-                ? membership
-                : (key, row) -> userFilter.test(key, row) && membership.test(key, row);
+        return (key, row) -> userFilter.test(key, row) && membership.test(key, row);
+    }
+
+    /** The scope's values keyed by the COLUMN each param names, for the columns the table has. */
+    private static Map<String, Object> byColumn(final FieldMap scope, final MarketDataBackend.TableHandle handle,
+            final Map<String, FieldType> fieldTypes) {
+        final Map<String, String> columnById = new LinkedHashMap<>();
+        for (final ScopeParam param : handle.params()) {
+            columnById.put(param.id(), param.column());
+        }
+        final Map<String, Object> byColumn = new LinkedHashMap<>();
+        for (final String id : scope.columns()) {
+            final String column = columnById.getOrDefault(id, id);
+            if (fieldTypes.containsKey(column)) {
+                byColumn.put(column, scope.get(id));
+            }
+        }
+        return byColumn;
     }
 }

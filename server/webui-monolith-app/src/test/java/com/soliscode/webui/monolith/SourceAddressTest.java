@@ -56,6 +56,22 @@ class SourceAddressTest {
         }
     }
 
+    /**
+     * A zone id takes ASCII letters, digits, {@code _}, {@code .} and {@code -}, and nothing either side
+     * of each range: the characters just outside one are where a range check goes wrong.
+     */
+    @Test
+    void aZoneIdIsAsciiLettersDigitsAndThreeMarks() {
+        for (final String zone : List.of("eth0", "ETH0", "en_0.1-a", "z", "Z", "9")) {
+            assertEquals("fe80::1%" + zone, SourceAddress.normalise("fe80::1%" + zone), zone);
+        }
+        final List<String> outside = List.of("`", "{", "@", "[", "/", ":", "eth0+",
+                "\u00e9");   // a Latin-1 letter: Character.isLetter accepts it, the zone alphabet does not
+        for (final String zone : outside) {
+            assertEquals(SourceAddress.INVALID, SourceAddress.normalise("fe80::1%" + zone), zone);
+        }
+    }
+
     @Test
     void aValueOverTheColumnWidthIsInvalidBeforeAnyNormalisation() {
         final String widest = "fe80:0000:0000:0000:0000:0000:0000:0001%" + "z".repeat(24);

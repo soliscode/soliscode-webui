@@ -148,6 +148,31 @@ final class ScopeResolver {
         }
         final FieldMap.Builder scope = FieldMap.builder();
         final Set<String> supplied = new LinkedHashSet<>();
+        final ScopeResult badValue = putSupplied(wire, byId, scope, supplied);
+        if (badValue != null) {
+            return badValue;
+        }
+        final Set<String> injected = new LinkedHashSet<>();
+        final ScopeResult uninjectable = injectPrincipals(declared, claims, onRefusal, scope, supplied, injected);
+        if (uninjectable != null) {
+            return uninjectable;
+        }
+        injectLiterals(declared, scope, supplied);
+        for (final ScopeParam param : declared) {
+            if (param.required() && !supplied.contains(param.id())) {
+                return ScopeResult.refused("param '" + param.id() + "' is required");
+            }
+        }
+        final FieldMap resolved = scope.build();
+        if (resolved.size() > 0 && otherScopes >= MAX_SCOPES_PER_SESSION) {
+            return ScopeResult.refused("too many open scopes (max " + MAX_SCOPES_PER_SESSION + ")");
+        }
+        return ScopeResult.of(resolved, injected);
+    }
+
+    /** The client's values, each declared, client-suppliable, typed and permitted; the first refusal, or null. */
+    private static @Nullable ScopeResult putSupplied(final Map<String, FieldValue> wire,
+            final Map<String, ScopeParam> byId, final FieldMap.Builder scope, final Set<String> supplied) {
         for (final Map.Entry<String, FieldValue> entry : wire.entrySet()) {
             final ScopeParam param = byId.get(entry.getKey());
             if (param == null) {
@@ -173,13 +198,19 @@ final class ScopeResolver {
             scope.put(param.id(), typed);
             supplied.add(param.id());
         }
+        return null;
+    }
+
+    /** The session's values for the {@code principal} params the client did not (and may not) send. */
+    private static @Nullable ScopeResult injectPrincipals(final List<ScopeParam> declared,
+            final SessionClaimValues claims, final BiConsumer<String, String> onRefusal,
+            final FieldMap.Builder scope, final Set<String> supplied, final Set<String> injected) {
         // Injection: the client neither sends this nor can influence it. It goes through the same
         // coercion and the same constraint check as a client value (ADR-0035 §7) — before #186 it went
         // through neither, so a non-string principal param put a String into a typed column (never
         // equal to any row, and an IllegalArgumentException the moment a plugin read it as a long),
         // and a source's own `values`/`pattern` on a principal param was enforced one hop up at the
         // virtual boundary and never at the source itself.
-        final Set<String> injected = new LinkedHashSet<>();
         for (final ScopeParam param : declared) {
             if (!supplied.contains(param.id())
                     && ScopeParam.PROVENANCE_PRINCIPAL.equals(param.provenance())) {
@@ -215,6 +246,12 @@ final class ScopeResolver {
                 injected.add(param.id());
             }
         }
+        return null;
+    }
+
+    /** The declaration's values for its {@code literal} params. */
+    private static void injectLiterals(final List<ScopeParam> declared, final FieldMap.Builder scope,
+            final Set<String> supplied) {
         // Injection, the other half (§6, #187): a `literal`'s value is fixed by the table declaration,
         // so it is installed whether or not the param is required and whatever the client sent — a
         // client value never reaches here, having been refused above.
@@ -231,16 +268,6 @@ final class ScopeResolver {
                 supplied.add(param.id());
             }
         }
-        for (final ScopeParam param : declared) {
-            if (param.required() && !supplied.contains(param.id())) {
-                return ScopeResult.refused("param '" + param.id() + "' is required");
-            }
-        }
-        final FieldMap resolved = scope.build();
-        if (resolved.size() > 0 && otherScopes >= MAX_SCOPES_PER_SESSION) {
-            return ScopeResult.refused("too many open scopes (max " + MAX_SCOPES_PER_SESSION + ")");
-        }
-        return ScopeResult.of(resolved, injected);
     }
 
     /**
