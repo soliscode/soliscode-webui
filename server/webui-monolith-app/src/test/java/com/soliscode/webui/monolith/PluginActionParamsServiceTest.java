@@ -14,13 +14,13 @@ import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.command.CompiledCommand;
 import com.soliscode.webui.command.ParamValidator;
 import com.soliscode.webui.common.field.FieldType;
+import com.soliscode.webui.datasource.spi.ActionPlugin;
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.HealthStatus;
+import com.soliscode.webui.datasource.spi.Plugin;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.Version;
-import com.soliscode.webui.plugin.spi.ActionPlugin;
-import com.soliscode.webui.plugin.spi.Plugin;
 import com.soliscode.webui.protocol.ActionId;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

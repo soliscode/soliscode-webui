@@ -5,7 +5,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.soliscode.webui.plugin.spi.ActionPlugin;
 
 /**
  * A conformant reference {@link ActionPlugin}, the counterpart to {@link FakeSubscribePlugin} — and until

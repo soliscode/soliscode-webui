@@ -20,12 +20,12 @@ import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.webui.datasource.spi.ActionPlugin;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
+import com.soliscode.webui.datasource.spi.Plugin;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.Version;
 import com.soliscode.webui.plugin.host.call.PluginCall;
-import com.soliscode.webui.plugin.spi.ActionPlugin;
-import com.soliscode.webui.plugin.spi.Plugin;
 
 /**
  * Discovers plugins under a directory (plugin-host.md §Discovery), with no instantiation beyond one
@@ -52,6 +52,15 @@ public final class PluginDiscovery {
 
     /** Jar manifest header carrying the ACTION SPI version a plugin was built against (ADR-0029 §8). */
     static final String ACTION_SPI_VERSION_ATTRIBUTE = "SolisCode-Action-SPI-Version";
+
+    /**
+     * Where an action plugin built before action SPI 1.0.0 registered itself, when {@code ActionPlugin}
+     * was in {@code com.soliscode.webui.plugin.spi} (ADR-0029's #355 amendment). Such a jar is refused
+     * anyway, but by a header/service-file rule whose message points at a packaging mistake; this one
+     * names the rebuild. It can go at the action SPI's next major.
+     */
+    static final String PRE_1_0_ACTION_SERVICE_FILE =
+            "META-INF/services/com.soliscode.webui.plugin.spi.ActionPlugin";
 
     private static final String DATA_SERVICE_FILE =
             "META-INF/services/" + DataSourcePlugin.class.getName();
@@ -305,6 +314,13 @@ public final class PluginDiscovery {
             final Manifest manifest = jarFile.getManifest();
             if (manifest == null) {
                 throw new PluginLoadException(name(jar) + ": jar has no manifest");
+            }
+            // First, before the iff-rule below would refuse the jar with a message about its packaging.
+            if (jarFile.getEntry(PRE_1_0_ACTION_SERVICE_FILE) != null) {
+                throw new PluginLoadException(name(jar) + ": built against the action SPI before 1.0.0 (it ships "
+                        + PRE_1_0_ACTION_SERVICE_FILE + "): rebuild it against webui-datasource-spi, whose "
+                        + "ActionPlugin is " + ActionPlugin.class.getName() + ", declaring "
+                        + ACTION_SPI_VERSION_ATTRIBUTE + " " + HostSpi.ACTION_VERSION);
             }
             final boolean servesData = jarFile.getEntry(DATA_SERVICE_FILE) != null;
             final boolean servesActions = jarFile.getEntry(ACTION_SERVICE_FILE) != null;

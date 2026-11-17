@@ -1,12 +1,10 @@
-package com.soliscode.webui.plugin.spi;
+package com.soliscode.webui.datasource.spi;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import org.jspecify.annotations.Nullable;
-
-import com.soliscode.webui.datasource.spi.Capability;
 
 /**
  * A plugin that services ACTIONS (ADR-0029 §8, #148 slice 7).

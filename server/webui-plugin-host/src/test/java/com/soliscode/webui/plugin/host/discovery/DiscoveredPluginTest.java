@@ -4,13 +4,13 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.webui.datasource.spi.ActionPlugin;
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.Version;
-import com.soliscode.webui.plugin.spi.ActionPlugin;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;

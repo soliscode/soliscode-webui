@@ -34,7 +34,7 @@ final class PluginJars {
 
     static final String DATA_SERVICE = "com.soliscode.webui.datasource.spi.DataSourcePlugin";
 
-    static final String ACTION_SERVICE = "com.soliscode.webui.plugin.spi.ActionPlugin";
+    static final String ACTION_SERVICE = "com.soliscode.webui.datasource.spi.ActionPlugin";
 
     private PluginJars() {
     }
@@ -127,6 +127,7 @@ final class PluginJars {
         private boolean descriptorActionSpiSet;
         private Boolean actionServiceFile;
         private boolean emptyActionService;
+        private boolean preOneActionService;
         private String extraServiceClassName;
         private final List<String> bundledClasses = new ArrayList<>();
 
@@ -214,6 +215,16 @@ final class PluginJars {
         }
 
         /**
+         * Register the action provider where a jar built before action SPI 1.0.0 did, under
+         * {@code com.soliscode.webui.plugin.spi.ActionPlugin}, instead of the current service file.
+         */
+        Builder preOneActionServiceFile() {
+            this.actionServiceFile = false;
+            this.preOneActionService = true;
+            return this;
+        }
+
+        /**
          * Bundle the host's own copy of an SPI class INTO the jar — what a badly shaded plugin does.
          * Under child-first loading an unpinned copy shadows the host's, and every cast across the
          * boundary fails; this is how the parent-pinning policy is proved rather than assumed.
@@ -262,6 +273,9 @@ final class PluginJars {
                 }
                 if (actionServiceFile != null ? actionServiceFile : implementsActions) {
                     writeServiceEntry(out, ACTION_SERVICE, emptyActionService ? null : className);
+                }
+                if (preOneActionService) {
+                    writeServiceEntry(out, "com.soliscode.webui.plugin.spi.ActionPlugin", className);
                 }
             } catch (final IOException e) {
                 throw new UncheckedIOException("building plugin jar " + jar, e);
@@ -324,7 +338,7 @@ final class PluginJars {
                 + "import java.util.Map;\n"
                 + "import java.util.Set;\n"
                 + "import com.soliscode.webui.datasource.spi.*;\n"
-                + "import com.soliscode.webui.plugin.spi.*;\n"
+                + "import com.soliscode.webui.datasource.spi.*;\n"
                 + "public class " + simple + " implements " + implemented + " {\n"
                 + ctor
                 + "  public PluginDescriptor descriptor() {\n"

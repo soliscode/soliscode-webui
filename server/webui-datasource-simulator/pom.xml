@@ -25,7 +25,7 @@
          manifest header against the descriptor (#46). -->
     <solis.spi.version>0.2.0</solis.spi.version>
     <!-- Must equal MarketSimulatorPlugin's PluginDescriptor.actionSpiVersion() (ADR-0029 §8). -->
-    <solis.action.spi.version>0.1.0</solis.action.spi.version>
+    <solis.action.spi.version>1.0.0</solis.action.spi.version>
   </properties>
 
   <dependencies>

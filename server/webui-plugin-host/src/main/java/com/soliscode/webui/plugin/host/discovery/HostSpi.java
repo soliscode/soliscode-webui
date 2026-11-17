@@ -52,8 +52,12 @@ public final class HostSpi {
      * <p>Separate from {@link #VERSION} because versioning is per interface: a bump to one must not
      * invalidate a plugin's other half. A data-source-only plugin never sees this number, and an
      * action-only plugin never sees the other.
+     *
+     * <p>1.0.0 (#355): {@code Plugin} and {@code ActionPlugin} moved from {@code …plugin.spi} into
+     * {@code …datasource.spi}, which renames the action service file. Breaking, so a new major: a jar
+     * declaring 0.1.0 is refused (ADR-0029's #355 amendment).
      */
-    public static final Version ACTION_VERSION = Version.of(0, 1, 0);
+    public static final Version ACTION_VERSION = Version.of(1, 0, 0);
 
     private HostSpi() {
     }

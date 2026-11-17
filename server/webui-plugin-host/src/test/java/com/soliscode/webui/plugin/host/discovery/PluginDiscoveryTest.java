@@ -7,10 +7,10 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.soliscode.webui.datasource.spi.ActionPlugin;
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.Version;
-import com.soliscode.webui.plugin.spi.ActionPlugin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -203,14 +203,14 @@ class PluginDiscoveryTest {
     @Test
     void actionOnlyJarLoadsAndServicesActions(@TempDir final Path dir) {
         PluginJars.builder(dir, "act.jar").className("acme.act.ActPlugin").pluginId("acme.act")
-                .noData().actionSpi("0.1.0").marker("act").build();
+                .noData().actionSpi("1.0.0").marker("act").build();
 
         final DiscoveredPlugin plugin = PluginDiscovery.discover(dir).find("acme.act").orElseThrow();
 
         assertTrue(plugin.servesActions());
         assertFalse(plugin.servesData(), "an action-only plugin is NOT a data source");
         assertNull(plugin.descriptor().spiVersion(), "no data-source SPI version");
-        assertEquals(Version.of(0, 1, 0), plugin.descriptor().actionSpiVersion());
+        assertEquals(Version.of(1, 0, 0), plugin.descriptor().actionSpiVersion());
         assertTrue(plugin.descriptor().capabilities().isEmpty(),
                 "capabilities enumerate DATA-SOURCE interactions; an action plugin declares none");
         // Crossing the child-first boundary: the plugin class was defined by its own loader, so this
@@ -226,12 +226,12 @@ class PluginDiscoveryTest {
         // A plugin whose shading swept the SPI in with it. Child-first loading would define the jar's
         // copy of ActionPlugin, the provider class would implement THAT, and the host's
         // `instanceof ActionPlugin` would be false for a plugin that plainly is one — the "same name,
-        // different classloader" mismatch. `com.soliscode.webui.plugin.spi.` is parent-pinned to
+        // different classloader" mismatch. `com.soliscode.webui.datasource.spi.` is parent-pinned to
         // prevent it; drop the prefix from PARENT_PINNED and this test fails.
         PluginJars.builder(dir, "shady.jar").className("acme.shady.ShadyPlugin").pluginId("acme.shady")
-                .noData().actionSpi("0.1.0").marker("shady")
-                .bundleSpiClass("com.soliscode.webui.plugin.spi.Plugin")
-                .bundleSpiClass("com.soliscode.webui.plugin.spi.ActionPlugin")
+                .noData().actionSpi("1.0.0").marker("shady")
+                .bundleSpiClass("com.soliscode.webui.datasource.spi.Plugin")
+                .bundleSpiClass("com.soliscode.webui.datasource.spi.ActionPlugin")
                 .build();
 
         final DiscoveredPlugin plugin = PluginDiscovery.discover(dir).find("acme.shady").orElseThrow();
@@ -244,7 +244,7 @@ class PluginDiscoveryTest {
 
     private static Class<?> findActionInterface(final Class<?> pluginClass) {
         for (final Class<?> iface : pluginClass.getInterfaces()) {
-            if ("com.soliscode.webui.plugin.spi.ActionPlugin".equals(iface.getName())) {
+            if ("com.soliscode.webui.datasource.spi.ActionPlugin".equals(iface.getName())) {
                 return iface;
             }
         }
@@ -254,7 +254,7 @@ class PluginDiscoveryTest {
     @Test
     void oneClassInBothServiceFilesIsOnePluginWithOneLifecycle(@TempDir final Path dir) {
         PluginJars.builder(dir, "both.jar").className("acme.both.BothPlugin").pluginId("acme.both")
-                .dataSpi("0.1.0").actionSpi("0.1.0").marker("both").build();
+                .dataSpi("0.1.0").actionSpi("1.0.0").marker("both").build();
 
         final PluginRegistry registry = PluginDiscovery.discover(dir);
 
@@ -269,9 +269,34 @@ class PluginDiscoveryTest {
     }
 
     @Test
+    void anActionOnlyJarBuiltBeforeActionSpi1IsToldToRebuild(@TempDir final Path dir) {
+        // Without the check, this jar has neither current service file and fails "no plugin provider
+        // found", which sends the operator looking for a packaging mistake it does not have.
+        PluginJars.builder(dir, "old-action.jar").className("acme.old.Plugin").pluginId("acme.old")
+                .noData().actionSpi("0.1.0").preOneActionServiceFile().build();
+
+        final PluginLoadException ex =
+                assertThrows(PluginLoadException.class, () -> PluginDiscovery.discover(dir));
+        assertTrue(ex.getMessage().contains("built against the action SPI before 1.0.0"), ex.getMessage());
+        assertTrue(ex.getMessage().contains(PluginDiscovery.PRE_1_0_ACTION_SERVICE_FILE), ex.getMessage());
+    }
+
+    @Test
+    void aJarWithBothRolesBuiltBeforeActionSpi1IsToldToRebuild(@TempDir final Path dir) {
+        // Without the check: "manifest declares SolisCode-Action-SPI-Version ... but the jar ships no
+        // matching META-INF/services file". The data half is refused with it (ADR-0029's #355 amendment).
+        PluginJars.builder(dir, "old-both.jar").className("acme.oldboth.Plugin").pluginId("acme.oldboth")
+                .dataSpi("0.1.0").actionSpi("0.1.0").preOneActionServiceFile().build();
+
+        final PluginLoadException ex =
+                assertThrows(PluginLoadException.class, () -> PluginDiscovery.discover(dir));
+        assertTrue(ex.getMessage().contains("built against the action SPI before 1.0.0"), ex.getMessage());
+    }
+
+    @Test
     void actionServiceFileWithoutItsManifestHeaderFails(@TempDir final Path dir) {
         PluginJars.builder(dir, "hdrless.jar").className("acme.h.Plugin").pluginId("acme.h")
-                .noData().actionSpi("0.1.0").manifestActionSpi(null).build();
+                .noData().actionSpi("1.0.0").manifestActionSpi(null).build();
 
         final PluginLoadException ex =
                 assertThrows(PluginLoadException.class, () -> PluginDiscovery.discover(dir));
@@ -286,7 +311,7 @@ class PluginDiscoveryTest {
         // header and the file are both present, so the iff-rule is satisfied) and then loads as if it
         // had never promised the action SPI at all. It says it serves actions; it serves none.
         PluginJars.builder(dir, "hollow.jar").className("acme.hollow.Plugin").pluginId("acme.hollow")
-                .dataSpi("0.1.0").manifestActionSpi("0.1.0").emptyActionServiceFile().build();
+                .dataSpi("0.1.0").manifestActionSpi("1.0.0").emptyActionServiceFile().build();
 
         final PluginLoadException ex =
                 assertThrows(PluginLoadException.class, () -> PluginDiscovery.discover(dir));
@@ -298,7 +323,7 @@ class PluginDiscoveryTest {
         // The mirror image: a header promising an SPI the jar never registers a provider for. Left
         // unchecked it is silent — the jar loads, serves data, and answers no action ever.
         PluginJars.builder(dir, "promise.jar").className("acme.p.Plugin").pluginId("acme.p")
-                .dataSpi("0.1.0").manifestActionSpi("0.1.0").build();
+                .dataSpi("0.1.0").manifestActionSpi("1.0.0").build();
 
         final PluginLoadException ex =
                 assertThrows(PluginLoadException.class, () -> PluginDiscovery.discover(dir));
@@ -332,7 +357,7 @@ class PluginDiscoveryTest {
     @Test
     void descriptorActionVersionDisagreeingWithTheManifestFails(@TempDir final Path dir) {
         PluginJars.builder(dir, "skew.jar").className("acme.skew.Plugin").pluginId("acme.skew")
-                .noData().actionSpi("0.1.0").descriptorActionSpi("0.1.1").build();
+                .noData().actionSpi("1.0.0").descriptorActionSpi("1.0.1").build();
 
         final PluginLoadException ex =
                 assertThrows(PluginLoadException.class, () -> PluginDiscovery.discover(dir));
@@ -344,7 +369,7 @@ class PluginDiscoveryTest {
         // Serves data AND actions, but the descriptor mentions only the data half — so nothing tells
         // the host what action contract this plugin was built against.
         PluginJars.builder(dir, "silent.jar").className("acme.silent.Plugin").pluginId("acme.silent")
-                .dataSpi("0.1.0").actionSpi("0.1.0").descriptorActionSpi(null).build();
+                .dataSpi("0.1.0").actionSpi("1.0.0").descriptorActionSpi(null).build();
 
         final PluginLoadException ex =
                 assertThrows(PluginLoadException.class, () -> PluginDiscovery.discover(dir));
@@ -358,7 +383,7 @@ class PluginDiscoveryTest {
         // servicer whose action SPI version was never checked against the host's. Discovery re-reads the
         // roles off the CLASS after loading it, which is the only place that is visible.
         PluginJars.builder(dir, "unregistered.jar").className("acme.un.Plugin").pluginId("acme.un")
-                .dataSpi("0.1.0").actionSpi("0.1.0").descriptorActionSpi("0.1.0")
+                .dataSpi("0.1.0").actionSpi("1.0.0").descriptorActionSpi("1.0.0")
                 .manifestActionSpi(null).actionServiceFile(false).build();
 
         final PluginLoadException ex =
@@ -371,7 +396,7 @@ class PluginDiscoveryTest {
         // A descriptor that claims a role its class cannot fill. Routing reads the descriptor, so this
         // would send action work to a class with no method to receive it.
         PluginJars.builder(dir, "claim.jar").className("acme.claim.Plugin").pluginId("acme.claim")
-                .dataSpi("0.1.0").descriptorActionSpi("0.1.0").build();
+                .dataSpi("0.1.0").descriptorActionSpi("1.0.0").build();
 
         final PluginLoadException ex =
                 assertThrows(PluginLoadException.class, () -> PluginDiscovery.discover(dir));

@@ -11,10 +11,10 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.HealthStatus;
+import com.soliscode.webui.datasource.spi.Plugin;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
-import com.soliscode.webui.plugin.spi.Plugin;
 import com.soliscode.webui.transport.spi.TableStatus;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

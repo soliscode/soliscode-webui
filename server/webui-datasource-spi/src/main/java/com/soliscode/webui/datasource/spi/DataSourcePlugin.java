@@ -3,7 +3,6 @@ package com.soliscode.webui.datasource.spi;
 import java.util.Optional;
 
 import com.soliscode.webui.common.field.FieldMap;
-import com.soliscode.webui.plugin.spi.Plugin;
 
 /**
  * The unified, capability-based contract between the framework and data-source plugins (ADR-0009,

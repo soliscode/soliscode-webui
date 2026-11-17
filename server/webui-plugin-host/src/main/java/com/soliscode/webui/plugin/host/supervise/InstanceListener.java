@@ -1,6 +1,6 @@
 package com.soliscode.webui.plugin.host.supervise;
 
-import com.soliscode.webui.plugin.spi.Plugin;
+import com.soliscode.webui.datasource.spi.Plugin;
 
 /**
  * Notified by a {@link SourceSupervisor} as the supervised plugin instance enters and leaves service,

@@ -10,10 +10,10 @@ import org.jspecify.annotations.Nullable;
 import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.command.CompiledCommand;
 import com.soliscode.webui.command.ParamValidator;
+import com.soliscode.webui.datasource.spi.ActionPlugin;
+import com.soliscode.webui.datasource.spi.Plugin;
 import com.soliscode.webui.plugin.host.CommandBridge;
 import com.soliscode.webui.plugin.host.call.PluginCall;
-import com.soliscode.webui.plugin.spi.ActionPlugin;
-import com.soliscode.webui.plugin.spi.Plugin;
 
 /**
  * Routes a §7 parameter request to the plugin that owns the action's target command (ADR-0029 §8,

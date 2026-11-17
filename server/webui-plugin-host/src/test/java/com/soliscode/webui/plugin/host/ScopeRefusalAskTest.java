@@ -351,7 +351,7 @@ final class ScopeRefusalAskTest {
                 "a plugin on the inherited default is never asked");
     }
 
-    private static DiscoveredPlugin discovered(final Class<? extends com.soliscode.webui.plugin.spi.Plugin> type,
+    private static DiscoveredPlugin discovered(final Class<? extends com.soliscode.webui.datasource.spi.Plugin> type,
             final Set<Capability> caps) {
         return new DiscoveredPlugin(new PluginDescriptor("test.x", Version.of(1, 0, 0),
                 Version.of(0, 4, 0), caps), type);

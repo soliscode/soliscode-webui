@@ -2,11 +2,11 @@ package com.soliscode.webui.plugin.host.discovery;
 
 import java.lang.reflect.InvocationTargetException;
 
+import com.soliscode.webui.datasource.spi.ActionPlugin;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
+import com.soliscode.webui.datasource.spi.Plugin;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.plugin.host.call.PluginCall;
-import com.soliscode.webui.plugin.spi.ActionPlugin;
-import com.soliscode.webui.plugin.spi.Plugin;
 
 /**
  * One discovered plugin: its descriptor and the class that provides it.

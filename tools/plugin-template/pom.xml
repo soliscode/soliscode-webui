@@ -52,7 +52,7 @@
   <dependencies>
     <!-- The SPI you implement. PROVIDED, not compile: the host supplies it at runtime, because a
          plugin links the HOST's copy of these classes. A jar that bundles its own is shadowed by the
-         host's child-first loader, which pins com.soliscode.webui.datasource.spi / plugin.spi /
+         host's child-first loader, which pins com.soliscode.webui.datasource.spi /
          common to the parent.
 
          Note this differs from the framework's own bundled plugins, which take the SPI at COMPILE

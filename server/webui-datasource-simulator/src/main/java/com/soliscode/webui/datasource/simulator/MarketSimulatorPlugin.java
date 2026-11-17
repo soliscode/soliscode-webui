@@ -23,6 +23,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.datasource.spi.ActionPlugin;
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.CommandCallback;
 import com.soliscode.webui.datasource.spi.CommandRequest;
@@ -39,7 +40,6 @@ import com.soliscode.webui.datasource.spi.Subscription;
 import com.soliscode.webui.datasource.spi.SubscriptionListener;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.Version;
-import com.soliscode.webui.plugin.spi.ActionPlugin;
 
 /**
  * Market-data simulator plugin (SUBSCRIBE capability, ADR-0009): a fixed instrument universe whose
@@ -202,7 +202,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private static final Map<String, List<String>> NO_SIDES = Map.of("side", List.of());
 
     /** The action SPI this plugin implements; discovery cross-checks it against the jar manifest. */
-    private static final Version ACTION_SPI_VERSION = Version.of(0, 1, 0);
+    private static final Version ACTION_SPI_VERSION = Version.of(1, 0, 0);
 
 
     private static final String KIND_ORDER = "order";

@@ -3,7 +3,6 @@ package com.soliscode.webui.datasource.spi;
 import java.util.List;
 
 import com.soliscode.webui.datasource.spi.tck.AbstractActionPluginTck;
-import com.soliscode.webui.plugin.spi.ActionPlugin;
 
 /**
  * Proves the ACTION kit passes against a conformant reference plugin — the counterpart to

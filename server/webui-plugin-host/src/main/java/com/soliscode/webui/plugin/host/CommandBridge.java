@@ -9,13 +9,13 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.datasource.spi.ActionPlugin;
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.CommandCallback;
 import com.soliscode.webui.datasource.spi.CommandRequest;
 import com.soliscode.webui.datasource.spi.FieldError;
+import com.soliscode.webui.datasource.spi.Plugin;
 import com.soliscode.webui.plugin.host.call.PluginCall;
-import com.soliscode.webui.plugin.spi.ActionPlugin;
-import com.soliscode.webui.plugin.spi.Plugin;
 import com.soliscode.webui.transport.spi.CommandEnvelope;
 import com.soliscode.webui.transport.spi.CommandReply;
 import com.soliscode.webui.transport.spi.Transport;
