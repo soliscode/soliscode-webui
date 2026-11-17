@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -162,5 +163,23 @@ final class VirtualStagesTest {
     void aUnionStageCarriesAParamMapToo() {
         accepts(doc("1.17", "{ \"op\": \"union\", \"inputs\": [\"files\", \"other\"],"
                 + " \"paramMap\": { \"files\": { \"dir\": {\"ref\": \"folder\"} } } }"));
+    }
+
+    /** The positional rules reconcile enforces, refused at publish at the stage that breaks them. */
+    @Test
+    void onlyTheHeadStageReadsATableAndOnlyItMayBeAUnion() {
+        final List<String> errors = validator.validate(doc("1.17", "{ \"op\": \"filter\", \"input\": \"files\","
+                + " \"expr\": \"true\" }, { \"op\": \"filter\", \"input\": \"other\", \"expr\": \"true\" },"
+                + " { \"op\": \"union\", \"inputs\": [\"files\", \"other\"] }")).stream()
+                .map(e -> e.path() + ": " + e.message())
+                .filter(e -> e.contains("pipeline/1") || e.contains("pipeline/2")).toList();
+        assertEquals(List.of("/tables/2/pipeline/1/input: only the first pipeline stage may declare 'input'",
+                "/tables/2/pipeline/2/op: a 'union' must be the head (first) pipeline stage"), errors);
+    }
+
+    @Test
+    void aNullParamMapIsAbsent() {
+        accepts(doc("1.17", "{ \"op\": \"filter\", \"input\": \"files\", \"expr\": \"true\","
+                + " \"paramMap\": null }"));
     }
 }

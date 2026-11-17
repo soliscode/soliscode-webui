@@ -804,4 +804,34 @@ final class TableParamsTest {
                 "{ \"id\": \"v\", \"type\": \"table\", \"table\": \"big\","
                         + " \"params\": { \"folder\": { \"scopes\": \"dir\" } } }"));
     }
+
+    /** Each error as {@code path: message}, so a constraint test pins both. */
+    private List<String> described(final String json) {
+        return errorsFor(json).stream().map(e -> e.path() + ": " + e.message()).toList();
+    }
+
+    @Test
+    void nullConstraintsAreAbsent() {
+        accepts(doc("1.14", "[\"dir\", \"path\"]",
+                "[ { \"id\": \"dir\", \"type\": \"string\", \"values\": null, \"pattern\": null } ]"));
+    }
+
+    @Test
+    void aValuesEntryMustBeAScalar() {
+        assertEquals(List.of("/tables/0/params/0/values: 'values' holds scalars"),
+                described(doc("1.14", "[\"dir\", \"path\"]",
+                        "[ { \"id\": \"dir\", \"type\": \"string\", \"values\": [\"/a\", {}] } ]")));
+    }
+
+    @Test
+    void aPatternMustBeANonBlankStringWithinTheLengthCap() {
+        for (final String pattern : List.of("5", "\"  \"")) {
+            assertEquals(List.of("/tables/0/params/0/pattern: 'pattern' is a non-blank regular expression"),
+                    described(doc("1.14", "[\"dir\", \"path\"]",
+                            "[ { \"id\": \"dir\", \"type\": \"string\", \"pattern\": " + pattern + " } ]")));
+        }
+        assertEquals(List.of("/tables/0/params/0/pattern: 'pattern' is longer than 200 characters"),
+                described(doc("1.14", "[\"dir\", \"path\"]", "[ { \"id\": \"dir\", \"type\": \"string\","
+                        + " \"pattern\": \"" + "a".repeat(201) + "\" } ]")));
+    }
 }
