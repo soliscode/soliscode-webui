@@ -8,7 +8,7 @@ import java.util.UUID;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.datasource.spi.ActionPlugin;
 import com.soliscode.webui.datasource.spi.CommandRequest;
-import com.soliscode.webui.datasource.spi.tck.AbstractActionPluginTck;
+import com.soliscode.webui.test.datasource.AbstractActionPluginTck;
 
 /**
  * Runs the action-SPI TCK against the market simulator (ADR-0029 §8) — the bundled plugin that

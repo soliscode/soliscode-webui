@@ -5,7 +5,7 @@ import java.util.Map;
 
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.TableSpec;
-import com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck;
+import com.soliscode.webui.test.datasource.AbstractDataSourcePluginTck;
 
 /** Runs the plugin TCK against the simulator's {@code trades} table (#294). */
 class MarketSimulatorTradesTckTest extends AbstractDataSourcePluginTck {

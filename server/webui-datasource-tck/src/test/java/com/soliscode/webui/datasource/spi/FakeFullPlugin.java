@@ -18,7 +18,7 @@ import com.soliscode.webui.common.record.RecordKey;
 
 /**
  * A conformant plugin exercising the full SPI — SUBSCRIBE + {@code snapshot} + QUERY + COMMAND — used to
- * prove the {@link com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck TCK}'s snapshot,
+ * prove the {@link com.soliscode.webui.test.datasource.AbstractDataSourcePluginTck TCK}'s snapshot,
  * query, and command suites pass against a well-behaved plugin. It keeps a backing state map updated
  * <em>before</em> each delivery, so {@code snapshot()} satisfies read-your-own-emits.
  */
