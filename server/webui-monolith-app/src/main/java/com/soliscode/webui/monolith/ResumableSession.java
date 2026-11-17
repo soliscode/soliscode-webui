@@ -276,6 +276,11 @@ final class ResumableSession {
     // The minor the CURRENT binding's HELLO negotiated (per-binding: a client may upgrade between
     // connects). Gates unsolicited pushes a pre-1.15 codec would reject (NOTIFICATION_GAP, #51).
     private volatile int clientProtocolMinor;
+    // The address of the socket last bound, kept through a detach: a resume usually arrives after the old
+    // socket closed, and its `session.resume` row names the binding it replaced (ADR-0053 as amended, #352).
+    // Guarded by lifecycleLock; read only by rebindAndReauthorize. Not boundAddress(), which is "" while
+    // detached.
+    private String lastBoundAddress = "";
     // Bumped on every bind/detach; lets a stale retention-teardown task detect it was superseded.
     private final AtomicLong bindGen = new AtomicLong();
 
@@ -364,19 +369,26 @@ final class ResumableSession {
      * buffer, so a conflation flush cannot stream a now-forbidden DELTA to the old OR new socket while the
      * fence is being installed (an already in-flight write is the only residual, as on the refresh path).
      * The terminal rejects are emitted AFTER the lock, since a detached send would only buffer-and-lose
-     * them. Returns false if the session was torn down concurrently (the caller starts a fresh session).
+     * them. Returns the address of the binding this one replaced ({@code ""} is an address too: a socket
+     * with none), or null if the session was torn down concurrently (the caller starts a fresh session).
      */
-    boolean rebindAndReauthorize(final Session newSocket, final Set<String> newRoles,
+    @Nullable String rebindAndReauthorize(final Session newSocket, final Set<String> newRoles,
             final SessionClaimValues newClaims, final int negotiatedMinor) {
         final SubscriptionSweep.Dropped dropped;
         final List<DroppedSub> stale;
+        final String previousAddress;
         // The sweep runs while `this.socket` is null, deciding for the NEW socket: its address, not the
         // old one's (ADR-0053 D5). Read from the socket in hand, so no later rebind can change it.
         final String decidedFor = SourceAddress.of(newSocket);
         synchronized (lifecycleLock) {
             if (closed) {
-                return false; // torn down concurrently: the caller starts a fresh session
+                return null; // torn down concurrently: the caller starts a fresh session
             }
+            // Read and replaced in the critical section that swaps the socket, so racing resumes (#237) form
+            // a chain: each names the binding the one before it bound. UNCOVERED by a test: no socket test
+            // can place one rebind inside another; the sequential chain is tested.
+            previousAddress = lastBoundAddress;
+            lastBoundAddress = decidedFor;
             this.socket = null; // detach the old socket first → writeBytes buffers while we fence
             this.bound = false;
             this.roles = newRoles;
@@ -414,7 +426,7 @@ final class ResumableSession {
         }
         rejects.unauthorized(dropped.forbidden(), dropped.decidedUnder(), decidedFor);
         rejects.stale(stale);
-        return true;
+        return previousAddress;
     }
 
     /**
@@ -586,6 +598,7 @@ final class ResumableSession {
         synchronized (lifecycleLock) {
             this.clientProtocolMinor = negotiatedMinor;
             this.socket = newSocket;
+            this.lastBoundAddress = SourceAddress.of(newSocket);
             this.bound = true;
             bindGen.incrementAndGet();
         }

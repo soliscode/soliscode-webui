@@ -260,6 +260,7 @@ class AuditGatewayTest {
     void everySessionRowCarriesItsSocketsAddressAndTheOthersCarryNone() {
         gateway.recordSessionStart("s-a", "192.0.2.1", "u", "app");
         gateway.recordSessionEnd("s-a", "192.0.2.2", "u", "app", "bye");
+        gateway.recordSessionResume("s-a", "192.0.2.8", "u", "app", "192.0.2.1");
         gateway.recordSubscriptionRevoked("s-a", "192.0.2.3", "u", "app", 1, "prices", java.util.Set.of());
         gateway.recordTokenRefreshRejected("s-a", "192.0.2.4", "u", "app", "expired");
         gateway.recordRefresh("s-a", "192.0.2.5", "u", "app", 1, "REFRESH_OUTCOME_APPLIED", "prices");
@@ -278,6 +279,7 @@ class AuditGatewayTest {
         assertEquals(java.util.Map.of(
                 "session.start", "192.0.2.1",
                 "session.end", "192.0.2.2",
+                "session.resume", "192.0.2.8",
                 "subscription.revoked", "192.0.2.3",
                 "auth.refresh.rejected", "192.0.2.4",
                 "subscription.refresh", "192.0.2.5",
@@ -288,6 +290,21 @@ class AuditGatewayTest {
     }
 
     // ── #84: session lifecycle is SERVER-originated and durable ──────────────────────────────────
+
+    @Test
+    void recordsSessionResumeDurablyWithTheReplacedBindingsAddress() throws Exception {
+        gateway.recordSessionResume("s-1", "192.0.2.2", "u-1", "app", "192.0.2.1");
+
+        final java.util.Map<String, Object> row = jdbc.queryForMap(
+                "SELECT session_id, user_id, source_ip, severity, detail_json FROM audit_event "
+                        + "WHERE action = 'session.resume'");
+        assertEquals("s-1", row.get("session_id"));
+        assertEquals("u-1", row.get("user_id"));
+        assertEquals("192.0.2.2", row.get("source_ip"), "the new socket's address");
+        assertEquals("INFO", row.get("severity"));
+        assertEquals("192.0.2.1", new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree((String) row.get("detail_json")).get("previousSourceIp").asText());
+    }
 
     @Test
     void recordsSessionStartDurablyOnTheSyncPath() {
@@ -340,14 +357,16 @@ class AuditGatewayTest {
         gateway.recordActions("s-1", "203.0.113.9", "u-1", "app", List.of(
                 ActionEvent.newBuilder().setAction("session.start").setTsMicros(1).build(),
                 ActionEvent.newBuilder().setAction("session.end").setTsMicros(2).build(),
-                ActionEvent.newBuilder().setAction("panel.open").setTsMicros(3).build()));
+                ActionEvent.newBuilder().setAction("panel.open").setTsMicros(3).build(),
+                ActionEvent.newBuilder().setAction("session.resume").setTsMicros(4).build()));
 
         assertEquals(0, jdbc.queryForObject(
-                "SELECT COUNT(*) FROM audit_event WHERE action IN ('session.start', 'session.end')",
+                "SELECT COUNT(*) FROM audit_event WHERE action IN ('session.start', 'session.end', "
+                        + "'session.resume')",
                 Integer.class), "a client may not write server-originated action ids under their own name");
-        assertEquals(2, jdbc.queryForObject(
+        assertEquals(3, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM audit_event WHERE action = 'action.unknown'", Integer.class),
-                "the two forged ids are bucketed as unknown, not dropped (visible for forensics)");
+                "the three forged ids are bucketed as unknown, not dropped (visible for forensics)");
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM audit_event WHERE action = 'panel.open'", Integer.class),
                 "legitimate client actions in the same batch are still recorded under their own id");

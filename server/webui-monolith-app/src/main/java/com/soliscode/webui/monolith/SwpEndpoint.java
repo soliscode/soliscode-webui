@@ -510,12 +510,29 @@ public final class SwpEndpoint {
         final int negotiatedMinor = hello.getProto().getMinor();
         final Resume resume = hello.hasResume() ? hello.getResume() : null;
         if (resume != null && !resume.getSessionToken().isEmpty()) {
-            final ResumableSession resumed =
+            final SessionManager.Resumed rebound =
                     svc.sessions().resume(resume.getSessionToken(), src, authenticated, negotiatedMinor);
-            if (resumed != null) {
+            if (rebound != null) {
+                final ResumableSession resumed = rebound.session();
                 this.session = resumed;
                 this.handshaken = true;
-                resumed.resume(resume.getLastSeqMap(), resume.getControlSeq());
+                try {
+                    resumed.resume(resume.getLastSeqMap(), resume.getControlSeq());
+                } finally {
+                    // AFTER the replay, not before it as session.start precedes the WELCOME (#352): the new
+                    // socket is bound already, and flushes are held off only inside resume(), so a sync
+                    // audit write ahead of it would hold open the window in which a DELTA reaches the
+                    // client before RESUMED and is then replayed. In a finally, because the rebind has
+                    // happened even if a replay write throws (a client that drops mid-replay), and the row
+                    // records the rebind; the write catches its own failures, so it masks no exception.
+                    // UNCOVERED by a test, both: no seam can hold the write and time a flush into it, or
+                    // fail a replay write after RESUMED.
+                    final AuditGateway resumeGateway = AuditGateway.instance();
+                    if (resumeGateway != null) {
+                        resumeGateway.recordSessionResume(resumed.sessionId(), sourceAddress,
+                                authenticated.subject(), trustedAppId(), rebound.previousAddress());
+                    }
+                }
                 return;
             }
             // Unknown/expired/foreign token: fall through to a fresh session (new WELCOME).

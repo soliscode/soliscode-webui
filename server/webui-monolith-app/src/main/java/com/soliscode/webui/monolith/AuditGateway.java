@@ -191,6 +191,23 @@ public final class AuditGateway implements CommandAudit {
     }
 
     /**
+     * Audit a successful session resume (#352): a RESUME rebound the session to a new socket, perhaps from
+     * a new address. Synchronous and best effort, like {@link #recordSessionStart}.
+     *
+     * @param sessionId the server-assigned session id
+     * @param sourceIp the source address of the new socket (ADR-0053 D5)
+     * @param userId the authenticated subject
+     * @param appId the server-derived application id; truncated to the {@code app_id} column width
+     * @param previousSourceIp the address of the binding the resume replaced, recorded in the detail
+     */
+    public void recordSessionResume(final String sessionId, final String sourceIp, final String userId,
+            final String appId, final String previousSourceIp) {
+        final ObjectNode node = mapper.createObjectNode();
+        node.put("previousSourceIp", previousSourceIp);
+        recordSessionEvent(sessionId, sourceIp, userId, appId, "session.resume", node.toString());
+    }
+
+    /**
      * Audit a session end with its cause ({@code bye}, a client-supplied BYE reason, …). See above.
      *
      * @param sessionId the server-assigned session id
