@@ -195,12 +195,15 @@ class SwpResumeSourceAddressIntegrationTest {
         return reply;
     }
 
-    /** The session.resume rows for a session, as {@code source_ip <- previousSourceIp}, polled for {@code n}. */
+    /**
+     * The session.resume rows for a session, as {@code source_ip <- previousSourceIp}, sorted, polled for
+     * {@code n}. Sorted because the claim is the chain, and {@code id} is not insertion order.
+     */
     private static List<String> resumeRows(final JdbcTemplate jdbc, final String sessionId, final int n)
             throws Exception {
         // Written after the RESUMED replay (#352), so it can land just after the client sees RESUMED.
         final String sql = "SELECT source_ip, detail_json FROM audit_event WHERE action = 'session.resume' "
-                + "AND session_id = ? ORDER BY id";
+                + "AND session_id = ?";
         final long deadline = System.nanoTime() + 5_000_000_000L;
         List<Map<String, Object>> rows = jdbc.queryForList(sql, sessionId);
         while (rows.size() < n && System.nanoTime() < deadline) {
@@ -213,6 +216,7 @@ class SwpResumeSourceAddressIntegrationTest {
             out.add(row.get("source_ip") + " <- "
                     + mapper.readTree((String) row.get("detail_json")).get("previousSourceIp").asText());
         }
+        out.sort(null);
         return out;
     }
 
