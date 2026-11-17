@@ -1,4 +1,4 @@
-package com.soliscode.webui.datasource.spi.tck;
+package com.soliscode.webui.test.datasource;
 
 import java.util.List;
 import java.util.concurrent.CountDownLatch;

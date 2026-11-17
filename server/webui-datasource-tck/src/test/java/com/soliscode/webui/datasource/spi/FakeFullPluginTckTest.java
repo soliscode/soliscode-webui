@@ -8,7 +8,7 @@ import java.util.UUID;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.field.TableSchema;
-import com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck;
+import com.soliscode.webui.test.datasource.AbstractDataSourcePluginTck;
 
 /** Runs the reusable TCK against {@link FakeFullPlugin}, exercising the snapshot, QUERY, and COMMAND suites. */
 class FakeFullPluginTckTest extends AbstractDataSourcePluginTck {

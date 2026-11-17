@@ -3,7 +3,7 @@ package com.soliscode.webui.datasource.spi;
 import java.util.List;
 import java.util.Map;
 
-import com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck;
+import com.soliscode.webui.test.datasource.AbstractDataSourcePluginTck;
 
 /** Proves the TCK passes against a conformant reference plugin (plugin-spi.md §testing). */
 class FakeSubscribePluginTckTest extends AbstractDataSourcePluginTck {

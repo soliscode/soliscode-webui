@@ -1,4 +1,4 @@
-package com.soliscode.webui.datasource.spi.tck;
+package com.soliscode.webui.test.datasource;
 
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;

@@ -48,10 +48,10 @@ Transport, plugin SPI, view engine, metadata, repository, audit, plugin host. La
   `QUERY`, `COMMAND`. The plugin TCK used to live here; it ships as `webui-datasource-tck` since
   ADR-0037.
 - **Key packages**: `com.soliscode.webui.datasource.spi` (`DataSourcePlugin`,
-  `PluginDescriptor`, `PluginContext` — namespaced metrics, logger, validated config,
+  `Plugin`, `ActionPlugin`, `PluginDescriptor`, `PluginContext` — namespaced metrics, logger, validated config,
   virtual-thread scheduler — `TableSpec`, listeners, callbacks, `HealthStatus`),
-  `..datasource.spi.codec` (helper codecs: source JSON/Avro → `FieldMap`),
-  and `..plugin.spi` (`ActionPlugin`). The TCK's packages are listed on its own card below.
+  and `..datasource.spi.codec` (helper codecs: source JSON/Avro → `FieldMap`). `Plugin` and
+  `ActionPlugin` were in `..plugin.spi` until #355. The TCK's packages are listed on its own card below.
 - **Public API vs internal**: everything is API — this is the plugin authors' contract;
   versioned as the **SPI version** declared in plugin manifests.
 - **Dependencies**: `webui-common` only (SPI rule). **No JUnit and no test-jar** since ADR-0037 — the
@@ -66,9 +66,10 @@ Transport, plugin SPI, view engine, metadata, repository, audit, plugin host. La
   than the SPI's test-jar, because a test-jar carries no test-scoped dependencies — so handing JUnit to
   the kit's consumers meant putting it on the SPI's compile scope, where it reached every consumer of the
   SPI's main artifact (#213).
-- **Key packages**: `com.soliscode.webui.datasource.spi.tck` — `AbstractDataSourcePluginTck`,
-  `AbstractActionPluginTck`, and the listener/callback doubles they drive. Package unchanged by the move,
-  so migrating is a coordinate swap, not a source edit.
+- **Key packages**: `com.soliscode.webui.test.datasource` — `AbstractDataSourcePluginTck`,
+  `AbstractActionPluginTck`, and the listener/callback doubles they drive. It was
+  `com.soliscode.webui.datasource.spi.tck` until #355, which moved it into a test package for soliscode-parent
+  0.1.9's architecture gate (ADR-0037's amendment).
 - **Dependencies**: `webui-datasource-spi`, `webui-common`, and **`junit-jupiter` at COMPILE scope** — the
   one module in the repo allowed that, and the reason the `ban-test-frameworks-outside-test-scope`
   enforcer rule can stay absolute everywhere else. Add it at **test** scope; a plain jar defaults to

@@ -275,7 +275,8 @@ cannot know its param names then. It declares `supportedParams = {ANY_PARAM}` in
 manifest (`SolisCode-SPI-Version`, doc 12) and in the descriptor. Host policy: a plugin built
 against SPI `major.minor` loads on any host with the same major and `>=` minor. Additive
 evolution uses default methods and new optional record components; breaking changes bump the
-major and ship with one dual-support release cycle (ADR-0015 pattern). Note what that policy does
+major and ship with one dual-support release cycle (ADR-0015 pattern). (The action SPI's 1.0.0, #355, shipped
+without one, as a recorded exception: ADR-0029's last amendment.) Note what that policy does
 **not** do: a plugin that uses newer surface while still declaring the older version loads anyway
 and no test fails, so keeping a plugin's declared version in step with what it was built against is
 a convention, not a gate.

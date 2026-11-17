@@ -5,7 +5,7 @@ import java.util.Map;
 
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.TableSpec;
-import com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck;
+import com.soliscode.webui.test.datasource.AbstractDataSourcePluginTck;
 
 /**
  * Runs the plugin TCK against {@code prices} with {@code pricesFromBook} on (#302) and more instruments than

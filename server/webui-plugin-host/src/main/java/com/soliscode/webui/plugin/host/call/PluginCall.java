@@ -4,7 +4,7 @@ import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
-import com.soliscode.webui.plugin.spi.Plugin;
+import com.soliscode.webui.datasource.spi.Plugin;
 
 /**
  * Runs a plugin call with the plugin's own class loader as the thread's CONTEXT class loader (#221).

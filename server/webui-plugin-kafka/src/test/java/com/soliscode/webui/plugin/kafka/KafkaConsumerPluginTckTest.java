@@ -24,7 +24,7 @@ import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.field.TableSchema;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.TableSpec;
-import com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck;
+import com.soliscode.webui.test.datasource.AbstractDataSourcePluginTck;
 
 /** Runs the reusable plugin TCK (SUBSCRIBE + snapshot) against {@link KafkaConsumerPlugin} over Kafka. */
 @Testcontainers

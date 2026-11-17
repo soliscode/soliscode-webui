@@ -5,6 +5,8 @@
   toggle renders inline in the grid row and is row-scope only, because §2's pending rule needs an
   observer and no action surface is one (see the amendment under §2); the amendment passed its own
   gate 2026-08-24, two rounds: approve-with-changes → approve.
+  **Amended 2026-11-17** (#355): `Plugin` and `ActionPlugin` move into `…datasource.spi`, ending a
+  package cycle soliscode-parent 0.1.9's architecture gate refuses (see the last amendment).
 - **Issue**: #148
 - **Date**: 2026-08-24
 - **Amends**: **ADR-0019** — reverses its "user-rearrangeable action placement" rejection, and retires
@@ -1043,7 +1045,8 @@ action SPI must not invalidate a plugin's data-source half. The API types stay p
 
 #### §8 as gated (2026-08-25, slice 7)
 
-**A neutral package, and `DataSourcePlugin` does not move.** `Plugin` and `ActionPlugin` live in
+**A neutral package, and `DataSourcePlugin` does not move.** *(This paragraph is superseded 2026-11-17, #355:
+both types now live in `…datasource.spi`; see the last amendment. The rest of this section stands.)* `Plugin` and `ActionPlugin` live in
 `com.soliscode.webui.plugin.spi`, not in `…datasource.spi` — which would have cost nothing today, since
 that prefix is already parent-pinned and shade-excluded. A package name is **ABI**: it is half of the
 `META-INF/services/<fqcn>` file name every plugin jar ships, so renaming it once plugins exist is a
@@ -1443,3 +1446,95 @@ The header lends the toolbar a position and nothing else: the toolbar is still m
 with its own selection subscription and its own scope. Re-rendering view actions inside the header
 would have been a second copy of the enablement, dropdown-surface and bound-toggle wiring — which is
 how the two would drift.
+
+## Amendment (2026-11-17, #355): `Plugin` and `ActionPlugin` move into `…datasource.spi`
+
+§8 as gated put `Plugin` and `ActionPlugin` in a neutral package, `com.soliscode.webui.plugin.spi`. That
+package and `…datasource.spi` depend on each other: `DataSourcePlugin` extends `Plugin`, and `Plugin`'s
+signatures use six `datasource.spi` types (`PluginDescriptor`, `PluginContext`, `Config`, `HealthStatus`,
+`CommandRequest`, `CommandCallback`). soliscode-parent 0.1.9's architecture gate refuses a package cycle in
+any module's main classes, with no suppression (its gate guard refuses ArchUnit configuration), so
+`webui-datasource-spi` fails `mvn verify` on 0.1.9 until one direction goes (#354).
+
+**`Plugin` and `ActionPlugin` move to `com.soliscode.webui.datasource.spi`.** `com.soliscode.webui.plugin.spi`
+is removed, and with it its entry in the child-first loader's parent-pinned prefixes. Of the two ways to
+break the cycle, this one changes the smaller ABI:
+
+| | Moves | Breaks |
+|---|---|---|
+| **Chosen** | `Plugin`, `ActionPlugin` into `…datasource.spi` | the action service file's name, and the imports of `ActionPlugin` implementors: three plugins (this repo's simulator, market's `AdminCommandPlugin`, simulator's `SimulatorCommandPlugin`) and test fakes |
+| Rejected | the six shared types into `…plugin.spi` | the imports of every plugin, data-source-only ones included (the two sibling repos' among them), and the plugin template |
+
+§8 said the neutral package "would have cost nothing" in either place; the cost it named, renaming a
+package once plugins ship it in a service-file name, falls only on the action SPI, which has three
+implementors, against every data-source plugin for the alternative.
+
+**A data-source plugin that does not name `Plugin` needs no change, at source or binary level.** Its
+service file (`META-INF/services/com.soliscode.webui.datasource.spi.DataSourcePlugin`) keeps its name, it
+implements `DataSourcePlugin` at the same FQCN, and javac qualifies a call to an inherited lifecycle
+method by the static type, `DataSourcePlugin`, which resolves through whatever supertype the host's copy
+has. A plugin that names `com.soliscode.webui.plugin.spi.Plugin` itself loads on the 0.6.0 gate and then
+throws `NoClassDefFoundError` where that reference first links. The evidence below covers the in-repo
+plugins, the template and the two sibling repos' data-source plugins (`VenueDataSourcePlugin`,
+`SimulatorDataSourcePlugin`), none of which names it; the data-source SPI stays at 0.6.0, because every
+plugin built against it is one of those (webui's releases are published locally only, ADR-0047, and its
+consumers are the two sibling repos ADR-0043 lists).
+
+**The action SPI is a breaking change, so it takes a new major: `HostSpi.ACTION_VERSION` 0.1.0 → 1.0.0.**
+`Version.isLoadableOn` treats major 0 like any other ("same major, host minor ≥ plugin minor"), so only a
+major refuses a 0.1.0 declaration. The simulator declares 1.0.0, in its descriptor
+(`MarketSimulatorPlugin.ACTION_SPI_VERSION`) and its pom (`solis.action.spi.version`).
+
+**No dual-support release cycle for this break (the owner's decision, 2026-11-17).** plugin-spi.md §SPI
+versioning has a breaking change ship with one release in which the host accepts both shapes. This one
+does not. The action SPI's three implementors are this repo's simulator and one plugin in each of the two
+sibling repos ADR-0043 lists, soliscode-market (`admin-ui`) and soliscode-simulator (`simulator-admin-ui`).
+All three have one owner, the siblings pin `webui.version` 0.1.2 (which predates the change), and webui's
+releases are published locally only (ADR-0047). A dual-support release is possible without the cycle
+(deprecated `plugin.spi` types extending the new ones, which depend only toward `datasource.spi`), but it
+costs legacy types and a host adapter for the old nested `ActionParams`, carried for two consumers with
+the same owner. Each sibling migrates when it moves past 0.1.2 instead, under an issue of its own:
+soliscode-market#408 and soliscode-simulator#135 (imports, the service file's name,
+`SolisCode-Action-SPI-Version: 1.0.0`, the TCK import of ADR-0037's amendment). The webui release after
+0.1.2 is the first to carry the break. The refusal below stands in for the shim. plugin-spi.md records
+the exception beside the policy, so the next major has the policy, not this precedent, to follow.
+
+**A jar carrying the old action service file is refused, with a message that names the rebuild.** The host
+refuses every such jar already: the iff-rule means an old action jar also has a
+`SolisCode-Action-SPI-Version` header, so an action-only jar fails "no plugin provider found", and a jar
+with both roles fails "manifest declares SolisCode-Action-SPI-Version … but the jar ships no matching
+META-INF/services file". Both messages send the operator looking for a packaging mistake that is not
+there. `readGates` therefore checks for an entry at
+`META-INF/services/com.soliscode.webui.plugin.spi.ActionPlugin` **first**, before the
+`!servesData && !servesActions` check, and refuses the jar as "built against the action SPI before 1.0.0
+(it ships …plugin.spi.ActionPlugin): rebuild it against webui-datasource-spi, with the service file at
+…datasource.spi.ActionPlugin, declaring SolisCode-Action-SPI-Version 1.0.0". The service file is named
+because the likeliest jar here is one already rebuilt whose resource file was never renamed. Two tests
+pin the message, not merely the refusal: an action-only jar and a jar with both roles, each with the old
+file. The check can go at the action SPI's next major.
+
+**A jar with both roles is refused whole, which stops the host booting.** §8's "a bump to the action SPI
+must not invalidate a plugin's data-source half" holds for what it was written for, a data-only jar,
+which nothing here touches. A jar with both roles is accepted or refused as one unit: loading its data
+half alone would be the silent loss of a role that the iff-rule exists to prevent. Discovery refuses a bad
+jar by aborting, so a host given a pre-#355 jar with both roles in `webui.plugins.dir` (this repo's
+simulator, or either sibling's admin plugin) does not boot until the jar is rebuilt.
+
+**What each claim rests on:**
+- The cycle, and that `DataSourcePlugin extends Plugin` is its only `datasource.spi → plugin.spi` edge: on
+  `a60b52e1` (#354's parent bump), `surefire:test@soliscode-architecture` in `webui-datasource-spi`, whose
+  `noPackageCycles` report lists that one dependency in that direction.
+- The implementors of `ActionPlugin`: `git grep -l "implements.*ActionPlugin\|extends.*ActionPlugin" -- '*.java'`
+  gives `MarketSimulatorPlugin` in main code, and test fakes in the TCK, plugin host and monolith app.
+  `find . -path '*/META-INF/services/*' -not -path '*/target/*'` gives one action service file, the simulator's.
+- The sibling repos: `git grep -n -e "webui.plugin.spi" -e "datasource.spi.tck"` in `~/dev/soliscode-market`
+  and `~/dev/soliscode-simulator` gives `AdminCommandPlugin` and `SimulatorCommandPlugin` (and their tests),
+  one TCK subclass each, and, by `find … -path '*/META-INF/services/*'`, one old action service file each,
+  beside a `DataSourcePlugin` one. Both pin `<webui.version>0.1.2</webui.version>` in their root pom.
+- No data-source plugin's bytecode names `plugin.spi`: `javap -v` over every class in `target/classes` of
+  `webui-plugin-sql`, `-rest`, `-kafka`, `webui-datasource-system`, `-filesystem` and `tools/plugin-template`
+  finds no `webui/plugin/spi` constant, nor does `LC_ALL=C grep -rla webui/plugin/spi` over the siblings'
+  built `VenueDataSourcePlugin` and `SimulatorDataSourcePlugin`. This repo's `webui-datasource-simulator`
+  classes, and `DataSourcePlugin.class`, do: the search finds what it looks for.
+- The existing refusals of an old action jar: `PluginDiscovery.readGates` and `version`, the "no plugin
+  provider found" and "ships no matching META-INF/services file" branches.

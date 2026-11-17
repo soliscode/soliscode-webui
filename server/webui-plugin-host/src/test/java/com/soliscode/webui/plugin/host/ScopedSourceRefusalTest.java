@@ -9,6 +9,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.datasource.spi.Capability;
+import com.soliscode.webui.datasource.spi.Plugin;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.Version;
@@ -16,7 +17,6 @@ import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 import com.soliscode.webui.plugin.host.supervise.RestartPolicy;
 import com.soliscode.webui.plugin.host.supervise.SupervisionConfig;
-import com.soliscode.webui.plugin.spi.Plugin;
 import com.soliscode.webui.transport.inproc.InProcTransport;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;

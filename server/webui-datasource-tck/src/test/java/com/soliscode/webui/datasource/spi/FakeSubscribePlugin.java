@@ -10,10 +10,10 @@ import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 
 /**
- * A minimal, conformant SUBSCRIBE plugin used to prove the {@link com.soliscode.webui.datasource
- * .spi.tck.AbstractDataSourcePluginTck TCK} passes against a well-behaved plugin and to exercise the
- * reference context/scheduler. Emits {@code count} seed rows then patches on a rotating key, all via
- * the host scheduler so listener failures are contained.
+ * A minimal, conformant SUBSCRIBE plugin used to prove the {@link
+ * com.soliscode.webui.test.datasource.AbstractDataSourcePluginTck TCK} passes against a well-behaved
+ * plugin and to exercise the reference context/scheduler. Emits {@code count} seed rows then patches
+ * on a rotating key, all via the host scheduler so listener failures are contained.
  */
 public final class FakeSubscribePlugin implements DataSourcePlugin {
 

@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.soliscode.webui.common.field.FieldMap;
-import com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck;
+import com.soliscode.webui.test.datasource.AbstractDataSourcePluginTck;
 
 /**
  * The regression suite for #209: the TCK run against a plugin that overrides <strong>only</strong> the

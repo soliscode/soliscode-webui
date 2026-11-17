@@ -71,7 +71,7 @@ final class ScopeInvalidationTest {
         WatchingPullPlugin.reset();
     }
 
-    private void start(final Class<? extends com.soliscode.webui.plugin.spi.Plugin> pluginClass) {
+    private void start(final Class<? extends com.soliscode.webui.datasource.spi.Plugin> pluginClass) {
         final PluginDescriptor descriptor = new PluginDescriptor(WatchingPullPlugin.PLUGIN_ID,
                 Version.of(1, 0, 0), Version.of(0, 5, 0), Set.of(Capability.SNAPSHOT), Set.of(), null,
                 Set.of("dir"), Set.of());

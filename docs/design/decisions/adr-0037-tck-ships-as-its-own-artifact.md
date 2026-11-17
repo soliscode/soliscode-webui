@@ -1,6 +1,7 @@
 # ADR-0037: the plugin TCK ships as its own artifact
 
-**Status**: Accepted
+**Status**: Accepted. **Amended 2026-11-17** (#355): the package becomes `com.soliscode.webui.test.datasource`
+(see the amendment).
 **Amends**: [ADR-0009](adr-0009-unified-datasource-plugin-spi.md) — strikes "a plugin TCK ships inside
 `webui-datasource-spi`" from its decision list
 **Issue**: [#214](https://gitlab.com/soliscode/soliscode-webui/-/issues/214)
@@ -42,7 +43,7 @@ Three consequences are part of the decision, not side effects:
 - **The kit's self-tests move with it.** `webui-datasource-spi` cannot depend on the TCK module even at
   test scope — Maven rejects reactor cycles regardless of scope — and they belong there anyway: a test
   proving the kit passes a conformant plugin is a test *of the kit*.
-- **The package does not change.** Consumers still import
+- **The package does not change.** *(Reversed 2026-11-17, #355: see the amendment.)* Consumers still import
   `com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck`; migrating is a coordinate swap in
   one POM, not a source edit.
 
@@ -121,3 +122,36 @@ Three consequences are part of the decision, not side effects:
      build config reaches it).
 
   The fix for all three is the one designed in this ADR, applied to `webui-transport-spi`.
+
+## Amendment (2026-11-17, #355): the TCK's package becomes `com.soliscode.webui.test.datasource`
+
+"The package does not change" (Decision) is reversed. soliscode-parent 0.1.9's architecture gate
+(`noTestCodeInMain`) refuses main code that uses JUnit, AssertJ or Mockito, except in a **test package**:
+one whose first part after `com.soliscode` is `test`, or whose second part is (`com.soliscode.<library>.test..`;
+soliscode-parent's build-and-test.md, "Test packages"). The kit's main classes are JUnit tests by design, and
+`com.soliscode.webui.datasource.spi.tck` is not a test package: 113 findings, all in
+`AbstractDataSourcePluginTck` (73) and `AbstractActionPluginTck` (40), on `a60b52e1` (#354's parent bump),
+`surefire:test@soliscode-architecture` in `webui-datasource-tck`. The gate has no suppression, so the
+package moves.
+
+**`com.soliscode.webui.datasource.spi.tck` → `com.soliscode.webui.test.datasource`.** All five main classes
+move (`AbstractDataSourcePluginTck`, `AbstractActionPluginTck`, `RecordingListener`,
+`ConcurrencyDetectingListener`, `TckCommandCallback`). The name says which contract the kit tests, as the
+artifact's does (`webui-datasource-tck`), so a kit for another contract, such as the transport SPI's
+contract test ADR-0037 already considers, takes `com.soliscode.webui.test.transport` rather than sharing a
+package. The artifact keeps its coordinates and its one exemption from
+`ban-test-frameworks-outside-test-scope`; both are keyed on the module, not the package.
+
+**What breaks: the imports of each TCK subclass.** A plugin's conformance test changes
+`import com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck;` to
+`import com.soliscode.webui.test.datasource.AbstractDataSourcePluginTck;`. That is test code, never in a
+plugin jar, so no built plugin is affected; only the next build of its tests is. In this repository
+(`git grep -l "datasource\.spi\.tck" -- '*.java'`): eleven `*TckTest` classes in the plugin modules
+(filesystem 1, simulator 6, system 1, kafka 1, rest 1, sql 1), the two in `tools/plugin-template`, and the
+kit's own self-tests and fakes, which stay in `com.soliscode.webui.datasource.spi` under `src/test` (the gate
+does not read test code) and change only their imports. Outside it, one TCK subclass in each sibling repo
+(`VenueDataSourcePluginTckTest`, `SimulatorDataSourcePluginTckTest`), migrated under soliscode-market#408 and
+soliscode-simulator#135 with the action SPI change (ADR-0029's last amendment).
+
+**Rejected: a name under `…datasource.spi`.** The gate's test-package shape is fixed by the parent, and
+`com.soliscode.webui.datasource.spi.test.tck` is not a test package (its second part is `datasource`).
