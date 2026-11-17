@@ -416,52 +416,76 @@ class MarketFeedTest {
         for (int t = 0; t < 600; t++) {
             oneAtATime.tick();
             for (int i = 0; i < COUNT; i++) {
-                final String symbol = MarketSimulatorPlugin.symbol(i);
-                final FieldMap quote = prices.rows.get(symbol);
-                final BigDecimal price = quote.getDecimal(MarketSimulatorPlugin.COL_PRICE);
-                assertEquals(price, bars.rows.get(symbol).getDecimal(MarketSimulatorPlugin.COL_OHLC_CLOSE),
-                        symbol + " candle close at event " + t);
-                FieldMap newest = null;
-                for (final FieldMap trade : trades.rows.values()) {
-                    if (symbol.equals(trade.getString(OrderBookMarket.COL_SYMBOL)) && (newest == null
-                            || trade.getLong(OrderBookMarket.COL_SEQ) > newest.getLong(OrderBookMarket.COL_SEQ))) {
-                        newest = trade;
-                    }
-                }
-                BigDecimal bestBid = null;
-                BigDecimal bestAsk = null;
-                long bidSize = 0;
-                long askSize = 0;
-                for (final FieldMap level : book.rows.values()) {
-                    if (!symbol.equals(level.getString(OrderBookMarket.COL_SYMBOL))) {
-                        continue;
-                    }
-                    final BigDecimal p = level.getDecimal(OrderBookMarket.COL_PRICE);
-                    if (level.getBool(OrderBookMarket.COL_LAST)) {
-                        assertEquals(price, p, symbol + " book last row at event " + t);
-                    }
-                    if (level.getLong(OrderBookMarket.COL_BID_SIZE) > 0
-                            && (bestBid == null || p.compareTo(bestBid) > 0)) {
-                        bestBid = p;
-                        bidSize = level.getLong(OrderBookMarket.COL_BID_SIZE);
-                    }
-                    if (level.getLong(OrderBookMarket.COL_ASK_SIZE) > 0
-                            && (bestAsk == null || p.compareTo(bestAsk) < 0)) {
-                        bestAsk = p;
-                        askSize = level.getLong(OrderBookMarket.COL_ASK_SIZE);
-                    }
-                }
-                if (newest != null) {
-                    traded++;
-                    assertEquals(newest.getDecimal(OrderBookMarket.COL_PRICE), price, symbol + " tape at event " + t);
-                }
-                assertEquals(bidSize, quote.getLong(MarketSimulatorPlugin.COL_BID_SIZE), symbol + " bid at " + t);
-                assertEquals(askSize, quote.getLong(MarketSimulatorPlugin.COL_ASK_SIZE), symbol + " ask at " + t);
+                traded += assertOneMarket(MarketSimulatorPlugin.symbol(i), t, book, trades, prices, bars);
             }
         }
         assertTrue(traded > COUNT * 100, "the symbols traded, so the tape checks ran");
         assertTrue(prices.patches > 100 && bars.patches > 100, "prices and bars moved");
         assertEquals(0, prices.clears + bars.clears, "prices and bars sync without a clear");
+    }
+
+    /**
+     * One symbol's four projections at event {@code t}: the candle close, the book's last row and the
+     * newest trade are the quoted price, and the quoted sizes are the best levels'.
+     *
+     * @return 1 when the symbol has traded (so the tape check ran), else 0
+     */
+    private static int assertOneMarket(final String symbol, final int t, final Replica book, final Replica trades,
+            final Replica prices, final Replica bars) {
+        final FieldMap quote = prices.rows.get(symbol);
+        final BigDecimal price = quote.getDecimal(MarketSimulatorPlugin.COL_PRICE);
+        assertEquals(price, bars.rows.get(symbol).getDecimal(MarketSimulatorPlugin.COL_OHLC_CLOSE),
+                symbol + " candle close at event " + t);
+        final long[] bestSizes = bestSizes(book, symbol, price, t);
+        final FieldMap newest = newestTrade(trades, symbol);
+        int traded = 0;
+        if (newest != null) {
+            traded = 1;
+            assertEquals(newest.getDecimal(OrderBookMarket.COL_PRICE), price, symbol + " tape at event " + t);
+        }
+        assertEquals(bestSizes[0], quote.getLong(MarketSimulatorPlugin.COL_BID_SIZE), symbol + " bid at " + t);
+        assertEquals(bestSizes[1], quote.getLong(MarketSimulatorPlugin.COL_ASK_SIZE), symbol + " ask at " + t);
+        return traded;
+    }
+
+    /** The symbol's newest trade by seq, or null before its first. */
+    private static FieldMap newestTrade(final Replica trades, final String symbol) {
+        FieldMap newest = null;
+        for (final FieldMap trade : trades.rows.values()) {
+            if (symbol.equals(trade.getString(OrderBookMarket.COL_SYMBOL)) && (newest == null
+                    || trade.getLong(OrderBookMarket.COL_SEQ) > newest.getLong(OrderBookMarket.COL_SEQ))) {
+                newest = trade;
+            }
+        }
+        return newest;
+    }
+
+    /**
+     * The symbol's best bid and ask sizes, {@code {bid, ask}} (0 for an empty side), asserting on the way
+     * that the book row marked {@code last} is at {@code price}.
+     */
+    private static long[] bestSizes(final Replica book, final String symbol, final BigDecimal price, final int t) {
+        BigDecimal bestBid = null;
+        BigDecimal bestAsk = null;
+        final long[] sizes = new long[2];
+        for (final FieldMap level : book.rows.values()) {
+            if (!symbol.equals(level.getString(OrderBookMarket.COL_SYMBOL))) {
+                continue;
+            }
+            final BigDecimal p = level.getDecimal(OrderBookMarket.COL_PRICE);
+            if (level.getBool(OrderBookMarket.COL_LAST)) {
+                assertEquals(price, p, symbol + " book last row at event " + t);
+            }
+            if (level.getLong(OrderBookMarket.COL_BID_SIZE) > 0 && (bestBid == null || p.compareTo(bestBid) > 0)) {
+                bestBid = p;
+                sizes[0] = level.getLong(OrderBookMarket.COL_BID_SIZE);
+            }
+            if (level.getLong(OrderBookMarket.COL_ASK_SIZE) > 0 && (bestAsk == null || p.compareTo(bestAsk) < 0)) {
+                bestAsk = p;
+                sizes[1] = level.getLong(OrderBookMarket.COL_ASK_SIZE);
+            }
+        }
+        return sizes;
     }
 
     /**

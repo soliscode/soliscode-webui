@@ -114,6 +114,50 @@ class MarketSimulatorPricesFromBookTest {
     }
 
     /**
+     * A market order on a modelled symbol placed after stop() is not booked: there is no market to price
+     * it from, and none is built for it. An order on a walk symbol, placed the same way to the same
+     * subscriber, is booked, so the subscriber would have seen the first. Mutation: drop the stopped
+     * guard → the order is booked at a feed rebuilt after stop.
+     */
+    @Test
+    void aModelledMarketOrderAfterStopIsNotBooked() {
+        final Deferred scheduler = new Deferred();
+        final MarketSimulatorPlugin plugin = started(scheduler, config(true));
+        plugin.stop();
+        final Capture blotter = new Capture();
+        plugin.subscribe(TableSpec.of(MarketSimulatorPlugin.BLOTTER_TABLE, List.of(MarketSimulatorPlugin.COL_ID)),
+                blotter);
+        plugin.execute(order("SIM00001", "BUY"), new Quiet());
+        assertFalse(blotter.rows.containsKey("ORD-1"), "a modelled order after stop was booked");
+        assertFalse(plugin.marketBuilt(), "the order built a feed after stop");
+        assertTrue(scheduler.queued.isEmpty(), "fills were scheduled for an order never booked");
+        plugin.execute(order("AAPL", "BUY"), new Quiet());
+        assertEquals("AAPL", blotter.rows.get("ORD-2").getString(MarketSimulatorPlugin.COL_SYMBOL),
+                "precondition: an order on a walk symbol is still booked");
+    }
+
+    /**
+     * A LIMIT order on a modelled symbol keeps its price: every fill is at the limit, not at the model's
+     * book. Mutation: consult the model for a limit order → the fills are at the best ask.
+     */
+    @Test
+    void aLimitOrderOnAModelledSymbolFillsAtItsLimit() {
+        final Deferred scheduler = new Deferred();
+        final MarketSimulatorPlugin plugin = started(scheduler, config(true));
+        final Capture blotter = new Capture();
+        plugin.subscribe(TableSpec.of(MarketSimulatorPlugin.BLOTTER_TABLE, List.of(MarketSimulatorPlugin.COL_ID)),
+                blotter);
+        final BigDecimal limit = new BigDecimal("12.34");
+        plugin.execute(new CommandRequest("cmd.limitOrder", UUID.randomUUID(),
+                FieldMap.builder().string("symbol", "SIM00002").string("side", "BUY").decimal("price", limit)
+                        .int64("qty", 30L).build(), Map.of(), Duration.ofSeconds(2)), new Quiet());
+        scheduler.runAll();
+        assertEquals(List.of(limit, limit, limit), blotter.execPrices("ORD-1"));
+        assertEquals(limit, blotter.rows.get("ORD-1").getDecimal(MarketSimulatorPlugin.COL_PRICE), "the order row");
+        assertFalse(plugin.marketBuilt(), "a limit order consulted the model");
+    }
+
+    /**
      * Each fill is priced when it is EMITTED, at the book as it is then: the market moves between fills
      * here (the feed ticks), and every execution's price is the best ask a book subscriber holds at that
      * moment. Mutation: price every fill at the placement price → a later fill disagrees.
