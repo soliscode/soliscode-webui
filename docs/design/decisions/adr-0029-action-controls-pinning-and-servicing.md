@@ -1490,9 +1490,10 @@ versioning has a breaking change ship with one release in which the host accepts
 does not. The action SPI's three implementors are this repo's simulator and one plugin in each of the two
 sibling repos ADR-0043 lists, soliscode-market (`admin-ui`) and soliscode-simulator (`simulator-admin-ui`).
 All three have one owner, the siblings pin `webui.version` 0.1.2 (which predates the change), and webui's
-releases are published locally only (ADR-0047). A dual-support release would also need the old
-`plugin.spi` types kept beside the new ones, and keeping them would bring back the cycle this amendment
-removes. Each sibling migrates when it moves past 0.1.2 instead, under an issue of its own:
+releases are published locally only (ADR-0047). A dual-support release is possible without the cycle
+(deprecated `plugin.spi` types extending the new ones, which depend only toward `datasource.spi`), but it
+costs legacy types and a host adapter for the old nested `ActionParams`, carried for two consumers with
+the same owner. Each sibling migrates when it moves past 0.1.2 instead, under an issue of its own:
 soliscode-market#408 and soliscode-simulator#135 (imports, the service file's name,
 `SolisCode-Action-SPI-Version: 1.0.0`, the TCK import of ADR-0037's amendment). The webui release after
 0.1.2 is the first to carry the break. The refusal below stands in for the shim. plugin-spi.md records
@@ -1531,7 +1532,7 @@ simulator, or either sibling's admin plugin) does not boot until the jar is rebu
 - No data-source plugin's bytecode names `plugin.spi`: `javap -v` over every class in `target/classes` of
   `webui-plugin-sql`, `-rest`, `-kafka`, `webui-datasource-system`, `-filesystem` and `tools/plugin-template`
   finds no `webui/plugin/spi` constant, nor does `LC_ALL=C grep -rla webui/plugin/spi` over the siblings'
-  built `VenueDataSourcePlugin` and `SimulatorDataSourcePlugin` (the simulator's classes, and `DataSourcePlugin.class`, do: the
-  search finds what it looks for).
+  built `VenueDataSourcePlugin` and `SimulatorDataSourcePlugin`. This repo's `webui-datasource-simulator`
+  classes, and `DataSourcePlugin.class`, do: the search finds what it looks for.
 - The existing refusals of an old action jar: `PluginDiscovery.readGates` and `version`, the "no plugin
   provider found" and "ships no matching META-INF/services file" branches.
