@@ -1,5 +1,6 @@
 package com.soliscode.webui.monolith;
 
+import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -19,6 +20,7 @@ import com.nimbusds.jose.jwk.source.RefreshAheadCachingJWKSetSource;
 import com.nimbusds.jose.proc.SecurityContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -343,5 +345,26 @@ class OidcTokenValidatorTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new OidcTokenValidator(ISSUER, AUDIENCE, java.net.URI.create(
                         "http://idp.test/realms/webui/certs").toURL(), subjectOnly()));
+    }
+
+    /**
+     * The JWKS is fetched over TLS, or in the clear from loopback only. Each loopback spelling is its own
+     * test, and so is each refusal: a host that merely looks local is not loopback.
+     */
+    @Test
+    void theJwksIsFetchedOverTlsOrFromLoopbackOnly() throws Exception {
+        for (final String allowed : List.of("https://idp.test/certs", "http://localhost:1/certs",
+                "http://LocalHost:1/certs", "http://127.0.0.1:1/certs", "http://[::1]:1/certs")) {
+            try (var source = (JWKSetBasedJWKSource<SecurityContext>) OidcTokenValidator.jwkSource(
+                    URI.create(allowed).toURL())) {
+                assertNotNull(source.getJWKSetSource(), allowed);
+            }
+        }
+        for (final String refused : List.of("http://idp.test/certs", "http://127.0.0.2:1/certs",
+                "http://[0:0:0:0:0:0:0:1]:1/certs", "ftp://localhost.test/certs")) {
+            final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> OidcTokenValidator.jwkSource(URI.create(refused).toURL()), refused);
+            assertEquals("JWKS URI must use https: " + refused, e.getMessage());
+        }
     }
 }

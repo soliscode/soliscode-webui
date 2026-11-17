@@ -183,7 +183,8 @@ public final class NotificationGateway {
         }
     }
 
-    private static Severity fromSpi(final NotificationSeverity severity) {
+    /** A plugin's severity as the domain's: the two enums name the same five levels. */
+    static Severity fromSpi(final NotificationSeverity severity) {
         return switch (severity) {
             case INFO -> Severity.INFO;
             case SUCCESS -> Severity.SUCCESS;
@@ -278,7 +279,8 @@ public final class NotificationGateway {
         return builder.build();
     }
 
-    private static com.soliscode.webui.protocol.generated.v1.Severity toProtoSeverity(final Severity severity) {
+    /** A domain severity as the wire's. */
+    static com.soliscode.webui.protocol.generated.v1.Severity toProtoSeverity(final Severity severity) {
         return switch (severity) {
             case INFO -> com.soliscode.webui.protocol.generated.v1.Severity.SEVERITY_INFO;
             case SUCCESS -> com.soliscode.webui.protocol.generated.v1.Severity.SEVERITY_SUCCESS;
