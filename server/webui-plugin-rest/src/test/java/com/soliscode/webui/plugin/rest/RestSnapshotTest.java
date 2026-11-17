@@ -25,6 +25,8 @@ import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
@@ -233,6 +235,38 @@ class RestSnapshotTest {
         final TableSpec joined = scoped("joined", List.of("runId"), TableSpec.Param.of("runId"));
         read(joined, run("R1"));
         wireMock.verify(getRequestedFor(urlEqualTo("/api/agents?limit=5&runId=R1")));
+    }
+
+    /** Every unconsumed param goes on the query string, in the scope's order, joined by ampersands. */
+    @Test
+    void severalUnconsumedParamsAreJoinedInTheScopesOrder() {
+        wireMock.stubFor(get(urlPathEqualTo("/api/agents")).willReturn(okJson("[]")));
+        final TableSpec filtered = scoped("filtered", List.of("runId"), TableSpec.Param.of("runId"),
+                TableSpec.Param.of("state"));
+        read(filtered, FieldMap.builder().put("runId", "R1").put("state", "up").build());
+        wireMock.verify(getRequestedFor(urlEqualTo("/api/agents?runId=R1&state=up")));
+    }
+
+    /** An unconsumed value with no bounded text form is refused, by its param, before anything is sent. */
+    @Test
+    void anUnconsumedValueWithNoTextFormIsRefusedBeforeAnythingIsSent() {
+        final TableSpec filtered = scoped("filtered", List.of("runId"), TableSpec.Param.of("runId"));
+        final RestPlugin.Refused refused = assertThrows(RestPlugin.Refused.class,
+                () -> read(filtered, run(new BigDecimal("1E-999999999"))));
+        assertEquals("'runId' is not a value this table can be read by", refused.reason());
+        wireMock.verify(0, anyRequestedFor(anyUrl()));
+    }
+
+    /** A blank configured URL, and one with a fragment, are no endpoint at all. */
+    @Test
+    void aBlankUrlOrOneWithAFragmentIsNoEndpoint() {
+        start(Map.of("table.blank.url", " ", "table.fragment.url", "/api/runs#top"));
+        for (final String id : new String[] {"blank", "fragment"}) {
+            final TableSpec table = unscoped(id, List.of("runId"));
+            assertEquals(Optional.of(RestPlugin.NO_ENDPOINT), plugin.refuseScope(table, FieldMap.empty()), id);
+            assertThrows(RestPlugin.Refused.class, () -> read(table, FieldMap.empty()), id);
+        }
+        wireMock.verify(0, anyRequestedFor(anyUrl()));
     }
 
     @Test

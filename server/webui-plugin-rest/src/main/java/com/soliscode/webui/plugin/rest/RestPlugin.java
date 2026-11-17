@@ -306,12 +306,27 @@ public final class RestPlugin implements DataSourcePlugin {
         } catch (final UrlTemplate.Invalid e) {
             throw new Refused("'" + e.param() + "' is not a value this table can be read by");
         }
+        final URI uri = endpoint(id, configured, expanded, unconsumedQuery(template, params, expanded));
+        // Only PATH placeholders address the resource, so only their params may be stamped (below).
+        final FieldMap.Builder stamps = FieldMap.builder();
+        for (final String param : template.pathParams()) {
+            stamps.put(columnOf(table, param), Objects.requireNonNull(params.get(param),
+                    "expand() refused a scope missing any placeholder's param, and a path param is a placeholder's"));
+        }
+        return new Prepared(uri, stamps.build(), emptyOn);
+    }
+
+    /**
+     * The query string the params no placeholder consumed are sent as, appended to {@code expanded}'s own
+     * query when it has one.
+     *
+     * @throws Refused when a value has no text form
+     */
+    private static String unconsumedQuery(final UrlTemplate template, final FieldMap params, final String expanded) {
         final StringBuilder query = new StringBuilder();
         for (final String param : template.unconsumed(params)) {
-            final Object value = params.get(param);
-            if (value == null) {
-                continue;
-            }
+            final Object value = Objects.requireNonNull(params.get(param),
+                    "unconsumed() names only columns params holds, and a FieldMap holds no null values");
             final String text;
             try {
                 text = UrlTemplate.text(param, value);
@@ -321,9 +336,18 @@ public final class RestPlugin implements DataSourcePlugin {
             query.append(query.isEmpty() ? (expanded.indexOf('?') >= 0 ? '&' : '?') : '&')
                     .append(UrlTemplate.encode(param)).append('=').append(UrlTemplate.encode(text));
         }
+        return query.toString();
+    }
+
+    /**
+     * The http(s) URL a table read is sent to.
+     *
+     * @throws Refused with {@link #NO_ENDPOINT} when it does not resolve to one
+     */
+    private URI endpoint(final String id, final String configured, final String expanded, final String query) {
         final URI uri;
         try {
-            uri = resolve(expanded, query.toString());
+            uri = resolve(expanded, query);
         } catch (final IllegalArgumentException | IllegalStateException e) {
             // The exception's message quotes the EXPANDED reference, which carries the client's values:
             // log the configured template and the kind of failure, never the message.
@@ -338,13 +362,7 @@ public final class RestPlugin implements DataSourcePlugin {
                     + "' is not an http(s) URL");
             throw new Refused(NO_ENDPOINT);
         }
-        // Only PATH placeholders address the resource, so only their params may be stamped (below).
-        final FieldMap.Builder stamps = FieldMap.builder();
-        for (final String param : template.pathParams()) {
-            stamps.put(columnOf(table, param), Objects.requireNonNull(params.get(param),
-                    "expand() refused a scope missing any placeholder's param, and a path param is a placeholder's"));
-        }
-        return new Prepared(uri, stamps.build(), emptyOn);
+        return uri;
     }
 
     /**
@@ -471,10 +489,23 @@ public final class RestPlugin implements DataSourcePlugin {
 
     @Override
     public void execute(final CommandRequest command, final CommandCallback callback) {
+        final URI uri = commandUri(command, callback);
+        if (uri == null) {
+            return;
+        }
+        send(command, uri, callback);
+    }
+
+    /**
+     * The http(s) URL a command is sent to, its params expanded into the configured template; or null
+     * once a refusal has been sent: no such command, a param that is missing or not valid, or an endpoint
+     * that is misconfigured.
+     */
+    private @Nullable URI commandUri(final CommandRequest command, final CommandCallback callback) {
         final String path = config().getString("command." + command.commandId() + ".url").orElse(null);
         if (path == null) {
             callback.reject("NO_SUCH_COMMAND", "no configured command", List.of());
-            return;
+            return null;
         }
         final String expanded;
         try {
@@ -482,16 +513,16 @@ public final class RestPlugin implements DataSourcePlugin {
         } catch (final UrlTemplate.Missing e) {
             callback.reject(INVALID_PARAMS, "'" + e.param() + "' is required",
                     List.of(new FieldError(e.param(), "required")));
-            return;
+            return null;
         } catch (final UrlTemplate.Invalid e) {
             callback.reject(INVALID_PARAMS, "'" + e.param() + "' is not a valid value for this command",
                     List.of(new FieldError(e.param(), "not a valid value for this command")));
-            return;
+            return null;
         } catch (final IllegalStateException e) {
             // A malformed template: config, not values, so its message may be logged.
             LOG.log(System.Logger.Level.WARNING, () -> "rest command '" + command.commandId() + "': " + e.getMessage());
             callback.reject(ENDPOINT_MISCONFIGURED, "the command's endpoint is misconfigured", List.of());
-            return;
+            return null;
         }
         final URI uri;
         try {
@@ -501,14 +532,19 @@ public final class RestPlugin implements DataSourcePlugin {
             LOG.log(System.Logger.Level.WARNING, () -> "rest command '" + command.commandId() + "': endpoint '"
                     + path + "' refused (" + e.getClass().getSimpleName() + ")");
             callback.reject(ENDPOINT_MISCONFIGURED, "the command's endpoint is misconfigured", List.of());
-            return;
+            return null;
         }
         if (!isHttp(uri)) {
             LOG.log(System.Logger.Level.WARNING, () -> "rest command '" + command.commandId() + "': endpoint '"
                     + path + "' is not an http(s) URL with a host");
             callback.reject(ENDPOINT_MISCONFIGURED, "the command's endpoint is misconfigured", List.of());
-            return;
+            return null;
         }
+        return uri;
+    }
+
+    /** Send the command: ACK, then the result, or the refusal its response or its failure reads as. */
+    private void send(final CommandRequest command, final URI uri, final CommandCallback callback) {
         final String method = config().getString("command." + command.commandId() + ".method", "POST");
         final HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(command.timeout())
