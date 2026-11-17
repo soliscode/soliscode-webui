@@ -89,6 +89,31 @@ public final class MetadataFilter {
         // actions + menu items that would otherwise point at a pruned panel.
         final Set<String> survivingPanels = new HashSet<>();
         final Set<String> survivingIntents = new HashSet<>();
+        prunePanels(root, roles, forbiddenCommands, survivingPanels, survivingIntents);
+
+        // Top-level (global) actions.
+        pruneActionArray(root, "actions", roles, forbiddenCommands, survivingPanels, survivingIntents);
+
+        // Menus: drop items pointing at a pruned panel, then collapse empty menus + normalize separators.
+        pruneMenus(root, survivingPanels);
+
+        // 1.24 (ADR-0049): the first run and the event log, for this session.
+        pruneDefaultWorkspace(root, survivingPanels);
+        if (root.path("chrome") instanceof final ObjectNode chrome && chrome.has("eventLog")
+                && !permitted(chrome.get("eventLog"), roles)) {
+            chrome.remove("eventLog");
+        }
+
+        return root.toString();
+    }
+
+    /**
+     * Drop the panels {@code roles} do not entitle, and prune the survivors' own action lists, recording
+     * the surviving panel ids and the intents they declare.
+     */
+    private static void prunePanels(final ObjectNode root, final Set<String> roles,
+            final Set<String> forbiddenCommands, final Set<String> survivingPanels,
+            final Set<String> survivingIntents) {
         final JsonNode panels = root.get("panels");
         if (panels instanceof final ArrayNode panelArray) {
             for (final JsonNode panel : panelArray) {
@@ -112,21 +137,6 @@ public final class MetadataFilter {
             }
             root.set("panels", keptPanels);
         }
-
-        // Top-level (global) actions.
-        pruneActionArray(root, "actions", roles, forbiddenCommands, survivingPanels, survivingIntents);
-
-        // Menus: drop items pointing at a pruned panel, then collapse empty menus + normalize separators.
-        pruneMenus(root, survivingPanels);
-
-        // 1.24 (ADR-0049): the first run and the event log, for this session.
-        pruneDefaultWorkspace(root, survivingPanels);
-        if (root.path("chrome") instanceof final ObjectNode chrome && chrome.has("eventLog")
-                && !permitted(chrome.get("eventLog"), roles)) {
-            chrome.remove("eventLog");
-        }
-
-        return root.toString();
     }
 
     /**
