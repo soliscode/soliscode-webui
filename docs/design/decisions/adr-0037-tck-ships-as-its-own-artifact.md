@@ -121,3 +121,31 @@ Three consequences are part of the decision, not side effects:
      build config reaches it).
 
   The fix for all three is the one designed in this ADR, applied to `webui-transport-spi`.
+
+## Amendment (2026-11-17, #355): the TCK's package becomes `com.soliscode.webui.test.tck`
+
+"The package does not change" (Decision) is reversed. soliscode-parent 0.1.9's architecture gate
+(`noTestCodeInMain`) refuses main code that uses JUnit, AssertJ or Mockito, except in a **test package**:
+one whose first part after `com.soliscode` is `test`, or whose second part is (`com.soliscode.<library>.test..`;
+soliscode-parent's build-and-test.md, "Test packages"). The kit's main classes are JUnit tests by design, and
+`com.soliscode.webui.datasource.spi.tck` is not a test package: 113 findings, all in
+`AbstractDataSourcePluginTck` (73) and `AbstractActionPluginTck` (40), on `a60b52e1` (#354's parent bump),
+`surefire:test@soliscode-architecture` in `webui-datasource-tck`. The gate has no suppression, so the
+package moves.
+
+**`com.soliscode.webui.datasource.spi.tck` → `com.soliscode.webui.test.tck`.** All five main classes move
+(`AbstractDataSourcePluginTck`, `AbstractActionPluginTck`, `RecordingListener`,
+`ConcurrencyDetectingListener`, `TckCommandCallback`). The artifact, `webui-datasource-tck`, keeps its
+coordinates and its one exemption from `ban-test-frameworks-outside-test-scope`; the two rules agree on
+which module may carry a test framework, and now on which package.
+
+**What breaks: one import per TCK subclass.** A plugin's conformance test changes
+`import com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck;` to
+`import com.soliscode.webui.test.tck.AbstractDataSourcePluginTck;`. That is test code, never in a plugin
+jar, so no built plugin is affected; only the next build of its tests is. In this repository: the ten
+`*TckTest` classes in the plugin modules and the two in `tools/plugin-template`
+(`git grep -l "datasource\.spi\.tck" -- '*.java'`). The kit's self-tests, and the fakes they drive, stay in
+`com.soliscode.webui.datasource.spi` under `src/test`, which the gate does not read.
+
+**Rejected: a name under `…datasource.spi`.** The gate's test-package shape is fixed by the parent, and
+`com.soliscode.webui.datasource.spi.test.tck` is not a test package (its second part is `datasource`).

@@ -38,9 +38,9 @@ enum SupervisionState { NEW, STARTING, RUNNING, DEGRADED, RESTARTING, FAILED, ST
 ## Internal design
 
 **Discovery.** Each shaded plugin jar in the configured directory gets an isolated
-**child-first classloader** (plugin classes win over host classes except for BOTH SPI packages —
-`…datasource.spi` and `…plugin.spi` — and `webui-common`, which are parent-pinned so SPI types are
-shared; an unpinned copy of `ActionPlugin` bundled by a badly shaded jar would make
+**child-first classloader** (plugin classes win over host classes except for the SPI package,
+`…datasource.spi`, which holds `Plugin`, `DataSourcePlugin` and `ActionPlugin` (ADR-0029's #355
+amendment), and `webui-common`, which are parent-pinned so SPI types are shared; an unpinned copy of `ActionPlugin` bundled by a badly shaded jar would make
 `instanceof ActionPlugin` false for a plugin that plainly is one).
 
 **SLF4J is the host's when the host has it (#263).** A plugin's `META-INF/services/` lookups see only its
@@ -69,7 +69,10 @@ A jar may register
 `DataSourcePlugin` providers, `ActionPlugin` providers, or both; each SPI's manifest header
 (`SolisCode-SPI-Version` / `SolisCode-Action-SPI-Version`) is checked against that SPI's own host
 version (plugin-spi.md) **before any class is touched**, and a header is required if and only if the
-matching service file is present.
+matching service file is present. A jar with the pre-#355 action service file
+(`META-INF/services/com.soliscode.webui.plugin.spi.ActionPlugin`) is refused first, with a message that
+names the rebuild it needs; the generic header/service-file messages would otherwise send the operator
+looking for a packaging mistake that is not there.
 
 Providers are then **grouped by class before anything is instantiated**. Service files are per
 interface, so a class listed in both would be constructed *twice* by `ServiceLoader` — two objects over
