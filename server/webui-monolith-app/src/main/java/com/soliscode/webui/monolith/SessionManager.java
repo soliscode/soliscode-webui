@@ -168,7 +168,7 @@ public final class SessionManager {
         // subscription while still detached, THEN binds the socket, THEN rejects them (#100) — so a
         // downgraded reconnect leaks no delta during the rebind and the forbidden sub is neither replayed
         // from the resume buffer nor listed CONTINUOUS in the RESUMED the caller then drives. rebind is
-        // serialized with retention teardown; false means it was torn down concurrently (start fresh).
+        // serialized with retention teardown; null means it was torn down concurrently (start fresh).
         // Claims travel with the roles, and for the same reason: a token presented at RESUME may
         // carry a different desk than the one the detached subscriptions were scoped by, and
         // `resume()` replays them right after this (#197).

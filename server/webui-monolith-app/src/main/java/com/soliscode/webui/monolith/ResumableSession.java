@@ -384,11 +384,10 @@ final class ResumableSession {
             if (closed) {
                 return null; // torn down concurrently: the caller starts a fresh session
             }
-            // Read and replaced in the critical section that swaps the socket, so racing resumes (#237) form
-            // a chain: each names the binding the one before it bound. UNCOVERED by a test: no socket test
-            // can place one rebind inside another; the sequential chain is tested.
+            // Read here and replaced with the socket below, in the critical section that swaps it, so racing
+            // resumes (#237) form a chain: each names the binding the one before it bound. UNCOVERED by a
+            // test: no socket test can place one rebind inside another; the sequential chain is tested.
             previousAddress = lastBoundAddress;
-            lastBoundAddress = decidedFor;
             this.socket = null; // detach the old socket first → writeBytes buffers while we fence
             this.bound = false;
             this.roles = newRoles;
@@ -412,6 +411,7 @@ final class ResumableSession {
             // previous binding's version (a downgraded reconnect would receive an undecodable frame).
             this.clientProtocolMinor = negotiatedMinor;
             this.socket = newSocket; // bind the new socket now that the forbidden streams are deregistered
+            this.lastBoundAddress = decidedFor;
             this.bound = true;
             bindGen.incrementAndGet();
             // Deliver any STALE rejects for subscriptions the schema-change dropped while we were detached.
