@@ -153,7 +153,7 @@ Transport, plugin SPI, view engine, metadata, repository, audit, plugin host. La
   inbound throttling; snapshot service (doc 04 §Adapter tier).
 - **Key packages**: `com.soliscode.webui.pluginhost.load` (`ServiceLoader` discovery from the
   plugin directory, child-first classloader per jar, SPI-version manifest check),
-  `PluginCall` (installs a plugin's own loader as the context loader for the duration of every call
+  `..plugin.host.call` (`PluginCall`: installs a plugin's own loader as the context loader for the duration of every call
   into it, and the host's for the callbacks a plugin makes back — ADR-0038),
   `..pluginhost.supervise` (per-source instances, lifecycle, health → `TABLE_STATUS` events,
   failure containment), `..pluginhost.throttle` (per-source token bucket + keyed coalescing
