@@ -149,37 +149,48 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
         }
         onlyKeys(root, "", Set.of("id", "version", "contract", "viewTypes"), err);
         final String id = text(root, "id");
-        if (!NAME.matcher(id).matches()) {
-            err.accept("/id", "pack id must match [a-z][a-z0-9-]*: '" + id + "'");
-        } else if (RESERVED_IDS.contains(id)) {
-            err.accept("/id", "pack id '" + id + "' is reserved (a core view type or a setting namespace)");
-        }
         final String version = text(root, "version");
-        if (!VERSION.matcher(version).matches()) {
-            err.accept("/version", "pack version must be MAJOR.MINOR.PATCH: '" + version + "'");
-        }
+        checkIdentity(id, version, err);
         final JsonNode contractNode = root.path("contract");
         final int contract = jsInteger(contractNode, 0, Integer.MAX_VALUE) ? (int) contractNode.asDouble() : -1;
         if (!SUPPORTED_CONTRACTS.contains(contract)) {
             err.accept("/contract", "unsupported panel contract: " + contractNode + " (supported: "
                     + SUPPORTED_CONTRACTS + ")");
         }
-        final JsonNode types = root.path("viewTypes");
-        final Map<String, ViewType> viewTypes = new LinkedHashMap<>();
-        if (!types.isArray() || types.isEmpty()) {
-            err.accept("/viewTypes", "a pack declares at least one view type");
-        } else {
-            final Set<String> names = new HashSet<>();
-            for (int i = 0; i < types.size(); i++) {
-                final ViewType vt = viewType(types.get(i), "/viewTypes/" + i, id, contract, names, err);
-                if (vt != null) {
-                    viewTypes.putIfAbsent(id + "." + vt.name(), vt);
-                }
-            }
-        }
+        final Map<String, ViewType> viewTypes = viewTypes(root.path("viewTypes"), id, contract, err);
         return errors.isEmpty()
                 ? new Parsed(new PackDeclaration(id, version, contract, viewTypes), List.of())
                 : new Parsed(null, List.copyOf(errors));
+    }
+
+    /** The pack's {@code id} (a name no core type or setting namespace holds) and its semver {@code version}. */
+    private static void checkIdentity(final String id, final String version, final BiConsumer<String, String> err) {
+        if (!NAME.matcher(id).matches()) {
+            err.accept("/id", "pack id must match [a-z][a-z0-9-]*: '" + id + "'");
+        } else if (RESERVED_IDS.contains(id)) {
+            err.accept("/id", "pack id '" + id + "' is reserved (a core view type or a setting namespace)");
+        }
+        if (!VERSION.matcher(version).matches()) {
+            err.accept("/version", "pack version must be MAJOR.MINOR.PATCH: '" + version + "'");
+        }
+    }
+
+    /** The pack's {@code viewTypes}, keyed {@code <pack>.<name>}, the first of a duplicated name kept. */
+    private static Map<String, ViewType> viewTypes(final JsonNode types, final String id, final int contract,
+            final BiConsumer<String, String> err) {
+        final Map<String, ViewType> viewTypes = new LinkedHashMap<>();
+        if (!types.isArray() || types.isEmpty()) {
+            err.accept("/viewTypes", "a pack declares at least one view type");
+            return viewTypes;
+        }
+        final Set<String> names = new HashSet<>();
+        for (int i = 0; i < types.size(); i++) {
+            final ViewType vt = viewType(types.get(i), "/viewTypes/" + i, id, contract, names, err);
+            if (vt != null) {
+                viewTypes.putIfAbsent(id + "." + vt.name(), vt);
+            }
+        }
+        return viewTypes;
     }
 
     /**
@@ -372,66 +383,85 @@ public record PackDeclaration(String id, String version, int contract, Map<Strin
         }
         final String mode = text(node, "mode");
         if ("rows".equals(mode)) {
-            onlyKeys(node, base, Set.of("mode", "window", "sort"), err);
-            final JsonNode window = node.path("window");
-            int rows = 1000;
-            if (!window.isMissingNode()) {
-                if (!jsInteger(window, 1, MAX_WINDOW)) {
-                    err.accept(base + "/window", "window must be an integer in 1.." + MAX_WINDOW);
-                } else {
-                    rows = (int) window.asDouble();
-                }
-            }
-            final JsonNode sort = node.path("sort");
-            String sortSlot = null;
-            String dir = null;
-            if (!sort.isMissingNode()) {
-                onlyKeys(sort, base + "/sort", Set.of("slot", "dir"), err);
-                sortSlot = text(sort, "slot");
-                dir = sort.path("dir").isMissingNode() ? "asc" : text(sort, "dir");
-                if (!slots.containsKey(sortSlot)) {
-                    err.accept(base + "/sort/slot", "sort names no declared slot: '" + sortSlot + "'");
-                }
-                if (!"asc".equals(dir) && !"desc".equals(dir)) {
-                    err.accept(base + "/sort/dir", "sort dir must be 'asc' or 'desc'");
-                }
-            }
-            return new Data(mode, rows, sortSlot, dir, null, null, null, null);
+            return rowsData(node, base, slots, err);
         }
         if ("series".equals(mode)) {
-            onlyKeys(node, base, Set.of("mode", "x", "seriesKey", "upsert", "downsample"), err);
-            final String x = text(node, "x");
-            final Slot xSlot = slots.get(x);
-            if (xSlot == null) {
-                err.accept(base + "/x", "x names no declared slot: '" + x + "'");
-            } else if (!X_TYPES.containsAll(xSlot.types())) {
-                err.accept(base + "/x", "the x slot may accept only " + X_TYPES + ", accepts " + xSlot.types());
-            }
-            String seriesKey = null;
-            if (!node.path("seriesKey").isMissingNode()) {
-                seriesKey = text(node, "seriesKey");
-                final Slot key = slots.get(seriesKey);
-                if (key == null) {
-                    err.accept(base + "/seriesKey", "seriesKey names no declared slot: '" + seriesKey + "'");
-                } else if (key.types().contains("bytes")) {
-                    err.accept(base + "/seriesKey", "the seriesKey slot may not accept bytes");
-                }
-            }
-            final String upsert = node.path("upsert").isMissingNode() ? "append" : text(node, "upsert");
-            if (!"append".equals(upsert) && !"byX".equals(upsert)) {
-                err.accept(base + "/upsert", "upsert must be 'append' or 'byX'");
-            }
-            final String fallback = "byX".equals(upsert) ? "none" : "lttb";
-            final String downsample = node.path("downsample").isMissingNode() ? fallback : text(node, "downsample");
-            if (!"lttb".equals(downsample) && !"none".equals(downsample)) {
-                err.accept(base + "/downsample", "downsample must be 'lttb' or 'none'");
-            } else if ("byX".equals(upsert) && "lttb".equals(downsample)) {
-                err.accept(base + "/downsample", "an upsert 'byX' series cannot be downsampled (use 'none')");
-            }
-            return new Data(mode, 0, null, null, x, seriesKey, upsert, downsample);
+            return seriesData(node, base, slots, err);
         }
         err.accept(base + "/mode", "data mode must be 'rows' or 'series': '" + mode + "'");
         return null;
+    }
+
+    /** A {@code rows} feed: an optional row {@code window} and an optional {@code sort} over a slot. */
+    private static Data rowsData(final JsonNode node, final String base, final Map<String, Slot> slots,
+            final BiConsumer<String, String> err) {
+        onlyKeys(node, base, Set.of("mode", "window", "sort"), err);
+        final JsonNode window = node.path("window");
+        int rows = 1000;
+        if (!window.isMissingNode()) {
+            if (!jsInteger(window, 1, MAX_WINDOW)) {
+                err.accept(base + "/window", "window must be an integer in 1.." + MAX_WINDOW);
+            } else {
+                rows = (int) window.asDouble();
+            }
+        }
+        final JsonNode sort = node.path("sort");
+        String sortSlot = null;
+        String dir = null;
+        if (!sort.isMissingNode()) {
+            onlyKeys(sort, base + "/sort", Set.of("slot", "dir"), err);
+            sortSlot = text(sort, "slot");
+            dir = sort.path("dir").isMissingNode() ? "asc" : text(sort, "dir");
+            if (!slots.containsKey(sortSlot)) {
+                err.accept(base + "/sort/slot", "sort names no declared slot: '" + sortSlot + "'");
+            }
+            if (!"asc".equals(dir) && !"desc".equals(dir)) {
+                err.accept(base + "/sort/dir", "sort dir must be 'asc' or 'desc'");
+            }
+        }
+        return new Data("rows", rows, sortSlot, dir, null, null, null, null);
+    }
+
+    /** A {@code series} feed: an {@code x} slot, an optional {@code seriesKey}, and how points are kept. */
+    private static Data seriesData(final JsonNode node, final String base, final Map<String, Slot> slots,
+            final BiConsumer<String, String> err) {
+        onlyKeys(node, base, Set.of("mode", "x", "seriesKey", "upsert", "downsample"), err);
+        final String x = text(node, "x");
+        final Slot xSlot = slots.get(x);
+        if (xSlot == null) {
+            err.accept(base + "/x", "x names no declared slot: '" + x + "'");
+        } else if (!X_TYPES.containsAll(xSlot.types())) {
+            err.accept(base + "/x", "the x slot may accept only " + X_TYPES + ", accepts " + xSlot.types());
+        }
+        final String seriesKey = seriesKey(node, base, slots, err);
+        final String upsert = node.path("upsert").isMissingNode() ? "append" : text(node, "upsert");
+        if (!"append".equals(upsert) && !"byX".equals(upsert)) {
+            err.accept(base + "/upsert", "upsert must be 'append' or 'byX'");
+        }
+        final String fallback = "byX".equals(upsert) ? "none" : "lttb";
+        final String downsample = node.path("downsample").isMissingNode() ? fallback : text(node, "downsample");
+        if (!"lttb".equals(downsample) && !"none".equals(downsample)) {
+            err.accept(base + "/downsample", "downsample must be 'lttb' or 'none'");
+        } else if ("byX".equals(upsert) && "lttb".equals(downsample)) {
+            err.accept(base + "/downsample", "an upsert 'byX' series cannot be downsampled (use 'none')");
+        }
+        return new Data("series", 0, null, null, x, seriesKey, upsert, downsample);
+    }
+
+    /** A series feed's optional {@code seriesKey}: a declared slot that does not accept bytes. */
+    private static @Nullable String seriesKey(final JsonNode node, final String base, final Map<String, Slot> slots,
+            final BiConsumer<String, String> err) {
+        if (node.path("seriesKey").isMissingNode()) {
+            return null;
+        }
+        final String seriesKey = text(node, "seriesKey");
+        final Slot key = slots.get(seriesKey);
+        if (key == null) {
+            err.accept(base + "/seriesKey", "seriesKey names no declared slot: '" + seriesKey + "'");
+        } else if (key.types().contains("bytes")) {
+            err.accept(base + "/seriesKey", "the seriesKey slot may not accept bytes");
+        }
+        return seriesKey;
     }
 
     /** A list of {@code {id, ...}} declarations, as an id-keyed map; an absent list is empty. */
