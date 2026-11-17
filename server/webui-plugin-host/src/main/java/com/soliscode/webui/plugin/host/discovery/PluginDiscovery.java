@@ -42,8 +42,8 @@ import com.soliscode.webui.plugin.host.call.PluginCall;
  * than at the first request that needs it.
  *
  * <p>A jar with the pre-1.0 action service file, an incompatible, malformed, or missing header, a jar
- * serving neither SPI, or a duplicate {@code pluginId} all fail loudly with a {@link PluginLoadException} (a bad plugin set is an operator
- * error caught at boot, not at first use).
+ * serving neither SPI, or a duplicate {@code pluginId} all fail loudly with a {@link PluginLoadException}
+ * (a bad plugin set is an operator error caught at boot, not at first use).
  */
 public final class PluginDiscovery {
 
