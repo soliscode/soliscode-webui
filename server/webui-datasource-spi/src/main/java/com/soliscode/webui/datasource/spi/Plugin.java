@@ -17,8 +17,10 @@ package com.soliscode.webui.datasource.spi;
  * extends this, and this names the descriptor, context, config and command types. Moving it renamed the
  * action service file, which is ABI, so the action SPI took a new major (ADR-0029's #355 amendment).
  * {@code DataSourcePlugin}'s service file did not change.
- * <p>Extracting these methods from {@code DataSourcePlugin} is source- and binary-compatible: an
- * implementor still implements the same signatures, and a call site still resolves them.
+ *
+ * <p>Extracting these methods from {@code DataSourcePlugin} (#148 slice 7) was source- and
+ * binary-compatible: an implementor still implements the same signatures, and a call site still
+ * resolves them.
  */
 public interface Plugin {
 

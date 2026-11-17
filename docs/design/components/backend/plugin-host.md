@@ -40,8 +40,9 @@ enum SupervisionState { NEW, STARTING, RUNNING, DEGRADED, RESTARTING, FAILED, ST
 **Discovery.** Each shaded plugin jar in the configured directory gets an isolated
 **child-first classloader** (plugin classes win over host classes except for the SPI package,
 `…datasource.spi`, which holds `Plugin`, `DataSourcePlugin` and `ActionPlugin` (ADR-0029's #355
-amendment), and `webui-common`, which are parent-pinned so SPI types are shared; an unpinned copy of `ActionPlugin` bundled by a badly shaded jar would make
-`instanceof ActionPlugin` false for a plugin that plainly is one).
+amendment), and `webui-common`, which are parent-pinned so SPI types are shared; an unpinned copy of
+`ActionPlugin` bundled by a badly shaded jar would make `instanceof ActionPlugin` false for a plugin
+that plainly is one).
 
 **SLF4J is the host's when the host has it (#263).** A plugin's `META-INF/services/` lookups see only its
 own jar, so a plugin bundling `slf4j-api` (Kafka for kafka-clients, the system plugin for OSHI) used its

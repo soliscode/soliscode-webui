@@ -1507,7 +1507,9 @@ META-INF/services file". Both messages send the operator looking for a packaging
 there. `readGates` therefore checks for an entry at
 `META-INF/services/com.soliscode.webui.plugin.spi.ActionPlugin` **first**, before the
 `!servesData && !servesActions` check, and refuses the jar as "built against the action SPI before 1.0.0
-(…plugin.spi.ActionPlugin, #355): rebuild it against webui-datasource-spi with action SPI 1.0.0". Two tests
+(it ships …plugin.spi.ActionPlugin): rebuild it against webui-datasource-spi, with the service file at
+…datasource.spi.ActionPlugin, declaring SolisCode-Action-SPI-Version 1.0.0". The service file is named
+because the likeliest jar here is one already rebuilt whose resource file was never renamed. Two tests
 pin the message, not merely the refusal: an action-only jar and a jar with both roles, each with the old
 file. The check can go at the action SPI's next major.
 

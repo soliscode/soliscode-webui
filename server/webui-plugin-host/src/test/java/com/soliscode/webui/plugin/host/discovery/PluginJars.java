@@ -338,7 +338,6 @@ final class PluginJars {
                 + "import java.util.Map;\n"
                 + "import java.util.Set;\n"
                 + "import com.soliscode.webui.datasource.spi.*;\n"
-                + "import com.soliscode.webui.datasource.spi.*;\n"
                 + "public class " + simple + " implements " + implemented + " {\n"
                 + ctor
                 + "  public PluginDescriptor descriptor() {\n"

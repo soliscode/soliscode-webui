@@ -41,8 +41,8 @@ import com.soliscode.webui.plugin.host.call.PluginCall;
  * file with no header, or a header promising an SPI the jar does not implement) fails at boot rather
  * than at the first request that needs it.
  *
- * <p>An incompatible, malformed, or missing header, a jar serving neither SPI, or a duplicate
- * {@code pluginId} all fail loudly with a {@link PluginLoadException} (a bad plugin set is an operator
+ * <p>A jar with the pre-1.0 action service file, an incompatible, malformed, or missing header, a jar
+ * serving neither SPI, or a duplicate {@code pluginId} all fail loudly with a {@link PluginLoadException} (a bad plugin set is an operator
  * error caught at boot, not at first use).
  */
 public final class PluginDiscovery {
@@ -318,9 +318,9 @@ public final class PluginDiscovery {
             // First, before the iff-rule below would refuse the jar with a message about its packaging.
             if (jarFile.getEntry(PRE_1_0_ACTION_SERVICE_FILE) != null) {
                 throw new PluginLoadException(name(jar) + ": built against the action SPI before 1.0.0 (it ships "
-                        + PRE_1_0_ACTION_SERVICE_FILE + "): rebuild it against webui-datasource-spi, whose "
-                        + "ActionPlugin is " + ActionPlugin.class.getName() + ", declaring "
-                        + ACTION_SPI_VERSION_ATTRIBUTE + " " + HostSpi.ACTION_VERSION);
+                        + PRE_1_0_ACTION_SERVICE_FILE + "): rebuild it against webui-datasource-spi, with the service "
+                        + "file at " + ACTION_SERVICE_FILE + ", declaring " + ACTION_SPI_VERSION_ATTRIBUTE + " "
+                        + HostSpi.ACTION_VERSION);
             }
             final boolean servesData = jarFile.getEntry(DATA_SERVICE_FILE) != null;
             final boolean servesActions = jarFile.getEntry(ACTION_SERVICE_FILE) != null;
