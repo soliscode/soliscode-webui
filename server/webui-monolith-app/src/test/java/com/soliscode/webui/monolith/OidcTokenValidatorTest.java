@@ -348,8 +348,8 @@ class OidcTokenValidatorTest {
     }
 
     /**
-     * The JWKS is fetched over TLS, or in the clear from loopback only. Each loopback spelling is its own
-     * test, and so is each refusal: a host that merely looks local is not loopback.
+     * The JWKS is fetched over TLS, or in the clear from loopback only. Each loopback spelling, and each
+     * refusal, is named in its own assertion: a host that merely looks local is not loopback.
      */
     @Test
     void theJwksIsFetchedOverTlsOrFromLoopbackOnly() throws Exception {

@@ -27,10 +27,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The owner-scoped {@code WS_*} replies without a socket: the tenancy boundaries (subject, trusted app),
- * the startup window in which a service is still null, and the kinds this server does not serve. The
- * round trips over a real socket are {@code SwpWorkspaceIntegrationTest}, {@code SwpThemeIntegrationTest}
- * and {@code SwpSettingsIntegrationTest}.
+ * The owner-scoped {@code WS_*} replies without a socket: the trusted-app boundary (the fakes ignore the
+ * subject, whose boundary the socket tests below cover), the startup window in which a service is still
+ * null, and the kinds this server does not serve. The round trips over a real socket are {@code
+ * SwpWorkspaceIntegrationTest}, {@code SwpThemeIntegrationTest} and {@code SwpSettingsIntegrationTest}.
  */
 class WsResourcesTest {
 

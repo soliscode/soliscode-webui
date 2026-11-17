@@ -571,7 +571,7 @@ class SwpSubscriptionTest {
         }
     }
 
-    /** A TREE view takes no filter, on an update as at SUBSCRIBE: the update is refused and the view kept. */
+    /** A TREE view takes no filter, on an update as at SUBSCRIBE: the update is refused. */
     @Test
     void aFilterUpdateOnATreeViewIsRejected() throws Exception {
         final int sub = 18;
