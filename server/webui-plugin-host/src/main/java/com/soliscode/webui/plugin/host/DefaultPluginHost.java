@@ -950,49 +950,62 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         // which is then neither awaited nor cancelled. Unreachable from today's callers (both pass a
         // set or a singleton) and this method is public, so the guard belongs with the map that needs it.
         for (final TableScope scope : new LinkedHashSet<>(scopes)) {
-            final SourceController controller = refusingSourceOf(scope.tableId());
-            if (controller == null) {
-                continue;
-            }
-            final Plugin instance = controller.runtime().currentPlugin().orElse(null);
-            if (!(instance instanceof final DataSourcePlugin dataSource)) {
-                continue;
-            }
-            final TableSpec table = controller.tableSpec(scope.tableId());
-            if (table == null) {
-                continue;
-            }
-            final FieldMap params = scope.params();
-            if (!refusalPermits.tryAcquire()) {
-                LOG.log(System.Logger.Level.DEBUG, () -> "not asking about " + ScopeText.forLog(scope) + ": "
-                        + MAX_CONCURRENT_REFUSAL_ASKS + " scope-refusal asks already outstanding");
-                continue;
-            }
-            try {
-                // The permit is held for the life of the TASK, not of the wait, so an abandoned ask
-                // keeps consuming one until the plugin actually returns. That is the point: it bounds
-                // a leak that outlives its own deadline.
-                asks.put(scope, scopeRefusalExecutor.submit(() -> {
-                    try {
-                        return PluginCall.call(dataSource, () -> dataSource.refuseScope(table, params));
-                    } finally {
-                        refusalPermits.release();
-                    }
-                }));
-            } catch (final RuntimeException rejected) {
-                // The host closed with a SUBSCRIBE in flight. The release lives in the task's finally,
-                // so a task that never ran would hold its permit for the life of the process — and the
-                // rejection would escape onto the session thread, which nothing in this chain catches.
-                // Both are "no answer", which is already defined.
-                refusalPermits.release();
-                LOG.log(System.Logger.Level.DEBUG,
-                        () -> "could not ask about " + ScopeText.forLog(scope) + "; the subscription is served",
-                        rejected);
-            }
+            ask(scope, asks);
         }
         if (asks.isEmpty()) {
             return Optional.empty();
         }
+        return firstRefusal(asks);
+    }
+
+    /**
+     * Ask the source serving {@code scope} whether it refuses it, adding the pending answer to
+     * {@code asks}; adds nothing when no live data source here answers for it, or no permit is free.
+     */
+    private void ask(final TableScope scope, final Map<TableScope, Future<Optional<String>>> asks) {
+        final SourceController controller = refusingSourceOf(scope.tableId());
+        if (controller == null) {
+            return;
+        }
+        final Plugin instance = controller.runtime().currentPlugin().orElse(null);
+        if (!(instance instanceof final DataSourcePlugin dataSource)) {
+            return;
+        }
+        final TableSpec table = controller.tableSpec(scope.tableId());
+        if (table == null) {
+            return;
+        }
+        final FieldMap params = scope.params();
+        if (!refusalPermits.tryAcquire()) {
+            LOG.log(System.Logger.Level.DEBUG, () -> "not asking about " + ScopeText.forLog(scope) + ": "
+                    + MAX_CONCURRENT_REFUSAL_ASKS + " scope-refusal asks already outstanding");
+            return;
+        }
+        try {
+            // The permit is held for the life of the TASK, not of the wait, so an abandoned ask
+            // keeps consuming one until the plugin actually returns. That is the point: it bounds
+            // a leak that outlives its own deadline.
+            asks.put(scope, scopeRefusalExecutor.submit(() -> {
+                try {
+                    return PluginCall.call(dataSource, () -> dataSource.refuseScope(table, params));
+                } finally {
+                    refusalPermits.release();
+                }
+            }));
+        } catch (final RuntimeException rejected) {
+            // The host closed with a SUBSCRIBE in flight. The release lives in the task's finally,
+            // so a task that never ran would hold its permit for the life of the process — and the
+            // rejection would escape onto the session thread, which nothing in this chain catches.
+            // Both are "no answer", which is already defined.
+            refusalPermits.release();
+            LOG.log(System.Logger.Level.DEBUG,
+                    () -> "could not ask about " + ScopeText.forLog(scope) + "; the subscription is served",
+                    rejected);
+        }
+    }
+
+    /** The first refusal among {@code asks}, under ONE deadline; whatever has not answered is cancelled. */
+    private Optional<ScopeRefusal> firstRefusal(final Map<TableScope, Future<Optional<String>>> asks) {
         final long deadlineNanos = System.nanoTime() + scopeRefusalTimeout.toNanos();
         try {
             for (final Map.Entry<TableScope, Future<Optional<String>>> ask : asks.entrySet()) {

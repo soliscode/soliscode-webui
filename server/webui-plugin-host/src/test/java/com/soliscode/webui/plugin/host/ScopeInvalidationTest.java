@@ -195,6 +195,51 @@ final class ScopeInvalidationTest {
         assertEquals(before, WatchingPullPlugin.READS.get("a"), "a rebuilt scope is a different scope");
     }
 
+    /**
+     * Every unusable call is the same no-op: no table, a blank one, no params, no source, a source this
+     * host does not run, and a scope nobody holds. None is counted as acted on, none re-reads, and none
+     * throws back into the caller. A held scope, by contrast, is counted and re-read.
+     */
+    @Test
+    void anUnusableInvalidationIsANoOpAndOnlyAHeldScopeIsActedOn() {
+        start(WatchingPullPlugin.class);
+        demand("a");
+        assertTrue(awaitReads("a", 1));
+        final int before = WatchingPullPlugin.READS.get("a");
+        final FieldMap a = scope("a").params();
+
+        host.invalidate(SOURCE, null, a);
+        host.invalidate(SOURCE, " ", a);
+        host.invalidate(SOURCE, TABLE, null);
+        host.invalidate(null, TABLE, a);
+        host.invalidate("no-such-source", TABLE, a);
+        host.invalidate(SOURCE, TABLE, scope("never-demanded").params());
+
+        settle();
+        assertEquals(0, host.invalidationsAccepted(), "an unusable invalidation was counted as acted on");
+        assertEquals(before, WatchingPullPlugin.READS.get("a"), "an unusable invalidation re-read the scope");
+
+        host.invalidate(SOURCE, TABLE, a);
+        assertEquals(1, host.invalidationsAccepted(), "precondition: a held scope is acted on");
+        assertTrue(awaitReads("a", before + 1), "precondition: and re-read");
+    }
+
+    /**
+     * The host answers what a scope is showing from the source that materialises it, and nothing for a
+     * table no source serves or a scope no source holds.
+     */
+    @Test
+    void theHostAnswersScopeStateOnlyForAHeldScope() {
+        start(WatchingPullPlugin.class);
+        demand("a");
+        assertTrue(awaitReads("a", 1));
+
+        assertTrue(host.scopeState(scope("a")).isPresent(), "a held scope has a state");
+        assertTrue(host.scopeState(scope("b")).isEmpty(), "a served table's unheld scope has none");
+        assertTrue(host.scopeState(new TableScope("somewhere-else", scope("a").params())).isEmpty(),
+                "a table no source serves has none");
+    }
+
     /** A table this source does not serve is a no-op, not a fault. */
     @Test
     void aTableThisSourceDoesNotServeIsANoOp() {

@@ -617,47 +617,57 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             if (!subscribeCapable) {
                 continue;   // the descriptor does not claim SUBSCRIBE; a push table cannot be opened
             }
-            final SourceIngestBridge bridge = table.newBridge(leaseEpoch, byColumn(table.spec, scope.params()));
-            // When throttling, the plugin feeds a throttle stage that forwards to the bridge; otherwise it
-            // feeds the bridge directly. The drain must run before subscribe so updates arriving during
-            // subscribe are handled; a failed open closes it (cancels the drain) below.
-            final @Nullable ThrottlingListener throttleListener =
-                    throttle == null ? null : throttle.newListener(bridge);
-            if (throttleListener != null) {
-                throttleListener.start(scheduler);
-            }
-            final SubscriptionListener listener = onHostLoader(
-                    throttleListener != null ? throttleListener : bridge);
-            try {
-                // The SCOPED overload (ADR-0035 §2). For an unscoped table this carries empty params
-                // and the SPI default delegates to the old signature, so a plugin nobody rebuilt sees
-                // exactly what it saw before; for a scoped one this is the only call that tells the
-                // source which data to load, and until it existed no plugin ever received params.
-                final Subscription subscription = PluginCall.call(dataSource,
-                        () -> dataSource.subscribe(table.spec,
-                                new SubscriptionRequest(scope.params(), Optional.empty(),
-                                        SubscriptionRequest.UNBOUNDED), listener));
-                if (subscription == null) {
-                    // A misbehaving plugin: treat as a failed open rather than storing a null we'd later
-                    // NPE on. Fence the bridge in case the plugin captured it before returning null, so an
-                    // orphaned listener can't publish; the table stays unopened until the next reconcile.
-                    fenceOpen(bridge, throttleListener);
-                    LOG.log(Level.WARNING,
-                            () -> "source " + sourceId + " subscribe returned null for table " + tableId);
-                    continue;
-                }
-                open.put(scope, new OpenStream(bridge, throttleListener, subscription));
-                materialised.add(scope);
-            } catch (final Throwable t) {
-                // Contain the plugin SPI call (Error included, per the SPI containment pattern). Fence the
-                // bridge first: subscribe may have captured it as the listener before throwing, and it was
-                // never stored in `open`, so this is the only chance to stop an orphan from publishing. The
-                // table stays unopened and is re-tried on the next reconcile (a demand change or, more
-                // usually, the supervisor restart that follows the unhealthy instance); other tables open.
+            openSubscription(scope, table, dataSource);
+        }
+    }
+
+    /**
+     * Open a PUSH table's scope on the active instance: a bridge (behind the throttle, when one is
+     * configured) handed to the plugin's scoped {@code subscribe}. A failed open fences what it built and
+     * leaves the scope unopened, to be retried on the next reconcile. Caller holds the lock.
+     */
+    private void openSubscription(final TableScope scope, final Table table, final DataSourcePlugin dataSource) {
+        final String tableId = scope.tableId();
+        final SourceIngestBridge bridge = table.newBridge(leaseEpoch, byColumn(table.spec, scope.params()));
+        // When throttling, the plugin feeds a throttle stage that forwards to the bridge; otherwise it
+        // feeds the bridge directly. The drain must run before subscribe so updates arriving during
+        // subscribe are handled; a failed open closes it (cancels the drain) below.
+        final @Nullable ThrottlingListener throttleListener =
+                throttle == null ? null : throttle.newListener(bridge);
+        if (throttleListener != null) {
+            throttleListener.start(scheduler);
+        }
+        final SubscriptionListener listener = onHostLoader(
+                throttleListener != null ? throttleListener : bridge);
+        try {
+            // The SCOPED overload (ADR-0035 §2). For an unscoped table this carries empty params
+            // and the SPI default delegates to the old signature, so a plugin nobody rebuilt sees
+            // exactly what it saw before; for a scoped one this is the only call that tells the
+            // source which data to load, and until it existed no plugin ever received params.
+            final Subscription subscription = PluginCall.call(dataSource,
+                    () -> dataSource.subscribe(table.spec,
+                            new SubscriptionRequest(scope.params(), Optional.empty(),
+                                    SubscriptionRequest.UNBOUNDED), listener));
+            if (subscription == null) {
+                // A misbehaving plugin: treat as a failed open rather than storing a null we'd later
+                // NPE on. Fence the bridge in case the plugin captured it before returning null, so an
+                // orphaned listener can't publish; the table stays unopened until the next reconcile.
                 fenceOpen(bridge, throttleListener);
                 LOG.log(Level.WARNING,
-                        () -> "source " + sourceId + " failed to subscribe table " + tableId, t);
+                        () -> "source " + sourceId + " subscribe returned null for table " + tableId);
+                return;
             }
+            open.put(scope, new OpenStream(bridge, throttleListener, subscription));
+            materialised.add(scope);
+        } catch (final Throwable t) {
+            // Contain the plugin SPI call (Error included, per the SPI containment pattern). Fence the
+            // bridge first: subscribe may have captured it as the listener before throwing, and it was
+            // never stored in `open`, so this is the only chance to stop an orphan from publishing. The
+            // table stays unopened and is re-tried on the next reconcile (a demand change or, more
+            // usually, the supervisor restart that follows the unhealthy instance); other tables open.
+            fenceOpen(bridge, throttleListener);
+            LOG.log(Level.WARNING,
+                    () -> "source " + sourceId + " failed to subscribe table " + tableId, t);
         }
     }
 

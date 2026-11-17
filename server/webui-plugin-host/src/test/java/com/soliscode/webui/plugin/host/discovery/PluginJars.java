@@ -246,16 +246,7 @@ final class PluginJars {
             final String descriptorAction = descriptorActionSpiSet ? descriptorActionSpi : manifestActionSpi;
             final Path classesDir = compile(dir, className, pluginId, implementsData, implementsActions,
                     descriptorData, descriptorAction, marker, throwOnConstruct);
-            final Manifest manifest = new Manifest();
-            final Attributes main = manifest.getMainAttributes();
-            main.put(Attributes.Name.MANIFEST_VERSION, "1.0");
-            if (manifestDataSpi != null) {
-                main.put(new Attributes.Name(PluginDiscovery.SPI_VERSION_ATTRIBUTE), manifestDataSpi);
-            }
-            if (manifestActionSpi != null) {
-                main.put(new Attributes.Name(PluginDiscovery.ACTION_SPI_VERSION_ATTRIBUTE),
-                        manifestActionSpi);
-            }
+            final Manifest manifest = manifest();
             final Path secondClassesDir = extraServiceClassName == null ? null
                     : compile(dir, extraServiceClassName, pluginId, implementsData, implementsActions,
                             descriptorData, descriptorAction, marker, throwOnConstruct);
@@ -268,19 +259,39 @@ final class PluginJars {
                 for (final String bundled : bundledClasses) {
                     writeHostClassCopy(out, bundled);
                 }
-                if (implementsData) {
-                    writeServiceEntry(out, DATA_SERVICE, className, extraServiceClassName);
-                }
-                if (actionServiceFile != null ? actionServiceFile : implementsActions) {
-                    writeServiceEntry(out, ACTION_SERVICE, emptyActionService ? null : className);
-                }
-                if (preOneActionService) {
-                    writeServiceEntry(out, "com.soliscode.webui.plugin.spi.ActionPlugin", className);
-                }
+                writeServiceEntries(out);
             } catch (final IOException e) {
                 throw new UncheckedIOException("building plugin jar " + jar, e);
             }
             return jar;
+        }
+
+        /** The manifest: the version attributes the manifest is set to declare, and only those. */
+        private Manifest manifest() {
+            final Manifest manifest = new Manifest();
+            final Attributes main = manifest.getMainAttributes();
+            main.put(Attributes.Name.MANIFEST_VERSION, "1.0");
+            if (manifestDataSpi != null) {
+                main.put(new Attributes.Name(PluginDiscovery.SPI_VERSION_ATTRIBUTE), manifestDataSpi);
+            }
+            if (manifestActionSpi != null) {
+                main.put(new Attributes.Name(PluginDiscovery.ACTION_SPI_VERSION_ATTRIBUTE),
+                        manifestActionSpi);
+            }
+            return manifest;
+        }
+
+        /** The service files the builder is set to ship: data, action (current or pre-1.0), each or none. */
+        private void writeServiceEntries(final JarOutputStream out) throws IOException {
+            if (implementsData) {
+                writeServiceEntry(out, DATA_SERVICE, className, extraServiceClassName);
+            }
+            if (actionServiceFile != null ? actionServiceFile : implementsActions) {
+                writeServiceEntry(out, ACTION_SERVICE, emptyActionService ? null : className);
+            }
+            if (preOneActionService) {
+                writeServiceEntry(out, "com.soliscode.webui.plugin.spi.ActionPlugin", className);
+            }
         }
     }
 
