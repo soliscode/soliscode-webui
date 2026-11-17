@@ -92,8 +92,8 @@ Surefire keeps `failIfNoTests` as a property (#215). Failsafe and shade stay web
 **D3. Versions.** webui keeps its own `dependencyManagement`: the `testcontainers-bom` import before
 `spring-boot-dependencies` (#144), and its pins for protobuf, Jackson, CEL, Nimbus, PostgreSQL,
 WireMock, OSHI, ICU4J, jqwik and ArchUnit (*from 0.1.9, #354, ArchUnit is the parent's: its guard
-refuses a child's version, and webui's pin is gone*). The parent manages seven libraries; webui uses about thirty
-it doesn't. Adding each to the parent would make them every SolisCode library's versions, which isn't
+refuses a child's version, and webui's pin is gone*). The parent manages seven libraries; webui uses
+about thirty it doesn't. Adding each to the parent would make them every SolisCode library's versions, which isn't
 this task's decision. market does the same. The parent's enforcer (`dependencyConvergence`,
 `banDuplicateClasses`) passes on today's graph. Comparing `dependency:list -DincludeScope=test`
 between main and the trial (monolith-app, datasource-tck, plugin-rest), three versions change:
@@ -234,8 +234,8 @@ The switch MR removes the prep executions the parent supersedes.
   which reads the parent version from the root POM, finds that release's commit in soliscode-parent's
   `RELEASES.md`, and builds the parent and build-tools (and, from 0.1.9, the architecture rules jar,
   #354) at that commit into the job's `maven.repo.local` (the same POMs and jar contents as the local
-  release). CI therefore needs the release's entry on
-  soliscode-parent's `main` on GitLab, and soliscode-parent's CI job token allowlist to include webui.
-  Not yet run in GitLab CI, whose jobs fail with `ci_quota_exceeded`; it was run in the jobs' image
-  (`maven:3.9-eclipse-temurin-25`).
+  release). CI therefore needs the release's entry on soliscode-parent's `main` on GitLab, and
+  soliscode-parent's CI job token allowlist to include webui. Not yet run in GitLab CI, whose jobs fail
+  with `ci_quota_exceeded`; it was run in the jobs' image (`maven:3.9-eclipse-temurin-25`), and its 0.1.9
+  architecture build (#354) was run locally only.
 - Java code that imports the generated protobuf classes changes its imports (D4).
