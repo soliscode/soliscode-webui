@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the soliscode-parent release that the root POM's <parent> names, and installs it, with its
-# soliscode-build-tools jar of the same version, into the local Maven repository (#332).
+# soliscode-build-tools jar of the same version and, from 0.1.9, its soliscode-architecture jar (the rules
+# jar every module with main code takes at test scope, #354), into the local Maven repository (#332).
 #
 # SolisCode's releases are local until webui's 1.0.0: nothing is deployed to a remote repository
 # (soliscode-parent's RELEASES.md). So a CI job, whose maven.repo.local starts empty, builds the release
@@ -32,7 +33,19 @@ repo_local=${repo_local:-$HOME/.m2/repository}
 [[ "$repo_local" == /* ]] || repo_local="$PWD/$repo_local"
 pom="$repo_local/com/soliscode/soliscode-parent/$version/soliscode-parent-$version.pom"
 jar="$repo_local/com/soliscode/soliscode-build-tools/$version/soliscode-build-tools-$version.jar"
-if [[ -s "$pom" && -s "$jar" ]]; then
+# What the release consists of. 0.1.9 added the architecture gate's rules jar, a module of its own; a release
+# before it has no such module, so it is required from 0.1.9 on and only then.
+modules=".,soliscode-build-tools"
+artifacts=("$pom" "$jar")
+if (( ${version##*.} >= 9 )); then
+    modules="$modules,soliscode-architecture"
+    artifacts+=("$repo_local/com/soliscode/soliscode-architecture/$version/soliscode-architecture-$version.jar")
+fi
+installed() {
+    local a
+    for a in "${artifacts[@]}"; do [[ -s "$a" ]] || return 1; done
+}
+if installed; then
     echo "install-soliscode-parent.sh: soliscode-parent $version is installed in $repo_local already"
     exit 0
 fi
@@ -77,13 +90,16 @@ extra=$(grep -vFx -e 'RELEASES.md' -e '.claude-plugin/marketplace.json' -e 'clau
 
 git checkout --quiet --detach "$commit"
 echo "install-soliscode-parent.sh: building soliscode-parent $version from $short into $repo_local"
-# The parent POM and the build-tools jar only: the child projects in soliscode-parent-it are its own tests,
-# and release.sh ran them, green, for this commit.
+# The release's artifacts only (the parent POM, build-tools and, from 0.1.9, architecture): the child projects
+# in soliscode-parent-it are its own tests, and release.sh ran them, green, for this commit.
+for m in ${modules//,/ }; do
+    [[ "$m" == . || -d "$m" ]] || die "soliscode-parent $version has no module $m at $short"
+done
 mvn -B --no-transfer-progress -Dmaven.repo.local="$repo_local" -Drevision="$version" -DskipTests \
-    -pl .,soliscode-build-tools install
-[[ -s "$pom" && -s "$jar" ]] || die "the build did not install $pom and $jar"
+    -pl "$modules" install
+installed || die "the build did not install ${artifacts[*]}"
 # As release.sh: the installed POM holds the gate guard's versions as literals.
 if grep -qE '\\Q\\E\\Q\$\{[A-Za-z]' "$pom"; then
     die "the installed POM still holds a gate guard marker; the literal step did not run"
 fi
-echo "install-soliscode-parent.sh: installed soliscode-parent and soliscode-build-tools $version"
+echo "install-soliscode-parent.sh: installed soliscode-parent $version (modules $modules)"
