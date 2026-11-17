@@ -20,7 +20,13 @@ The root POM inherits `com.soliscode:soliscode-parent:0.1.9` (`~/dev/soliscode-p
 so before moving to a new release, push its `Release 0.1.N` commit there (#332). The parent sets Java 25 and every
 gate plugin's version, and runs the gates: Checkstyle `soliscode/checkstyle.xml` on main and test code,
 ErrorProne + NullAway on main code, Javadoc (doclint `all`, warnings fail), JaCoCo line coverage, the
-enforcer and a licence check. Its **gate guard** (`soliscode-guard*`, at `validate`) fails the build
+enforcer and a licence check. Since 0.1.9 (#354) it also limits every method, in main and test code, to
+CyclomaticComplexity 15, NPathComplexity 500 and 200 lines (Checkstyle, at `validate`). It caps each method's
+missed complexity at 3 (JaCoCo, at `verify`; a lambda counts as its own method). And it runs eight shared
+ArchUnit rules on main classes (`soliscode-architecture`, at `prepare-package`): among them no package
+cycles, and JUnit/AssertJ/Mockito only in a test package (`com.soliscode.webui.test..`, where the TCK
+lives). None of these can be suppressed. The fix is a smaller method, a test for the missed branches, or a
+package move. ArchUnit's version is the parent's; don't manage it here. Its **gate guard** (`soliscode-guard*`, at `validate`) fails the build
 when a child changes a gate, so:
 
 - Never set a gate plugin's version, its dependencies, or a property of the same name
