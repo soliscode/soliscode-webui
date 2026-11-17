@@ -144,21 +144,7 @@ public final class VirtualTableSpecParser {
         final Map<String, List<ScopeParam>> sourceParams = new LinkedHashMap<>();
 
         final Map<String, JsonNode> virtualNodes = new LinkedHashMap<>();
-        for (final JsonNode table : root.path("tables")) {
-            final String id = table.path("id").asText("");
-            if (id.isEmpty()) {
-                continue;
-            }
-            switch (table.path("type").asText("")) {
-                case "source" -> {
-                    sourceSchemas.put(id, columns(table.path("columns")));
-                    sourceKeys.put(id, strings(table.path("key")));
-                    sourceParams.put(id, table.path("params").valueStream().map(ScopeParam::of).toList());
-                }
-                case "virtual" -> virtualNodes.put(id, table);
-                default -> { /* other table kinds are not this parser's concern */ }
-            }
-        }
+        readTables(root, sourceSchemas, sourceKeys, sourceParams, virtualNodes);
 
         final Map<String, VirtualTableCatalog.Compiled> resolved = new LinkedHashMap<>();
         final Map<String, String> refused = new LinkedHashMap<>();
@@ -227,6 +213,34 @@ public final class VirtualTableSpecParser {
                 progressed = true;
             }
         }
+        refuseUnresolved(pending, virtualNodes, sourceSchemas, refused);
+        return new VirtualTableCatalog(sourceSchemas, sourceFeeds(root), resolved, refused);
+    }
+
+    /** Index {@code root.tables[]}: each source table's schema, key and params, and each virtual table's node. */
+    private static void readTables(final JsonNode root, final Map<String, Map<String, FieldType>> sourceSchemas,
+            final Map<String, List<String>> sourceKeys, final Map<String, List<ScopeParam>> sourceParams,
+            final Map<String, JsonNode> virtualNodes) {
+        for (final JsonNode table : root.path("tables")) {
+            final String id = table.path("id").asText("");
+            if (id.isEmpty()) {
+                continue;
+            }
+            switch (table.path("type").asText("")) {
+                case "source" -> {
+                    sourceSchemas.put(id, columns(table.path("columns")));
+                    sourceKeys.put(id, strings(table.path("key")));
+                    sourceParams.put(id, table.path("params").valueStream().map(ScopeParam::of).toList());
+                }
+                case "virtual" -> virtualNodes.put(id, table);
+                default -> { /* other table kinds are not this parser's concern */ }
+            }
+        }
+    }
+
+    /** Refuse every table still {@code pending} once nothing more resolves, each with its own blame. */
+    private static void refuseUnresolved(final Set<String> pending, final Map<String, JsonNode> virtualNodes,
+            final Map<String, Map<String, FieldType>> sourceSchemas, final Map<String, String> refused) {
         // Whatever is still pending cannot be resolved, and the reasons want DIFFERENT blame. Three
         // of them, because "everything left is a cycle" sends an author to edit a table that is fine:
         // a graph `a -> b -> a` with `top -> a` leaves all three pending and only two are cyclic.
@@ -250,7 +264,6 @@ public final class VirtualTableSpecParser {
                         + inputs.stream().filter(pending::contains).sorted().toList());
             }
         }
-        return new VirtualTableCatalog(sourceSchemas, sourceFeeds(root), resolved, refused);
     }
 
     private static VirtualTableCatalog.Compiled compile(final String id, final JsonNode node,
@@ -264,23 +277,8 @@ public final class VirtualTableSpecParser {
         // source table is the first (highest-precedence) input.
         final boolean union = "union".equals(head.path("op").asText(""));
         final List<String> unionInputs = union ? strings(head.path("inputs")) : List.of();
-        if (union) {
-            if (unionInputs.size() < 2) {
-                throw new IllegalArgumentException(id + ": a union must merge at least two inputs");
-            }
-            requireNoDuplicates(id, "union inputs", unionInputs);
-        }
-        final String sourceTable = union ? unionInputs.get(0) : head.path("input").asText("");
-        if (sourceTable.isEmpty()) {
-            throw new IllegalArgumentException(id + ": the first pipeline stage must declare an 'input'");
-        }
-        final Function<String, @Nullable Map<String, FieldType>> schemaOf = table -> {
-            if (sourceSchemas.containsKey(table)) {
-                return sourceSchemas.get(table);
-            }
-            final VirtualTableCatalog.Compiled input = resolved.get(table);
-            return input == null ? null : input.outputSchema();
-        };
+        final String sourceTable = headInput(id, head, union, unionInputs);
+        final Function<String, @Nullable Map<String, FieldType>> schemaOf = schemaOf(sourceSchemas, resolved);
         final Map<String, FieldType> sourceSchema = schemaOf.apply(sourceTable);
         if (sourceSchema == null) {
             throw new IllegalArgumentException(id + ": unknown source table '" + sourceTable + "'");
@@ -291,6 +289,92 @@ public final class VirtualTableSpecParser {
         final VirtualTableSpec spec = new VirtualTableSpec(id, sourceTable, stages);
 
         final Set<String> inputs = inputTables(node);
+        final Map<String, Map<String, FieldType>> inputSchemas = inputSchemas(id, inputs, schemaOf);
+        // Union inputs must share the head input's KEY (the factory checks column/type alignment; only the
+        // parser has the per-table keys). A same-schema-but-different-key merge would misrepresent identity.
+        if (union) {
+            requireUnionKeys(id, unionInputs, sourceTable, sourceKey, sourceKeys, resolved);
+        }
+        // The factory is the authoritative type-check: a bad expression / mistyped join / non-numeric
+        // aggregate throws here, so a broken pipeline never enters the catalog. It also reports the output.
+        final Map<String, FieldType> outputSchema =
+                VirtualTablePipelineFactory.compile(spec, inputSchemas, NO_OUTPUT).outputSchema();
+
+        final List<String> key = strings(node.path("key"));
+        requireKey(id, key, actualKey(sourceTable, pipeline, sourceKeys, resolved), outputSchema);
+        // Scope handling (ADR-0035 §5): a virtual table may declare params of its own, and each stage
+        // maps them onto its inputs'. The SHAPE of a map is the document's and is checked at publish,
+        // in the same ParamMap this calls; what it MEANS needs the compiled pipeline — which columns a
+        // stage emits, what key it produces, what an input's params are — and is checked here. A
+        // pipeline that fails any of it is refused entirely, as a structurally broken one already is.
+        final List<ScopeParam> params = node.path("params").valueStream().map(ScopeParam::of).toList();
+        final List<VirtualScopes.StageMap> stageMaps = new ArrayList<>();
+        final List<String> mapErrors = new ArrayList<>();
+        for (int i = 0; i < pipeline.size(); i++) {
+            stageMaps.add(VirtualScopes.parse(pipeline.get(i), i, id + "/pipeline/" + i, mapErrors));
+        }
+        final Function<String, List<ScopeParam>> paramsOf = paramsOf(sourceParams, resolved);
+        if (!mapErrors.isEmpty()) {
+            // Stop at the SYNTAX. A value that did not parse was dropped, so every rule below would
+            // then report a param nothing supplies — one typo as a page of unrelated errors.
+            throw new IllegalArgumentException(String.join("; ", mapErrors));
+        }
+        final List<String> errors = VirtualScopeChecks.check(id, node, params, stageMaps, paramsOf,
+                key, outputSchema);
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException(String.join("; ", errors));
+        }
+        return new VirtualTableCatalog.Compiled(spec, outputSchema, key, inputs,
+                physicalClosure(inputs, sourceSchemas, resolved), params,
+                new VirtualScopes.ScopedVirtualTable(VirtualScopes.compile(stageMaps, paramsOf)),
+                scopedInputs(inputs, sourceParams, resolved));
+    }
+
+    /** The head stage's source table: a union's first input, else its {@code input}; refused when absent. */
+    private static String headInput(final String id, final JsonNode head, final boolean union,
+            final List<String> unionInputs) {
+        if (union) {
+            if (unionInputs.size() < 2) {
+                throw new IllegalArgumentException(id + ": a union must merge at least two inputs");
+            }
+            requireNoDuplicates(id, "union inputs", unionInputs);
+        }
+        final String sourceTable = union ? unionInputs.get(0) : head.path("input").asText("");
+        if (sourceTable.isEmpty()) {
+            throw new IllegalArgumentException(id + ": the first pipeline stage must declare an 'input'");
+        }
+        return sourceTable;
+    }
+
+    /** A table's output schema: a source's declared columns, or a resolved virtual input's output; else null. */
+    private static Function<String, @Nullable Map<String, FieldType>> schemaOf(
+            final Map<String, Map<String, FieldType>> sourceSchemas,
+            final Map<String, VirtualTableCatalog.Compiled> resolved) {
+        return table -> {
+            if (sourceSchemas.containsKey(table)) {
+                return sourceSchemas.get(table);
+            }
+            final VirtualTableCatalog.Compiled input = resolved.get(table);
+            return input == null ? null : input.outputSchema();
+        };
+    }
+
+    /** A table's declared params: a source's, or a resolved virtual input's; else none. */
+    private static Function<String, List<ScopeParam>> paramsOf(
+            final Map<String, List<ScopeParam>> sourceParams,
+            final Map<String, VirtualTableCatalog.Compiled> resolved) {
+        return table -> {
+            if (sourceParams.containsKey(table)) {
+                return sourceParams.get(table);
+            }
+            final VirtualTableCatalog.Compiled input = resolved.get(table);
+            return input == null ? List.of() : input.params();
+        };
+    }
+
+    /** Each input's schema, in input order; refused when an input has none. */
+    private static Map<String, Map<String, FieldType>> inputSchemas(final String id, final Set<String> inputs,
+            final Function<String, @Nullable Map<String, FieldType>> schemaOf) {
         final Map<String, Map<String, FieldType>> inputSchemas = new LinkedHashMap<>();
         for (final String input : inputs) {
             final Map<String, FieldType> schema = schemaOf.apply(input);
@@ -299,28 +383,30 @@ public final class VirtualTableSpecParser {
             }
             inputSchemas.put(input, schema);
         }
-        // Union inputs must share the head input's KEY (the factory checks column/type alignment; only the
-        // parser has the per-table keys). A same-schema-but-different-key merge would misrepresent identity.
-        if (union) {
-            for (final String input : unionInputs) {
-                if (!keyOf(input, sourceKeys, resolved).equals(sourceKey)) {
-                    throw new IllegalArgumentException(id + ": union input '" + input
-                            + "' key " + keyOf(input, sourceKeys, resolved)
-                            + " does not match the head input '" + sourceTable + "' key " + sourceKey);
-                }
+        return inputSchemas;
+    }
+
+    /** Every union input is keyed as the head input is. */
+    private static void requireUnionKeys(final String id, final List<String> unionInputs,
+            final String sourceTable, final List<String> sourceKey, final Map<String, List<String>> sourceKeys,
+            final Map<String, VirtualTableCatalog.Compiled> resolved) {
+        for (final String input : unionInputs) {
+            if (!keyOf(input, sourceKeys, resolved).equals(sourceKey)) {
+                throw new IllegalArgumentException(id + ": union input '" + input
+                        + "' key " + keyOf(input, sourceKeys, resolved)
+                        + " does not match the head input '" + sourceTable + "' key " + sourceKey);
             }
         }
-        // The factory is the authoritative type-check: a bad expression / mistyped join / non-numeric
-        // aggregate throws here, so a broken pipeline never enters the catalog. It also reports the output.
-        final Map<String, FieldType> outputSchema =
-                VirtualTablePipelineFactory.compile(spec, inputSchemas, NO_OUTPUT).outputSchema();
+    }
 
-        // The declared key must match the pipeline's ACTUAL output keying, not merely be a subset of the
-        // columns: an aggregate re-keys its output by the group-by; every other stage preserves the input
-        // RecordKey (so the key stays the source's, which must survive to the output). A mismatch would
-        // misrepresent row identity to clients.
-        final List<String> key = strings(node.path("key"));
-        final List<String> actualKey = actualKey(sourceTable, pipeline, sourceKeys, resolved);
+    /**
+     * The declared key must match the pipeline's ACTUAL output keying, not merely be a subset of the
+     * columns: an aggregate re-keys its output by the group-by; every other stage preserves the input
+     * RecordKey (so the key stays the source's, which must survive to the output). A mismatch would
+     * misrepresent row identity to clients.
+     */
+    private static void requireKey(final String id, final List<String> key, final List<String> actualKey,
+            final Map<String, FieldType> outputSchema) {
         if (key.isEmpty()) {
             throw new IllegalArgumentException(id + ": a virtual table must declare a non-empty key");
         }
@@ -338,38 +424,6 @@ public final class VirtualTableSpecParser {
                         id + ": key column '" + keyColumn + "' is not in the output schema");
             }
         }
-        // Scope handling (ADR-0035 §5): a virtual table may declare params of its own, and each stage
-        // maps them onto its inputs'. The SHAPE of a map is the document's and is checked at publish,
-        // in the same ParamMap this calls; what it MEANS needs the compiled pipeline — which columns a
-        // stage emits, what key it produces, what an input's params are — and is checked here. A
-        // pipeline that fails any of it is refused entirely, as a structurally broken one already is.
-        final List<ScopeParam> params = node.path("params").valueStream().map(ScopeParam::of).toList();
-        final List<VirtualScopes.StageMap> stageMaps = new ArrayList<>();
-        final List<String> mapErrors = new ArrayList<>();
-        for (int i = 0; i < pipeline.size(); i++) {
-            stageMaps.add(VirtualScopes.parse(pipeline.get(i), i, id + "/pipeline/" + i, mapErrors));
-        }
-        final Function<String, List<ScopeParam>> paramsOf = table -> {
-            if (sourceParams.containsKey(table)) {
-                return sourceParams.get(table);
-            }
-            final VirtualTableCatalog.Compiled input = resolved.get(table);
-            return input == null ? List.of() : input.params();
-        };
-        if (!mapErrors.isEmpty()) {
-            // Stop at the SYNTAX. A value that did not parse was dropped, so every rule below would
-            // then report a param nothing supplies — one typo as a page of unrelated errors.
-            throw new IllegalArgumentException(String.join("; ", mapErrors));
-        }
-        final List<String> errors = VirtualScopeChecks.check(id, node, params, stageMaps, paramsOf,
-                key, outputSchema);
-        if (!errors.isEmpty()) {
-            throw new IllegalArgumentException(String.join("; ", errors));
-        }
-        return new VirtualTableCatalog.Compiled(spec, outputSchema, key, inputs,
-                physicalClosure(inputs, sourceSchemas, resolved), params,
-                new VirtualScopes.ScopedVirtualTable(VirtualScopes.compile(stageMaps, paramsOf)),
-                scopedInputs(inputs, sourceParams, resolved));
     }
 
     /**
@@ -391,97 +445,13 @@ public final class VirtualTableSpecParser {
             }
             switch (stage.path("op").asText("")) {
                 case "filter" -> stages.add(new StageSpec.Filter(reqText(stage, "expr", id)));
-                case "project" -> {
-                    final List<String> cols = strings(stage.path("columns"));
-                    stages.add(new StageSpec.Project(cols));
-                    final Map<String, FieldType> narrowed = new LinkedHashMap<>();
-                    for (final String col : cols) {
-                        narrowed.put(col, require(schema, col, id));
-                    }
-                    schema.clear();
-                    schema.putAll(narrowed);
-                }
-                case "derive" -> {
-                    final List<StageSpec.Derive.Column> cols = new ArrayList<>();
-                    final Set<String> seen = new LinkedHashSet<>();
-                    for (final JsonNode col : stage.path("columns")) {
-                        final String colId = reqText(col, "id", id);
-                        if (!seen.add(colId)) {
-                            throw new IllegalArgumentException(id + ": duplicate derived column '" + colId + "'");
-                        }
-                        if (currentKey.contains(colId)) {
-                            // A derive replaces the field but preserves the RecordKey, so overwriting a key
-                            // column would leave the row identity out of step with its declared key value.
-                            throw new IllegalArgumentException(
-                                    id + ": derived column '" + colId + "' overwrites a key column");
-                        }
-                        final FieldType type = deriveType(col.path("type").asText(""), id);
-                        cols.add(new StageSpec.Derive.Column(colId, type, reqText(col, "expr", id)));
-                        schema.put(colId, type);
-                    }
-                    stages.add(new StageSpec.Derive(cols));
-                }
-                case "join" -> {
-                    final String right = reqText(stage, "right", id);
-                    final Map<String, FieldType> rightSchema = schemaOf.apply(right);
-                    if (rightSchema == null) {
-                        throw new IllegalArgumentException(id + ": unknown join table '" + right + "'");
-                    }
-                    final List<JoinOn> on = new ArrayList<>();
-                    stage.path("on").fields().forEachRemaining(
-                            e -> on.add(new JoinOn(e.getKey(), e.getValue().asText(""))));
-                    final Map<String, String> select = new LinkedHashMap<>();
-                    stage.path("select").fields().forEachRemaining(
-                            e -> select.put(e.getKey(), e.getValue().asText("")));
-                    // A join select must not (re)introduce a key column: the RecordKey stays the source's,
-                    // so the field would then carry a right-table value under the key's name (a project may
-                    // have dropped it from the schema, but it is still the logical key). currentKey is
-                    // reassignable, so snapshot it for the collision check.
-                    final List<String> keyHere = currentKey;
-                    for (final String out : select.keySet()) {
-                        if (keyHere.contains(out)) {
-                            throw new IllegalArgumentException(
-                                    id + ": join select column '" + out + "' overwrites a key column");
-                        }
-                    }
-                    stages.add(new StageSpec.Join(right, on, select));
-                    select.forEach((out, rightColumn) -> schema.put(out, rightSchema.get(rightColumn)));
-                }
+                case "project" -> stages.add(project(id, stage, schema));
+                case "derive" -> stages.add(derive(id, stage, schema, currentKey));
+                case "join" -> stages.add(join(id, stage, schema, currentKey, schemaOf));
                 case "aggregate" -> {
-                    final List<String> groupBy = strings(stage.path("groupBy"));
-                    requireNoDuplicates(id, "group-by", groupBy);
-                    final List<AggregateSpec> aggregates = new ArrayList<>();
-                    // An aggregate output id must not collide with a group-by column (the runtime keys by
-                    // the group value, so the field would misrepresent that key column) nor another
-                    // aggregate id — seeding the seen-set with the group-by columns catches both.
-                    final Set<String> outputIds = new LinkedHashSet<>(groupBy);
-                    for (final JsonNode aggregate : stage.path("aggregates")) {
-                        final AggregateSpec aggregateSpec = aggregate(id, aggregate, schema);
-                        if (!outputIds.add(aggregateSpec.id())) {
-                            throw new IllegalArgumentException(id + ": aggregate output '" + aggregateSpec.id()
-                                    + "' collides with a group-by column or another aggregate");
-                        }
-                        aggregates.add(aggregateSpec);
-                    }
-                    stages.add(new StageSpec.Aggregate(groupBy, aggregates));
-                    final Map<String, FieldType> aggregated = new LinkedHashMap<>();
-                    for (final String column : groupBy) {
-                        aggregated.put(column, require(schema, column, id));
-                    }
-                    for (final AggregateSpec aggregate : aggregates) {
-                        // An INDEXED aggregate publishes the input column's own type (it emits that
-                        // value unchanged) and carries no numeric AggregateType — `carrier(null)`
-                        // NPEs. This must stay identical to VirtualTablePipelineFactory's runtime
-                        // schema, since THIS is the client-visible one (#135).
-                        aggregated.put(aggregate.id(), aggregate.fn().isIndexed()
-                                ? Objects.requireNonNull(aggregate.valueType(),
-                                        "AggregateSpec requires a valueType for an indexed aggregate")
-                                : carrier(Objects.requireNonNull(aggregate.type(),
-                                        "AggregateSpec requires a type for every other aggregate")));
-                    }
-                    schema.clear();
-                    schema.putAll(aggregated);
-                    currentKey = groupBy; // the aggregate re-keys its output by the group-by
+                    final StageSpec.Aggregate aggregate = aggregateStage(id, stage, schema);
+                    stages.add(aggregate);
+                    currentKey = aggregate.groupBy(); // the aggregate re-keys its output by the group-by
                 }
                 case "union" -> {
                     if (i != 0) {
@@ -498,37 +468,124 @@ public final class VirtualTableSpecParser {
         return stages;
     }
 
+    /** A {@code project} stage, narrowing {@code schema} to its columns. */
+    private static StageSpec.Project project(final String id, final JsonNode stage,
+            final Map<String, FieldType> schema) {
+        final List<String> cols = strings(stage.path("columns"));
+        final StageSpec.Project project = new StageSpec.Project(cols);
+        final Map<String, FieldType> narrowed = new LinkedHashMap<>();
+        for (final String col : cols) {
+            narrowed.put(col, require(schema, col, id));
+        }
+        schema.clear();
+        schema.putAll(narrowed);
+        return project;
+    }
+
+    /** A {@code derive} stage, adding its columns to {@code schema}. */
+    private static StageSpec.Derive derive(final String id, final JsonNode stage,
+            final Map<String, FieldType> schema, final List<String> currentKey) {
+        final List<StageSpec.Derive.Column> cols = new ArrayList<>();
+        final Set<String> seen = new LinkedHashSet<>();
+        for (final JsonNode col : stage.path("columns")) {
+            final String colId = reqText(col, "id", id);
+            if (!seen.add(colId)) {
+                throw new IllegalArgumentException(id + ": duplicate derived column '" + colId + "'");
+            }
+            if (currentKey.contains(colId)) {
+                // A derive replaces the field but preserves the RecordKey, so overwriting a key
+                // column would leave the row identity out of step with its declared key value.
+                throw new IllegalArgumentException(
+                        id + ": derived column '" + colId + "' overwrites a key column");
+            }
+            final FieldType type = deriveType(col.path("type").asText(""), id);
+            cols.add(new StageSpec.Derive.Column(colId, type, reqText(col, "expr", id)));
+            schema.put(colId, type);
+        }
+        return new StageSpec.Derive(cols);
+    }
+
+    /** A {@code join} stage, adding its selected right-table columns to {@code schema}. */
+    private static StageSpec.Join join(final String id, final JsonNode stage,
+            final Map<String, FieldType> schema, final List<String> currentKey,
+            final Function<String, @Nullable Map<String, FieldType>> schemaOf) {
+        final String right = reqText(stage, "right", id);
+        final Map<String, FieldType> rightSchema = schemaOf.apply(right);
+        if (rightSchema == null) {
+            throw new IllegalArgumentException(id + ": unknown join table '" + right + "'");
+        }
+        final List<JoinOn> on = new ArrayList<>();
+        stage.path("on").fields().forEachRemaining(
+                e -> on.add(new JoinOn(e.getKey(), e.getValue().asText(""))));
+        final Map<String, String> select = new LinkedHashMap<>();
+        stage.path("select").fields().forEachRemaining(
+                e -> select.put(e.getKey(), e.getValue().asText("")));
+        // A join select must not (re)introduce a key column: the RecordKey stays the source's,
+        // so the field would then carry a right-table value under the key's name (a project may
+        // have dropped it from the schema, but it is still the logical key). currentKey is
+        // reassignable in the caller, so it is passed in as the snapshot for the collision check.
+        for (final String out : select.keySet()) {
+            if (currentKey.contains(out)) {
+                throw new IllegalArgumentException(
+                        id + ": join select column '" + out + "' overwrites a key column");
+            }
+        }
+        final StageSpec.Join join = new StageSpec.Join(right, on, select);
+        select.forEach((out, rightColumn) -> schema.put(out, rightSchema.get(rightColumn)));
+        return join;
+    }
+
+    /** An {@code aggregate} stage, replacing {@code schema} with its group-by and aggregate columns. */
+    private static StageSpec.Aggregate aggregateStage(final String id, final JsonNode stage,
+            final Map<String, FieldType> schema) {
+        final List<String> groupBy = strings(stage.path("groupBy"));
+        requireNoDuplicates(id, "group-by", groupBy);
+        final List<AggregateSpec> aggregates = new ArrayList<>();
+        // An aggregate output id must not collide with a group-by column (the runtime keys by
+        // the group value, so the field would misrepresent that key column) nor another
+        // aggregate id — seeding the seen-set with the group-by columns catches both.
+        final Set<String> outputIds = new LinkedHashSet<>(groupBy);
+        for (final JsonNode aggregate : stage.path("aggregates")) {
+            final AggregateSpec aggregateSpec = aggregate(id, aggregate, schema);
+            if (!outputIds.add(aggregateSpec.id())) {
+                throw new IllegalArgumentException(id + ": aggregate output '" + aggregateSpec.id()
+                        + "' collides with a group-by column or another aggregate");
+            }
+            aggregates.add(aggregateSpec);
+        }
+        final StageSpec.Aggregate stageSpec = new StageSpec.Aggregate(groupBy, aggregates);
+        final Map<String, FieldType> aggregated = new LinkedHashMap<>();
+        for (final String column : groupBy) {
+            aggregated.put(column, require(schema, column, id));
+        }
+        for (final AggregateSpec aggregate : aggregates) {
+            // An INDEXED aggregate publishes the input column's own type (it emits that
+            // value unchanged) and carries no numeric AggregateType — `carrier(null)`
+            // NPEs. This must stay identical to VirtualTablePipelineFactory's runtime
+            // schema, since THIS is the client-visible one (#135).
+            aggregated.put(aggregate.id(), aggregate.fn().isIndexed()
+                    ? Objects.requireNonNull(aggregate.valueType(),
+                            "AggregateSpec requires a valueType for an indexed aggregate")
+                    : carrier(Objects.requireNonNull(aggregate.type(),
+                            "AggregateSpec requires a type for every other aggregate")));
+        }
+        schema.clear();
+        schema.putAll(aggregated);
+        return stageSpec;
+    }
+
     /** One aggregate, with its output carrier inferred from the {@code of} column's type (COUNT is int64). */
     private static AggregateSpec aggregate(final String id, final JsonNode node,
             final Map<String, FieldType> schema) {
         final String aggId = reqText(node, "id", id);
-        final AggregateFn fn = switch (node.path("fn").asText("")) {
-            case "sum" -> AggregateFn.SUM;
-            case "count" -> AggregateFn.COUNT;
-            case "avg" -> AggregateFn.AVG;
-            case "last" -> AggregateFn.LAST;
-            case "min" -> AggregateFn.MIN;
-            case "max" -> AggregateFn.MAX;
-            default -> throw new IllegalArgumentException(
-                    id + ": aggregate '" + aggId + "' has an unknown fn '" + node.path("fn").asText("") + "'");
-        };
+        final AggregateFn fn = aggregateFn(id, aggId, node);
         if (fn == AggregateFn.COUNT) {
             return AggregateSpec.count(aggId);
         }
         final String of = reqText(node, "of", id);
         final FieldType ofType = require(schema, of, id);
         if (fn.isIndexed()) {
-            // Pass-through: the output carries the input column's own type, so ANY carrier is legal
-            // (a `last` of a string status or a timestamp is as meaningful as of a number, #135).
-            final String by = node.path("by").asText("");
-            if (!by.isEmpty()) {
-                if (fn != AggregateFn.LAST) {
-                    throw new IllegalArgumentException(id + ": aggregate '" + aggId
-                            + "' declares 'by', which is accepted only with 'last'");
-                }
-                require(schema, by, id);   // must be a column in scope at this stage
-            }
-            return AggregateSpec.indexed(aggId, fn, of, by.isEmpty() ? null : by, ofType);
+            return indexed(id, aggId, node, fn, of, ofType, schema);
         }
         if (!node.path("by").asText("").isEmpty()) {
             throw new IllegalArgumentException(id + ": aggregate '" + aggId
@@ -542,6 +599,37 @@ public final class VirtualTableSpecParser {
                     + of + "' is " + ofType + ", not numeric");
         };
         return AggregateSpec.of(aggId, fn, of, type);
+    }
+
+    /** An aggregate's {@code fn}, or a refusal naming it. */
+    private static AggregateFn aggregateFn(final String id, final String aggId, final JsonNode node) {
+        return switch (node.path("fn").asText("")) {
+            case "sum" -> AggregateFn.SUM;
+            case "count" -> AggregateFn.COUNT;
+            case "avg" -> AggregateFn.AVG;
+            case "last" -> AggregateFn.LAST;
+            case "min" -> AggregateFn.MIN;
+            case "max" -> AggregateFn.MAX;
+            default -> throw new IllegalArgumentException(
+                    id + ": aggregate '" + aggId + "' has an unknown fn '" + node.path("fn").asText("") + "'");
+        };
+    }
+
+    /**
+     * An indexed aggregate. Pass-through: the output carries the input column's own type, so ANY carrier
+     * is legal (a {@code last} of a string status or a timestamp is as meaningful as of a number, #135).
+     */
+    private static AggregateSpec indexed(final String id, final String aggId, final JsonNode node,
+            final AggregateFn fn, final String of, final FieldType ofType, final Map<String, FieldType> schema) {
+        final String by = node.path("by").asText("");
+        if (!by.isEmpty()) {
+            if (fn != AggregateFn.LAST) {
+                throw new IllegalArgumentException(id + ": aggregate '" + aggId
+                        + "' declares 'by', which is accepted only with 'last'");
+            }
+            require(schema, by, id);   // must be a column in scope at this stage
+        }
+        return AggregateSpec.indexed(aggId, fn, of, by.isEmpty() ? null : by, ofType);
     }
 
     /** The tables a virtual table reads directly: its source (first-stage input) plus every join's right. */

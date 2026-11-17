@@ -1,5 +1,6 @@
 package com.soliscode.webui.monolith;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -1035,4 +1036,33 @@ class VirtualScopeChecksTest {
                   "paramMap": { "files": { "dir": {"ref": "folder"} } } } ] }"""));
     }
 
+    /**
+     * A type mismatch names the column's type as a document declares it, for every compiled type: the
+     * author reads it to fix the param, and {@code enum} is not {@code string} there (#358: only
+     * {@code string} was reached).
+     */
+    @Test
+    void aTypeMismatchNamesTheColumnsDeclaredType() {
+        final Map<String, String> declaredTypes = new LinkedHashMap<>();
+        declaredTypes.put("e", "enum");
+        declaredTypes.put("i", "int64");
+        declaredTypes.put("f", "float64");
+        declaredTypes.put("d", "decimal");
+        declaredTypes.put("b", "bool");
+        declaredTypes.put("t", "timestamp");
+        declaredTypes.put("x", "bytes");
+        final StringBuilder columns = new StringBuilder("{\"id\":\"k\",\"type\":\"string\"}");
+        final StringBuilder params = new StringBuilder();
+        declaredTypes.forEach((column, type) -> {
+            columns.append(", {\"id\":\"").append(column).append("\",\"type\":\"").append(type).append("\"}");
+            params.append(params.isEmpty() ? "" : ", ").append("{\"id\":\"p").append(column)
+                    .append("\",\"column\":\"").append(column).append("\",\"type\":\"string\"}");
+        });
+        final String message = refused("{ \"tables\": [ { \"id\": \"typed\", \"type\": \"source\","
+                + " \"source\": \"fs\", \"key\": [\"k\"], \"columns\": [ " + columns + " ] },"
+                + " { \"id\": \"v\", \"type\": \"virtual\", \"key\": [\"k\"], \"params\": [ " + params + " ],"
+                + " \"pipeline\": [ { \"op\": \"filter\", \"input\": \"typed\", \"expr\": \"i > 0\" } ] } ] }");
+        declaredTypes.forEach((column, type) -> assertTrue(
+                message.contains("is declared string but column '" + column + "' is " + type), message));
+    }
 }
