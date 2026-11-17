@@ -25,7 +25,6 @@ import org.slf4j.LoggerFactory;
 import com.google.protobuf.Message;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.FieldType;
-import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.conflation.ConflationScheduler;
 import com.soliscode.webui.monolith.ResumeBuffer.SentFrame;
 import com.soliscode.webui.protocol.codec.SwpCodec;
@@ -49,7 +48,6 @@ import com.soliscode.webui.protocol.generated.v1.SubscribeReject;
 import com.soliscode.webui.protocol.generated.v1.SubscribeRejectCode;
 import com.soliscode.webui.protocol.generated.v1.SubscribeUpdate;
 import com.soliscode.webui.protocol.generated.v1.Subscribed;
-import com.soliscode.webui.protocol.generated.v1.TableHealth;
 import com.soliscode.webui.protocol.generated.v1.ViewportUpdate;
 import com.soliscode.webui.protocol.generated.v1.Welcome;
 import com.soliscode.webui.transport.spi.TableScope;
@@ -57,7 +55,6 @@ import com.soliscode.webui.view.FilterCompileException;
 import com.soliscode.webui.view.LocateResult;
 import com.soliscode.webui.view.RangeResult;
 import com.soliscode.webui.view.RowFilter;
-import com.soliscode.webui.view.RowFilters;
 import com.soliscode.webui.view.SortKey;
 import com.soliscode.webui.view.SubscriptionView;
 import com.soliscode.webui.view.ViewDelta;
@@ -554,8 +551,16 @@ final class ResumableSession {
      * never replay — a reconnecting client re-fetches instead.
      */
     boolean attached() {
+        return attachedSocket() != null;
+    }
+
+    /** The bound socket, read ONCE, when {@link #attached()}; else null. */
+    private @Nullable Session attachedSocket() {
         final Session sock = this.socket;
-        return bound && !closed && sock != null && sock.isOpen();
+        if (bound && !closed && sock != null && sock.isOpen()) {
+            return sock;
+        }
+        return null;
     }
 
     /** The bound socket's source address, or {@code ""} while detached. Callers hold {@code lifecycleLock}. */
@@ -751,7 +756,7 @@ final class ResumableSession {
                 return;
             }
             writeBytes(codec.encodeProto(new SwpFrame(seq.incrementAndGet(),
-                    MsgType.MSG_TYPE_TABLE_STATUS, subId, 0L, statusFrame(current.get()))));
+                    MsgType.MSG_TYPE_TABLE_STATUS, subId, 0L, SubscribeMapping.statusFrame(current.get()))));
         }
         frameMetrics.recordOut(MsgType.MSG_TYPE_TABLE_STATUS);
     }
@@ -841,47 +846,56 @@ final class ResumableSession {
             // Empty means SAY NOTHING: unknown has nowhere to go on a wire that carries a boolean,
             // so the client is left holding what it holds (slice 5c-ii).
             final SubscriptionDataState.DataState current = backend.subscriptionState(reads);
-            // GATED ON THE BINDING, and these two reads are ordered for a reason a later edit must
-            // not undo. A 1.20 client discards an unknown field and reads `{pending:true}` as a
-            // CLEAR of a truncation it holds. The gate cannot take `lifecycleLock` — this runs
-            // inside `subsLock`, which is the documented order reversed — so it leans on the order
-            // `rebindAndReauthorize` writes in: the minor is assigned BEFORE the socket, both
-            // volatile, so SOCKET-then-MINOR gives a minor at least as new as that binding. And the
-            // frame is written to THAT binding (see `writeBytesTo`): re-reading the field at write
-            // time would gate nothing.
-            final Session writingTo = socket;
-            if (writingTo == null || !writingTo.isOpen()) {
+            if (!writeSubStateLocked(subId, force, current)) {
                 return;
             }
-            final boolean modern = clientProtocolMinor >= SUB_STATE_PENDING_MINOR;
-            final SubState frame = SubscriptionDataState.frameFor(current, modern);
-            if (frame == null) {
-                return;   // withheld from a client that would misread it — see `frameFor`
-            }
-            // Do not re-send a state the client already holds — and treat "never told" as the
-            // default, so a subscription that opens on a whole scope is sent NOTHING rather than a
-            // frame that says nothing is wrong. The wake only fires on a change, but the greeting and
-            // the resume re-assert do not go through it, and two subscriptions on one scope share
-            // every wake — so the suppression belongs per SUB, where the claim about what a client
-            // holds actually lives.
-            // THE FORCE IS GATED TOO. Below 1.21 a client must see exactly what it sees today, and
-            // today a default-valued greeting is suppressed. Forcing it there would hand an old
-            // client a frame it has never received before — not a wrong value, but not "exactly
-            // today" either, and this slice's whole compatibility claim is that nothing changes for
-            // a client that cannot use the new field.
-            if (!(force && modern)
-                    && frame.equals(lastSubState.getOrDefault(subId, SubState.getDefaultInstance()))) {
-                return;
-            }
-            if (!writeBytesTo(writingTo, codec.encodeProto(new SwpFrame(seq.incrementAndGet(),
-                    MsgType.MSG_TYPE_SUB_STATE, subId, 0L, frame)))) {
-                // Rebound before the write: the client never saw this, so the memory must not claim
-                // it did — the next transition has to be free to send.
-                return;
-            }
-            lastSubState.put(subId, frame);
         }
         frameMetrics.recordOut(MsgType.MSG_TYPE_SUB_STATE);
+    }
+
+    /** Write {@code current}'s frame unless the client holds it or would misread it; whether written. sendLock held. */
+    private boolean writeSubStateLocked(final int subId, final boolean force,
+            final SubscriptionDataState.DataState current) {
+        // GATED ON THE BINDING, and these two reads are ordered for a reason a later edit must
+        // not undo. A 1.20 client discards an unknown field and reads `{pending:true}` as a
+        // CLEAR of a truncation it holds. The gate cannot take `lifecycleLock` — this runs
+        // inside `subsLock`, which is the documented order reversed — so it leans on the order
+        // `rebindAndReauthorize` writes in: the minor is assigned BEFORE the socket, both
+        // volatile, so SOCKET-then-MINOR gives a minor at least as new as that binding. And the
+        // frame is written to THAT binding (see `writeBytesTo`): re-reading the field at write
+        // time would gate nothing.
+        final Session writingTo = socket;
+        if (writingTo == null || !writingTo.isOpen()) {
+            return false;
+        }
+        final boolean modern = clientProtocolMinor >= SUB_STATE_PENDING_MINOR;
+        final SubState frame = SubscriptionDataState.frameFor(current, modern);
+        if (frame == null) {
+            return false;   // withheld from a client that would misread it — see `frameFor`
+        }
+        // Do not re-send a state the client already holds — and treat "never told" as the
+        // default, so a subscription that opens on a whole scope is sent NOTHING rather than a
+        // frame that says nothing is wrong. The wake only fires on a change, but the greeting and
+        // the resume re-assert do not go through it, and two subscriptions on one scope share
+        // every wake — so the suppression belongs per SUB, where the claim about what a client
+        // holds actually lives.
+        // THE FORCE IS GATED TOO. Below 1.21 a client must see exactly what it sees today, and
+        // today a default-valued greeting is suppressed. Forcing it there would hand an old
+        // client a frame it has never received before — not a wrong value, but not "exactly
+        // today" either, and this slice's whole compatibility claim is that nothing changes for
+        // a client that cannot use the new field.
+        if (!(force && modern)
+                && frame.equals(lastSubState.getOrDefault(subId, SubState.getDefaultInstance()))) {
+            return false;
+        }
+        if (!writeBytesTo(writingTo, codec.encodeProto(new SwpFrame(seq.incrementAndGet(),
+                MsgType.MSG_TYPE_SUB_STATE, subId, 0L, frame)))) {
+            // Rebound before the write: the client never saw this, so the memory must not claim
+            // it did — the next transition has to be free to send.
+            return false;
+        }
+        lastSubState.put(subId, frame);
+        return true;
     }
 
     /**
@@ -895,24 +909,6 @@ final class ResumableSession {
     private TableScope scopeOf(final int subId, final String tableRef) {
         final TableScope declared = scopes.get(subId);
         return declared != null ? declared : TableScope.unscoped(tableRef);
-    }
-
-    /**
-     * The wire form of a source's health.
-     *
-     * <p><strong>The detail does not travel.</strong> A source's health detail is operator-facing and
-     * is written by plugin code: it routinely carries a JDBC URL, an exception message, a host or a
-     * path, and this frame goes to every entitled client. The state is what a panel renders; the
-     * reason belongs in the server log, where it already is.
-     */
-    private static com.soliscode.webui.protocol.generated.v1.TableStatus statusFrame(
-            final com.soliscode.webui.transport.spi.TableStatus status) {
-        final TableHealth health = switch (status.state()) {
-            case LIVE -> TableHealth.TABLE_HEALTH_LIVE;
-            case STALE -> TableHealth.TABLE_HEALTH_STALE;
-            case ERROR -> TableHealth.TABLE_HEALTH_ERROR;
-        };
-        return com.soliscode.webui.protocol.generated.v1.TableStatus.newBuilder().setHealth(health).build();
     }
 
     /** Register the listener told when this session's scope set changes (ADR-0035). */
@@ -1111,13 +1107,86 @@ final class ResumableSession {
         // under a generation still current at commit. See MarketDataBackend.ScopedLookup.
         final MarketDataBackend.ScopedLookup read = backend.lookupForSubscribe(tableRef);
         final long generation = read.generation();
+        final MarketDataBackend.TableHandle handle = admitTable(subId, sub, read);
+        if (handle == null) {
+            return;   // already rejected, with the reason
+        }
+        final String parentKey = SubscribeMapping.parentKeyOf(sub);
+        final Map<String, FieldType> fieldTypes = ColumnSchemas.fieldTypes(handle.schema());
+        // The SCOPE (ADR-0035), resolved before the filter because a rejected scope should not pay for
+        // a filter compile — and because the scope decides what the filter is ANDed onto.
+        final Optional<ScopeResolver.ScopeResult> resolved = resolveScope(subId, sub, handle);
+        if (resolved.isEmpty()) {
+            return;   // already rejected, with the reason
+        }
+        final FieldMap scope = Objects.requireNonNull(resolved.get().scope(), "an unrejected result has a scope");
+        final Set<String> injected = resolved.get().injectedClaims();
+        if (refusedForInputs(subId, tableRef, scope, read)) {
+            return;
+        }
+        final RowFilter filter;
+        try {
+            // Params BOTH demand and narrow (ADR-0035). The scope reaches the source as a contract,
+            // and it ALSO becomes a membership predicate here — because every scope of a table shares
+            // one MaterializedTable, so without it a subscription to /home would see the rows another
+            // subscription pulled in for /etc. This is not the push-down §1 rejects: the param still
+            // travels to the source. It is the consumer-side separation §3 requires.
+            filter = SubscribeMapping.scopedFilter(sub.getFilter(), fieldTypes, scope, handle);
+        } catch (final FilterCompileException e) {
+            rejectFilter(subId, SubscribeRejects.messageOf(e));
+            return;
+        }
+        // Max concurrent subscriptions (C3 cap); a re-SUBSCRIBE of a live sub doesn't add one.
+        if (!views.containsKey(subId) && views.size() >= limits.maxSubscriptions()) {
+            rejectLimit(subId, "subscription limit reached");
+            return;
+        }
+        install(subId, sub, handle, parentKey, filter);
+        // What this sub id NOW points at, rebound atomically against the status fan-out.
+        //
+        // `subsLock` is the lock that says what a sub id is for. A re-SUBSCRIBE moves a live sub id to
+        // another table, and a status task that read the binding either side of an unsynchronised
+        // rebind would send one table's health on a subscription that is now reading another's —
+        // which is the routing this frame exists to get right. Reading under the lock (there) and
+        // writing outside it (here) is not a guard, it is half of one.
+        final boolean contractRaced;
+        SessionLockOrder.requireSubsBeforeSend(sendLock, subsLock, sessionId);
+        synchronized (subsLock) {
+            contractRaced = !commitScopeLocked(subId, tableRef, generation, read, scope, injected);
+            if (contractRaced) {
+                // Nothing further is installed: this sub id points at nothing now.
+                LOG.info("SWP contract/policy race on subscribe: session={} subId={} table={}",
+                        sessionId, subId, tableRef);
+            } else {
+                bindLocked(subId, tableRef, fieldTypes);
+            }
+        }
+        if (contractRaced) {
+            rejects.stale(List.of(new DroppedSub(subId, tableRef)));
+            onScopesChanged.run();
+            return;
+        }
+        // Outside the lock ON THIS PATH ONLY. !446 read this as "never under a session lock", made the
+        // coordinator's end synchronized, and deadlocked: the two sites below fire it holding one.
+        onScopesChanged.run();
+        conflation.flush(subId);
+    }
+
+    /**
+     * The table a SUBSCRIBE may open, or null once it has been rejected: it exists, the session may read
+     * it, its hierarchy (if any) names a column and asks for no filter and no scope, and the rate allows
+     * it. Nothing here touches a live subscription on {@code subId}.
+     */
+    private MarketDataBackend.@Nullable TableHandle admitTable(final int subId, final Subscribe sub,
+            final MarketDataBackend.ScopedLookup read) {
+        final String tableRef = sub.getTableRef();
         final Optional<MarketDataBackend.TableHandle> lookup = read.handle();
         if (lookup.isEmpty()) {
             send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNKNOWN_TABLE)
                     .setMessage("unknown table: " + tableRef)
                     .build());
-            return;
+            return null;
         }
         // Resource-level RBAC (doc 09): the session's roles must satisfy the table's requiredRoles —
         // AND every table it reads (#203, see ResourceAuthorizer.canRead). ONE check and one message,
@@ -1130,32 +1199,31 @@ final class ResumableSession {
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED)
                     .setMessage("not entitled to " + tableRef)
                     .build());
-            return;
+            return null;
         }
         final MarketDataBackend.TableHandle handle = lookup.get();
         // Tree descriptor: validate parent_key is a real column BEFORE tearing down the live sub, so a
         // typo rejects without disturbing an existing subscription on this subId (doc 08 §Tree views).
-        final String parentKey = sub.hasHierarchy() ? sub.getHierarchy().getParentKey() : null;
+        final String parentKey = SubscribeMapping.parentKeyOf(sub);
         if (parentKey != null && !ColumnSchemas.isColumn(handle.schema(), parentKey)) {
             send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_HIERARCHY)
                     .setMessage("unknown hierarchy parent_key column: " + parentKey)
                     .build());
-            return;
+            return null;
         }
         // Rate limit (doc 09) BEFORE the (more expensive) filter compile, so invalid-filter attempts
         // still consume a token and can't bypass the SUBSCRIBE limiter.
         if (!subscribeTokens.tryTake()) {
             rejectLimit(subId, "subscribe rate exceeded");
-            return;
+            return null;
         }
         // User filter (tables.md T8): a tree view can't filter (MVP), and the filter is compiled +
         // validated against the schema BEFORE any teardown so a bad filter rejects without disturbing
         // an existing subscription on this subId (cf. the hierarchy validation above).
-        final Map<String, FieldType> fieldTypes = ColumnSchemas.fieldTypes(handle.schema());
         if (parentKey != null && !sub.getFilter().isBlank()) {
             rejectFilter(subId, "filter is not supported with a hierarchy view");
-            return;
+            return null;
         }
         // A TREE view cannot carry a scope, so a scoped table may not be subscribed as one.
         //
@@ -1169,27 +1237,24 @@ final class ResumableSession {
             rejectParams(subId, "a table that declares params cannot be subscribed as a hierarchy"
                     + " view: a tree's membership is its parent/child closure, so the scope could not"
                     + " be applied");
-            return;
+            return null;
         }
-        // The SCOPE (ADR-0035), resolved before the filter because a rejected scope should not pay for
-        // a filter compile — and because the scope decides what the filter is ANDed onto.
-        final Optional<ScopeResolver.ScopeResult> resolved = resolveScope(subId, sub, handle);
-        if (resolved.isEmpty()) {
-            return;   // already rejected, with the reason
-        }
-        final FieldMap scope = Objects.requireNonNull(resolved.get().scope(), "an unrejected result has a scope");
-        final Set<String> injected = resolved.get().injectedClaims();
+        return handle;
+    }
+
+    /** Whether {@code scope} was refused for this table's inputs (rejected, with the reason): see the comments. */
+    private boolean refusedForInputs(final int subId, final String tableRef, final FieldMap scope,
+            final MarketDataBackend.ScopedLookup read) {
         // The scope is about to be carried to this table's INPUTS, and their own `values`/`pattern`
         // are not this table's. Translated demand never passes back through the source-side
         // resolver, so a virtual param with no constraint feeding a constrained one would WIDEN it:
         // the client supplies a value this table permits and the source's own declaration forbids.
         // Checked HERE, before SUBSCRIBED and before the view exists, because the demand boundary
         // has no sub id and nothing to reject with.
-        boolean contractRaced = false;
         final String widened = backend.scopeContract().refuse(tableRef, scope);
         if (widened != null) {
             rejectParams(subId, widened);
-            return;
+            return true;
         }
         // ...and now the SOURCE's own answer (ADR-0035 §6, slice 8) — see ScopeResolver.refusedBySource
         // for which scopes are asked about and why here is the only place that can ask.
@@ -1197,25 +1262,14 @@ final class ResumableSession {
                 read.contract().reached(), table -> authorizer.canSubscribe(roles, table));
         if (refused != null) {
             rejectParams(subId, refused);
-            return;
+            return true;
         }
-        final RowFilter filter;
-        try {
-            // Params BOTH demand and narrow (ADR-0035). The scope reaches the source as a contract,
-            // and it ALSO becomes a membership predicate here — because every scope of a table shares
-            // one MaterializedTable, so without it a subscription to /home would see the rows another
-            // subscription pulled in for /etc. This is not the push-down §1 rejects: the param still
-            // travels to the source. It is the consumer-side separation §3 requires.
-            filter = scopedFilter(sub.getFilter(), fieldTypes, scope, handle);
-        } catch (final FilterCompileException e) {
-            rejectFilter(subId, SubscribeRejects.messageOf(e));
-            return;
-        }
-        // Max concurrent subscriptions (C3 cap); a re-SUBSCRIBE of a live sub doesn't add one.
-        if (!views.containsKey(subId) && views.size() >= limits.maxSubscriptions()) {
-            rejectLimit(subId, "subscription limit reached");
-            return;
-        }
+        return false;
+    }
+
+    /** Tear down a live sub on {@code subId}, build the view, echo SUBSCRIBED, register its conflation: in order. */
+    private void install(final int subId, final Subscribe sub, final MarketDataBackend.TableHandle handle,
+            final @Nullable String parentKey, final RowFilter filter) {
         // A re-SUBSCRIBE on a live subId tears the old subscription down first (no leak).
         //
         // The BINDING goes first, and under `subsLock`. Everything from here to the rebind below is a
@@ -1244,7 +1298,7 @@ final class ResumableSession {
         final SubscriptionView view = parentKey == null
                 ? handle.table().createView(filter, sort, viewport, subSink)
                 : handle.table().createTreeView(parentKey, sort,
-                        mapExpanded(sub.getHierarchyExpandList()), viewport, subSink);
+                        SubscribeMapping.expanded(sub.getHierarchyExpandList()), viewport, subSink);
         send(subId, MsgType.MSG_TYPE_SUBSCRIBED, Subscribed.newBuilder()
                 .addAllSchema(handle.schema())
                 .setTotalRows(view.membershipSize())
@@ -1252,105 +1306,96 @@ final class ResumableSession {
         final ViewDeltaSink conflationSink = conflation.register(subId);
         subSink.activate(conflationSink);
         views.put(subId, view);
-        // What this sub id NOW points at, rebound atomically against the status fan-out.
-        //
-        // `subsLock` is the lock that says what a sub id is for. A re-SUBSCRIBE moves a live sub id to
-        // another table, and a status task that read the binding either side of an unsynchronised
-        // rebind would send one table's health on a subscription that is now reading another's —
-        // which is the routing this frame exists to get right. Reading under the lock (there) and
-        // writing outside it (here) is not a guard, it is half of one.
-        SessionLockOrder.requireSubsBeforeSend(sendLock, subsLock, sessionId);
-        synchronized (subsLock) {
-            // Register the scope so the demand coordinator can union it. A scoped table is only fed
-            // BECAUSE something demanded this scope, so the entry and the subscription must have the
-            // same lifetime exactly — see dropSub and closeResources, which are both teardown paths.
-            // TWO inputs to one decision, re-checked where it becomes durable: `settledAt` owns the
-            // CONTRACT generation, `canKeep` the POLICY — which has no generation, and which no sweep can
-            // catch here, because this subscribe was authorized before an unbounded view build and until
-            // `views.put` ran there was no subscription for an activation's sweep to find (#233). The
-            // PINNED contract on both sides, since `settledAt` already owns a contract that moved.
-            // UNCOVERED and measured: removing the policy conjunct leaves the whole suite green, because
-            // the interleaving it guards cannot be placed here. Recorded, not claimed.
-            if (!backend.settledAt(generation)
-                    || !authorizer.canKeep(roles, tableRef, read.contract(), read.contract())) {
-                // An activation replaced the contract between the validation above and this install.
-                // The validation is therefore about a contract that is gone, and the activation's
-                // own fence could not have seen this subscription — it is not registered yet, so
-                // nothing else will ever catch it. Dropped HERE and told to re-subscribe, which
-                // validates against what the table now means (and refuses then, if it now says so).
-                dropSubLocked(subId);
-                contractRaced = true;
-            } else if (scope.size() > 0) {
-                scopes.put(subId, new TableScope(tableRef, scope));
-                this.injectedClaims.record(subId, injected);
-                // The contract READ WITH THE GENERATION, not a fresh one. `settledAt` above proves
-                // nothing intervened since that read, so this is the contract the validation above
-                // actually used. Re-reading here would stamp a subscription validated against A as
-                // having agreed to B, and it could then never self-fence: every later comparison
-                // against B says "unchanged".
-                subScopeContracts.put(subId, read.contract());
-            } else if (!read.contract().reached().isEmpty()
-                    || !read.contract().inputs().isEmpty()) {
-                // No scope of its own, but it READS one — a literal-pinned pipeline. It still has a
-                // contract, so it still has to notice when that contract changes.
-                //
-                // ...OR it READS a table (#203): a virtual table with no params has an empty `reached`
-                // and a non-empty input set, so this branch used to fall through to the `remove` below
-                // and the role sweep then had nothing but the subscribed id to re-check. That is the
-                // drift the input check at subscribe would otherwise acquire the moment a role
-                // changed: gated at SUBSCRIBE, ungated on DOWNGRADE. `inputs` and not `closure`,
-                // because `inputs` is what the sweep re-checks — one condition, one subject.
-                scopes.remove(subId);
-                this.injectedClaims.record(subId, injected);
-                subScopeContracts.put(subId, read.contract());
-            } else {
-                scopes.remove(subId);   // a re-SUBSCRIBE of a live sub may have narrowed to nothing
-                this.injectedClaims.record(subId, injected);
-                // ...and so must the generation, or the false positive survives a REUSED sub id: a
-                // re-SUBSCRIBE moves this id from a guarded table to a plain one without going
-                // through `dropSubLocked`, so a stale entry left here would drop the new, untracked
-                // subscription on the next activation it happened to race. Every branch of this
-                // commit now either puts or removes — the stale-entry class is gone by exhaustion
-                // rather than by remembering.
-                subScopeContracts.remove(subId);
-            }
-            if (contractRaced) {
-                // Nothing further is installed: this sub id points at nothing now.
-                LOG.info("SWP contract/policy race on subscribe: session={} subId={} table={}",
-                        sessionId, subId, tableRef);
-            } else {
-            // Remembered so a later SUBSCRIBE_UPDATE recompiles its filter / a role downgrade can
-            // re-authorize this sub (#100).
-            subFieldTypes.put(subId, fieldTypes);
-            subTableRefs.put(subId, tableRef);
-            // A NEW occupant of this sub id, even when the table is the same: anything still in
-            // flight for the previous one is no longer addressed to anybody (slice 4d).
-            subTenure.put(subId, tenureSeq.incrementAndGet());
-            // Tell this subscription the CURRENT health of its table, right after the echo — inside
-            // the lock, so it is the health of the table this sub id points at as of now. Forwarding
-            // only transitions left a client that subscribed to an already-failing source believing
-            // it was live forever: there was no further change to report, and nothing had ever told
-            // it the state. A status is a fact about now, so a new subscription is entitled to it.
-            sendCurrentTableStatus(subId, tableRef);
-            // ...and its DATA state, for the same reason: a scope that is already truncated reports
-            // no further change, so a transitions-only path would leave this client believing it
-            // holds the whole thing.
-            lastSubState.remove(subId);   // a re-SUBSCRIBE is a different subscription on this id
-            // FORCED, so a capable client is told even when the answer is the default: silence
-            // means "fine" for a push table and "not yet" for a cold pull scope, and nothing on the
-            // wire tells them apart. `{false,false}` is "whole, and something has looked".
-            sendCurrentSubState(subId, tableRef, true);
-            }
+    }
+
+    /**
+     * Record {@code subId}'s scope, claims and contract for the sweeps; false, having dropped it, when the contract
+     * or the policy moved since the validation. Under {@code subsLock}.
+     */
+    private boolean commitScopeLocked(final int subId, final String tableRef, final long generation,
+            final MarketDataBackend.ScopedLookup read, final FieldMap scope, final Set<String> injected) {
+        // Register the scope so the demand coordinator can union it. A scoped table is only fed
+        // BECAUSE something demanded this scope, so the entry and the subscription must have the
+        // same lifetime exactly — see dropSub and closeResources, which are both teardown paths.
+        // TWO inputs to one decision, re-checked where it becomes durable: `settledAt` owns the
+        // CONTRACT generation, `canKeep` the POLICY — which has no generation, and which no sweep can
+        // catch here, because this subscribe was authorized before an unbounded view build and until
+        // `views.put` ran there was no subscription for an activation's sweep to find (#233). The
+        // PINNED contract on both sides, since `settledAt` already owns a contract that moved.
+        // UNCOVERED and measured: removing the policy conjunct leaves the whole suite green, because
+        // the interleaving it guards cannot be placed here. Recorded, not claimed.
+        if (!backend.settledAt(generation)
+                || !authorizer.canKeep(roles, tableRef, read.contract(), read.contract())) {
+            // An activation replaced the contract between the validation above and this install.
+            // The validation is therefore about a contract that is gone, and the activation's
+            // own fence could not have seen this subscription — it is not registered yet, so
+            // nothing else will ever catch it. Dropped HERE and told to re-subscribe, which
+            // validates against what the table now means (and refuses then, if it now says so).
+            dropSubLocked(subId);
+            return false;
         }
-        if (contractRaced) {
-            rejects.stale(List.of(new DroppedSub(subId, tableRef)));
-            onScopesChanged.run();
-            return;
+        if (scope.size() > 0) {
+            scopes.put(subId, new TableScope(tableRef, scope));
+            this.injectedClaims.record(subId, injected);
+            // The contract READ WITH THE GENERATION, not a fresh one. `settledAt` above proves
+            // nothing intervened since that read, so this is the contract the validation above
+            // actually used. Re-reading here would stamp a subscription validated against A as
+            // having agreed to B, and it could then never self-fence: every later comparison
+            // against B says "unchanged".
+            subScopeContracts.put(subId, read.contract());
+            return true;
         }
-        // Outside the lock ON THIS PATH ONLY. !446 read this as "never under a session lock", made the
-        // coordinator's end synchronized, and deadlocked: the two sites below fire it holding one.
-        onScopesChanged.run();
-        conflation.flush(subId);
+        if (!read.contract().reached().isEmpty()
+                || !read.contract().inputs().isEmpty()) {
+            // No scope of its own, but it READS one — a literal-pinned pipeline. It still has a
+            // contract, so it still has to notice when that contract changes.
+            //
+            // ...OR it READS a table (#203): a virtual table with no params has an empty `reached`
+            // and a non-empty input set, so this branch used to fall through to the `remove` below
+            // and the role sweep then had nothing but the subscribed id to re-check. That is the
+            // drift the input check at subscribe would otherwise acquire the moment a role
+            // changed: gated at SUBSCRIBE, ungated on DOWNGRADE. `inputs` and not `closure`,
+            // because `inputs` is what the sweep re-checks — one condition, one subject.
+            scopes.remove(subId);
+            this.injectedClaims.record(subId, injected);
+            subScopeContracts.put(subId, read.contract());
+            return true;
+        }
+        scopes.remove(subId);   // a re-SUBSCRIBE of a live sub may have narrowed to nothing
+        this.injectedClaims.record(subId, injected);
+        // ...and so must the generation, or the false positive survives a REUSED sub id: a
+        // re-SUBSCRIBE moves this id from a guarded table to a plain one without going
+        // through `dropSubLocked`, so a stale entry left here would drop the new, untracked
+        // subscription on the next activation it happened to race. Every branch of this
+        // commit now either puts or removes — the stale-entry class is gone by exhaustion
+        // rather than by remembering.
+        subScopeContracts.remove(subId);
+        return true;
+    }
+
+    /** Point {@code subId} at {@code tableRef} and greet it with its health and data state. Under {@code subsLock}. */
+    private void bindLocked(final int subId, final String tableRef, final Map<String, FieldType> fieldTypes) {
+        // Remembered so a later SUBSCRIBE_UPDATE recompiles its filter / a role downgrade can
+        // re-authorize this sub (#100).
+        subFieldTypes.put(subId, fieldTypes);
+        subTableRefs.put(subId, tableRef);
+        // A NEW occupant of this sub id, even when the table is the same: anything still in
+        // flight for the previous one is no longer addressed to anybody (slice 4d).
+        subTenure.put(subId, tenureSeq.incrementAndGet());
+        // Tell this subscription the CURRENT health of its table, right after the echo — inside
+        // the lock, so it is the health of the table this sub id points at as of now. Forwarding
+        // only transitions left a client that subscribed to an already-failing source believing
+        // it was live forever: there was no further change to report, and nothing had ever told
+        // it the state. A status is a fact about now, so a new subscription is entitled to it.
+        sendCurrentTableStatus(subId, tableRef);
+        // ...and its DATA state, for the same reason: a scope that is already truncated reports
+        // no further change, so a transitions-only path would leave this client believing it
+        // holds the whole thing.
+        lastSubState.remove(subId);   // a re-SUBSCRIBE is a different subscription on this id
+        // FORCED, so a capable client is told even when the answer is the default: silence
+        // means "fine" for a push table and "not yet" for a cold pull scope, and nothing on the
+        // wire tells them apart. `{false,false}` is "whole, and something has looked".
+        sendCurrentSubState(subId, tableRef, true);
     }
 
     void onViewport(final int subId, final ViewportUpdate update) {
@@ -1641,18 +1686,9 @@ final class ResumableSession {
                 // deltas went out before this frame" — not that anything on screen changed (a
                 // refresh may find nothing) and nothing about paint.
                 conflation.flush(subId);
-                replyRefreshed(subId, correlation, wireOutcome(outcome));
+                replyRefreshed(subId, correlation, SubscribeMapping.wireOutcome(outcome));
             }
         });
-    }
-
-    private static RefreshOutcome wireOutcome(
-            final com.soliscode.webui.plugin.host.RefreshOutcome outcome) {
-        return switch (outcome) {
-            case APPLIED -> RefreshOutcome.REFRESH_OUTCOME_APPLIED;
-            case SOURCE_FAILED -> RefreshOutcome.REFRESH_OUTCOME_SOURCE_FAILED;
-            case CANCELLED -> RefreshOutcome.REFRESH_OUTCOME_CANCELLED;
-        };
     }
 
     /**
@@ -1668,8 +1704,8 @@ final class ResumableSession {
         synchronized (sendLock) {
             // The socket is read ONCE: written to, and its address recorded, so the row names the socket
             // the outcome went to even if a rebind swaps `this.socket` meanwhile (ADR-0053 D5).
-            final Session sock = this.socket;
-            if (sock == null || !bound || closed || !sock.isOpen()) { // attached(), on the same read
+            final Session sock = attachedSocket();
+            if (sock == null) {
                 return;
             }
             writtenTo = SourceAddress.of(sock);
@@ -1677,6 +1713,11 @@ final class ResumableSession {
                     MsgType.MSG_TYPE_REFRESHED, subId, correlation, frame)));
         }
         frameMetrics.recordOut(MsgType.MSG_TYPE_REFRESHED);
+        auditRefresh(subId, writtenTo, outcome);
+    }
+
+    /** The audit row for one REFRESH answer, written to the socket at {@code writtenTo}. */
+    private void auditRefresh(final int subId, final String writtenTo, final RefreshOutcome outcome) {
         // Audited on the OUTCOME, refusals included: a rate-limited or unknown-subscription refresh
         // is what an operator goes looking for after a source falls over, and it is invisible in the
         // data plane. (#109: auditing the dispatch records intentions, not events.)
@@ -1700,92 +1741,115 @@ final class ResumableSession {
         // A bad filter rejects the UPDATE (INVALID_FILTER) and leaves the live view/filter untouched;
         // the client treats a post-SUBSCRIBED reject as non-terminal and reverts (handled client-side).
         final Map<String, FieldType> fieldTypes = subFieldTypes.getOrDefault(subId, Map.of());
+        // The scope is RE-APPLIED here, and forgetting it was a real bug found by running this.
+        //
+        // SUBSCRIBE_UPDATE is FULL-STATE: whatever filter it carries REPLACES the live one. The
+        // scope predicate was applied only at SUBSCRIBE, so the first update a table view sends —
+        // a sort, a search, a link overlay — silently dropped it, and the panel then showed every
+        // scope resident in the shared MaterializedTable. It looked like duplicate rows rather
+        // than like a missing predicate, because a tid repeats across processes.
+        //
+        // The ADR says a param says WHICH DATA EXISTS; a filter update cannot be allowed to
+        // withdraw that, any more than a sort can.
+        final FieldMap held = scopeFilterFor(subId);
+        // ONE SNAPSHOT for both, because this method uses them for two different decisions that
+        // must agree: the handle rebuilds the scoped predicate, and the contract decides whether
+        // this subscription's agreement still holds. Read independently, an activation landing
+        // between them rebuilds from a NEW handle while comparing against an OLD contract — the
+        // exact thing the comparison below exists to prevent.
+        final String liveRef = subTableRefs.getOrDefault(subId, "");
+        final MarketDataBackend.ScopedLookup read = backend.lookupForUpdate(liveRef);
+        // Read ONCE, for this check and the agreement check below: a teardown clears the map.
+        final VirtualScopeContract.Table agreed = subScopeContracts.get(subId);
+        if (read == null && agreed != null) {
+            // An activation is mid-flight or landed across the reads, and this subscription is
+            // one whose meaning could have moved. Terminal, exactly as the same race is on the
+            // subscribe path: re-subscribe against what the table means now. Unlike the defect
+            // this replaced, it fires only while an activation is actually in flight, not
+            // forever afterwards.
+            dropStale(subId, liveRef);
+            return;
+        }
         final RowFilter filter;
         try {
-            // The scope is RE-APPLIED here, and forgetting it was a real bug found by running this.
-            //
-            // SUBSCRIBE_UPDATE is FULL-STATE: whatever filter it carries REPLACES the live one. The
-            // scope predicate was applied only at SUBSCRIBE, so the first update a table view sends —
-            // a sort, a search, a link overlay — silently dropped it, and the panel then showed every
-            // scope resident in the shared MaterializedTable. It looked like duplicate rows rather
-            // than like a missing predicate, because a tid repeats across processes.
-            //
-            // The ADR says a param says WHICH DATA EXISTS; a filter update cannot be allowed to
-            // withdraw that, any more than a sort can.
-            final FieldMap held = scopeFilterFor(subId);
-            // ONE SNAPSHOT for both, because this method uses them for two different decisions that
-            // must agree: the handle rebuilds the scoped predicate, and the contract decides whether
-            // this subscription's agreement still holds. Read independently, an activation landing
-            // between them rebuilds from a NEW handle while comparing against an OLD contract — the
-            // exact thing the comparison below exists to prevent.
-            final String liveRef = subTableRefs.getOrDefault(subId, "");
-            final MarketDataBackend.ScopedLookup read = backend.lookupForUpdate(liveRef);
-            // Read ONCE, for this check and the agreement check below: a teardown clears the map.
-            final VirtualScopeContract.Table agreed = subScopeContracts.get(subId);
-            if (read == null && agreed != null) {
-                // An activation is mid-flight or landed across the reads, and this subscription is
-                // one whose meaning could have moved. Terminal, exactly as the same race is on the
-                // subscribe path: re-subscribe against what the table means now. Unlike the defect
-                // this replaced, it fires only while an activation is actually in flight, not
-                // forever afterwards.
-                final String dropped = liveRef;
-                dropSub(subId);
-                rejects.stale(List.of(new DroppedSub(subId, dropped)));
-                return;
-            }
-            final MarketDataBackend.TableHandle handle =
-                    read == null ? scopeHandleFor(subId) : read.handle().orElse(null);
-            if (held.size() > 0 && handle == null) {
-                // The table is gone (a republish removed it) while this subscription still holds a
-                // scope. There is no way to rebuild the predicate, and serving the update without one
-                // would silently un-scope a LIVE subscription — so the update is refused and the
-                // existing view, which is still correctly scoped, is left untouched.
-                rejectParams(subId, "this table is no longer available, so its scope cannot be"
-                        + " re-applied; re-subscribe");
-                return;
-            }
-            // NOT gated on a non-empty held scope: a literal-pinned table declares no params, so
-            // its subscriptions hold nothing, and its contract still changes when the pin moves.
-            // A BACKSTOP, said plainly rather than implying coverage it lacks: the contract change
-            // already fences these subscribers, so this closes only the window between that fence
-            // being submitted (per session, on a pool) and landing. DELETING THIS WHOLE BLOCK LEAVES
-            // THE SUITE GREEN — verified, not assumed — because the fence does the work in every
-            // case THIS harness can construct. Not "no test could": a gated fake backend could hold
-            // an activation open across the read and would pin it. It stays because the window is
-            // real; it is recorded as uncovered so nobody later mistakes green for coverage.
-            //
-            // Only a subscription that RECORDED a contract is guarded by one, and that is the rule
-            // both halves of this have needed. Defaulting to "whatever is current" fabricates an
-            // agreement the subscription never made; and reading a SEQLOCK here asked whether
-            // anything had happened rather than whether THIS table's meaning had changed, which
-            // made every scoped subscription stale after any republish (#191). Absent means
-            // untracked, not stale — and unchanged means unchanged, however many activations have
-            // been and gone.
-            // A null `read` with an agreement returned above, so this checks every agreement there is.
-            if (agreed != null && read != null && !agreed.equals(read.contract())) {
-                // The scope contract changed under a LIVE subscription and this session's fence has
-                // not arrived yet. Rebuilding the predicate from the new handle would apply the new
-                // contract to a subscription that agreed to the old one — so this is terminal, not a
-                // params reject: the sub is dropped and the client re-subscribes against what the
-                // table means now. The fence is still coming; arriving twice is harmless, and
-                // arriving too late is not.
-                // Captured BEFORE the drop: `dropSub` removes the mapping, so reading it afterwards
-                // named an empty table in the reject the client is meant to act on.
-                final String dropped = liveRef;
-                dropSub(subId);
-                rejects.stale(List.of(new DroppedSub(subId, dropped)));
-                return;
-            }
-            filter = scopedFilter(update.getFilter(), fieldTypes, held, handle);
+            filter = updatedFilter(subId, update, fieldTypes, held, liveRef, read, agreed);
         } catch (final FilterCompileException e) {
             rejectFilter(subId, SubscribeRejects.messageOf(e));
             return;
+        }
+        if (filter == null) {
+            return;   // refused or dropped, with the reason
         }
         // SUBSCRIBE_UPDATE is full-state (doc 08 T19): apply sort + filter + the expand set as one atomic
         // change (each view applies its relevant pair) so no intermediate window leaks via the conflation
         // timer.
         view.applyUpdate(SubscribeMapping.sort(update.getSortList()), filter,
-                mapExpanded(update.getHierarchyExpandList()));
+                SubscribeMapping.expanded(update.getHierarchyExpandList()));
+    }
+
+    /**
+     * The update's filter with the held scope re-applied, or null once the update has been refused (the
+     * table is gone) or the subscription dropped (its contract moved): {@code read} is the snapshot
+     * {@link #onSubscribeUpdate} took, and null only for a subscription that recorded no agreement.
+     */
+    private @Nullable RowFilter updatedFilter(final int subId, final SubscribeUpdate update,
+            final Map<String, FieldType> fieldTypes, final FieldMap held, final String liveRef,
+            final MarketDataBackend.@Nullable ScopedLookup read, final VirtualScopeContract.@Nullable Table agreed)
+            throws FilterCompileException {
+        final MarketDataBackend.TableHandle handle =
+                read == null ? scopeHandleFor(subId) : read.handle().orElse(null);
+        if (held.size() > 0 && handle == null) {
+            // The table is gone (a republish removed it) while this subscription still holds a
+            // scope. There is no way to rebuild the predicate, and serving the update without one
+            // would silently un-scope a LIVE subscription — so the update is refused and the
+            // existing view, which is still correctly scoped, is left untouched.
+            rejectParams(subId, "this table is no longer available, so its scope cannot be"
+                    + " re-applied; re-subscribe");
+            return null;
+        }
+        // NOT gated on a non-empty held scope: a literal-pinned table declares no params, so
+        // its subscriptions hold nothing, and its contract still changes when the pin moves.
+        // A BACKSTOP, said plainly rather than implying coverage it lacks: the contract change
+        // already fences these subscribers, so this closes only the window between that fence
+        // being submitted (per session, on a pool) and landing. DELETING THIS WHOLE BLOCK LEAVES
+        // THE SUITE GREEN — verified, not assumed — because the fence does the work in every
+        // case THIS harness can construct. Not "no test could": a gated fake backend could hold
+        // an activation open across the read and would pin it. It stays because the window is
+        // real; it is recorded as uncovered so nobody later mistakes green for coverage.
+        //
+        // Only a subscription that RECORDED a contract is guarded by one, and that is the rule
+        // both halves of this have needed. Defaulting to "whatever is current" fabricates an
+        // agreement the subscription never made; and reading a SEQLOCK here asked whether
+        // anything had happened rather than whether THIS table's meaning had changed, which
+        // made every scoped subscription stale after any republish (#191). Absent means
+        // untracked, not stale — and unchanged means unchanged, however many activations have
+        // been and gone.
+        // A null `read` with an agreement returned above, so this checks every agreement there is.
+        if (contractMoved(agreed, read)) {
+            // The scope contract changed under a LIVE subscription and this session's fence has
+            // not arrived yet. Rebuilding the predicate from the new handle would apply the new
+            // contract to a subscription that agreed to the old one — so this is terminal, not a
+            // params reject: the sub is dropped and the client re-subscribes against what the
+            // table means now. The fence is still coming; arriving twice is harmless, and
+            // arriving too late is not.
+            // Captured BEFORE the drop: `dropSub` removes the mapping, so reading it afterwards
+            // named an empty table in the reject the client is meant to act on.
+            dropStale(subId, liveRef);
+            return null;
+        }
+        return SubscribeMapping.scopedFilter(update.getFilter(), fieldTypes, held, handle);
+    }
+
+    /** Whether a subscription's recorded agreement differs from the contract {@code read} was taken with. */
+    private static boolean contractMoved(final VirtualScopeContract.@Nullable Table agreed,
+            final MarketDataBackend.@Nullable ScopedLookup read) {
+        return agreed != null && read != null && !agreed.equals(read.contract());
+    }
+
+    /** Drop {@code subId}, which was reading {@code tableRef}, and tell the client to re-subscribe (STALE). */
+    private void dropStale(final int subId, final String tableRef) {
+        dropSub(subId);
+        rejects.stale(List.of(new DroppedSub(subId, tableRef)));
     }
 
     void onUnsubscribe(final int subId) {
@@ -1829,32 +1893,9 @@ final class ResumableSession {
     }
 
     /**
-     * The SCOPE a subscription is for, resolved from its wire params (ADR-0035 §6, §7).
-     *
-     * <p>This is where a user-supplied value first reaches this system, so it is where §6's runtime
-     * half lives. Publish constrained the DECLARATION; nothing until now has looked at a VALUE.
-     *
-     * <p>Five refusals and two injections, in the order that makes each one cheap:
-     *
-     * <ol>
-     *   <li>a param the table never declared — a client scoping by something that does not exist;</li>
-     *   <li>a client-supplied value for a {@code principal} param, which is a caller choosing its own
-     *       entitlement. <b>Rejected, never overridden</b>: silently replacing it would let a client
-     *       believe it had asked for one tenant's data and be shown another's;</li>
-     *   <li>a value outside the param's declared {@code values} or {@code pattern};</li>
-     *   <li>more scopes open than the cap allows — unbounded scopes are unbounded source
-     *       subscriptions, which is a denial of service with a friendly name;</li>
-     *   <li>a REQUIRED param with no value. Note this is not the ordinary "nothing selected yet",
-     *       which is UNSET and never reaches the wire because a client with no value does not
-     *       subscribe. This is a SUBSCRIBE that ARRIVED without one — an old client, or a broken
-     *       one — where the only alternative to rejecting is serving the table unscoped.</li>
-     * </ol>
-     *
-     * <p>Then {@code principal} params are injected from the session, so a source receives a
-     * complete scope however little the client sent — and {@code literal} params from the table
-     * declaration's own {@code value} member, which arrived with #187 at metadataVersion 1.21. Before
-     * it, no member carried the value a literal was supposed to be fixed at, so the declaration could
-     * not be honoured and the param behaved like a {@code client} one; it does not now.
+     * The SCOPE a subscription is for, resolved from its wire params (ADR-0035 §6, §7) by
+     * {@link ScopeResolver#resolveScope}, which states the refusals, the injections and their order. This
+     * is where a user-supplied value first reaches this system; a refusal is rejected here, with its reason.
      *
      * @return the resolved scope AND the claims it was injected from, or empty when rejected (the
      *         caller stops). The claims travel with it so the commit does not have to recompute
@@ -1894,31 +1935,6 @@ final class ResumableSession {
         return others.size();
     }
 
-    /**
-     * Compile a wire filter AND the subscription's scope — the ONLY way a subscription's filter is
-     * built, so the scope cannot be left off one path.
-     *
-     * <p>It was left off one path. The scope predicate was applied at SUBSCRIBE and not at
-     * SUBSCRIBE_UPDATE, which is FULL-STATE: the first update a table view sent — a sort, a search, a
-     * link overlay — replaced the live filter with one that had no scope in it, and the panel then
-     * showed every scope resident in the shared MaterializedTable. It did not look like a missing
-     * predicate; it looked like duplicate rows, because a tid repeats across processes.
-     *
-     * <p>So the two steps are one method rather than two calls a site can make in isolation. The
-     * lesson is the one this issue keeps teaching: a rule enforced at each caller is a rule that will
-     * be missed at the caller nobody was thinking about.
-     *
-     * <p>The scope's equality predicate is keyed by param ID on the way in and by COLUMN on the way out:
-     * a value travels under the name the source knows, and a row carries it in the column the table
-     * declares. Conflating the two silently produces a predicate over a column that does not exist,
-     * which matches nothing — an empty panel that looks exactly like an empty directory.
-     */
-    private static RowFilter scopedFilter(final String wireFilter,
-            final Map<String, FieldType> fieldTypes, final FieldMap scope,
-            final MarketDataBackend.@Nullable TableHandle handle) throws FilterCompileException {
-        return ScopePredicate.and(compileFilter(wireFilter, fieldTypes), scope, handle, fieldTypes);
-    }
-
     /** The live scope of a subscription, or empty — the half a full-state update must not withdraw. */
     private FieldMap scopeFilterFor(final int subId) {
         final TableScope held = scopes.get(subId);
@@ -1943,24 +1959,6 @@ final class ResumableSession {
     /** Typed reject for an unparseable/invalid user filter (tables.md T8; doc 08 §SUBSCRIBE_REJECT). */
     private void rejectFilter(final int subId, final String message) {
         send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeRejects.filter(message));
-    }
-
-    /**
-     * Compiles the wire filter string into a membership {@link RowFilter} (blank ⇒ admit all). The
-     * Phase-3 entitlement predicate (doc 09) composes here as {@code entitlement && userFilter}; the MVP
-     * entitlement is a pass-through, so the user filter is the membership filter.
-     */
-    private static RowFilter compileFilter(final String json, final Map<String, FieldType> fieldTypes) {
-        return RowFilters.compile(FilterCodec.parse(json), fieldTypes);
-    }
-
-    /** Maps the SWP {@code hierarchy_expand} key strings to the view engine's record keys. */
-    private static Set<RecordKey> mapExpanded(final List<String> keys) {
-        final Set<RecordKey> expanded = new HashSet<>(keys.size() * 2);
-        for (final String key : keys) {
-            expanded.add(RecordKey.of(key));
-        }
-        return expanded;
     }
 
     /** Conflation flush callback (timer or explicit): encode and send one DELTA per subscription. */

@@ -6,6 +6,9 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -70,6 +73,7 @@ class SwpRefreshIntegrationTest {
     private static final int CUT_SUB = 61;
     private static final int PUSH_SUB = 62;
     private static final int NO_SUCH_SUB = 63;
+    private static final int BURST_SUB = 70;
 
     @LocalServerPort
     private int port;
@@ -341,6 +345,48 @@ class SwpRefreshIntegrationTest {
                     refresh(client, session, CUT_SUB, 22));
             assertEquals(afterFirst, TruncatingPullPlugin.SNAPSHOTS.get(),
                     "a refused refresh must not reach the source");
+        } finally {
+            session.close();
+        }
+    }
+
+    /**
+     * The SESSION's refresh budget (webui.limits.refreshes-per-second, 5) bounds a burst across scopes,
+     * which no scope's floor sees: ten first presses, each on its own freshly read scope, sent back to back
+     * inside a second, cannot all be served. Every one is still answered.
+     */
+    @Test
+    void aBurstAcrossScopesIsBoundedByTheSessionsBudget() throws Exception {
+        final int presses = 10;
+        final Client client = new Client();
+        final Session session = hello(client);
+        try {
+            for (int i = 0; i < presses; i++) {
+                subscribe(session, BURST_SUB + i, TruncatingPullPlugin.TABLE_ID, "id", "burst-" + i);
+                assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, BURST_SUB + i, 15_000), "no SUBSCRIBED");
+                awaitFirstRows(client, BURST_SUB + i);
+            }
+            for (int i = 0; i < presses; i++) {
+                send(session, new SwpFrame(9, MsgType.MSG_TYPE_REFRESH, BURST_SUB + i, 40 + i,
+                        Refresh.newBuilder().build()));
+            }
+            // In whatever order they complete: a served press answers when its read lands, a refused one at once.
+            final Map<Integer, RefreshOutcome> answers = new HashMap<>();
+            final long deadline = System.nanoTime() + 15_000_000_000L;
+            while (answers.size() < presses && System.nanoTime() < deadline) {
+                final SwpFrame frame = client.inbox.poll(100, TimeUnit.MILLISECONDS);
+                if (frame != null && frame.type() == MsgType.MSG_TYPE_REFRESHED) {
+                    answers.put(frame.subId(), ((Refreshed) frame.payload()).getOutcome());
+                }
+            }
+            assertEquals(presses, answers.size(), "every refresh is answered, refused or not: " + answers);
+            final Map<RefreshOutcome, Integer> outcomes = new EnumMap<>(RefreshOutcome.class);
+            answers.values().forEach(outcome -> outcomes.merge(outcome, 1, Integer::sum));
+            assertTrue(outcomes.getOrDefault(RefreshOutcome.REFRESH_OUTCOME_RATE_LIMITED, 0) >= 1,
+                    "the session's budget refuses part of the burst: " + outcomes);
+            assertEquals(presses, outcomes.getOrDefault(RefreshOutcome.REFRESH_OUTCOME_RATE_LIMITED, 0)
+                    + outcomes.getOrDefault(RefreshOutcome.REFRESH_OUTCOME_APPLIED, 0),
+                    "and serves the rest: " + outcomes);
         } finally {
             session.close();
         }

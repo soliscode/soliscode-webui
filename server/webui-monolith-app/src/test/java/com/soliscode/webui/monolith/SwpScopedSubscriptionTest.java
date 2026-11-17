@@ -24,6 +24,7 @@ import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.generated.v1.FieldValue;
 import com.soliscode.webui.protocol.generated.v1.Hello;
+import com.soliscode.webui.protocol.generated.v1.Hierarchy;
 import com.soliscode.webui.protocol.generated.v1.MsgType;
 import com.soliscode.webui.protocol.generated.v1.ProtocolVersion;
 import com.soliscode.webui.protocol.generated.v1.Subscribe;
@@ -166,6 +167,33 @@ class SwpScopedSubscriptionTest {
             assertNotNull(reject, "expected a reject");
             assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_PARAMS,
                     ((SubscribeReject) reject.payload()).getCode());
+        } finally {
+            session.close();
+        }
+    }
+
+    /**
+     * A scoped table cannot be subscribed as a TREE: a tree's membership is its parent/child closure and
+     * takes no predicate, so the scope could not be applied. Refused, with the scope's own param supplied.
+     */
+    @Test
+    void aScopedTableIsRefusedAsAHierarchyView() throws Exception {
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            handshake(client, session);
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, SUB_A, 0,
+                    Subscribe.newBuilder().setTableRef(THREADS)
+                            .putParams("pid", FieldValue.newBuilder().setInt64Value(1).build())
+                            .setHierarchy(Hierarchy.newBuilder().setParentKey("pid"))
+                            .setViewport(Viewport.newBuilder().setFirst(0).setLast(9)).build()));
+
+            final SwpFrame reject = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SUB_A, AWAIT_MS);
+            assertNotNull(reject, "expected a reject, not an unscoped tree");
+            final SubscribeReject payload = (SubscribeReject) reject.payload();
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_PARAMS, payload.getCode());
+            assertTrue(payload.getMessage().startsWith("invalid params: a table that declares params cannot be"
+                    + " subscribed as a hierarchy view"), payload.getMessage());
         } finally {
             session.close();
         }
