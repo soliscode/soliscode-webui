@@ -291,27 +291,32 @@ final class ChartRules {
             return;
         }
         for (final Map.Entry<String, JsonNode> entry : yAxes.properties()) {
-            final String side = entry.getKey();
-            final JsonNode block = entry.getValue();
-            if (!AXIS_SIDES.contains(side)) {
-                err.accept(path + "/" + side, "unknown key in 'yAxes': " + side);
-            } else if (!block.isObject()) {
-                err.accept(path + "/" + side, "'yAxes." + side + "' must be an object");
-            } else {
-                for (final Map.Entry<String, JsonNode> field : block.properties()) {
-                    final String key = field.getKey();
-                    if (!"name".equals(key)) {
-                        err.accept(path + "/" + side + "/" + key, "unknown key in 'yAxes." + side + "': " + key);
-                    }
-                }
-                final JsonNode name = block.path("name");
-                if (present(name) && !name.isTextual()) {
-                    err.accept(path + "/" + side + "/name", "'yAxes." + side + ".name' must be a string");
-                }
-            }
+            checkYAxis(entry.getKey(), entry.getValue(), path);
         }
         if (yAxes.has("right") && !anyRight) {
             err.accept(path + "/right", "'yAxes.right' is declared but no series is on the right axis");
+        }
+    }
+
+    /** One {@code yAxes} entry: a known side, an object, and only a string {@code name} in it. */
+    private void checkYAxis(final String side, final JsonNode block, final String path) {
+        if (!AXIS_SIDES.contains(side)) {
+            err.accept(path + "/" + side, "unknown key in 'yAxes': " + side);
+            return;
+        }
+        if (!block.isObject()) {
+            err.accept(path + "/" + side, "'yAxes." + side + "' must be an object");
+            return;
+        }
+        for (final Map.Entry<String, JsonNode> field : block.properties()) {
+            final String key = field.getKey();
+            if (!"name".equals(key)) {
+                err.accept(path + "/" + side + "/" + key, "unknown key in 'yAxes." + side + "': " + key);
+            }
+        }
+        final JsonNode name = block.path("name");
+        if (present(name) && !name.isTextual()) {
+            err.accept(path + "/" + side + "/name", "'yAxes." + side + ".name' must be a string");
         }
     }
 
@@ -683,6 +688,33 @@ final class ChartRules {
                 || (!gauge.path("max").isMissingNode() && !gauge.path("max").isNumber())) {
             err.accept(base + "/config/gauge", "gauge min/max must be numbers");
         }
+        checkGaugeTable(table, column, base);
+        final double min = gauge.path("min").asDouble(0);
+        final double max = gauge.path("max").asDouble(GAUGE_DEFAULT_MAX);
+        if (min >= max) {
+            err.accept(base + "/config/gauge", "gauge requires min < max (min=" + min + ", max=" + max + ")");
+        }
+        refuseOverlayConsumes(view, base);
+    }
+
+    /** A gauge's linking may not declare an overlay consume, which would replace its row binding. */
+    private void refuseOverlayConsumes(final JsonNode view, final String base) {
+        for (final JsonNode consume : view.path("linking").path("consumes")) {
+            final String reaction = consume.path("reaction").asText("");
+            // BOTH overlay reactions replace the subscription filter wholesale (the link coordinator treats
+            // filter and resubscribe as one overlay path) — either would clobber the row binding.
+            if ("resubscribe".equals(reaction) || "filter".equals(reaction)) {
+                err.accept(base + "/linking", "a gauge view cannot declare a '" + reaction
+                        + "' consume (the subscription filter IS the row binding)");
+            }
+        }
+    }
+
+    /**
+     * The gauge's table half: exactly one declared key column, itself declared, and a numeric bound
+     * {@code column} — the column checks only when the table's schema is known.
+     */
+    private void checkGaugeTable(final String table, final String column, final String base) {
         final List<String> keyColumns = keys.of(table);
         if (keyColumns != null && keyColumns.size() != 1) {
             // key[] is declared on BOTH table kinds — this rule never skips (a virtual table slipping
@@ -701,20 +733,6 @@ final class ChartRules {
             } else if (!column.isEmpty() && !ChartColumns.NUMERIC.contains(tableColumns.get(column))) {
                 err.accept(base + "/config/gauge/column", "gauge column '" + column
                         + "' must be numeric (int64/float64/decimal), is: " + tableColumns.get(column));
-            }
-        }
-        final double min = gauge.path("min").asDouble(0);
-        final double max = gauge.path("max").asDouble(GAUGE_DEFAULT_MAX);
-        if (min >= max) {
-            err.accept(base + "/config/gauge", "gauge requires min < max (min=" + min + ", max=" + max + ")");
-        }
-        for (final JsonNode consume : view.path("linking").path("consumes")) {
-            final String reaction = consume.path("reaction").asText("");
-            // BOTH overlay reactions replace the subscription filter wholesale (the link coordinator treats
-            // filter and resubscribe as one overlay path) — either would clobber the row binding.
-            if ("resubscribe".equals(reaction) || "filter".equals(reaction)) {
-                err.accept(base + "/linking", "a gauge view cannot declare a '" + reaction
-                        + "' consume (the subscription filter IS the row binding)");
             }
         }
     }
@@ -743,21 +761,27 @@ final class ChartRules {
         }
         final Map<String, String> tableColumns = columns.of(table);
         if (tableColumns != null) {
-            if (category.isTextual() && !category.asText().isEmpty()
-                    && !tableColumns.containsKey(category.asText())) {
-                err.accept(base + "/config/pie/category", "unknown column: " + category.asText());
-            }
-            if (!value.isEmpty() && !tableColumns.containsKey(value)) {
-                err.accept(base + "/config/pie/value", "unknown column: " + value);
-            } else if (!value.isEmpty() && !ChartColumns.NUMERIC.contains(tableColumns.get(value))) {
-                err.accept(base + "/config/pie/value", "pie value column '" + value
-                        + "' must be numeric (int64/float64/decimal), is: " + tableColumns.get(value));
-            }
+            checkPieColumns(category, value, tableColumns, base);
         }
         final JsonNode limit = pie.path("limit");
         if (!limit.isMissingNode() && (!limit.isIntegralNumber() || !limit.canConvertToInt()
                 || limit.asInt() < 1 || limit.asInt() > MAX_PIE_LIMIT)) {
             err.accept(base + "/config/pie/limit", "pie limit must be an integer in 1..50: " + limit);
+        }
+    }
+
+    /** The pie's columns, once the table's schema is known: both declared, and {@code value} numeric. */
+    private void checkPieColumns(final JsonNode category, final String value, final Map<String, String> tableColumns,
+            final String base) {
+        if (category.isTextual() && !category.asText().isEmpty()
+                && !tableColumns.containsKey(category.asText())) {
+            err.accept(base + "/config/pie/category", "unknown column: " + category.asText());
+        }
+        if (!value.isEmpty() && !tableColumns.containsKey(value)) {
+            err.accept(base + "/config/pie/value", "unknown column: " + value);
+        } else if (!value.isEmpty() && !ChartColumns.NUMERIC.contains(tableColumns.get(value))) {
+            err.accept(base + "/config/pie/value", "pie value column '" + value
+                    + "' must be numeric (int64/float64/decimal), is: " + tableColumns.get(value));
         }
     }
 }
