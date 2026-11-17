@@ -191,7 +191,7 @@ say). It now writes its own row, so the move is explicit rather than inferred fr
 
 | Fact | Established by |
 |---|---|
-| The only successful-resume site is `SwpEndpoint.onHello`'s resume branch: `SessionManager.resume` returns non-null only after `ResumableSession.rebindAndReauthorize` succeeded, and that is its only caller. A foreign, expired or torn-down token falls through to `create`, which writes `session.start`. | `grep -rn "rebindAndReauthorize(\|sessions().resume(" server --include=*.java` |
+| The only successful-resume site is `SwpEndpoint.onHello`'s resume branch: `SessionManager.resume` returns non-null only after `ResumableSession.rebindAndReauthorize` succeeded, and that is its only caller. A foreign, expired or torn-down token falls through to `create`, which writes `session.start`. | `grep -rn "rebindAndReauthorize(\|sessions().resume(" server --include='*.java'` |
 | A resume normally arrives after the old socket closed: `detach` nulls `this.socket`, so the previous socket's address cannot be read from a socket in hand. A resume can also race a stale close, finding the old socket still bound (`rebindAndReauthorize`'s own comment). | `ResumableSession.detach`, `rebindAndReauthorize` |
 
 - **The row.** `session.resume`, INFO, on the sync (durable) path through the same `recordSecurityEvent`
@@ -205,8 +205,12 @@ say). It now writes its own row, so the move is explicit rather than inferred fr
   are held off only inside `resume()` (`conflation.excludingFlushes`). A DELTA sent in between goes out
   ahead of RESUMED and is replayed again after it, and deltas are rank-based. That window exists today
   for microseconds; a sync JDBC insert in it would stretch it to the audit sink's latency, seconds in a
-  pool stall. So the row is written after `resume()` returns, from the values already in hand. Being
-  best effort, it gates nothing, so writing it earlier would buy no durability.
+  pool stall. So the row is written once `resume()` has returned or thrown, in a `finally`, from the
+  values already in hand. Thrown matters: a replay write throws `UncheckedIOException` when the peer
+  drops mid-replay, after the rebind has happened, and the holder of a stolen token could otherwise
+  read the replay and drop the connection to avoid the row. `recordSecurityEvent` catches its own
+  failures, so the write masks no exception. Being best effort, the row gates nothing, so writing it
+  earlier would buy no durability.
 - **The previous address, and D5's "no address field".** The old socket has normally closed by the time
   a resume arrives (`detach` nulls `this.socket`), so its address cannot be read from a socket in hand.
   The session keeps one field, `lastBoundAddress`: the address of the socket last bound, set with the
@@ -240,9 +244,10 @@ Verification, each with the mutation that breaks it:
   write, and it fails.
 - A second resume, from a third address, names the first resume's address as its previous one, not the
   session's first: leave `rebindAndReauthorize` without updating `lastBoundAddress` and it fails.
-- UNCOVERED, said at the site: that the write follows `resume()`. Placing a DELTA inside the window
-  would need a held sync write and a flush timed into it, and the endpoint has no seam for either; the
-  order is two adjacent statements, with the reason beside them.
+- UNCOVERED, said at the site: that the write follows `resume()`, and that a replay which throws still
+  writes it. Placing a DELTA inside the window would need a held sync write and a flush timed into it,
+  and failing a replay write after RESUMED would need a socket that fails on cue; the endpoint has no
+  seam for either. The site is a `try`/`finally` of two statements, with the reason beside it.
 - A forged `session.resume` in `ACTION_LOG` is bucketed under `action.unknown`: add it to
   `CLIENT_ACTIONS` and it fails.
 - A failed resume (an unknown token) writes no `session.resume`, only `session.start`: write the row
