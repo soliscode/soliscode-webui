@@ -39,18 +39,33 @@ final class AdapterReadinessHealthIndicator implements HealthIndicator {
             return Health.down().withDetail("reason", "sources not started yet").build();
         }
         final List<SourceStatus> statuses = List.copyOf(adapter.sourceStatus());
+        final int configured = adapter.configuredSourceCount();
+        return readiness(statuses, configured, adapter.busConnected(), adapter.group());
+    }
+
+    /**
+     * A started adapter's readiness: UP when the bus is connected and every configured source reports and
+     * is serving, else DOWN; either way with the group, the bus, the configured count and each source's state.
+     *
+     * @param statuses     each running source's state, in the host's order
+     * @param configured   how many sources are configured
+     * @param busConnected whether the bus probe answered
+     * @param group        the adapter group
+     * @return the readiness health
+     */
+    static Health readiness(final List<SourceStatus> statuses, final int configured, final boolean busConnected,
+            final String group) {
         final Map<String, String> bySource = new LinkedHashMap<>();
-        boolean allServing = statuses.size() == adapter.configuredSourceCount();
+        boolean allServing = statuses.size() == configured;
         for (final SourceStatus status : statuses) {
             bySource.put(status.sourceId(), status.state().name());
             allServing &= isServing(status.state());
         }
-        final boolean busConnected = adapter.busConnected();
         final Health.Builder builder = (busConnected && allServing) ? Health.up() : Health.down();
         return builder
-                .withDetail("group", adapter.group())
+                .withDetail("group", group)
                 .withDetail("busConnected", busConnected)
-                .withDetail("configuredSources", adapter.configuredSourceCount())
+                .withDetail("configuredSources", configured)
                 .withDetail("sources", bySource)
                 .build();
     }
