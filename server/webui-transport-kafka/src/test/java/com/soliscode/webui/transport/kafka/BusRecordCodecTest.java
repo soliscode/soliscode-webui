@@ -13,6 +13,7 @@ import com.soliscode.webui.common.record.RecordDelta.Patch;
 import com.soliscode.webui.common.record.RecordDelta.Upsert;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.protocol.generated.v1.FieldValue;
+import com.soliscode.webui.protocol.generated.v1.ListValue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -100,6 +101,34 @@ class BusRecordCodecTest {
         final byte[] clearWithKey = BusRecord.newBuilder()
                 .setKind(BusRecord.Kind.KIND_CLEAR).setKey("AAPL").build().toByteArray();
         assertThrows(IllegalArgumentException.class, () -> BusRecordCodec.decode(clearWithKey));
+    }
+
+    /**
+     * The scalar arms the encoder never writes (a timestamp and an enum travel as int64 and string) still
+     * read as their carriers, and the two with no scalar carrier are refused as malformed, by name.
+     */
+    @Test
+    void decodeReadsEveryScalarArmAndRefusesAListOrAnEmptyValue() {
+        final RecordDelta read = BusRecordCodec.decode(BusRecord.newBuilder()
+                .setKind(BusRecord.Kind.KIND_UPSERT).setKey("k")
+                .putFields("at", FieldValue.newBuilder().setTimestampMicros(1_700_000_000_000_000L).build())
+                .putFields("side", FieldValue.newBuilder().setEnumValue("BUY").build())
+                .build().toByteArray());
+        final FieldMap fields = assertInstanceOf(Upsert.class, read).fields();
+        assertEquals(1_700_000_000_000_000L, fields.getLong("at"));
+        assertEquals("BUY", fields.getString("side"));
+
+        final byte[] list = BusRecord.newBuilder().setKind(BusRecord.Kind.KIND_UPSERT).setKey("k")
+                .putFields("l", FieldValue.newBuilder().setListValue(ListValue.newBuilder()
+                        .addValues(FieldValue.newBuilder().setInt64Value(1).build())).build())
+                .build().toByteArray();
+        assertEquals("list field values are not supported over the bus",
+                assertThrows(IllegalArgumentException.class, () -> BusRecordCodec.decode(list)).getMessage());
+        final byte[] unset = BusRecord.newBuilder().setKind(BusRecord.Kind.KIND_UPSERT).setKey("k")
+                .putFields("u", FieldValue.getDefaultInstance())
+                .build().toByteArray();
+        assertEquals("FieldValue with no value set",
+                assertThrows(IllegalArgumentException.class, () -> BusRecordCodec.decode(unset)).getMessage());
     }
 
     /**

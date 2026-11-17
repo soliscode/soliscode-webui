@@ -1,10 +1,18 @@
 package com.soliscode.webui.transport.kafka;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -93,6 +101,60 @@ class KafkaLeaseTest {
                 assertFalse(leaseC.tryAcquireOrRenew(), "a late-joining member observes A's live tenure");
                 assertFalse(leaseC.isHeld());
             }
+        }
+    }
+
+    /**
+     * A handle outlives its manager: once the transport is closed, the handle neither acquires nor claims
+     * to hold, even though its tenure is still live in the log. Mutation: drop the closed check → the
+     * handle appends on a closed producer, reads its stale tenure back, and answers true.
+     */
+    @Test
+    void aHandleOfAClosedManagerNeitherAcquiresNorHolds() {
+        final SourceLease lease;
+        try (KafkaTransport a = transport()) {
+            lease = a.leaseManager().lease(SOURCE, "member-A");
+            assertTrue(lease.tryAcquireOrRenew(), "precondition: A holds while its transport is open");
+        }
+        assertFalse(lease.tryAcquireOrRenew(), "a closed manager's handle cannot renew");
+        assertFalse(lease.isHeld(), "and does not claim to hold");
+    }
+
+    /**
+     * Liveness is judged AFTER the read-back: a lease that has lapsed by the time the round trip returns is
+     * not reported held, though the member's own acquire was folded. Modelled with a wall clock that leaps
+     * past the TTL between the pre-send look and the post-read-back look. Mutation: report the pre-send
+     * judgement → true.
+     */
+    @Test
+    void aLeaseThatLapsesDuringTheReadBackIsNotReportedHeld() {
+        final AtomicInteger reads = new AtomicInteger();
+        final Clock leaping = new Clock() {
+            @Override
+            public ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(final ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                // The first read is the pre-send look; every later one is a TTL and more on.
+                final long skew = reads.getAndIncrement() == 0 ? 0L : 10 * TTL.toMillis();
+                return Instant.now().plusMillis(skew);
+            }
+        };
+        try (Admin admin = Admin.create(Map.<String, Object>of(
+                AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, KafkaTestBroker.bootstrapServers()));
+                KafkaLeaseManager manager = new KafkaLeaseManager(KafkaTestBroker.bootstrapServers(),
+                        namespace + ".swp.lock", TTL, leaping, admin)) {
+            final SourceLease lease = manager.lease(SOURCE, "member-A");
+            assertFalse(lease.tryAcquireOrRenew(), "a lease lapsed by the read-back is not held");
+            assertFalse(lease.isHeld());
+            assertEquals(2, reads.get(), "precondition: the clock was read before the send and after");
         }
     }
 

@@ -156,43 +156,62 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
             final int partitions = Objects.requireNonNull(admin.describeTopics(List.of(lockTopic)).allTopicNames()
                     .get().get(lockTopic), "describeTopics answers for the topic it was asked about")
                     .partitions().size();
-            if (partitions != 1) {
-                throw new IllegalStateException("lock topic " + lockTopic + " must have 1 partition, has "
-                        + partitions);
-            }
+            checkLockTopicPartitions(lockTopic, partitions);
             final ConfigResource resource = new ConfigResource(ConfigResource.Type.TOPIC, lockTopic);
             final Config config = Objects.requireNonNull(admin.describeConfigs(List.of(resource)).all().get()
                     .get(resource), "describeConfigs answers for the resource it was asked about");
-            final String cleanup = value(config, TopicConfig.CLEANUP_POLICY_CONFIG);
-            final Set<String> policies = cleanup == null ? Set.of()
-                    : Arrays.stream(cleanup.split(",")).map(String::trim).collect(Collectors.toSet());
-            // Must be delete-ONLY: any compaction (including `compact,delete`) can remove historical
-            // acquire/renew/release records the deterministic replay depends on.
-            if (policies.contains(TopicConfig.CLEANUP_POLICY_COMPACT) || !policies.contains(
-                    TopicConfig.CLEANUP_POLICY_DELETE)) {
-                throw new IllegalStateException("lock topic " + lockTopic
-                        + " must use delete-only retention (no compaction), is: " + cleanup);
-            }
-            final String tsType = value(config, TopicConfig.MESSAGE_TIMESTAMP_TYPE_CONFIG);
-            if (!"LogAppendTime".equals(tsType)) {
-                throw new IllegalStateException("lock topic " + lockTopic
-                        + " must use message.timestamp.type=LogAppendTime, is: " + tsType);
-            }
-            final long retentionMs = parseLong(value(config, TopicConfig.RETENTION_MS_CONFIG), -1L);
-            if (retentionMs >= 0 && retentionMs < 2 * ttlMillis) {
-                throw new IllegalStateException("lock topic " + lockTopic + " retention.ms=" + retentionMs
-                        + " is below the 2×TTL floor (" + (2 * ttlMillis) + ")");
-            }
-            final long retentionBytes = parseLong(value(config, TopicConfig.RETENTION_BYTES_CONFIG), -1L);
-            if (retentionBytes >= 0) {
-                throw new IllegalStateException("lock topic " + lockTopic + " has byte retention ("
-                        + retentionBytes + ") that could truncate below the time-retention invariant");
-            }
+            checkLockTopicConfig(lockTopic, config, ttlMillis);
         } catch (final ExecutionException e) {
             throw new IllegalStateException("could not verify lock topic " + lockTopic, e);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted verifying lock topic " + lockTopic, e);
+        }
+    }
+
+    /**
+     * The lock topic's first invariant, on its described partition count: one partition.
+     *
+     * @throws IllegalStateException when it has another count
+     */
+    static void checkLockTopicPartitions(final String lockTopic, final int partitions) {
+        if (partitions != 1) {
+            throw new IllegalStateException("lock topic " + lockTopic + " must have 1 partition, has "
+                    + partitions);
+        }
+    }
+
+    /**
+     * The lock topic's invariants on its described config: delete-only retention, {@code LogAppendTime},
+     * time retention of at least 2×TTL (or unbounded), and no byte retention.
+     *
+     * @throws IllegalStateException naming the first invariant the config breaks
+     */
+    static void checkLockTopicConfig(final String lockTopic, final Config config, final long ttlMillis) {
+        final String cleanup = value(config, TopicConfig.CLEANUP_POLICY_CONFIG);
+        final Set<String> policies = cleanup == null ? Set.of()
+                : Arrays.stream(cleanup.split(",")).map(String::trim).collect(Collectors.toSet());
+        // Must be delete-ONLY: any compaction (including `compact,delete`) can remove historical
+        // acquire/renew/release records the deterministic replay depends on.
+        if (policies.contains(TopicConfig.CLEANUP_POLICY_COMPACT) || !policies.contains(
+                TopicConfig.CLEANUP_POLICY_DELETE)) {
+            throw new IllegalStateException("lock topic " + lockTopic
+                    + " must use delete-only retention (no compaction), is: " + cleanup);
+        }
+        final String tsType = value(config, TopicConfig.MESSAGE_TIMESTAMP_TYPE_CONFIG);
+        if (!"LogAppendTime".equals(tsType)) {
+            throw new IllegalStateException("lock topic " + lockTopic
+                    + " must use message.timestamp.type=LogAppendTime, is: " + tsType);
+        }
+        final long retentionMs = parseLong(value(config, TopicConfig.RETENTION_MS_CONFIG), -1L);
+        if (retentionMs >= 0 && retentionMs < 2 * ttlMillis) {
+            throw new IllegalStateException("lock topic " + lockTopic + " retention.ms=" + retentionMs
+                    + " is below the 2×TTL floor (" + (2 * ttlMillis) + ")");
+        }
+        final long retentionBytes = parseLong(value(config, TopicConfig.RETENTION_BYTES_CONFIG), -1L);
+        if (retentionBytes >= 0) {
+            throw new IllegalStateException("lock topic " + lockTopic + " has byte retention ("
+                    + retentionBytes + ") that could truncate below the time-retention invariant");
         }
     }
 
