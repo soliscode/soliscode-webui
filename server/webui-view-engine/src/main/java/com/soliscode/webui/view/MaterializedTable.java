@@ -352,34 +352,12 @@ public final class MaterializedTable {
             }
             // Diff old(rows) → new(next), capturing prior values, BEFORE mutating rows — a reentrant read from
             // a view sink below must never observe a partially-updated table, so rows becomes final first.
-            final List<Change> diff = new ArrayList<>();
-            for (final Map.Entry<RecordKey, FieldMap> row : rows.entrySet()) {
-                if (!next.containsKey(row.getKey())) {
-                    diff.add(new Change(row.getKey(), row.getValue(), null)); // removed by the reseed
-                }
-            }
-            for (final Map.Entry<RecordKey, FieldMap> row : next.entrySet()) {
-                final FieldMap previous = rows.get(row.getKey());
-                if (previous == null || !previous.equals(row.getValue())) {
-                    diff.add(new Change(row.getKey(), previous, row.getValue())); // added or changed
-                }
-            }
+            final List<Change> diff = reseedDiff(next);
             // Make the new contents final under the monitor, THEN deliver the diff.
             rows.clear();
             rows.putAll(next);
             reseeding = null;
-            // Deliver the diff to each view as one bracketed batch, so its sink can hand the whole reseed to
-            // the conflation scheduler atomically (no partial frame). endBatch() runs even if a view throws.
-            for (final SubscriptionView view : views) {
-                view.beginBatch();
-                try {
-                    for (final Change change : diff) {
-                        view.onRowChange(change.key(), change.previous(), change.current());
-                    }
-                } finally {
-                    view.endBatch();
-                }
-            }
+            deliverToViews(diff);
             for (final Change change : diff) {
                 final RecordDelta delta = change.current() == null
                         ? new RecordDelta.Delete(change.key())
@@ -393,6 +371,41 @@ public final class MaterializedTable {
         }
         for (final Tap tap : toDrain) {
             tap.drain(); // outside the monitor — the whole diff was enqueued as one contiguous batch
+        }
+    }
+
+    /** The minimal old→new diff: every row the reseed removes, then every row it adds or changes. */
+    private List<Change> reseedDiff(final Map<RecordKey, FieldMap> next) {
+        final List<Change> diff = new ArrayList<>();
+        for (final Map.Entry<RecordKey, FieldMap> row : rows.entrySet()) {
+            if (!next.containsKey(row.getKey())) {
+                diff.add(new Change(row.getKey(), row.getValue(), null)); // removed by the reseed
+            }
+        }
+        for (final Map.Entry<RecordKey, FieldMap> row : next.entrySet()) {
+            final FieldMap previous = rows.get(row.getKey());
+            if (previous == null || !previous.equals(row.getValue())) {
+                diff.add(new Change(row.getKey(), previous, row.getValue())); // added or changed
+            }
+        }
+        return diff;
+    }
+
+    /**
+     * Deliver the diff to each view as one bracketed batch, so its sink can hand the whole reseed to the
+     * conflation scheduler atomically (no partial frame). endBatch() runs even if a view throws. Caller
+     * holds the monitor.
+     */
+    private void deliverToViews(final List<Change> diff) {
+        for (final SubscriptionView view : views) {
+            view.beginBatch();
+            try {
+                for (final Change change : diff) {
+                    view.onRowChange(change.key(), change.previous(), change.current());
+                }
+            } finally {
+                view.endBatch();
+            }
         }
     }
 

@@ -56,6 +56,36 @@ class MaterializedTableReseedTest {
         assertEquals(List.of("+a=10", "+c=30", "-b"), delivered());
     }
 
+    /**
+     * Every delta kind mutates the shadow as it would the live rows: a patch merges onto a buffered row
+     * and becomes the row of a key with none, a delete removes a buffered row, and a clear empties the
+     * shadow, so only what is buffered after it survives. Mutations: a patch that replaces rather than
+     * merges → {@code a} loses {@code m}; a delete or clear that is ignored → {@code b} or {@code x} survives.
+     */
+    @Test
+    void everyDeltaKindMutatesTheShadowAsItWouldTheRows() {
+        table.apply(up("old", 1));
+        final MaterializedTable.ReseedSession session = table.beginReseed();
+        table.apply(up("x", 9));
+        table.apply(new RecordDelta.Clear());                     // empties the shadow: x and old go
+        table.apply(new RecordDelta.Upsert(RecordKey.of("a"), FieldMap.builder().int64("n", 1).int64("m", 2).build()));
+        table.apply(new RecordDelta.Patch(RecordKey.of("a"), FieldMap.builder().int64("n", 5).build()));
+        table.apply(new RecordDelta.Patch(RecordKey.of("p"), FieldMap.builder().int64("n", 7).build()));
+        table.apply(up("b", 3));
+        table.apply(new RecordDelta.Delete(RecordKey.of("b")));
+        table.tap(received::add);
+        received.clear();
+
+        session.commit();
+
+        assertEquals(List.of("+a=5", "+p=7", "-old"), delivered());
+        final List<FieldMap> rows = new ArrayList<>();
+        table.tap(delta -> rows.add(((RecordDelta.Upsert) delta).fields()));
+        assertTrue(rows.contains(FieldMap.builder().int64("n", 5).int64("m", 2).build()),
+                "the patch merged onto the buffered row: " + rows);
+        assertEquals(2, rows.size(), "the shadow held exactly a and p");
+    }
+
     @Test
     void commitDeliversTheMinimalDiffSkippingUnchangedRows() {
         table.apply(up("a", 1));
