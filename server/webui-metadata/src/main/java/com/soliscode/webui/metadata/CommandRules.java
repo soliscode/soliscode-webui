@@ -167,50 +167,61 @@ public final class CommandRules {
         final String group = groupBySource.getOrDefault(command.path("source").asText(""), "");
         final Set<String> seen = new HashSet<>();
         for (int j = 0; j < refreshes.size(); j++) {
-            final JsonNode entry = refreshes.get(j);
-            final String ebase = rbase + "/" + j;
-            if (!entry.isTextual() || entry.asText().isBlank()) {
-                err.accept(ebase, "command '" + id + "' 'refreshes' entry must be a table id");
-                continue;
-            }
-            final String tableId = entry.asText();
-            if (!seen.add(tableId)) {
-                err.accept(ebase, "command '" + id + "' refreshes table '" + tableId + "' twice");
-                continue;
-            }
-            final JsonNode table = tables.get(tableId);
-            if (table == null) {
-                err.accept(ebase, "command '" + id + "' refreshes unknown table '" + tableId + "'");
-                continue;
-            }
-            final String type = table.path("type").asText("");
-            if ("virtual".equals(type)) {
-                err.accept(ebase, "command '" + id + "' refreshes virtual table '" + tableId
-                        + "', which has no materialisation of its own: name its source tables");
-                continue;
-            }
-            if (!"source".equals(type)) {
-                continue; // an unknown table type is the validator's own error
-            }
-            if (!DeclaredFeed.of(table).isPull()) {
-                err.accept(ebase, "command '" + id + "' refreshes table '" + tableId
-                        + "', whose mode is not 'snapshot': its source pushes it, so there is nothing to re-read");
-                continue;
-            }
-            final String tableSource = table.path("source").asText("");
-            if (group.isBlank() || !groupBySource.containsKey(tableSource)) {
-                continue; // a blank or unknown table source is the validator's own error
-            }
-            final String tableGroup = groupBySource.get(tableSource);
-            if (tableGroup.isBlank()) {
-                err.accept(ebase, "command '" + id + "' refreshes table '" + tableId + "', whose source '"
-                        + tableSource + "' has no adapter group, so it never starts on the host that executes "
-                        + "the command");
-            } else if (!group.equals(tableGroup)) {
-                err.accept(ebase, "command '" + id + "' refreshes table '" + tableId + "', whose source '"
-                        + tableSource + "' is in adapter group '" + tableGroup + "', not the command's '" + group
-                        + "': the re-read runs on the host that executes the command");
-            }
+            refresh(id, refreshes.get(j), rbase + "/" + j, group, seen, groupBySource, tables, err);
+        }
+    }
+
+    /** One {@code refreshes} entry: a distinct declared snapshot SOURCE table in the command's group. */
+    private static void refresh(final String id, final JsonNode entry, final String ebase, final String group,
+            final Set<String> seen, final Map<String, String> groupBySource, final Map<String, JsonNode> tables,
+            final BiConsumer<String, String> err) {
+        if (!entry.isTextual() || entry.asText().isBlank()) {
+            err.accept(ebase, "command '" + id + "' 'refreshes' entry must be a table id");
+            return;
+        }
+        final String tableId = entry.asText();
+        if (!seen.add(tableId)) {
+            err.accept(ebase, "command '" + id + "' refreshes table '" + tableId + "' twice");
+            return;
+        }
+        final JsonNode table = tables.get(tableId);
+        if (table == null) {
+            err.accept(ebase, "command '" + id + "' refreshes unknown table '" + tableId + "'");
+            return;
+        }
+        final String type = table.path("type").asText("");
+        if ("virtual".equals(type)) {
+            err.accept(ebase, "command '" + id + "' refreshes virtual table '" + tableId
+                    + "', which has no materialisation of its own: name its source tables");
+            return;
+        }
+        if (!"source".equals(type)) {
+            return; // an unknown table type is the validator's own error
+        }
+        if (!DeclaredFeed.of(table).isPull()) {
+            err.accept(ebase, "command '" + id + "' refreshes table '" + tableId
+                    + "', whose mode is not 'snapshot': its source pushes it, so there is nothing to re-read");
+            return;
+        }
+        refreshGroup(id, tableId, table.path("source").asText(""), ebase, group, groupBySource, err);
+    }
+
+    /** A refreshed table's source runs in the command's adapter group, where the re-read is executed. */
+    private static void refreshGroup(final String id, final String tableId, final String tableSource,
+            final String ebase, final String group, final Map<String, String> groupBySource,
+            final BiConsumer<String, String> err) {
+        if (group.isBlank() || !groupBySource.containsKey(tableSource)) {
+            return; // a blank or unknown table source is the validator's own error
+        }
+        final String tableGroup = groupBySource.get(tableSource);
+        if (tableGroup.isBlank()) {
+            err.accept(ebase, "command '" + id + "' refreshes table '" + tableId + "', whose source '"
+                    + tableSource + "' has no adapter group, so it never starts on the host that executes "
+                    + "the command");
+        } else if (!group.equals(tableGroup)) {
+            err.accept(ebase, "command '" + id + "' refreshes table '" + tableId + "', whose source '"
+                    + tableSource + "' is in adapter group '" + tableGroup + "', not the command's '" + group
+                    + "': the re-read runs on the host that executes the command");
         }
     }
 
@@ -266,24 +277,30 @@ public final class CommandRules {
         // A list param's elements are checked as its `items` type, with the list's own values and bounds
         // (CommandCatalog.compileParam).
         if ("enum".equals(scalar)) {
-            boolean any = false;
-            for (final JsonNode value : param.path("values")) {
-                any = true;
-                if (!value.isTextual()) {
-                    err.accept(base + "/values", "command '" + commandId + "' enum param '" + id
-                            + "' values must be strings");
-                    break;
-                }
-            }
-            if (!any) {
-                err.accept(base + "/values", "command '" + commandId + "' enum param '" + id
-                        + "' requires non-empty 'values'");
-            }
+            enumValues(commandId, id, param, base, err);
         }
         final BigDecimal minimum = bound(commandId, id, param, "minimum", scalar, base, err);
         final BigDecimal maximum = bound(commandId, id, param, "maximum", scalar, base, err);
         if (minimum != null && maximum != null && minimum.compareTo(maximum) > 0) {
             err.accept(base + "/minimum", "command '" + commandId + "' param '" + id + "' has minimum > maximum");
+        }
+    }
+
+    /** An enum param's (or an enum list's) {@code values}: non-empty, and every one a string. */
+    private static void enumValues(final String commandId, final String id, final JsonNode param, final String base,
+            final BiConsumer<String, String> err) {
+        boolean any = false;
+        for (final JsonNode value : param.path("values")) {
+            any = true;
+            if (!value.isTextual()) {
+                err.accept(base + "/values", "command '" + commandId + "' enum param '" + id
+                        + "' values must be strings");
+                break;
+            }
+        }
+        if (!any) {
+            err.accept(base + "/values", "command '" + commandId + "' enum param '" + id
+                    + "' requires non-empty 'values'");
         }
     }
 
