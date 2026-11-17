@@ -1,6 +1,8 @@
 # ADR-0053: audit events record the socket's source address, resolved by the container's forwarded-header policy
 
-**Status**: Accepted (design gate: 3 rounds, stand-in reviewer; Codex design review owed, #308)
+**Status**: Accepted (design gate: 3 rounds, stand-in reviewer; Codex design review owed, #308).
+Amended 2026-11-16 for #352: a `session.resume` row, and one address field on the session (see the
+amendment at the end).
 **Issue**: [#268](https://gitlab.com/soliscode/soliscode-webui/-/issues/268)
 **Amends**: [ADR-0044](adr-0044-auth-failures-counted-and-audited-per-window.md) (D6 adds sources to
 `auth.failure.window` and a second structure to the ledger); doc 09 §Audit (which says, since ADR-0044,
@@ -24,7 +26,7 @@ no column (`V1__audit_event.sql`). ADR-0044 amended doc 09 to say so, pending th
 | With the default `server.forward-headers-strategy` (`none`), `X-Forwarded-For` is ignored: `getRemoteAddr()` is the TCP peer. With `native`, Tomcat's `RemoteIpValve` (run before any filter) replaces it: `X-Forwarded-For: 203.0.113.9` from 127.0.0.1 gave `203.0.113.9`; `203.0.113.9, 198.51.100.7` gave `198.51.100.7` (the rightmost hop not in `internal-proxies`). | probe, both strategies |
 | Under `native`, the valve passes a junk value through **verbatim**: `X-Forwarded-For: <script>xxx…` (208 characters) became `getRemoteAddr()`. | probe |
 | Spring Boot sets the strategy to `native` **by itself** on a detected cloud platform, Kubernetes included (`CloudPlatform.KUBERNETES`, from `KUBERNETES_SERVICE_HOST`): `CloudPlatform.isUsingForwardHeaders()` is `true` unless a platform overrides it. The valve's default `internal-proxies` trusts every RFC 1918, CGNAT, IPv4 and IPv6 loopback and link-local, and IPv6 ULA peer, which in a pod network is every peer. | `javap -c CloudPlatform` (spring-boot 4.1.1: `isUsingForwardHeaders` is `iconst_1; ireturn`); Tomcat `RemoteIpValve` docs |
-| The server-originated, session-scoped audit writes are: `session.start` (`SwpEndpoint:527`), `session.end` (`:949`), `auth.refresh.rejected` (`:1040`), `subscription.revoked` (`SubscriptionRejects:65`, called from `ResumableSession` on a token refresh or a rebind), `subscription.refresh` (`ResumableSession:1659`) and `command.submit` (`CommandRouter:223, 255, 287`, from the `CommandContext` built at `SwpEndpoint:407`). Client `ACTION_LOG` rows are written at `SwpEndpoint:420`. `command.outcome` and `auth.failure.window` have no session. | `grep -rn "recordSession\|recordSubscriptionRevoked\|recordTokenRefreshRejected\|recordRefresh(\|recordActions(\|captureSubmission" server --include=*.java` |
+| The server-originated, session-scoped audit writes are: `session.start` (`SwpEndpoint:527`), `session.end` (`:949`), `auth.refresh.rejected` (`:1040`), `subscription.revoked` (`SubscriptionRejects:65`, called from `ResumableSession` on a token refresh or a rebind), `subscription.refresh` (`ResumableSession:1659`) and `command.submit` (`CommandRouter:223, 255, 287`, from the `CommandContext` built at `SwpEndpoint:407`). Client `ACTION_LOG` rows are written at `SwpEndpoint:420`. `command.outcome` and `auth.failure.window` have no session. | `grep -rn "recordSession\|recordSubscriptionRevoked\|recordTokenRefreshRejected\|recordRefresh(\|recordActions(\|captureSubmission" server --include='*.java'` |
 | A session outlives its socket: `ResumableSession.rebindAndReauthorize` binds a new socket on RESUME, and its revocation sweep runs after the new socket is bound. | `ResumableSession.java:370-420` |
 | A revocation is DECIDED under `lifecycleLock` and AUDITED after it is released (`rejects.unauthorized`, `ResumableSession:413` on rebind, `:503` in `reauthorizeNow`), which is why the roles are handed in as `decidedUnder` rather than re-read (`SubscriptionRejects:56-61`). `reauthorizeNow` decides nothing while detached (`if (closed \|\| !bound) return`, `:498`). | `sed -n 370,415p;480,505p ResumableSession.java` |
 | Spring Boot's third strategy, `framework`, installs Spring's `ForwardedHeaderFilter` at `HIGHEST_PRECEDENCE`, which takes the **leftmost** `X-Forwarded-For` value and has no trusted-proxy list. | `javap -c ForwardedHeaderUtils` (spring-web 7.0.9): `parseForwardedFor` → `getFirst("X-Forwarded-For")` → `getLeftMostValue` |
@@ -83,8 +85,9 @@ VARCHAR(64) DEFAULT '' NOT NULL`. `AuditEvent` gains `sourceIp`, after `sessionI
 **D5. Which rows carry it.** Every row written for a session carries the address of the socket the
 event belongs to:
 
-- `session.start`, `session.end`, `auth.refresh.rejected`, `command.submit` and client `ACTION_LOG`
-  rows: the socket the frame arrived on (the endpoint's own socket).
+- `session.start`, `session.resume` (since #352), `session.end`, `auth.refresh.rejected`,
+  `command.submit` and client `ACTION_LOG` rows: the socket the frame arrived on (the endpoint's own
+  socket).
 - `subscription.revoked`: the socket the revocation was **decided** for: the new socket on a rebind
   (its sweep runs while `this.socket` is null), the bound one on a token refresh or `reauthorizeNow`. It
   is read from that socket's own user property under the deciding `lifecycleLock`, and handed out with
@@ -94,8 +97,9 @@ event belongs to:
 
 - `command.outcome` and `auth.failure.window` carry `''`: no one socket.
 
-The session keeps no address field of its own: every read is `SourceAddress.of(socket)` on a socket
-already in hand.
+~~The session keeps no address field of its own: every read is `SourceAddress.of(socket)` on a socket
+already in hand.~~ Amended for #352: the session keeps one, `lastBoundAddress`, read only for
+`session.resume`'s `previousSourceIp`; see the amendment at the end.
 
 **D6. `auth.failure.window` counts its sources, with a structure an attacker cannot blind.** Each failure
 (both phases) is counted against its socket's address in a Space-Saving summary of 1024 counters: a new
@@ -187,23 +191,41 @@ say). It now writes its own row, so the move is explicit rather than inferred fr
 
 | Fact | Established by |
 |---|---|
-| The only successful-resume site is `SwpEndpoint.onHello`'s resume branch: `SessionManager.resume` returns non-null only after `ResumableSession.rebindAndReauthorize` returned true, and that is its only caller. A foreign, expired or torn-down token falls through to `create`, which writes `session.start`. | `grep -rn "rebindAndReauthorize(\|sessions().resume(" server --include=*.java` |
+| The only successful-resume site is `SwpEndpoint.onHello`'s resume branch: `SessionManager.resume` returns non-null only after `ResumableSession.rebindAndReauthorize` succeeded, and that is its only caller. A foreign, expired or torn-down token falls through to `create`, which writes `session.start`. | `grep -rn "rebindAndReauthorize(\|sessions().resume(" server --include=*.java` |
 | A resume normally arrives after the old socket closed: `detach` nulls `this.socket`, so the previous socket's address cannot be read from a socket in hand. A resume can also race a stale close, finding the old socket still bound (`rebindAndReauthorize`'s own comment). | `ResumableSession.detach`, `rebindAndReauthorize` |
 
 - **The row.** `session.resume`, INFO, on the sync (durable) path through the same `recordSecurityEvent`
   as `session.start`, so a sink failure degrades to async and counts `audit.session.fallback`. It carries
   the session's id, the resuming subject, the trusted app id, and as `source_ip` the NEW socket's address
   (D5: the socket the frame arrived on). `detail: {previousSourceIp}` is the address of the binding the
-  resume replaced. It is written after the rebind succeeds and before the RESUMED replay, as
-  `session.start` is written before the WELCOME. Best effort, like `session.start`: an audit failure does
-  not refuse the resume.
-- **The previous address, and D5's "no address field".** D5 said the session keeps no address field. It
-  now keeps one, `boundAddress`: the address of the socket last bound, set with the socket under
-  `lifecycleLock` by `bind` and `rebindAndReauthorize`, and NOT cleared by `detach`, since the detached
-  case is the common one. `rebindAndReauthorize` reads the old value and writes the new one in the same
-  critical section that swaps the socket, and hands the old one back. So each successful rebind names the
-  binding it replaced, even when two resumes for one token race (#237): the second's previous address is
-  the first's new one. Every other read stays `SourceAddress.of(socket)` on a socket in hand.
+  resume replaced. Best effort, like `session.start`: an audit failure does not refuse the resume.
+- **Where it is written: after the replay, not before.** `session.start` is written before the WELCOME,
+  where nothing can stream, since a new session has no subscriptions. A resumed session has: once
+  `rebindAndReauthorize` binds the new socket, a conflation flush can write a DELTA to it, and flushes
+  are held off only inside `resume()` (`conflation.excludingFlushes`). A DELTA sent in between goes out
+  ahead of RESUMED and is replayed again after it, and deltas are rank-based. That window exists today
+  for microseconds; a sync JDBC insert in it would stretch it to the audit sink's latency, seconds in a
+  pool stall. So the row is written after `resume()` returns, from the values already in hand. Being
+  best effort, it gates nothing, so writing it earlier would buy no durability.
+- **The previous address, and D5's "no address field".** The old socket has normally closed by the time
+  a resume arrives (`detach` nulls `this.socket`), so its address cannot be read from a socket in hand.
+  The session keeps one field, `lastBoundAddress`: the address of the socket last bound, set with the
+  socket under `lifecycleLock` by `bind` and `rebindAndReauthorize`, and NOT cleared by `detach`, since
+  the detached case is the common one. `rebindAndReauthorize` reads the old value and writes the new one
+  in the same critical section that swaps the socket. It is distinct from the existing `boundAddress()`
+  method, which reads `this.socket` and is `""` while detached; that method and its two callers (the
+  refresh and `reauthorizeNow` sweeps, both run while bound) are unchanged.
+- **The return shape.** `rebindAndReauthorize` returns `@Nullable String`: the replaced binding's
+  address, or `null` when the session was torn down concurrently (where it returned `false`). `""` is a
+  valid previous address (a socket the filter did not wrap), never the failure signal.
+  `SessionManager.resume` returns `@Nullable SessionManager.Resumed`, a record of the session and that
+  address; `null` still means fall back to `create`.
+- **Racing resumes (#237).** Because the read-and-replace is in the socket swap's critical section, the
+  rebinds form a chain: each one's `previousSourceIp` is the address the rebind before it bound. The
+  order is rebind order. Row order may differ: each row's timestamp is taken after the lock, so two
+  racing rows can carry timestamps the other way round, while the links stay correct. The atomicity is
+  structural: no socket test can place two rebinds inside one another, so the site says UNCOVERED; the
+  sequential chain is tested (below).
 - **Not a client action.** `session.resume` is not in `AuditGateway.CLIENT_ACTIONS` nor in
   `metadata/vectors/audit/action-ids-v1.json`, so a client that sends it in `ACTION_LOG` is recorded under
   `action.unknown`, like a forged `session.start`.
@@ -216,8 +238,11 @@ Verification, each with the mutation that breaks it:
 - The resume-from-a-second-address test records one `session.resume` row with `source_ip` the second
   address and `previousSourceIp` the first: return the new address as the previous one, or skip the
   write, and it fails.
-- A second resume names the first resume's address as its previous one, not the session's first: leave
-  `rebindAndReauthorize` without updating `boundAddress` and it fails.
+- A second resume, from a third address, names the first resume's address as its previous one, not the
+  session's first: leave `rebindAndReauthorize` without updating `lastBoundAddress` and it fails.
+- UNCOVERED, said at the site: that the write follows `resume()`. Placing a DELTA inside the window
+  would need a held sync write and a flush timed into it, and the endpoint has no seam for either; the
+  order is two adjacent statements, with the reason beside them.
 - A forged `session.resume` in `ACTION_LOG` is bucketed under `action.unknown`: add it to
   `CLIENT_ACTIONS` and it fails.
 - A failed resume (an unknown token) writes no `session.resume`, only `session.start`: write the row
