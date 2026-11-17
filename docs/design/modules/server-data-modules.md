@@ -66,7 +66,7 @@ Transport, plugin SPI, view engine, metadata, repository, audit, plugin host. La
   than the SPI's test-jar, because a test-jar carries no test-scoped dependencies — so handing JUnit to
   the kit's consumers meant putting it on the SPI's compile scope, where it reached every consumer of the
   SPI's main artifact (#213).
-- **Key packages**: `com.soliscode.webui.test.tck` — `AbstractDataSourcePluginTck`,
+- **Key packages**: `com.soliscode.webui.test.datasource` — `AbstractDataSourcePluginTck`,
   `AbstractActionPluginTck`, and the listener/callback doubles they drive. It was
   `com.soliscode.webui.datasource.spi.tck` until #355, which moved it into a test package for soliscode-parent
   0.1.9's architecture gate (ADR-0037's amendment).
