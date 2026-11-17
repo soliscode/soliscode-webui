@@ -107,40 +107,53 @@ final class UnlinkRules {
         final JsonNode consumes = linking.path("consumes");
         for (int j = 0; consumes.isArray() && j < consumes.size(); j++) {
             final JsonNode rule = consumes.get(j);
-            if (!rule.has("onUnlink")) {
-                continue;
-            }
-            final String rbase = base + "/linking/consumes/" + j + "/onUnlink";
-            final JsonNode value = rule.path("onUnlink");
-            if (!value.isTextual() || !(KEEP.equals(value.asText()) || CLEAR.equals(value.asText()))) {
-                err.accept(rbase, "onUnlink must be 'keep' or 'clear'");
-                continue;
-            }
-            if (!"resubscribe".equals(rule.path("reaction").asText(""))) {
-                err.accept(rbase, "onUnlink is valid only on a 'resubscribe' rule");
-                continue;
-            }
-            if (!KEEP.equals(value.asText())) {
-                continue;
-            }
-            if (!keepable) {
-                err.accept(rbase, "onUnlink 'keep' is valid only on a chart or pack view (a '" + type
-                        + "' view would hide the kept scope in its own filter)");
-                continue;
-            }
-            final Set<String> paths = keptPaths.computeIfAbsent(rule.path("type").asText(""),
-                    k -> new LinkedHashSet<>());
-            for (final JsonNode path : rule.path("fields")) {
-                if (!path.isTextual() || path.asText().isEmpty()) {
-                    continue; // LinkRules refuses an empty mapping
-                }
-                if (path.asText().getBytes(StandardCharsets.UTF_8).length > MAX_PATH_BYTES) {
-                    err.accept(rbase, "a kept rule's context path may be at most " + MAX_PATH_BYTES
-                            + " bytes: " + path.asText().substring(0, Math.min(32, path.asText().length())) + "…");
-                }
-                paths.add(path.asText());
+            if (rule.has("onUnlink")) {
+                consume(rule, base + "/linking/consumes/" + j + "/onUnlink", type, keepable, keptPaths, err);
             }
         }
+        checkKeptLimits(keptPaths, base, err);
+        if (!keptPaths.isEmpty()) {
+            keptViews[0]++;
+        }
+    }
+
+    /** A consume rule's {@code onUnlink}, recording a valid {@code keep} rule's paths in {@code keptPaths}. */
+    private static void consume(final JsonNode rule, final String rbase, final String type, final boolean keepable,
+            final Map<String, Set<String>> keptPaths, final BiConsumer<String, String> err) {
+        final JsonNode value = rule.path("onUnlink");
+        if (!value.isTextual() || !(KEEP.equals(value.asText()) || CLEAR.equals(value.asText()))) {
+            err.accept(rbase, "onUnlink must be 'keep' or 'clear'");
+            return;
+        }
+        if (!"resubscribe".equals(rule.path("reaction").asText(""))) {
+            err.accept(rbase, "onUnlink is valid only on a 'resubscribe' rule");
+            return;
+        }
+        if (!KEEP.equals(value.asText())) {
+            return;
+        }
+        if (!keepable) {
+            err.accept(rbase, "onUnlink 'keep' is valid only on a chart or pack view (a '" + type
+                    + "' view would hide the kept scope in its own filter)");
+            return;
+        }
+        final Set<String> paths = keptPaths.computeIfAbsent(rule.path("type").asText(""),
+                k -> new LinkedHashSet<>());
+        for (final JsonNode path : rule.path("fields")) {
+            if (!path.isTextual() || path.asText().isEmpty()) {
+                continue; // LinkRules refuses an empty mapping
+            }
+            if (path.asText().getBytes(StandardCharsets.UTF_8).length > MAX_PATH_BYTES) {
+                err.accept(rbase, "a kept rule's context path may be at most " + MAX_PATH_BYTES
+                        + " bytes: " + path.asText().substring(0, Math.min(32, path.asText().length())) + "…");
+            }
+            paths.add(path.asText());
+        }
+    }
+
+    /** The per-view bounds on what its kept rules may read: paths per context type, and types. */
+    private static void checkKeptLimits(final Map<String, Set<String>> keptPaths, final String base,
+            final BiConsumer<String, String> err) {
         for (final Map.Entry<String, Set<String>> entry : keptPaths.entrySet()) {
             if (entry.getValue().size() > MAX_PATHS_PER_TYPE) {
                 err.accept(base + "/linking/consumes", "a view's kept rules may read at most "
@@ -151,9 +164,6 @@ final class UnlinkRules {
         if (keptPaths.size() > MAX_TYPES_PER_VIEW) {
             err.accept(base + "/linking/consumes", "a view may keep at most " + MAX_TYPES_PER_VIEW
                     + " context types (it keeps " + keptPaths.size() + ")");
-        }
-        if (!keptPaths.isEmpty()) {
-            keptViews[0]++;
         }
     }
 }

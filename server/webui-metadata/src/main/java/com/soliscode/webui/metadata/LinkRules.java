@@ -46,66 +46,79 @@ final class LinkRules {
             return;
         }
         for (int i = 0; i < rules.size(); i++) {
-            final JsonNode rule = rules.get(i);
-            final String rbase = base + "/" + i;
-            final String type = rule.path("type").asText("");
-            if (type.isEmpty()) {
-                err.accept(rbase + "/type", "a linking rule requires a 'type'");
-            } else if (!type.startsWith("fdc3.") && !declaredContextTypes.contains(type)) {
-                err.accept(rbase + "/type", "unknown context type: " + type);
+            checkRule(rules.get(i), table, base + "/" + i, isEmit, view, declaredContextTypes, columns,
+                    knownReactions, err);
+        }
+    }
+
+    /** One linking rule: its context type, a consume's reaction, and its {@code fields} map. */
+    private static void checkRule(final JsonNode rule, final String table, final String rbase,
+            final boolean isEmit, final JsonNode view, final Set<String> declaredContextTypes,
+            final @Nullable Map<String, String> columns, final Set<String> knownReactions,
+            final BiConsumer<String, String> err) {
+        final String type = rule.path("type").asText("");
+        if (type.isEmpty()) {
+            err.accept(rbase + "/type", "a linking rule requires a 'type'");
+        } else if (!type.startsWith("fdc3.") && !declaredContextTypes.contains(type)) {
+            err.accept(rbase + "/type", "unknown context type: " + type);
+        }
+        final String reaction = rule.path("reaction").asText("");
+        if (!isEmit) {
+            if (!knownReactions.contains(reaction)) {
+                err.accept(rbase + "/reaction", "reaction must be one of " + knownReactions);
             }
-            final String reaction = rule.path("reaction").asText("");
-            if (!isEmit) {
-                if (!knownReactions.contains(reaction)) {
-                    err.accept(rbase + "/reaction", "reaction must be one of " + knownReactions);
-                }
-                ViewParams.checkReaction(view, reaction, rbase, knownReactions, err);
-            }
-            final JsonNode fields = rule.path("fields");
-            if (!fields.isObject() || fields.isEmpty()) {
-                err.accept(rbase + "/fields", "a linking rule requires a non-empty 'fields' map");
-                continue;
-            }
-            if (!isEmit && ViewParams.PARAMETER_REACTION.equals(reaction)) {
-                ViewParams.checkParamCoverage(view, fields, rbase, err);
-            }
-            // param ← context-path, not column ← context-path (see ViewParams.checkParamRef).
-            final boolean toParams = !isEmit && ViewParams.PARAMETER_REACTION.equals(reaction);
-            // emit maps context-path ← column (value is the column); consume maps column ←
-            // context-path (key is the column).
-            for (final Map.Entry<String, JsonNode> entry : fields.properties()) {
-                final String key = entry.getKey();
-                // Reject an unusable KEY (#76), the sibling of the empty-VALUE check below. For EMIT the
-                // key is a context PATH fed to setPath, which no-ops it when no dotted segment is
-                // non-empty ("", ".", ".."), silently dropping the field from the broadcast context. For
-                // CONSUME the key is a COLUMN; an empty one is only caught below for a STATIC table (as
-                // "column not found") and slips through for a virtual one, where it would become an
-                // empty filter/column target rather than being dropped — reject it either way.
-                if (isEmit ? isEmptyContextPath(key) : key.isEmpty()) {
-                    err.accept(rbase + "/fields", isEmit
-                            ? "an emit context-path key must have a non-empty segment"
-                            : "a consume column key must be a non-empty string");
-                    continue;
-                }
-                final String value = entry.getValue().asText("");
-                // Reject an empty mapping value — the client's lenient parse drops such an entry, so
-                // accepting it here would let a server-valid doc be silently altered at runtime.
-                if (value.isEmpty()) {
-                    err.accept(rbase + "/fields",
-                            "the mapping for '" + key + "' must be a non-empty string");
-                    continue;
-                }
-                if (toParams) {
-                    ViewParams.checkParamRef(view, key, rbase, err);
-                    continue;
-                }
-                // null columns ⇒ the table is virtual or unknown (no static schema) — skip existence.
-                final String column = isEmit ? value : key;
-                if (columns != null && !columns.containsKey(column)) {
-                    err.accept(rbase + "/fields",
-                            "column '" + column + "' not found on table '" + table + "'");
-                }
-            }
+            ViewParams.checkReaction(view, reaction, rbase, knownReactions, err);
+        }
+        final JsonNode fields = rule.path("fields");
+        if (!fields.isObject() || fields.isEmpty()) {
+            err.accept(rbase + "/fields", "a linking rule requires a non-empty 'fields' map");
+            return;
+        }
+        // param ← context-path, not column ← context-path (see ViewParams.checkParamRef).
+        final boolean toParams = !isEmit && ViewParams.PARAMETER_REACTION.equals(reaction);
+        if (toParams) {
+            ViewParams.checkParamCoverage(view, fields, rbase, err);
+        }
+        // emit maps context-path ← column (value is the column); consume maps column ←
+        // context-path (key is the column).
+        for (final Map.Entry<String, JsonNode> entry : fields.properties()) {
+            checkMapping(entry.getKey(), entry.getValue().asText(""), table, rbase, isEmit, toParams, view,
+                    columns, err);
+        }
+    }
+
+    /** One {@code fields} entry, {@code key → value}: both usable, and the column (or param) it names known. */
+    private static void checkMapping(final String key, final String value, final String table, final String rbase,
+            final boolean isEmit, final boolean toParams, final JsonNode view,
+            final @Nullable Map<String, String> columns, final BiConsumer<String, String> err) {
+        // Reject an unusable KEY (#76), the sibling of the empty-VALUE check below. For EMIT the
+        // key is a context PATH fed to setPath, which no-ops it when no dotted segment is
+        // non-empty ("", ".", ".."), silently dropping the field from the broadcast context. For
+        // CONSUME the key is a COLUMN; an empty one is only caught below for a STATIC table (as
+        // "column not found") and slips through for a virtual one, where it would become an
+        // empty filter/column target rather than being dropped — reject it either way.
+        if (isEmit ? isEmptyContextPath(key) : key.isEmpty()) {
+            err.accept(rbase + "/fields", isEmit
+                    ? "an emit context-path key must have a non-empty segment"
+                    : "a consume column key must be a non-empty string");
+            return;
+        }
+        // Reject an empty mapping value — the client's lenient parse drops such an entry, so
+        // accepting it here would let a server-valid doc be silently altered at runtime.
+        if (value.isEmpty()) {
+            err.accept(rbase + "/fields",
+                    "the mapping for '" + key + "' must be a non-empty string");
+            return;
+        }
+        if (toParams) {
+            ViewParams.checkParamRef(view, key, rbase, err);
+            return;
+        }
+        // null columns ⇒ the table is virtual or unknown (no static schema) — skip existence.
+        final String column = isEmit ? value : key;
+        if (columns != null && !columns.containsKey(column)) {
+            err.accept(rbase + "/fields",
+                    "column '" + column + "' not found on table '" + table + "'");
         }
     }
 
