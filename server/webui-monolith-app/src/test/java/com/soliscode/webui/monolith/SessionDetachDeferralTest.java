@@ -7,6 +7,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 
@@ -94,6 +95,8 @@ class SessionDetachDeferralTest {
             case "isOpen" -> open[0];
             case "getBasicRemote" -> remote;
             case "getId" -> "ws-test";
+            // Never null on a container's session; bind reads the source address from it (#352).
+            case "getUserProperties" -> Map.of();
             default -> null;
         });
         session.bind(socket[0], 0);
