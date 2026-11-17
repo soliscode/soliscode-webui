@@ -191,7 +191,7 @@ say). It now writes its own row, so the move is explicit rather than inferred fr
 
 | Fact | Established by |
 |---|---|
-| The only successful-resume site is `SwpEndpoint.onHello`'s resume branch: `SessionManager.resume` returns non-null only after `ResumableSession.rebindAndReauthorize` succeeded, and that is its only caller. A foreign, expired or torn-down token falls through to `create`, which writes `session.start`. | `grep -rn "rebindAndReauthorize(\|sessions().resume(" server --include='*.java'` |
+| The only successful-resume site is `SwpEndpoint.onHello`'s resume branch (`resumeSession`, since #358): `SessionManager.resume` returns non-null only after `ResumableSession.rebindAndReauthorize` succeeded, and that is its only caller. A foreign, expired or torn-down token falls through to `create`, which writes `session.start`. | `grep -rn "rebindAndReauthorize(\|sessions().resume(" server --include='*.java'` |
 | A resume normally arrives after the old socket closed: `detach` nulls `this.socket`, so the previous socket's address cannot be read from a socket in hand. A resume can also race a stale close, finding the old socket still bound (`rebindAndReauthorize`'s own comment). | `ResumableSession.detach`, `rebindAndReauthorize` |
 
 - **The row.** `session.resume`, INFO, on the sync (durable) path through the same `recordSecurityEvent`
