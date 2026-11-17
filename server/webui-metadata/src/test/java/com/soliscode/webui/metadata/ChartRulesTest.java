@@ -15,15 +15,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ChartRulesTest {
 
     private static List<MetadataError> validate(final String config) {
+        return validate("t", config);
+    }
+
+    /** The fixture document with its chart view bound to {@code table}, declared ({@code t}) or not. */
+    private static List<MetadataError> validate(final String table, final String config) {
         return new MetadataValidator().validate("""
                 { "metadataVersion": "1.30", "app": { "id": "a", "version": "1" },
                   "dataSources": [ { "id": "s1", "plugin": "p", "adapterGroup": "g" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s1", "key": ["k"],
                     "columns": [ { "id": "k", "type": "string" }, { "id": "x", "type": "timestamp" },
                                  { "id": "a", "type": "float64" }, { "id": "b", "type": "int64" } ] } ],
-                  "panels": [ { "id": "p", "title": "T", "view": { "type": "chart", "table": "t",
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "chart", "table": "%s",
                     "config": %s } } ] }
-                """.formatted(config));
+                """.formatted(table, config));
+    }
+
+    /** Each error as {@code path: message}, so a test pins both and their order. */
+    private static List<String> described(final List<MetadataError> errors) {
+        return errors.stream().map(e -> e.path() + ": " + e.message()).toList();
     }
 
     private static void assertOnly(final List<MetadataError> errors, final String path, final String message) {
@@ -177,5 +187,76 @@ class ChartRulesTest {
                     "/panels/0/view/config/" + chartType), errors.stream().map(MetadataError::path).toList(),
                     () -> String.valueOf(errors));
         }
+    }
+
+    @Test
+    void aGaugeReportsAnEmptyKeyValueAStringMaxAndAnUnknownColumnInOrder() {
+        assertEquals(List.of(
+                "/panels/0/view/config/gauge/keyValue: gauge requires a non-empty string 'keyValue'",
+                "/panels/0/view/config/gauge: gauge min/max must be numbers",
+                "/panels/0/view/config/gauge/column: unknown column: nope"),
+                described(validate("""
+                        { "chartType": "gauge", "gauge": { "keyValue": "", "column": "nope", "min": 0, "max": "9" } }
+                        """)));
+    }
+
+    @Test
+    void aGaugeOverAnUndeclaredTableIsToldOnlyThatTheTableIsUnknown() {
+        // No key[] and no schema for an undeclared table: the key and column rules skip, not misfire.
+        assertEquals(List.of("/panels/0/view/table: unknown table: nope"), described(validate("nope", """
+                { "chartType": "gauge", "gauge": { "keyValue": "AAPL", "column": "a" } }
+                """)));
+    }
+
+    @Test
+    void aPieRefusesANonStringValueAndAnUnknownCategory() {
+        assertEquals(List.of("/panels/0/view/config/pie/value: pie requires a string 'value'",
+                "/panels/0/view/config/pie/category: unknown column: nope"), described(validate("""
+                        { "chartType": "pie", "pie": { "category": "nope", "value": 3 } }
+                        """)));
+    }
+
+    @Test
+    void aPieRefusesANonStringCategoryWithoutLookingItUp() {
+        assertEquals(List.of("/panels/0/view/config/pie/category: pie requires a non-empty string 'category'"),
+                described(validate("""
+                        { "chartType": "pie", "pie": { "category": 5, "value": "a" } }
+                        """)));
+    }
+
+    @Test
+    void rangesOnACategoryAxisAreRefused() {
+        assertEquals(List.of("/panels/0/view/config/xAxis/ranges: xAxis.ranges is not supported on a 'category' axis"),
+                described(validate("""
+                        { "chartType": "bar", "xAxis": { "column": "b", "type": "category", "ranges": ["5m"] },
+                          "series": [ { "id": "s", "column": "a" } ] }
+                        """)));
+    }
+
+    @Test
+    void aValueAxisRangeMustBeAPositiveFiniteNumberAndAnUnparsedDefaultIsReportedOnce() {
+        // 1e400 parses to an infinite double. The default `range` is reported at its own path and then not
+        // again as a non-member of `ranges`: a span that does not parse has no membership to check.
+        assertEquals(List.of(
+                "/panels/0/view/config/xAxis/ranges/0: a 'value' axis range must be a positive number: 0",
+                "/panels/0/view/config/xAxis/ranges/1: a 'value' axis range must be a positive number: Infinity",
+                "/panels/0/view/config/xAxis/range: a 'value' axis range must be a positive number: -1"),
+                described(validate("""
+                        { "chartType": "line", "xAxis": { "column": "a", "type": "value",
+                          "ranges": [0, 1e400, 5], "range": -1 }, "series": [ { "id": "s", "column": "b" } ] }
+                        """)));
+    }
+
+    @Test
+    void aTimeAxisRangeMustBeADurationStringAndAnUnparsedDefaultIsReportedOnce() {
+        assertEquals(List.of(
+                "/panels/0/view/config/xAxis/ranges/0: a 'time' axis range must be a duration like '5m' "
+                        + "(<positive integer><s|m|h|d>): 5",
+                "/panels/0/view/config/xAxis/range: a 'time' axis range must be a duration like '5m' "
+                        + "(<positive integer><s|m|h|d>): bad"),
+                described(validate("""
+                        { "chartType": "line", "xAxis": { "column": "x", "ranges": [5, "1m"], "range": "bad" },
+                          "series": [ { "id": "s", "column": "a" } ] }
+                        """)));
     }
 }

@@ -3,6 +3,7 @@ package com.soliscode.webui.metadata;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 
 import org.jspecify.annotations.Nullable;
 
@@ -75,6 +76,18 @@ final class ColumnFormats {
     private static final Set<String> CURRENCY_SIGNS = Set.of("standard", "accounting");
     private static final Set<String> STYLES_DATE = Set.of("full", "long", "medium", "short");
     private static final Set<String> USE_GROUPING = Set.of("always", "auto", "min2");
+
+    /** The options whose value is one of a fixed set, each mapped to that set. */
+    private static final Map<String, Set<String>> ENUMERATED_OPTIONS = Map.of(
+            "style", STYLES,
+            "notation", NOTATIONS,
+            "compactDisplay", COMPACT_DISPLAYS,
+            "unitDisplay", UNIT_DISPLAYS,
+            "signDisplay", SIGN_DISPLAYS,
+            "currencySign", CURRENCY_SIGNS,
+            "roundingMode", ROUNDING_MODES,
+            "dateStyle", STYLES_DATE,
+            "timeStyle", STYLES_DATE);
 
     /**
      * The sanctioned ECMA-402 unit identifiers (Table: Single units).
@@ -173,6 +186,13 @@ final class ColumnFormats {
             return;
         }
 
+        checkPattern(column, format, pattern, currency, base, schema, err);
+    }
+
+    /** A pattern-form {@code format}: its grammar, the pattern in that grammar, and its currency. */
+    private static void checkPattern(final JsonNode column, final JsonNode format, final String pattern,
+            final @Nullable String currency, final String base, final @Nullable Map<String, String> schema,
+            final BiConsumer<String, String> err) {
         final String grammar = resolveGrammar(column, format, base, schema, err);
         if (grammar == null) {
             return; // already reported; nothing can be said about a pattern with no grammar
@@ -190,6 +210,12 @@ final class ColumnFormats {
                             + e.getMessage());
             return;
         }
+        checkCurrency(needsCurrency, currency, base, err);
+    }
+
+    /** The {@code currency} a pattern's {@code ¤} needs, or must not have without one. */
+    private static void checkCurrency(final boolean needsCurrency, final @Nullable String currency,
+            final String base, final BiConsumer<String, String> err) {
         // `¤` resolves against the VIEWER's locale when no code is given, so the same amount would
         // render as a different currency — and, in a currency with no minor unit, a different value —
         // per reader. The code is required rather than defaulted (ADR-0034 §6).
@@ -207,7 +233,6 @@ final class ColumnFormats {
             // code naming nothing on top of the "required" error already recorded above.
             err(err, base + "/format/currency", "not an ISO-4217 currency code: " + currency);
         }
-
     }
 
     /**
@@ -243,6 +268,12 @@ final class ColumnFormats {
             }
             return kind;
         }
+        return resolveDeclaredGrammar(column, kind, base, schema, err);
+    }
+
+    /** {@link #resolveGrammar} for a SOURCE table, whose declared column type answers the question. */
+    private static @Nullable String resolveDeclaredGrammar(final JsonNode column, final @Nullable String kind,
+            final String base, final Map<String, String> schema, final BiConsumer<String, String> err) {
         final String ref = column.path("ref").asText("");
         if (ref.isEmpty()) {
             err(err, base + "/ref", "a column declaring a 'format' requires a 'ref'");
@@ -304,29 +335,17 @@ final class ColumnFormats {
             return; // already reported
         }
         final boolean temporal = "time".equals(grammar);
-        final Set<String> allowed = temporal ? INTL_DATE_KEYS : INTL_NUMBER_KEYS;
         final @Nullable String type = schema == null ? null : schema.get(column.path("ref").asText(""));
         final var keys = intl.fieldNames();
         while (keys.hasNext()) {
-            final String key = keys.next();
-            if (INTL_EXTRA_KEYS.contains(key)) {
-                checkIntlExtra(intl, key, base, type, err);
-                continue;
-            }
-            if (!allowed.contains(key)) {
-                err(err, base + "/format/intl/" + key, "unknown " + (temporal ? "date" : "number")
-                        + " option: " + key + " (allowed: " + new java.util.TreeSet<>(allowed) + ")");
-                continue;
-            }
-            if ("decimal".equals(type) && INEXACT_ON_DECIMAL.contains(key)) {
-                err(err, base + "/format/intl/" + key, "'" + key + "' makes an exact value inexact"
-                        + " and is not allowed on a 'decimal' column; a column wanting a compact or"
-                        + " rescaled summary of an exact value wants a derived column, computed"
-                        + " where the value still is exact");
-                continue;
-            }
-            checkIntlValue(intl, key, base, err);
+            checkIntlKey(intl, keys.next(), temporal, type, base, err);
         }
+        checkIntlCombinations(intl, base, err);
+    }
+
+    /** The {@code intl} options that are each legal and illegal together, which {@code Intl} raises for. */
+    private static void checkIntlCombinations(final JsonNode intl, final String base,
+            final BiConsumer<String, String> err) {
         if ("unit".equals(intl.path("style").asText("")) && !intl.has("unit")) {
             err(err, base + "/format/intl", "style 'unit' requires a 'unit'");
         }
@@ -335,6 +354,32 @@ final class ColumnFormats {
         }
         checkPair(intl, "minimumFractionDigits", "maximumFractionDigits", base, err);
         checkPair(intl, "minimumSignificantDigits", "maximumSignificantDigits", base, err);
+    }
+
+    /**
+     * One {@code intl} option: one of ours, or allowed by the grammar and, on a {@code decimal}
+     * column, not one that makes the value inexact — and then a legal value for it.
+     */
+    private static void checkIntlKey(final JsonNode intl, final String key, final boolean temporal,
+            final @Nullable String type, final String base, final BiConsumer<String, String> err) {
+        if (INTL_EXTRA_KEYS.contains(key)) {
+            checkIntlExtra(intl, key, base, type, err);
+            return;
+        }
+        final Set<String> allowed = temporal ? INTL_DATE_KEYS : INTL_NUMBER_KEYS;
+        if (!allowed.contains(key)) {
+            err(err, base + "/format/intl/" + key, "unknown " + (temporal ? "date" : "number")
+                    + " option: " + key + " (allowed: " + new java.util.TreeSet<>(allowed) + ")");
+            return;
+        }
+        if ("decimal".equals(type) && INEXACT_ON_DECIMAL.contains(key)) {
+            err(err, base + "/format/intl/" + key, "'" + key + "' makes an exact value inexact"
+                    + " and is not allowed on a 'decimal' column; a column wanting a compact or"
+                    + " rescaled summary of an exact value wants a derived column, computed"
+                    + " where the value still is exact");
+            return;
+        }
+        checkIntlValue(intl, key, base, err);
     }
 
     /**
@@ -382,24 +427,21 @@ final class ColumnFormats {
             final BiConsumer<String, String> err) {
         final JsonNode value = intl.path(key);
         final String path = base + "/format/intl/" + key;
+        final Set<String> oneOf = ENUMERATED_OPTIONS.get(key);
+        if (oneOf != null) {
+            requireOneOf(value, oneOf, path, err);
+            return;
+        }
         switch (key) {
-            case "style" -> requireOneOf(value, STYLES, path, err);
-            case "notation" -> requireOneOf(value, NOTATIONS, path, err);
-            case "compactDisplay" -> requireOneOf(value, COMPACT_DISPLAYS, path, err);
-            case "unitDisplay" -> requireOneOf(value, UNIT_DISPLAYS, path, err);
-            case "signDisplay" -> requireOneOf(value, SIGN_DISPLAYS, path, err);
-            case "currencySign" -> requireOneOf(value, CURRENCY_SIGNS, path, err);
-            case "roundingMode" -> requireOneOf(value, ROUNDING_MODES, path, err);
-            case "dateStyle", "timeStyle" -> requireOneOf(value, STYLES_DATE, path, err);
             case "currency" -> {
-                if (!value.isTextual() || !isCurrencyCode(value.asText())) {
+                if (!isText(value, ColumnFormats::isCurrencyCode)) {
                     err(err, path, "not an ISO-4217 currency code: " + value.asText(""));
                 }
             }
             case "useGrouping" -> {
                 // `Intl` raises for any other string. "a boolean or a string" was too loose, and
                 // `useGrouping: "sometimes"` published clean and threw in a cell.
-                if (!value.isBoolean() && (!value.isTextual() || !USE_GROUPING.contains(value.asText()))) {
+                if (!value.isBoolean() && !isText(value, USE_GROUPING::contains)) {
                     err(err, path, "'useGrouping' is a boolean or one of "
                             + new java.util.TreeSet<>(USE_GROUPING));
                 }
@@ -414,12 +456,12 @@ final class ColumnFormats {
             case "minimumFractionDigits", "maximumFractionDigits" ->
                 requireIntegerIn(value, 0, 100, key, path, err);
             case "timeZone" -> {
-                if (!value.isTextual() || !isTimeZone(value.asText())) {
+                if (!isText(value, ColumnFormats::isTimeZone)) {
                     err(err, path, "not a known IANA time zone: " + value.asText(""));
                 }
             }
             case "unit" -> {
-                if (!value.isTextual() || !UNITS.contains(value.asText())) {
+                if (!isText(value, UNITS::contains)) {
                     err(err, path, "not a sanctioned ECMA-402 unit: " + value.asText(""));
                 }
             }
@@ -427,6 +469,11 @@ final class ColumnFormats {
                 // every allow-listed key is handled above
             }
         }
+    }
+
+    /** Whether {@code value} is a string {@code accepted} admits. */
+    private static boolean isText(final JsonNode value, final Predicate<String> accepted) {
+        return value.isTextual() && accepted.test(value.asText());
     }
 
     private static void requireIntegerIn(final JsonNode value, final int low, final int high,

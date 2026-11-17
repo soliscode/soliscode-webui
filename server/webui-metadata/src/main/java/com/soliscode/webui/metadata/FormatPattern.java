@@ -136,19 +136,10 @@ public final class FormatPattern {
         while (i < src.length()) {
             final char ch = src.charAt(i);
             if (ch == '\'') {
-                if (i + 1 < src.length() && src.charAt(i + 1) == '\'') {
-                    // An escaped apostrophe is affix CONTENT, and must be counted as such: the
-                    // pad-position rule measures what stands either side of the '*', and a literal
-                    // that does not count makes a mid-affix pad look like a leading one.
-                    content++;
-                    i += 2;
-                    continue;
-                }
-                final int close = src.indexOf('\'', i + 1);
-                if (close < 0) {
-                    throw new InvalidPatternException("unterminated quote in format pattern");
-                }
-                i = close + 1;
+                // A quoted run, or an escaped apostrophe, is affix CONTENT, and must be counted as such:
+                // the pad-position rule measures what stands either side of the '*', and a literal
+                // that does not count makes a mid-affix pad look like a leading one.
+                i = quotedEnd(src, i);
                 content++;
                 continue;
             }
@@ -157,8 +148,7 @@ public final class FormatPattern {
             // fraction-only pattern, not a literal dot followed by "0"). A '.' or ',' reached after
             // the number is therefore unreachable here, and the caller reports it: ICU's "unquoted
             // special character" for "0%.", and the reason a literal one is written "0'.'".
-            if (ch == '#' || ch == '@' || ch == ';' || ch == '.' || ch == ','
-                    || (ch >= '0' && ch <= '9')) {
+            if (endsAffix(ch)) {
                 break;
             }
             if (ch == '*') {
@@ -168,29 +158,15 @@ public final class FormatPattern {
                 if (pad != 0) {
                     throw new InvalidPatternException("at most one pad specifier ('*') per subpattern");
                 }
-                // `*'a'#0` quotes the pad character, so `*'#,##0.00` opens a quote that never closes.
-                if (src.charAt(i + 1) == '\'') {
-                    final int close = src.indexOf('\'', i + 2);
-                    if (close < 0) {
-                        throw new InvalidPatternException("unterminated quote after pad specifier '*'");
-                    }
-                    if (close - (i + 2) != 1) {
-                        throw new InvalidPatternException("a pad specifier takes exactly one character");
-                    }
-                    pad = src.charAt(i + 2);
-                    padAt = content;
-                    i = close + 1;
-                    continue;
-                }
-                pad = src.charAt(i + 1);
+                pad = padCharacter(src, i);
                 padAt = content;
-                i += 2;
+                i += src.charAt(i + 1) == '\'' ? 4 : 2; // `*'x'` or `*x`
                 continue;
             }
             if (ch == '¤') {
                 content++;
                 currency = true;
-                i += src.length() > i + 1 && src.charAt(i + 1) == '¤' ? 2 : 1;
+                i += currencyWidth(src, i);
                 continue;
             }
             content++;
@@ -200,6 +176,50 @@ public final class FormatPattern {
             throw new InvalidPatternException("a pad specifier '*' must begin or end its prefix or suffix");
         }
         return new Affix(i, currency, pad);
+    }
+
+    /**
+     * The index just past the quoted run that opens at {@code from}, or past {@code ''}, an escaped
+     * apostrophe.
+     */
+    private static int quotedEnd(final String src, final int from) {
+        if (from + 1 < src.length() && src.charAt(from + 1) == '\'') {
+            return from + 2;
+        }
+        final int close = src.indexOf('\'', from + 1);
+        if (close < 0) {
+            throw new InvalidPatternException("unterminated quote in format pattern");
+        }
+        return close + 1;
+    }
+
+    /** The width of the currency sign at {@code at}: a doubled {@code ¤¤} is consumed as one. */
+    private static int currencyWidth(final String src, final int at) {
+        return src.length() > at + 1 && src.charAt(at + 1) == '¤' ? 2 : 1;
+    }
+
+    /** Whether {@code ch} is one the NUMBER part is built from, which ends an affix (see readAffix). */
+    private static boolean endsAffix(final char ch) {
+        return ch == '#' || ch == '@' || ch == ';' || ch == '.' || ch == ',' || (ch >= '0' && ch <= '9');
+    }
+
+    /**
+     * The pad character of the {@code *} at {@code star}, which the caller has checked is followed by
+     * something. {@code *'a'#0} quotes the pad character, so {@code *'#,##0.00} opens a quote that never
+     * closes.
+     */
+    private static char padCharacter(final String src, final int star) {
+        if (src.charAt(star + 1) != '\'') {
+            return src.charAt(star + 1);
+        }
+        final int close = src.indexOf('\'', star + 2);
+        if (close < 0) {
+            throw new InvalidPatternException("unterminated quote after pad specifier '*'");
+        }
+        if (close - (star + 2) != 1) {
+            throw new InvalidPatternException("a pad specifier takes exactly one character");
+        }
+        return src.charAt(star + 2);
     }
 
     /**

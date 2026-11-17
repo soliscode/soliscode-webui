@@ -306,6 +306,16 @@ final class ViewParams {
             checkTableViewControls(view, base, tableColumns, version, err);
             return;
         }
+        checkRecordParams(params, base, table, columns, keys, tableColumns, err);
+    }
+
+    /**
+     * A record view's params: each scopes a distinct declared column, and together they scope every key
+     * column, which is what makes "exactly one row" true by construction.
+     */
+    private static void checkRecordParams(final JsonNode params, final String base, final String table,
+            final @Nullable Map<String, String> columns, final @Nullable List<String> keys,
+            final Map<String, Map<String, String>> tableColumns, final BiConsumer<String, String> err) {
         // A keyless table would satisfy "every key column is scoped" VACUOUSLY, which is the one way
         // this rule can pass while proving nothing.
         if (keys == null || keys.isEmpty()) {
@@ -317,30 +327,7 @@ final class ViewParams {
         }
         final Map<String, String> scopedBy = new HashMap<>(); // column -> the param scoping it
         for (final Map.Entry<String, JsonNode> entry : params.properties()) {
-            final String name = entry.getKey();
-            final String pbase = base + "/params/" + name;
-            if (name.isEmpty()) {
-                err.accept(base + "/params", "a param name must be a non-empty string");
-                continue;
-            }
-            final String scopes = entry.getValue().path("scopes").asText("");
-            if (scopes.isEmpty()) {
-                err.accept(pbase + "/scopes", "a param requires a 'scopes' column");
-                continue;
-            }
-            if (columns != null && !columns.containsKey(scopes)) {
-                err.accept(pbase + "/scopes",
-                        "column '" + scopes + "' not found on table '" + table + "'");
-                continue;
-            }
-            // Two params on one column compose to `col = a AND col = b` — an unsatisfiable filter, so
-            // the view would render its not-found state forever.
-            final String already = scopedBy.putIfAbsent(scopes, name);
-            if (already != null) {
-                err.accept(pbase + "/scopes",
-                        "column '" + scopes + "' is already scoped by param '" + already + "'");
-            }
-            checkControl(entry.getValue().path("control"), pbase + "/control", tableColumns, err);
+            recordParam(entry.getKey(), entry.getValue(), base, table, columns, scopedBy, tableColumns, err);
         }
         for (final String key : keys) {
             if (!scopedBy.containsKey(key)) {
@@ -348,6 +335,35 @@ final class ViewParams {
                         "a record view must scope every key column; '" + key + "' is unscoped");
             }
         }
+    }
+
+    /** One record-view param, recording the column it scopes in {@code scopedBy} (column → param). */
+    private static void recordParam(final String name, final JsonNode param, final String base, final String table,
+            final @Nullable Map<String, String> columns, final Map<String, String> scopedBy,
+            final Map<String, Map<String, String>> tableColumns, final BiConsumer<String, String> err) {
+        final String pbase = base + "/params/" + name;
+        if (name.isEmpty()) {
+            err.accept(base + "/params", "a param name must be a non-empty string");
+            return;
+        }
+        final String scopes = param.path("scopes").asText("");
+        if (scopes.isEmpty()) {
+            err.accept(pbase + "/scopes", "a param requires a 'scopes' column");
+            return;
+        }
+        if (columns != null && !columns.containsKey(scopes)) {
+            err.accept(pbase + "/scopes",
+                    "column '" + scopes + "' not found on table '" + table + "'");
+            return;
+        }
+        // Two params on one column compose to `col = a AND col = b` — an unsatisfiable filter, so
+        // the view would render its not-found state forever.
+        final String already = scopedBy.putIfAbsent(scopes, name);
+        if (already != null) {
+            err.accept(pbase + "/scopes",
+                    "column '" + scopes + "' is already scoped by param '" + already + "'");
+        }
+        checkControl(param.path("control"), pbase + "/control", tableColumns, err);
     }
 
     /**
@@ -384,6 +400,22 @@ final class ViewParams {
             err.accept(base + "/from/table", "unknown table: " + table);
             return;
         }
+        checkChoiceColumns(from, base, table, columns, err);
+        checkChoiceOrder(from.path("orderBy"), base, table, columns, err);
+        final JsonNode limit = from.path("limit");
+        // `canConvertToInt` BEFORE the range compare: `isIntegralNumber` is true of a BigInteger, and
+        // `asInt()` narrows it — so `1e20` arrives as some small int and can land inside the bound
+        // that exists to keep a UI control from opening an unbounded subscription.
+        if (!limit.isIntegralNumber() || !limit.canConvertToInt()
+                || limit.asInt() < 1 || limit.asInt() > MAX_CHOICES) {
+            err.accept(base + "/from/limit",
+                    "a choice source requires an integer 'limit' in 1.." + MAX_CHOICES);
+        }
+    }
+
+    /** A choice source's {@code value} and {@code label}: each names a column of the choice table. */
+    private static void checkChoiceColumns(final JsonNode from, final String base, final String table,
+            final @Nullable Map<String, String> columns, final BiConsumer<String, String> err) {
         for (final String field : new String[] {"value", "label"}) {
             final String column = from.path(field).asText("");
             if (column.isEmpty()) {
@@ -393,7 +425,11 @@ final class ViewParams {
                         "column '" + column + "' not found on table '" + table + "'");
             }
         }
-        final JsonNode orderBy = from.path("orderBy");
+    }
+
+    /** A choice source's {@code orderBy}: a declared column and an explicit direction (see checkControl). */
+    private static void checkChoiceOrder(final JsonNode orderBy, final String base, final String table,
+            final @Nullable Map<String, String> columns, final BiConsumer<String, String> err) {
         final String orderColumn = orderBy.path("column").asText("");
         if (!orderBy.isObject() || orderColumn.isEmpty()) {
             err.accept(base + "/from/orderBy", "a choice source requires an 'orderBy' {column, direction}");
@@ -410,15 +446,6 @@ final class ViewParams {
                     || (!"asc".equals(direction.asText()) && !"desc".equals(direction.asText()))) {
                 err.accept(base + "/from/orderBy/direction", "direction must be 'asc' or 'desc'");
             }
-        }
-        final JsonNode limit = from.path("limit");
-        // `canConvertToInt` BEFORE the range compare: `isIntegralNumber` is true of a BigInteger, and
-        // `asInt()` narrows it — so `1e20` arrives as some small int and can land inside the bound
-        // that exists to keep a UI control from opening an unbounded subscription.
-        if (!limit.isIntegralNumber() || !limit.canConvertToInt()
-                || limit.asInt() < 1 || limit.asInt() > MAX_CHOICES) {
-            err.accept(base + "/from/limit",
-                    "a choice source requires an integer 'limit' in 1.." + MAX_CHOICES);
         }
     }
 

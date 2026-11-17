@@ -1034,45 +1034,54 @@ public final class MetadataValidator {
             }
             for (final Map.Entry<String, List<String>> known : KNOWN_DIALOGS.entrySet()) {
                 final JsonNode node = dialogs.path(known.getKey());
-                if (node.isMissingNode() || node.isNull()) {
-                    continue;
-                }
-                final String base = "/dialogs/" + known.getKey();
-                if (!node.isObject()) {
-                    err(base, "a dialogs entry must be an object");
-                    continue;
-                }
-                final List<String> ceiling = known.getValue();
-                final JsonNode presentations = node.path("presentations");
-                final List<String> allowed = new ArrayList<>();
-                if (!presentations.isMissingNode()) {
-                    if (!presentations.isArray() || presentations.isEmpty()) {
-                        err(base + "/presentations", "presentations must be a non-empty array");
-                    } else {
-                        for (int i = 0; i < presentations.size(); i++) {
-                            final String p = presentations.get(i).asText("");
-                            if (!ceiling.contains(p)) {
-                                err(base + "/presentations/" + i, "'" + p
-                                        + "' is not in this dialog's ceiling " + ceiling);
-                            } else {
-                                allowed.add(p);
-                            }
-                        }
-                        if (!allowed.isEmpty() && allowed.stream().allMatch("window"::equals)) {
-                            err(base + "/presentations",
-                                    "presentations needs at least one non-window entry");
-                        }
-                    }
-                }
-                final JsonNode dflt = node.path("default");
-                if (!dflt.isMissingNode()) {
-                    final List<String> in = allowed.isEmpty() ? ceiling : allowed;
-                    if (!in.contains(dflt.asText(""))) {
-                        err(base + "/default", "default '" + dflt.asText("")
-                                + "' is not among the allowed presentations " + in);
-                    }
+                if (!node.isMissingNode() && !node.isNull()) {
+                    validateDialog(node, "/dialogs/" + known.getKey(), known.getValue());
                 }
             }
+        }
+
+        /** One known dialog's entry: its {@code presentations} within {@code ceiling}, and its default. */
+        private void validateDialog(final JsonNode node, final String base, final List<String> ceiling) {
+            if (!node.isObject()) {
+                err(base, "a dialogs entry must be an object");
+                return;
+            }
+            final List<String> allowed = allowedPresentations(node.path("presentations"), base, ceiling);
+            final JsonNode dflt = node.path("default");
+            if (!dflt.isMissingNode()) {
+                final List<String> in = allowed.isEmpty() ? ceiling : allowed;
+                if (!in.contains(dflt.asText(""))) {
+                    err(base + "/default", "default '" + dflt.asText("")
+                            + "' is not among the allowed presentations " + in);
+                }
+            }
+        }
+
+        /** The declared presentations that are in {@code ceiling}; empty when none are declared or none are. */
+        private List<String> allowedPresentations(final JsonNode presentations, final String base,
+                final List<String> ceiling) {
+            final List<String> allowed = new ArrayList<>();
+            if (presentations.isMissingNode()) {
+                return allowed;
+            }
+            if (!presentations.isArray() || presentations.isEmpty()) {
+                err(base + "/presentations", "presentations must be a non-empty array");
+                return allowed;
+            }
+            for (int i = 0; i < presentations.size(); i++) {
+                final String p = presentations.get(i).asText("");
+                if (!ceiling.contains(p)) {
+                    err(base + "/presentations/" + i, "'" + p
+                            + "' is not in this dialog's ceiling " + ceiling);
+                } else {
+                    allowed.add(p);
+                }
+            }
+            if (!allowed.isEmpty() && allowed.stream().allMatch("window"::equals)) {
+                err(base + "/presentations",
+                        "presentations needs at least one non-window entry");
+            }
+            return allowed;
         }
 
         /**
@@ -1232,27 +1241,30 @@ public final class MetadataValidator {
                     }
                     validateBulkMode(target, base, ref);
                 }
-                case "intent" -> {
-                    // An intent must be handled by SOME panel (`panels[].intents`, #69) — else the client
-                    // would raise it and find no handler; a typo now fails publish instead of
-                    // accept-then-silently-drop. Handlers are collected in the first pass, so a handler in a
-                    // LATER panel still resolves.
-                    if (!handledIntents.contains(ref)) {
-                        err(base + "/intent", "unknown intent (no panel handles it): " + ref);
-                    }
-                    // An optional FDC3 `context` must be a JSON object with a non-empty string `type` — the
-                    // interpreter's intentTarget drops the action otherwise, so it must not publish.
-                    if (target.has("context")) {
-                        final JsonNode context = target.path("context");
-                        if (!context.isObject()) {
-                            err(base + "/context", "intent context must be a JSON object");
-                        } else if (!context.path("type").isTextual()
-                                || context.path("type").asText().isBlank()) {
-                            err(base + "/context/type", "intent context requires a non-empty string 'type'");
-                        }
-                    }
-                }
+                case "intent" -> validateIntentTarget(target, base, ref);
                 default -> { /* unreachable: ACTION_TARGET_KEYS is exhaustive over the switch */ }
+            }
+        }
+
+        /** An {@code intent} action target: some panel must handle it, and its context must be well formed. */
+        private void validateIntentTarget(final JsonNode target, final String base, final String ref) {
+            // An intent must be handled by SOME panel (`panels[].intents`, #69) — else the client
+            // would raise it and find no handler; a typo now fails publish instead of
+            // accept-then-silently-drop. Handlers are collected in the first pass, so a handler in a
+            // LATER panel still resolves.
+            if (!handledIntents.contains(ref)) {
+                err(base + "/intent", "unknown intent (no panel handles it): " + ref);
+            }
+            // An optional FDC3 `context` must be a JSON object with a non-empty string `type` — the
+            // interpreter's intentTarget drops the action otherwise, so it must not publish.
+            if (target.has("context")) {
+                final JsonNode context = target.path("context");
+                if (!context.isObject()) {
+                    err(base + "/context", "intent context must be a JSON object");
+                } else if (!context.path("type").isTextual()
+                        || context.path("type").asText().isBlank()) {
+                    err(base + "/context/type", "intent context requires a non-empty string 'type'");
+                }
             }
         }
 

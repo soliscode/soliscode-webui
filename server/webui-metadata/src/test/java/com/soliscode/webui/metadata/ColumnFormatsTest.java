@@ -18,6 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class ColumnFormatsTest {
 
+    /** The error path of an {@code intl} option on the fixture's one formatted column. */
+    private static final String INTL = "/panels/0/view/config/columns/0/format/intl/";
+
     private final MetadataValidator validator = new MetadataValidator();
 
     /** A one-panel document whose grid column carries {@code format}, at {@code version}. */
@@ -368,5 +371,69 @@ final class ColumnFormatsTest {
         final List<MetadataError> errors = errorsFor(doc("1.13", "cpu", "\"0.0'%\""));
         assertEquals(1, errors.size(), "expected exactly one error: " + errors);
         assertEquals("/panels/0/view/config/columns/0/format", errors.get(0).path());
+    }
+
+    /** Each error of {@code json} as {@code path: message}, pinning both and their order. */
+    private List<String> described(final String json) {
+        return errorsFor(json).stream().map(e -> e.path() + ": " + e.message()).toList();
+    }
+
+    @Test
+    void anEnumeratedIntlOptionOutsideItsSetIsRefusedPerKey() {
+        assertEquals(List.of(
+                INTL + "signDisplay: must be one of [always, auto, exceptZero, negative, never]: sometimes",
+                INTL + "currencySign: must be one of [accounting, standard]: loud",
+                INTL + "roundingMode: must be one of [ceil, expand, floor, halfCeil, halfEven, halfExpand, "
+                        + "halfFloor, halfTrunc, trunc]: up"),
+                described(doc("1.13", "cpu", "{ \"intl\": { \"signDisplay\": \"sometimes\","
+                        + " \"currencySign\": \"loud\", \"roundingMode\": \"up\" } }")));
+    }
+
+    @Test
+    void aNonStringCurrencyUnitOrTimeZoneIsRefused() {
+        assertEquals(List.of(INTL + "currency: not an ISO-4217 currency code: 5"),
+                described(doc("1.13", "cpu", "{ \"intl\": { \"style\": \"currency\", \"currency\": 5 } }")));
+        assertEquals(List.of(INTL + "unit: not a sanctioned ECMA-402 unit: 5"),
+                described(doc("1.13", "cpu", "{ \"intl\": { \"style\": \"unit\", \"unit\": 5 } }")));
+        assertEquals(List.of(INTL + "timeZone: not a known IANA time zone: 5"),
+                described(doc("1.13", "when", "{ \"intl\": { \"timeZone\": 5 } }")));
+    }
+
+    @Test
+    void aKnownCurrencyUnitAndTimeZoneAreAccepted() {
+        accepts(doc("1.13", "cpu", "{ \"intl\": { \"style\": \"currency\", \"currency\": \"EUR\" } }"));
+        accepts(doc("1.13", "cpu", "{ \"intl\": { \"style\": \"unit\", \"unit\": \"byte\" } }"));
+        accepts(doc("1.13", "when", "{ \"intl\": { \"timeZone\": \"Europe/London\" } }"));
+    }
+
+    @Test
+    void useGroupingIsABooleanOrOneOfItsStrings() {
+        accepts(doc("1.13", "cpu", "{ \"intl\": { \"useGrouping\": false } }"));
+        accepts(doc("1.13", "cpu", "{ \"intl\": { \"useGrouping\": \"min2\" } }"));
+        assertEquals(List.of(INTL + "useGrouping: 'useGrouping' is a boolean or one of [always, auto, min2]"),
+                described(doc("1.13", "cpu", "{ \"intl\": { \"useGrouping\": 2 } }")));
+    }
+
+    @Test
+    void aNonNumericScaleIsRefused() {
+        assertEquals(List.of(INTL + "scale: 'scale' is a number"),
+                described(doc("1.13", "cpu", "{ \"intl\": { \"scale\": \"1000\" } }")));
+    }
+
+    @Test
+    void anIntlFormatWithNoGrammarStopsAtTheRef() {
+        // An unresolved ref leaves no grammar to check the options against, so the bogus option is not
+        // also reported. Mutation: drop the `grammar == null` return → 'unknown number option: bogus' too.
+        assertEquals(List.of("/panels/0/view/config/columns/0/ref: a column declaring a 'format' must reference "
+                + "a declared column: nope"),
+                described(doc("1.13", "nope", "{ \"intl\": { \"bogus\": 1 } }")));
+    }
+
+    @Test
+    void anEmptyOrNonObjectIntlIsRefused() {
+        for (final String intl : List.of("{}", "5")) {
+            assertEquals(List.of("/panels/0/view/config/columns/0/format/intl: 'intl' requires a non-empty "
+                    + "object of options"), described(doc("1.13", "cpu", "{ \"intl\": " + intl + " }")));
+        }
     }
 }
