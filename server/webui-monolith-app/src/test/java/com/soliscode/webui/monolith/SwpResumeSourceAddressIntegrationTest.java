@@ -29,6 +29,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.generated.v1.Hello;
@@ -40,6 +41,7 @@ import com.soliscode.webui.protocol.generated.v1.Viewport;
 import com.soliscode.webui.protocol.generated.v1.Welcome;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
@@ -178,5 +180,94 @@ class SwpResumeSourceAddressIntegrationTest {
         assertEquals(List.of("192.0.2.2"), jdbc.queryForList(
                 "SELECT source_ip FROM audit_event WHERE action = 'subscription.revoked' AND session_id = ?",
                 String.class, welcome.getSessionId()));
+    }
+
+    private SwpFrame hello(final Session socket, final BlockingQueue<SwpFrame> inbox, final String resumeToken,
+            final MsgType expected) throws Exception {
+        final Hello.Builder hello = Hello.newBuilder().setToken(token(List.of("trader")))
+                .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2));
+        if (!resumeToken.isEmpty()) {
+            hello.setResume(Resume.newBuilder().setSessionToken(resumeToken).setControlSeq(0));
+        }
+        send(socket, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, hello.build()));
+        final SwpFrame reply = await(inbox, expected);
+        assertNotNull(reply, "no " + expected);
+        return reply;
+    }
+
+    /**
+     * The session.resume rows for a session, as {@code source_ip <- previousSourceIp}, sorted, polled for
+     * {@code n}. Sorted because the claim is the chain, and {@code id} is not insertion order.
+     */
+    private static List<String> resumeRows(final JdbcTemplate jdbc, final String sessionId, final int n)
+            throws Exception {
+        // Written after the RESUMED replay (#352), so it can land just after the client sees RESUMED.
+        final String sql = "SELECT source_ip, detail_json FROM audit_event WHERE action = 'session.resume' "
+                + "AND session_id = ?";
+        final long deadline = System.nanoTime() + 5_000_000_000L;
+        List<Map<String, Object>> rows = jdbc.queryForList(sql, sessionId);
+        while (rows.size() < n && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+            rows = jdbc.queryForList(sql, sessionId);
+        }
+        final ObjectMapper mapper = new ObjectMapper();
+        final List<String> out = new java.util.ArrayList<>();
+        for (final Map<String, Object> row : rows) {
+            out.add(row.get("source_ip") + " <- "
+                    + mapper.readTree((String) row.get("detail_json")).get("previousSourceIp").asText());
+        }
+        out.sort(null);
+        return out;
+    }
+
+    /**
+     * Each successful resume writes one session.resume row: its source_ip the new socket's address, its
+     * previousSourceIp the address of the binding it replaced (#352). The second resume names the FIRST
+     * RESUME's address, not the session's first: a session that kept only its creation address, or
+     * returned the new address as the old one, fails here.
+     */
+    @Test
+    void eachResumeRecordsTheNewAddressAndTheBindingItReplaced() throws Exception {
+        final BlockingQueue<SwpFrame> first = new LinkedBlockingQueue<>();
+        final Session firstSocket = connect("192.0.2.11", first);
+        final Welcome welcome;
+        try {
+            welcome = (Welcome) hello(firstSocket, first, "", MsgType.MSG_TYPE_WELCOME).payload();
+        } finally {
+            firstSocket.close();
+        }
+        for (final String from : List.of("192.0.2.12", "192.0.2.13")) {
+            final BlockingQueue<SwpFrame> inbox = new LinkedBlockingQueue<>();
+            final Session socket = connect(from, inbox);
+            try {
+                hello(socket, inbox, welcome.getResumeToken(), MsgType.MSG_TYPE_RESUMED);
+            } finally {
+                socket.close();
+            }
+        }
+
+        assertEquals(List.of("192.0.2.12 <- 192.0.2.11", "192.0.2.13 <- 192.0.2.12"),
+                resumeRows(new JdbcTemplate(dataSource), welcome.getSessionId(), 2));
+    }
+
+    /** A resume that names no retained session falls through to a fresh one: session.start, no resume row. */
+    @Test
+    void aFailedResumeWritesASessionStartAndNoResumeRow() throws Exception {
+        final BlockingQueue<SwpFrame> inbox = new LinkedBlockingQueue<>();
+        final Session socket = connect("192.0.2.21", inbox);
+        final Welcome welcome;
+        try {
+            welcome = (Welcome) hello(socket, inbox, "no-such-token", MsgType.MSG_TYPE_WELCOME).payload();
+        } finally {
+            socket.close();
+        }
+        final JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        assertNotEquals("", welcome.getSessionId(), "a fresh session");
+        assertEquals("192.0.2.21", jdbc.queryForObject(
+                "SELECT source_ip FROM audit_event WHERE action = 'session.start' AND session_id = ?",
+                String.class, welcome.getSessionId()));
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'session.resume' AND session_id = ?",
+                Integer.class, welcome.getSessionId()));
     }
 }

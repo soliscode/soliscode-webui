@@ -145,11 +145,20 @@ public final class SessionManager {
     }
 
     /**
+     * A session a reconnect rebound, with the address of the binding it replaced.
+     *
+     * @param session the rebound session
+     * @param previousAddress the replaced binding's source address; {@code ""} when that socket had none
+     */
+    record Resumed(ResumableSession session, String previousAddress) {
+    }
+
+    /**
      * Rebinds an existing session for a reconnect, or null if the token is unknown/expired or the
      * resuming principal is a different subject (no cross-user hijack). The caller then drives
      * {@link ResumableSession#resume}; a null return means fall back to {@link #create}.
      */
-    @Nullable ResumableSession resume(final String token, final Session socket, final AuthPrincipal principal,
+    @Nullable Resumed resume(final String token, final Session socket, final AuthPrincipal principal,
             final int negotiatedMinor) {
         final ResumableSession session = byToken.get(token);
         if (session == null || !session.subject().equals(principal.subject())) {
@@ -159,16 +168,17 @@ public final class SessionManager {
         // subscription while still detached, THEN binds the socket, THEN rejects them (#100) — so a
         // downgraded reconnect leaks no delta during the rebind and the forbidden sub is neither replayed
         // from the resume buffer nor listed CONTINUOUS in the RESUMED the caller then drives. rebind is
-        // serialized with retention teardown; false means it was torn down concurrently (start fresh).
+        // serialized with retention teardown; null means it was torn down concurrently (start fresh).
         // Claims travel with the roles, and for the same reason: a token presented at RESUME may
         // carry a different desk than the one the detached subscriptions were scoped by, and
         // `resume()` replays them right after this (#197).
-        if (!session.rebindAndReauthorize(socket, principal.roles(), principal.claims(),
-                negotiatedMinor)) {
+        final String previousAddress = session.rebindAndReauthorize(socket, principal.roles(),
+                principal.claims(), negotiatedMinor);
+        if (previousAddress == null) {
             return null;
         }
         LOG.info("SWP session resumed: session={}", session.sessionId());
-        return session;
+        return new Resumed(session, previousAddress);
     }
 
     /** Socket closed: detach and schedule teardown after the retention window, unless rebound first. */

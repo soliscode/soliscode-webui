@@ -109,10 +109,12 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
   Server-originated audit events (auth, authorization denials, command routing with outcome,
   metadata publishes, rate-limit hits) join the same stream.
 - **Session lifecycle is server-originated, not client-reported.** `session.start` is written on the
-  authenticated handshake and `session.end` on BYE (`detail: {reason}`), both on the **sync/durable**
-  path. They are deliberately NOT client actions: a client-reported login is recorded *before* a session
-  exists (so there is no subject to attribute it to) and rides the lowest-priority telemetry lane, which
-  the login redirect — or the tab close that follows a logout — tears down before it can flush.
+  authenticated handshake, `session.resume` after a successful RESUME's replay
+  (`detail: {previousSourceIp}`, its `source_ip` the new socket's; ADR-0053, as amended for #352) and
+  `session.end` on BYE (`detail: {reason}`), all on the **sync/durable** path. They are deliberately
+  NOT client actions: a client-reported login is recorded *before* a session exists (so there is no
+  subject to attribute it to) and rides the lowest-priority telemetry lane, which the login redirect —
+  or the tab close that follows a logout — tears down before it can flush.
 - **Auth failures (ADR-0044).** `auth.failure.window` is written once per window in which any auth failure (HELLO or
   refresh) was counted:
   severity WARNING, with no identity (there is none before authentication) and
@@ -123,7 +125,7 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
   `detail: {reason}`. Both go on the sync path; `audit.session.fallback` counts a degrade of either.
 - **`ACTION_LOG` action ids are allow-listed** (the audit twin of the `CLIENT_METRICS` catalog): a client
   event whose `action` is not a known framework action — a synthetic id, or a **forged** server-originated
-  one (`session.start`/`command.submit`/…) — is recorded under `action.unknown`, its claimed id preserved
+  one (`session.start`/`session.resume`/`command.submit`/…) — is recorded under `action.unknown`, its claimed id preserved
   in the detail. So a forged row can never masquerade as a genuine framework action in audit queries or
   alerting, while staying visible for forensics. The allow-list must track the client's `recordAction`
   call sites.

@@ -91,8 +91,8 @@ public final class Metrics {
     public static final String DISPOSITION_DEGRADED = "degraded";
     /**
      * A server-originated security audit event fell back from the sync (durable) path: session lifecycle
-     * ({@code session.start}/{@code session.end}), {@code subscription.revoked}, and since ADR-0044
-     * {@code auth.refresh.rejected} and {@code auth.failure.window}. It fell back from the sync
+     * ({@code session.start}/{@code session.resume}/{@code session.end}), {@code subscription.revoked},
+     * and since ADR-0044 {@code auth.refresh.rejected} and {@code auth.failure.window}. It fell back from the sync
      * (durable) path, tagged by {@link #TAG_DISPOSITION}. Mirrors {@link #AUDIT_COMMAND_FALLBACK}: these
      * events are specified as durable-before-proceeding, so a silent degrade to the async path must still
      * be visible in Prometheus and not only in a log line.

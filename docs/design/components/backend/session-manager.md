@@ -123,7 +123,8 @@ the guard at the top of `dropSubLocked`, the entry guard in `ResumableSession.de
 Gateway (frame dispatch in/out, close codes), Subscription Manager (subscription set ownership,
 GAP fan-out, C3 accounting), Conflation Scheduler (consults buffer pressure for D2/D4), Command
 Router (limiter, identity), Metadata Service (entitlements snapshot for filtered delivery),
-Audit (login/logout/refresh/denial events — synchronous per doc 10).
+Audit (login/resume/logout/refresh/denial events — synchronous per doc 10; a resume's row is written
+after its replay, ADR-0053 as amended for #352).
 
 ## Failure modes
 
