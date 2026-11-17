@@ -14,7 +14,6 @@ import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.Scheduler;
 import com.soliscode.webui.datasource.spi.SubscriptionListener;
-import com.soliscode.webui.plugin.host.ThrottleConfig;
 
 /**
  * The inbound-throttle stage (plugin-host.md §Inbound throttle): a {@link SubscriptionListener} decorator

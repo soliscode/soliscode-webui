@@ -26,6 +26,7 @@ import com.soliscode.webui.datasource.spi.SubscriptionListener;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.Version;
 import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
+import com.soliscode.webui.plugin.host.ingest.ThrottleConfig;
 import com.soliscode.webui.transport.inproc.InProcTransport;
 import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.SnapshotRequest;

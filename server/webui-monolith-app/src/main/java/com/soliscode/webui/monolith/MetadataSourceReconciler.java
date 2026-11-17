@@ -24,7 +24,7 @@ import com.soliscode.webui.metadata.MetadataChangeListener;
 import com.soliscode.webui.plugin.host.PluginHost;
 import com.soliscode.webui.plugin.host.ReconcileResult;
 import com.soliscode.webui.plugin.host.SourceDefinition;
-import com.soliscode.webui.plugin.host.ThrottleConfig;
+import com.soliscode.webui.plugin.host.ingest.ThrottleConfig;
 
 /**
  * Drives the Plugin Host's data sources from metadata (ADR-0021 / O7): on each activation it parses the

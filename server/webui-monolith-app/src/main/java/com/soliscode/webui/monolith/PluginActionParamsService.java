@@ -11,7 +11,7 @@ import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.command.CompiledCommand;
 import com.soliscode.webui.command.ParamValidator;
 import com.soliscode.webui.plugin.host.CommandBridge;
-import com.soliscode.webui.plugin.host.PluginCall;
+import com.soliscode.webui.plugin.host.call.PluginCall;
 import com.soliscode.webui.plugin.spi.ActionPlugin;
 import com.soliscode.webui.plugin.spi.Plugin;
 

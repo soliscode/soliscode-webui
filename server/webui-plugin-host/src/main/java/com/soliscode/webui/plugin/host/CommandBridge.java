@@ -13,6 +13,7 @@ import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.CommandCallback;
 import com.soliscode.webui.datasource.spi.CommandRequest;
 import com.soliscode.webui.datasource.spi.FieldError;
+import com.soliscode.webui.plugin.host.call.PluginCall;
 import com.soliscode.webui.plugin.spi.ActionPlugin;
 import com.soliscode.webui.plugin.spi.Plugin;
 import com.soliscode.webui.transport.spi.CommandEnvelope;

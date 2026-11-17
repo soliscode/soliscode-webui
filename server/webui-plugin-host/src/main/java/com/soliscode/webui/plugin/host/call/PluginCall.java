@@ -1,4 +1,4 @@
-package com.soliscode.webui.plugin.host;
+package com.soliscode.webui.plugin.host.call;
 
 import java.util.function.Supplier;
 
