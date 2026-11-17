@@ -135,7 +135,8 @@ inherited, so `count - error` is its guaranteed floor.
 - **A `session.resume` row.** `session.start` is written only on create, so a RESUME from a new address
   shows only as later rows carrying a different `source_ip`. A resume is authenticated, so a sync row
   would not be the attacker's to multiply, but it is a new event, not an address on an existing one:
-  [#352](https://gitlab.com/soliscode/soliscode-webui/-/issues/352).
+  [#352](https://gitlab.com/soliscode/soliscode-webui/-/issues/352). (Since added: see the amendment
+  below.)
 - **A full IP parse.** D3 bounds the value; it does not prove it routable.
 
 ## Verification
@@ -178,3 +179,46 @@ The tests, each paired with the mutation that should break it:
 - An IP address is personal data. It is held for the audit table's existing retention (doc 10).
 - `audit_event` gains a column, `AuditEvent` a field, and `CommandContext` and `CommandAudit.Submission`
   a `sourceIp`.
+
+## Amendment 2026-11-16: a successful RESUME writes `session.resume` (#352)
+
+A RESUME rebinds a retained session to a new socket, perhaps from a new address (a stolen resume token,
+say). It now writes its own row, so the move is explicit rather than inferred from later rows.
+
+| Fact | Established by |
+|---|---|
+| The only successful-resume site is `SwpEndpoint.onHello`'s resume branch: `SessionManager.resume` returns non-null only after `ResumableSession.rebindAndReauthorize` returned true, and that is its only caller. A foreign, expired or torn-down token falls through to `create`, which writes `session.start`. | `grep -rn "rebindAndReauthorize(\|sessions().resume(" server --include=*.java` |
+| A resume normally arrives after the old socket closed: `detach` nulls `this.socket`, so the previous socket's address cannot be read from a socket in hand. A resume can also race a stale close, finding the old socket still bound (`rebindAndReauthorize`'s own comment). | `ResumableSession.detach`, `rebindAndReauthorize` |
+
+- **The row.** `session.resume`, INFO, on the sync (durable) path through the same `recordSecurityEvent`
+  as `session.start`, so a sink failure degrades to async and counts `audit.session.fallback`. It carries
+  the session's id, the resuming subject, the trusted app id, and as `source_ip` the NEW socket's address
+  (D5: the socket the frame arrived on). `detail: {previousSourceIp}` is the address of the binding the
+  resume replaced. It is written after the rebind succeeds and before the RESUMED replay, as
+  `session.start` is written before the WELCOME. Best effort, like `session.start`: an audit failure does
+  not refuse the resume.
+- **The previous address, and D5's "no address field".** D5 said the session keeps no address field. It
+  now keeps one, `boundAddress`: the address of the socket last bound, set with the socket under
+  `lifecycleLock` by `bind` and `rebindAndReauthorize`, and NOT cleared by `detach`, since the detached
+  case is the common one. `rebindAndReauthorize` reads the old value and writes the new one in the same
+  critical section that swaps the socket, and hands the old one back. So each successful rebind names the
+  binding it replaced, even when two resumes for one token race (#237): the second's previous address is
+  the first's new one. Every other read stays `SourceAddress.of(socket)` on a socket in hand.
+- **Not a client action.** `session.resume` is not in `AuditGateway.CLIENT_ACTIONS` nor in
+  `metadata/vectors/audit/action-ids-v1.json`, so a client that sends it in `ACTION_LOG` is recorded under
+  `action.unknown`, like a forged `session.start`.
+- **Volume.** One row per successful resume, each needing a valid access token and the session's
+  unguessable resume token for the same subject: no more than a client can already cause with fresh
+  HELLOs, each of which writes `session.start`.
+
+Verification, each with the mutation that breaks it:
+
+- The resume-from-a-second-address test records one `session.resume` row with `source_ip` the second
+  address and `previousSourceIp` the first: return the new address as the previous one, or skip the
+  write, and it fails.
+- A second resume names the first resume's address as its previous one, not the session's first: leave
+  `rebindAndReauthorize` without updating `boundAddress` and it fails.
+- A forged `session.resume` in `ACTION_LOG` is bucketed under `action.unknown`: add it to
+  `CLIENT_ACTIONS` and it fails.
+- A failed resume (an unknown token) writes no `session.resume`, only `session.start`: write the row
+  on the fall-through to `create` as well and it fails.
