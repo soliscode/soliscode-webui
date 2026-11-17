@@ -155,19 +155,12 @@ public final class ActionControls {
     public static boolean check(final JsonNode action, final String base, final Site site,
             final BiConsumer<String, String> err, final JsonNode settings, final JsonNode commands,
             final JsonNode tables) {
-        final Scope scope = site.scope();
         checkReservedName(action, base, err);
         checkRowInline(action, base, err);
         checkPlacement(action, base, site, err);
-        final JsonNode controlNode = action.path("control");
-        String control = "button";
-        if (!controlNode.isMissingNode() && !controlNode.isNull()) {
-            if (!controlNode.isTextual() || !CONTROLS.contains(controlNode.asText())) {
-                err.accept(base + "/control", "unknown action control (expected one of "
-                        + new TreeSet<>(CONTROLS) + ")");
-                return true; // the remaining rules are control-dependent; one error is enough
-            }
-            control = controlNode.asText();
+        final String control = controlOf(action, base, err);
+        if (control == null) {
+            return true; // the remaining rules are control-dependent; one error is enough
         }
         // EVERY control, not just a dropdown: a `defaultsFromServer` command's form is opened by a
         // button as readily as by anything else, so this rule cannot live in the dropdown branch —
@@ -190,6 +183,40 @@ public final class ActionControls {
             // the client dropped it — parity drift found in MR review, and exactly the kind that
             // makes a document render a control nobody declared.
         }
+        checkDropdownOnly(action, base, site, isDropdown, err);
+        final boolean isToggle = "toggle".equals(control);
+        checkIcons(action, base, isToggle, err);
+        if (!isToggle) {
+            final JsonNode state = action.path("state");
+            if (!state.isMissingNode() && !state.isNull()) {
+                err.accept(base + "/state", "'state' is only valid on a toggle");
+            }
+            return true; // an error above; the target check still applies
+        }
+        return checkToggleState(action, base, site.scope(), err, settings, commands, tables);
+    }
+
+    /**
+     * The declared {@code control}, {@code button} when it is absent, or null — reporting why — when it
+     * names no control this framework renders.
+     */
+    private static @Nullable String controlOf(final JsonNode action, final String base,
+            final BiConsumer<String, String> err) {
+        final JsonNode controlNode = action.path("control");
+        if (controlNode.isMissingNode() || controlNode.isNull()) {
+            return "button";
+        }
+        if (!controlNode.isTextual() || !CONTROLS.contains(controlNode.asText())) {
+            err.accept(base + "/control", "unknown action control (expected one of "
+                    + new TreeSet<>(CONTROLS) + ")");
+            return null;
+        }
+        return controlNode.asText();
+    }
+
+    /** {@code target.param} and {@code optionsFromServer}, which only a dropdown may declare (§3, §7). */
+    private static void checkDropdownOnly(final JsonNode action, final String base, final Site site,
+            final boolean isDropdown, final BiConsumer<String, String> err) {
         // `param` is the DROPDOWN's chosen value (§3). On anything else it is dead metadata that
         // publishes and means nothing — the client drops the action for it, so publish must too.
         if (!isDropdown && !action.path("target").path("param").isMissingNode()
@@ -199,10 +226,11 @@ public final class ActionControls {
         // Same for `optionsFromServer` (§7): only a dropdown has a value set for the server to
         // replace, and elsewhere the flag would publish, mean nothing, and leave whoever wrote it
         // believing a round-trip happens.
-        if (!isDropdown && action.path("optionsFromServer").asBoolean(false)) {
+        final boolean optionsFromServer = action.path("optionsFromServer").asBoolean(false);
+        if (!isDropdown && optionsFromServer) {
             err.accept(base + "/optionsFromServer", "'optionsFromServer' is only valid on a dropdown");
         }
-        if (!site.schema19() && action.path("optionsFromServer").asBoolean(false)
+        if (!site.schema19() && optionsFromServer
                 && !ACTION_NAME_ID.matcher(action.path("name").asText("")).matches()) {
             // The TRANSITIONAL half of ADR-0029 §7's identifier rule. An action asking the server for
             // its options has to be NAMEABLE on the wire, and the scope-qualified id refuses a name
@@ -217,42 +245,50 @@ public final class ActionControls {
                     + "identifier name (it must be addressable on the wire): "
                     + action.path("name").asText(""));
         }
-        final boolean isToggle = "toggle".equals(control);
+    }
+
+    /**
+     * {@code icon} and {@code icons}, which are exclusive BY CONTROL TYPE: a toggle's glyph IS its
+     * state, so a single {@code icon} would render identically in both; a button has no second state
+     * for {@code icons} to describe.
+     */
+    private static void checkIcons(final JsonNode action, final String base, final boolean isToggle,
+            final BiConsumer<String, String> err) {
         final JsonNode icons = action.path("icons");
         final boolean hasIcons = !icons.isMissingNode() && !icons.isNull();
-        final boolean hasIcon = resolvesToIcon(action.path("icon"));
-
-        // Icons are exclusive BY CONTROL TYPE: a toggle's glyph IS its state, so a single `icon`
-        // would render identically in both; a button has no second state for `icons` to describe.
-        if (isToggle) {
-            if (hasIcon) {
-                err.accept(base + "/icon", "a toggle declares 'icons: { on, off }', not 'icon'");
-            }
-            if (!hasIcons) {
-                err.accept(base + "/icons", "a toggle requires 'icons: { on, off }'");
-            } else {
-                AssetRef.checkIcon(icons.path("on"), base + "/icons/on", err);
-                AssetRef.checkIcon(icons.path("off"), base + "/icons/off", err);
-                // Resolvable, not merely present. The client's `iconRef()` turns null, "" and a
-                // non-string alike into `undefined` and drops the toggle, so `isMissingNode()` alone
-                // would accept three shapes the client refuses. MR review found the drift.
-                if (!resolvesToIcon(icons.path("on")) || !resolvesToIcon(icons.path("off"))) {
-                    err.accept(base + "/icons", "'icons' requires BOTH 'on' and 'off'");
-                }
-            }
-        } else if (hasIcons) {
-            err.accept(base + "/icons", "'icons' is only valid on a toggle (use 'icon')");
-        }
-
-        final JsonNode state = action.path("state");
-        final boolean hasState = !state.isMissingNode() && !state.isNull();
         if (!isToggle) {
-            if (hasState) {
-                err.accept(base + "/state", "'state' is only valid on a toggle");
+            if (hasIcons) {
+                err.accept(base + "/icons", "'icons' is only valid on a toggle (use 'icon')");
             }
-            return true; // an error above; the target check still applies
+            return;
         }
-        if (!hasState) {
+        if (resolvesToIcon(action.path("icon"))) {
+            err.accept(base + "/icon", "a toggle declares 'icons: { on, off }', not 'icon'");
+        }
+        if (!hasIcons) {
+            err.accept(base + "/icons", "a toggle requires 'icons: { on, off }'");
+            return;
+        }
+        AssetRef.checkIcon(icons.path("on"), base + "/icons/on", err);
+        AssetRef.checkIcon(icons.path("off"), base + "/icons/off", err);
+        // Resolvable, not merely present. The client's `iconRef()` turns null, "" and a
+        // non-string alike into `undefined` and drops the toggle, so `isMissingNode()` alone
+        // would accept three shapes the client refuses. MR review found the drift.
+        if (!resolvesToIcon(icons.path("on")) || !resolvesToIcon(icons.path("off"))) {
+            err.accept(base + "/icons", "'icons' requires BOTH 'on' and 'off'");
+        }
+    }
+
+    /**
+     * A toggle's {@code state} source: exactly one of a setting, a {@code when} expression or a bound table.
+     *
+     * @return the {@link #check} result: false only for a well-formed settings-backed toggle
+     */
+    private static boolean checkToggleState(final JsonNode action, final String base, final Scope scope,
+            final BiConsumer<String, String> err, final JsonNode settings, final JsonNode commands,
+            final JsonNode tables) {
+        final JsonNode state = action.path("state");
+        if (state.isMissingNode() || state.isNull()) {
             err.accept(base + "/state", "a toggle requires a 'state' source");
             return true; // an error above; the target check still applies
         }
@@ -284,6 +320,14 @@ public final class ActionControls {
             checkDataBackedTarget(action, base, err, commands);
             return true;
         }
+        checkSettingsToggle(action, state.path("setting").asText(), base, scope, err, settings);
+        // The one path with no target to check: a well-formed settings-backed toggle declares none.
+        return false;
+    }
+
+    /** A settings-backed toggle: no {@code target}, a routable scope, and a matching declaration. */
+    private static void checkSettingsToggle(final JsonNode action, final String setting, final String base,
+            final Scope scope, final BiConsumer<String, String> err, final JsonNode settings) {
         final boolean hasTarget = !action.path("target").isMissingNode()
                 && !action.path("target").isNull();
         if (hasTarget) {
@@ -297,11 +341,9 @@ public final class ActionControls {
             // `view` persistence is its own slice; `row` has no settings scope at all.
             err.accept(base + "/state", "a settings-backed toggle is not supported at "
                     + scope.name().toLowerCase(Locale.ROOT) + " scope yet");
-        } else if (settings != null) {
-            checkSettingBinding(state.path("setting").asText(), scope, base, err, settings);
+        } else {
+            checkSettingBinding(setting, scope, base, err, settings);
         }
-        // The one path with no target to check: a well-formed settings-backed toggle declares none.
-        return false;
     }
 
     /**
@@ -447,9 +489,6 @@ public final class ActionControls {
     /** The table/column half of {@link #checkBoundState}. */
     private static void checkBoundTable(final String table, final String column, final String base,
             final BiConsumer<String, String> err, final JsonNode tables) {
-        if (tables == null) {
-            return;
-        }
         JsonNode decl = null;
         for (final JsonNode candidate : tables) {
             if (table.equals(candidate.path("id").asText(null))) {
@@ -492,36 +531,9 @@ public final class ActionControls {
             final BiConsumer<String, String> err, final JsonNode commands) {
         final JsonNode target = action.path("target");
         final String commandId = target.path("command").asText("");
-        if (commandId.isEmpty()) {
-            err.accept(base + "/target", "a dropdown requires a 'command' target");
+        final String param = dropdownParam(target, commandId, base, err);
+        if (param == null) {
             return;
-        }
-        if (!target.path("param").isTextual()) {
-            // TEXTUAL, not merely present: the client reads it with a string accessor, so a numeric
-            // or boolean `param` publishes here and drops there. `asText` would have coerced it.
-            err.accept(base + "/target/param", "a dropdown requires a 'param' to collect");
-            return;
-        }
-        final String param = target.path("param").asText("");
-        if (param.isEmpty()) {
-            err.accept(base + "/target/param", "a dropdown requires a 'param' to collect");
-            return;
-        }
-        if (!target.path("bulk").isMissingNode() && !target.path("bulk").isNull()) {
-            // A dropdown submits ONE command carrying the picked value (§3); it never fans out. The
-            // client's dropdown path returns before the bulk handling entirely, so a declared `bulk`
-            // would be metadata that says one thing and does another.
-            err.accept(base + "/target/bulk", "a dropdown does not support 'bulk'");
-        }
-        if (target.path("bind").path(param).isTextual()) {
-            // A bound param is not the user's to choose: the picker's value would be overwritten on
-            // submit, so the control would move and mean nothing.
-            err.accept(base + "/target/param",
-                    "a dropdown's param '" + param + "' must not also be bound");
-            return;
-        }
-        if (commands == null) {
-            return; // no command index supplied — the caller validates the reference separately
         }
         JsonNode command = null;
         for (final JsonNode candidate : commands) {
@@ -533,6 +545,16 @@ public final class ActionControls {
         if (command == null) {
             return; // an unknown command is its own error, reported by the target validator
         }
+        checkDropdownCommand(target, command, commandId, param, base, err);
+    }
+
+    /**
+     * The command half of {@link #checkDropdown}: the collected param is one of the command's, a usable
+     * enum, and the only one left unbound.
+     */
+    private static void checkDropdownCommand(final JsonNode target, final JsonNode command,
+            final String commandId, final String param, final String base,
+            final BiConsumer<String, String> err) {
         JsonNode chosen = null;
         int unbound = 0;
         for (final JsonNode declared : command.path("params")) {
@@ -552,29 +574,7 @@ public final class ActionControls {
                     "dropdown param '" + param + "' is not a param of command " + commandId);
             return;
         }
-        if (!"enum".equals(chosen.path("type").asText(null))) {
-            err.accept(base + "/target/param", "a dropdown requires an 'enum' param; '" + param
-                    + "' is " + chosen.path("type").asText("untyped"));
-            return;
-        }
-        // STRING values, every one. The client keeps only the strings (`arr(...).filter(string)`), so
-        // `values: [1]` would publish and then leave the client with an empty set, and a mixed array
-        // would render a different option set than the document declares.
-        int usable = 0;
-        for (final JsonNode value : chosen.path("values")) {
-            if (value.isTextual()) {
-                usable++;
-            } else {
-                err.accept(base + "/target/param", "a dropdown's enum param '" + param
-                        + "' declares a non-string value");
-                return;
-            }
-        }
-        if (usable == 0) {
-            // Server-supplied option lists are §7 and arrive with slice 6; until then the declared set
-            // is the only set there is, and an empty picker is not a control.
-            err.accept(base + "/target/param",
-                    "a dropdown's enum param '" + param + "' declares no values");
+        if (!checkDropdownValues(chosen, param, base, err)) {
             return;
         }
         if (unbound != 1) {
@@ -584,15 +584,82 @@ public final class ActionControls {
     }
 
     /**
+     * The target half of {@link #checkDropdown}: a command, a string {@code param} nothing binds, and
+     * no {@code bulk}.
+     *
+     * @return the param the dropdown collects, or null once a rule has failed that the command-side
+     *     rules depend on
+     */
+    private static @Nullable String dropdownParam(final JsonNode target, final String commandId,
+            final String base, final BiConsumer<String, String> err) {
+        if (commandId.isEmpty()) {
+            err.accept(base + "/target", "a dropdown requires a 'command' target");
+            return null;
+        }
+        // TEXTUAL, not merely present: the client reads it with a string accessor, so a numeric
+        // or boolean `param` publishes here and drops there. `asText` would have coerced it.
+        if (!target.path("param").isTextual() || target.path("param").asText().isEmpty()) {
+            err.accept(base + "/target/param", "a dropdown requires a 'param' to collect");
+            return null;
+        }
+        final String param = target.path("param").asText();
+        if (!target.path("bulk").isMissingNode() && !target.path("bulk").isNull()) {
+            // A dropdown submits ONE command carrying the picked value (§3); it never fans out. The
+            // client's dropdown path returns before the bulk handling entirely, so a declared `bulk`
+            // would be metadata that says one thing and does another.
+            err.accept(base + "/target/bulk", "a dropdown does not support 'bulk'");
+        }
+        if (target.path("bind").path(param).isTextual()) {
+            // A bound param is not the user's to choose: the picker's value would be overwritten on
+            // submit, so the control would move and mean nothing.
+            err.accept(base + "/target/param",
+                    "a dropdown's param '" + param + "' must not also be bound");
+            return null;
+        }
+        return param;
+    }
+
+    /**
+     * The dropdown's chosen param is an {@code enum} with at least one value, every one a string.
+     *
+     * @return whether the param passed, so the unbound-count rule only runs over a usable picker
+     */
+    private static boolean checkDropdownValues(final JsonNode chosen, final String param, final String base,
+            final BiConsumer<String, String> err) {
+        if (!"enum".equals(chosen.path("type").asText(null))) {
+            err.accept(base + "/target/param", "a dropdown requires an 'enum' param; '" + param
+                    + "' is " + chosen.path("type").asText("untyped"));
+            return false;
+        }
+        // STRING values, every one. The client keeps only the strings (`arr(...).filter(string)`), so
+        // `values: [1]` would publish and then leave the client with an empty set, and a mixed array
+        // would render a different option set than the document declares.
+        int usable = 0;
+        for (final JsonNode value : chosen.path("values")) {
+            if (!value.isTextual()) {
+                err.accept(base + "/target/param", "a dropdown's enum param '" + param
+                        + "' declares a non-string value");
+                return false;
+            }
+            usable++;
+        }
+        if (usable == 0) {
+            // Server-supplied option lists are §7 and arrive with slice 6; until then the declared set
+            // is the only set there is, and an empty picker is not a control.
+            err.accept(base + "/target/param",
+                    "a dropdown's enum param '" + param + "' declares no values");
+            return false;
+        }
+        return true;
+    }
+
+    /**
      * A toggle and a dropdown both SUBMIT, so every required param must already be supplied
      * (ADR-0029 §1). Unbound, the action publishes, renders, and then submits a command the server has
      * to reject — a control that works right up until it is used.
      */
     private static void checkRequiredBound(final JsonNode action, final String base,
             final BiConsumer<String, String> err, final JsonNode commands) {
-        if (commands == null) {
-            return;
-        }
         final JsonNode target = action.path("target");
         final String commandId = target.path("command").asText("");
         if (commandId.isEmpty()) {
@@ -714,7 +781,12 @@ public final class ActionControls {
             err.accept(base + "/target/mode", "a " + control
                     + " collects no parameters through a form; it is implicitly 'submit'");
         }
-        final JsonNode confirmNode = target.path("confirm");
+        checkConfirm(target.path("confirm"), mode, control, base, err);
+    }
+
+    /** The {@code confirm} half of {@link #checkInvocationMode}: where one may sit, and what it may say. */
+    private static void checkConfirm(final JsonNode confirmNode, final String mode, final String control,
+            final String base, final BiConsumer<String, String> err) {
         if (confirmNode.isMissingNode() || confirmNode.isNull()) {
             return;
         }
@@ -739,7 +811,13 @@ public final class ActionControls {
             err.accept(base + "/target/confirm",
                     "a dropdown cannot declare 'confirm': it submits the value the moment it is picked");
         }
-        final Matcher placeholders = CONFIRM_PLACEHOLDER.matcher(confirmNode.asText(""));
+        checkConfirmPlaceholders(confirmNode.asText(""), base, err);
+    }
+
+    /** Each {@code {placeholder}} in a {@code confirm} message names one the client interpolates. */
+    private static void checkConfirmPlaceholders(final String confirm, final String base,
+            final BiConsumer<String, String> err) {
+        final Matcher placeholders = CONFIRM_PLACEHOLDER.matcher(confirm);
         while (placeholders.find()) {
             final String name = placeholders.group(1).trim();
             if (!"selection.count".equals(name) && !"row.key".equals(name)
@@ -771,7 +849,7 @@ public final class ActionControls {
         }
         final JsonNode target = action.path("target");
         final String commandId = target.path("command").asText("");
-        if (commandId.isEmpty() || commands == null || !commands.isArray()) {
+        if (commandId.isEmpty() || !commands.isArray()) {
             return;
         }
         boolean defaultsFromServer = false;
