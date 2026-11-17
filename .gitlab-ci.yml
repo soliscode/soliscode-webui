@@ -18,8 +18,9 @@ variables:
 
 .maven:
   image: maven:3.9-eclipse-temurin-25
-  # The root POM's parent, soliscode-parent, and its soliscode-build-tools jar are released locally only
-  # (no remote repository holds them until 1.0.0), so each Maven job builds the release the POM names
+  # The root POM's parent, soliscode-parent, its soliscode-build-tools jar and (from 0.1.9) its
+  # soliscode-architecture jar are released locally only (no remote repository holds them until 1.0.0),
+  # so each Maven job builds the release the POM names
   # into its maven.repo.local first (#332). A cached .m2 that holds it skips the build.
   before_script:
     - tools/ci/install-soliscode-parent.sh
