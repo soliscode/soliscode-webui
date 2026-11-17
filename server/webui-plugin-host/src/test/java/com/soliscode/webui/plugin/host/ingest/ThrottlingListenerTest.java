@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
-import com.soliscode.webui.plugin.host.ThrottleConfig;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

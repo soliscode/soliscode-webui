@@ -18,6 +18,7 @@ import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
+import com.soliscode.webui.plugin.host.ingest.ThrottleConfig;
 import com.soliscode.webui.plugin.host.supervise.RestartPolicy;
 import com.soliscode.webui.plugin.host.supervise.SupervisionConfig;
 import com.soliscode.webui.plugin.host.supervise.SupervisionState;

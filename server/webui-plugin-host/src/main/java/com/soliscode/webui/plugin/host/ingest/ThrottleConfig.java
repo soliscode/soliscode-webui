@@ -1,4 +1,4 @@
-package com.soliscode.webui.plugin.host;
+package com.soliscode.webui.plugin.host.ingest;
 
 import java.time.Duration;
 import java.util.Objects;

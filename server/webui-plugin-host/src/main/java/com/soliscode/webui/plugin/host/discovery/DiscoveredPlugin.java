@@ -4,7 +4,7 @@ import java.lang.reflect.InvocationTargetException;
 
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
-import com.soliscode.webui.plugin.host.PluginCall;
+import com.soliscode.webui.plugin.host.call.PluginCall;
 import com.soliscode.webui.plugin.spi.ActionPlugin;
 import com.soliscode.webui.plugin.spi.Plugin;
 

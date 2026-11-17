@@ -8,7 +8,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.plugin.host.SourceDefinition;
-import com.soliscode.webui.plugin.host.ThrottleConfig;
+import com.soliscode.webui.plugin.host.ingest.ThrottleConfig;
 
 /**
  * Adapter configuration surface (server-apps-and-plugins.md §webui-adapter-app), bound from the

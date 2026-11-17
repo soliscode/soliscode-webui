@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Objects;
 
 import com.soliscode.webui.datasource.spi.TableSpec;
+import com.soliscode.webui.plugin.host.ingest.ThrottleConfig;
 
 /**
  * A source the host should run: which plugin to instantiate, the (already env-resolved) config to pass

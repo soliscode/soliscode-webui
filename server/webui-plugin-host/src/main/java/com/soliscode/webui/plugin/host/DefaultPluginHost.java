@@ -43,6 +43,7 @@ import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.support.MapConfig;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
+import com.soliscode.webui.plugin.host.call.PluginCall;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginDiscovery;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;

@@ -6,7 +6,6 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.webui.datasource.spi.SubscriptionListener;
-import com.soliscode.webui.plugin.host.ThrottleConfig;
 
 /**
  * Per-source inbound throttle (plugin-host.md §Inbound throttle): owns the source-wide
