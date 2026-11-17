@@ -1246,6 +1246,7 @@ public final class MetadataValidator {
             }
         }
 
+        /** An {@code intent} action target: some panel must handle it, and its context must be well formed. */
         private void validateIntentTarget(final JsonNode target, final String base, final String ref) {
             // An intent must be handled by SOME panel (`panels[].intents`, #69) — else the client
             // would raise it and find no handler; a typo now fails publish instead of

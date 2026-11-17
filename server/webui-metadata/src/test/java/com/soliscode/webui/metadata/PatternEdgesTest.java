@@ -41,7 +41,7 @@ final class PatternEdgesTest {
     }
 
     @Test
-    void aDoubledCurrencySignIsOneSign() {
+    void aDoubledCurrencySignStillNeedsACurrency() {
         assertTrue(FormatPattern.check("¤¤#,##0.00"));
     }
 
