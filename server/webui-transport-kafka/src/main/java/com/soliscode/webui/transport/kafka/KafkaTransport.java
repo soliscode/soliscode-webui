@@ -943,6 +943,13 @@ public final class KafkaTransport implements Transport {
 
     @Override
     public void close() {
+        closeConsumers();
+        failPendingSnapshots();
+        closeExecutorsAndClients();
+    }
+
+    /** The lease, demand, subscription, notification and snapshot consumers, in that order. */
+    private void closeConsumers() {
         synchronized (leaseLock) {
             if (leaseManagerImpl != null) {
                 leaseManagerImpl.close(); // closes only its consumer; the producer/admin are closed below
@@ -973,6 +980,10 @@ public final class KafkaTransport implements Transport {
                 snapshotResponseConsumer = null;
             }
         }
+    }
+
+    /** Every snapshot still awaiting its response fails: the transport that would deliver it is gone. */
+    private void failPendingSnapshots() {
         for (final PendingSnapshot pending : pendingSnapshots.values()) {
             if (pending.timeout != null) {
                 pending.timeout.cancel(false);
@@ -980,6 +991,10 @@ public final class KafkaTransport implements Transport {
             pending.future.completeExceptionally(new IllegalStateException("transport closed"));
         }
         pendingSnapshots.clear();
+    }
+
+    /** The snapshot executors, then the producer, then the admin client. */
+    private void closeExecutorsAndClients() {
         synchronized (snapshotExecLock) {
             if (snapshotScheduler != null) {
                 snapshotScheduler.shutdownNow();
@@ -1134,11 +1149,7 @@ public final class KafkaTransport implements Transport {
         private void deliver(final ConsumerRecord<byte[], byte[]> record) {
             final Header stateHeader = record.headers().lastHeader(HEADER_STATUS_STATE);
             if (stateHeader != null) {
-                final TableStatus.State state =
-                        TableStatus.State.valueOf(new String(stateHeader.value(), StandardCharsets.UTF_8));
-                final Header detail = record.headers().lastHeader(HEADER_STATUS_DETAIL);
-                final String text = detail == null ? "" : new String(detail.value(), StandardCharsets.UTF_8);
-                handler.onStatus(new TableStatus(state, text));
+                deliverStatus(record, stateHeader);
                 return;
             }
             final RecordDelta delta;
@@ -1149,44 +1160,11 @@ public final class KafkaTransport implements Transport {
                         () -> "dropping malformed bus record on " + tableId, malformed);
                 return;
             }
-            // Lease-epoch fence (issue #44), applied to deltas AND Clear (before the Clear branch, so a
-            // superseded holder's stale Clear can't wipe state / mutate lastSeq). Epoch 0 = unfenced.
-            final long epoch = readLong(record.headers(), HEADER_LEASE_EPOCH);
-            if (epoch != 0L && epoch < currentEpoch) {
-                return; // a superseded (lower-epoch) holder's straggler — discard, touch nothing
-            }
-            if (epoch > currentEpoch) {
-                final boolean takeover = currentEpoch != 0L; // 0 → first-epoch adoption, not a failover
-                currentEpoch = epoch;
-                if (takeover) {
-                    // A singleton source failed over to a new adapter process (its seqs reset). The record's
-                    // own seq is below the stale watermark and would be dropped anyway; the subscriber
-                    // re-establishes from the new holder (SourceTableFeed re-snapshots + resubscribes at this
-                    // epoch, which is authoritative cross-Kafka once snapshot routing lands, #44 slice 3).
-                    handler.onTakeover(epoch);
-                    return;
-                }
-                // adopt-first-epoch: fall through and process this record normally.
+            if (!passesEpochFence(record)) {
+                return;
             }
             if (delta instanceof Clear) {
-                final long[] watermark = clearWatermarkOf(record);
-                if (watermark != null) {
-                    if (resumedFromSnapshot && covers(initialWatermark, watermark)) {
-                        // This Clear is already reflected in the snapshot we resumed from (its
-                        // clear-watermark is ≤ the resume watermark on every partition): the post-Clear
-                        // rows are in the applied snapshot. Replaying onClear would wipe them while the
-                        // rebuilding deltas (seq ≤ watermark) are suppressed below — silent loss. So drop
-                        // it; lastSeq already covers this watermark (seeded from the same resume point). A
-                        // stateless reader (no snapshot) is excluded — it must see every Clear.
-                        return;
-                    }
-                    // Floor every partition to the clear-watermark so pre-Clear deltas that arrive after
-                    // it (read in another partition's order) are suppressed as "duplicates".
-                    for (int p = 0; p < PARTITIONS; p++) {
-                        lastSeq[p] = Math.max(lastSeq[p], watermark[p]);
-                    }
-                }
-                handler.onClear();
+                deliverClear(record);
                 return;
             }
             final int partition = record.partition();
@@ -1201,6 +1179,62 @@ public final class KafkaTransport implements Transport {
             }
             lastSeq[partition] = seq;
             handler.onDelta(partition, seq, srcTs, delta);
+        }
+
+        private void deliverStatus(final ConsumerRecord<byte[], byte[]> record, final Header stateHeader) {
+            final TableStatus.State state =
+                    TableStatus.State.valueOf(new String(stateHeader.value(), StandardCharsets.UTF_8));
+            final Header detail = record.headers().lastHeader(HEADER_STATUS_DETAIL);
+            final String text = detail == null ? "" : new String(detail.value(), StandardCharsets.UTF_8);
+            handler.onStatus(new TableStatus(state, text));
+        }
+
+        /**
+         * The lease-epoch fence (issue #44), applied to deltas AND Clear (before the Clear branch, so a
+         * superseded holder's stale Clear can't wipe state / mutate lastSeq). Epoch 0 = unfenced.
+         *
+         * @return false when the record is consumed here: a straggler discarded, or a takeover signalled
+         */
+        private boolean passesEpochFence(final ConsumerRecord<byte[], byte[]> record) {
+            final long epoch = readLong(record.headers(), HEADER_LEASE_EPOCH);
+            if (epoch != 0L && epoch < currentEpoch) {
+                return false; // a superseded (lower-epoch) holder's straggler — discard, touch nothing
+            }
+            if (epoch > currentEpoch) {
+                final boolean takeover = currentEpoch != 0L; // 0 → first-epoch adoption, not a failover
+                currentEpoch = epoch;
+                if (takeover) {
+                    // A singleton source failed over to a new adapter process (its seqs reset). The record's
+                    // own seq is below the stale watermark and would be dropped anyway; the subscriber
+                    // re-establishes from the new holder (SourceTableFeed re-snapshots + resubscribes at this
+                    // epoch, which is authoritative cross-Kafka once snapshot routing lands, #44 slice 3).
+                    handler.onTakeover(epoch);
+                    return false;
+                }
+                // adopt-first-epoch: fall through and process this record normally.
+            }
+            return true;
+        }
+
+        private void deliverClear(final ConsumerRecord<byte[], byte[]> record) {
+            final long[] watermark = clearWatermarkOf(record);
+            if (watermark != null) {
+                if (resumedFromSnapshot && covers(initialWatermark, watermark)) {
+                    // This Clear is already reflected in the snapshot we resumed from (its
+                    // clear-watermark is ≤ the resume watermark on every partition): the post-Clear
+                    // rows are in the applied snapshot. Replaying onClear would wipe them while the
+                    // rebuilding deltas (seq ≤ watermark) are suppressed below — silent loss. So drop
+                    // it; lastSeq already covers this watermark (seeded from the same resume point). A
+                    // stateless reader (no snapshot) is excluded — it must see every Clear.
+                    return;
+                }
+                // Floor every partition to the clear-watermark so pre-Clear deltas that arrive after
+                // it (read in another partition's order) are suppressed as "duplicates".
+                for (int p = 0; p < PARTITIONS; p++) {
+                    lastSeq[p] = Math.max(lastSeq[p], watermark[p]);
+                }
+            }
+            handler.onClear();
         }
 
         private long readLong(final Headers headers, final String name) {

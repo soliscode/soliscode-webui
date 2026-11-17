@@ -292,6 +292,46 @@ class SystemInfoPluginTest {
         assertEquals(1, patch.size());
     }
 
+    /**
+     * Every diffed column that moves is patched with its new value, in the plugin's column order, and
+     * nothing else is: the identity (pid, start time) is the same process's. Mutation: drop any one
+     * column's diff → that column is missing from the patch.
+     */
+    @Test
+    void everyColumnThatMovesIsPatchedInColumnOrder() {
+        final ProcessSample before = new ProcessSample(1, "proc", "alice", "RUNNING", 100, 100, 1_000,
+                1_024, 2, 50_000_000, "/bin/proc --a", "/bin/proc", "/tmp", 1, 20, 4_096, 7);
+        final ProcessSample after = new ProcessSample(1, "proc2", "bob", "SLEEPING", 250, 250, 2_000,
+                2_048, 3, 50_000_000, "/bin/proc --b", "/usr/bin/proc", "/var", 9, 10, 8_192, 8);
+        final ScriptedSampler sampler = new ScriptedSampler().processes(List.of(List.of(before), List.of(after)));
+        final SystemInfoPlugin plugin = plugin(sampler, Map.of("includeProcessCommandLines", "true"));
+        subscribeProcesses(plugin);
+
+        scheduler.runOnce();
+        scheduler.runOnce();
+
+        assertEquals(List.of("record:1", "patch:1"), listener.events);
+        final FieldMap patch = listener.patches.get(PID_1);
+        assertEquals(List.of(SystemInfoPlugin.COL_NAME, SystemInfoPlugin.COL_USER, SystemInfoPlugin.COL_STATE,
+                SystemInfoPlugin.COL_CPU_PERCENT, SystemInfoPlugin.COL_RSS_BYTES, SystemInfoPlugin.COL_THREAD_COUNT,
+                SystemInfoPlugin.COL_COMMAND_LINE, SystemInfoPlugin.COL_PATH, SystemInfoPlugin.COL_WORKING_DIR,
+                SystemInfoPlugin.COL_PARENT_PID, SystemInfoPlugin.COL_PRIORITY, SystemInfoPlugin.COL_VIRTUAL_BYTES,
+                SystemInfoPlugin.COL_OPEN_FILES), List.copyOf(patch.columns()));
+        assertEquals("proc2", patch.getString(SystemInfoPlugin.COL_NAME));
+        assertEquals("bob", patch.getString(SystemInfoPlugin.COL_USER));
+        assertEquals("SLEEPING", patch.getString(SystemInfoPlugin.COL_STATE));
+        assertEquals(30.0, patch.getDouble(SystemInfoPlugin.COL_CPU_PERCENT));
+        assertEquals(2_048L, patch.getLong(SystemInfoPlugin.COL_RSS_BYTES));
+        assertEquals(3L, patch.getLong(SystemInfoPlugin.COL_THREAD_COUNT));
+        assertEquals("/bin/proc --b", patch.getString(SystemInfoPlugin.COL_COMMAND_LINE));
+        assertEquals("/usr/bin/proc", patch.getString(SystemInfoPlugin.COL_PATH));
+        assertEquals("/var", patch.getString(SystemInfoPlugin.COL_WORKING_DIR));
+        assertEquals(9L, patch.getLong(SystemInfoPlugin.COL_PARENT_PID));
+        assertEquals(10L, patch.getLong(SystemInfoPlugin.COL_PRIORITY));
+        assertEquals(8_192L, patch.getLong(SystemInfoPlugin.COL_VIRTUAL_BYTES));
+        assertEquals(8L, patch.getLong(SystemInfoPlugin.COL_OPEN_FILES));
+    }
+
     @Test
     void identicalSweepEmitsNothing() {
         final ScriptedSampler sampler = new ScriptedSampler().processes(List.of(

@@ -470,87 +470,114 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         // EVERYTHING from the liveness check to the signal happens under `killLock`, so a concurrent
         // `stop()` either completes before this kill starts or waits for it to finish.
         synchronized (killLock) {
-            if (lifecycle.state() == HealthStatus.State.DOWN) {
-                // Not merely "nothing is alive": a stopped source must not act at all.
-                callback.reject("UNAVAILABLE", "the system source is not running", List.of());
-                return;
-            }
-            final Optional<ProcessSample> live = liveProcess(pid);
-            if (live.isEmpty()) {
-                callback.reject("GONE", "process " + pid + " is no longer running", List.of());
-                return;
-            }
-            final ProcessSample sample = live.get();
-            // The column is published as micros (`startTimeMs * 1000`), so this compares like with like.
-            if (sample.startTimeMs() != startedAtMicros / 1000) {
-                callback.reject("GONE", "process " + pid
-                        + " has exited and its id has been reused; refusing to kill the new process",
-                        List.of());
-                return;
-            }
-            final Optional<ProcessHandle> handle = ProcessHandle.of(pid);
-            if (handle.isEmpty()) {
-                callback.reject("GONE", "process " + pid + " is no longer running", List.of());
-                return;
-            }
-            // The sample and the HANDLE must describe the same process.
-            //
-            // Everything above proves the SAMPLE is the process the user clicked. This proves the handle
-            // about to be signalled is that same process — closing the window between the sweep and
-            // `ProcessHandle.of`, in which the pid could be reused by another process of this same user
-            // (a stranger's is still caught by the ownership check below).
-            //
-            // Beyond here the JDK closes the race itself: `ProcessHandleImpl` captures the start time when
-            // the handle is created and passes it to `destroy0(pid, startTime, force)`, which refuses if
-            // it no longer matches. A reuse after this point cannot be signalled.
-            //
-            // A cross-API comparison, hence a TOLERANCE: OSHI and the JDK read the same kernel field but
-            // round differently. `SystemInfoPluginKillTest` pins that they agree on this platform, so a
-            // disagreement wide enough to matter fails a test rather than silently refusing every kill.
-            final Optional<Instant> handleStart = handle.get().info().startInstant();
-            if (handleStart.isEmpty()
-                    || Math.abs(handleStart.get().toEpochMilli() - sample.startTimeMs())
-                            > START_TIME_TOLERANCE_MS) {
-                callback.reject("GONE", "process " + pid
-                        + " changed identity between listing and signal; refusing", List.of());
-                return;
-            }
-            // OWNERSHIP is asked of `ProcessHandle` on BOTH sides, not of OSHI — the opposite of the
-            // identity check above, and for the same underlying reason. Identity compares against this
-            // plugin's own sample because only that shares a clock with the `startTime` column. Ownership
-            // compares two answers from one API, because OSHI's user string is formatted per platform
-            // (a name here, a domain-qualified name or a numeric uid elsewhere) and comparing it to
-            // `user.name` would refuse every kill on the platforms where they disagree.
-            //
-            // FAIL CLOSED. An earlier version skipped the check when it could not determine the current
-            // user, which is exactly backwards: not knowing who you are is a reason to refuse, and it is
-            // the privileged JVM that is most likely to be unable to say.
-            final Optional<String> owner = handle.get().info().user();
-            final Optional<String> me = ProcessHandle.current().info().user();
-            if (!ownedByMe(owner, me)) {
-                callback.reject("REFUSED", owner.isEmpty() || me.isEmpty()
-                        ? "cannot establish the owner of process " + pid + "; refusing"
-                        : "process " + pid + " belongs to " + owner.get() + ", not to you", List.of());
-                return;
-            }
-            final boolean forced = FORCE_KILL_COMMAND_ID.equals(commandId);
-            final boolean signalled = forced ? handle.get().destroyForcibly() : handle.get().destroy();
-            if (!signalled) {
-                // The OS refused the signal — a permission the owner check could not see (a setuid binary,
-                // a protected system process), or the JDK's own start-time guard refusing a pid that was
-                // reused after the handle was created. Reported, not swallowed.
-                callback.reject("REFUSED", "the operating system refused to signal process " + pid,
-                        List.of());
-                return;
-            }
-            callback.result(FieldMap.builder()
-                    .string("status", "ok")
-                    .int64(PARAM_PID, pid)
-                    .string("signal", forced ? "SIGKILL" : "SIGTERM")
-                    .string("name", sample.name())
-                    .build());
-
+            killLocked(commandId, pid, startedAtMicros, callback);
         }
+    }
+
+    /** The kill from the liveness check to the signal; the caller holds {@code killLock}. */
+    private void killLocked(final String commandId, final long pid, final long startedAtMicros,
+            final CommandCallback callback) {
+        if (lifecycle.state() == HealthStatus.State.DOWN) {
+            // Not merely "nothing is alive": a stopped source must not act at all.
+            callback.reject("UNAVAILABLE", "the system source is not running", List.of());
+            return;
+        }
+        final Optional<ProcessSample> live = liveProcess(pid);
+        if (live.isEmpty()) {
+            callback.reject("GONE", "process " + pid + " is no longer running", List.of());
+            return;
+        }
+        final ProcessSample sample = live.get();
+        // The column is published as micros (`startTimeMs * 1000`), so this compares like with like.
+        if (sample.startTimeMs() != startedAtMicros / 1000) {
+            callback.reject("GONE", "process " + pid
+                    + " has exited and its id has been reused; refusing to kill the new process",
+                    List.of());
+            return;
+        }
+        final ProcessHandle handle = signallableHandle(pid, sample, callback);
+        if (handle == null) {
+            return;
+        }
+        final boolean forced = FORCE_KILL_COMMAND_ID.equals(commandId);
+        final boolean signalled = forced ? handle.destroyForcibly() : handle.destroy();
+        if (!signalled) {
+            // The OS refused the signal — a permission the owner check could not see (a setuid binary,
+            // a protected system process), or the JDK's own start-time guard refusing a pid that was
+            // reused after the handle was created. Reported, not swallowed.
+            callback.reject("REFUSED", "the operating system refused to signal process " + pid,
+                    List.of());
+            return;
+        }
+        callback.result(FieldMap.builder()
+                .string("status", "ok")
+                .int64(PARAM_PID, pid)
+                .string("signal", forced ? "SIGKILL" : "SIGTERM")
+                .string("name", sample.name())
+                .build());
+    }
+
+    /**
+     * The handle to signal for the sampled process, or null once a refusal has been sent: the process
+     * is gone, the handle is a different process, or it is not ours.
+     */
+    private static @Nullable ProcessHandle signallableHandle(final long pid, final ProcessSample sample,
+            final CommandCallback callback) {
+        final Optional<ProcessHandle> handle = ProcessHandle.of(pid);
+        if (handle.isEmpty()) {
+            callback.reject("GONE", "process " + pid + " is no longer running", List.of());
+            return null;
+        }
+        // The sample and the HANDLE must describe the same process.
+        //
+        // The caller's checks prove the SAMPLE is the process the user clicked. This proves the handle
+        // about to be signalled is that same process — closing the window between the sweep and
+        // `ProcessHandle.of`, in which the pid could be reused by another process of this same user
+        // (a stranger's is still caught by the ownership check below).
+        //
+        // Beyond here the JDK closes the race itself: `ProcessHandleImpl` captures the start time when
+        // the handle is created and passes it to `destroy0(pid, startTime, force)`, which refuses if
+        // it no longer matches. A reuse after this point cannot be signalled.
+        //
+        // A cross-API comparison, hence a TOLERANCE: OSHI and the JDK read the same kernel field but
+        // round differently. `SystemInfoPluginKillTest` pins that they agree on this platform, so a
+        // disagreement wide enough to matter fails a test rather than silently refusing every kill.
+        final Optional<Instant> handleStart = handle.get().info().startInstant();
+        if (handleStart.isEmpty()
+                || Math.abs(handleStart.get().toEpochMilli() - sample.startTimeMs())
+                        > START_TIME_TOLERANCE_MS) {
+            callback.reject("GONE", "process " + pid
+                    + " changed identity between listing and signal; refusing", List.of());
+            return null;
+        }
+        // OWNERSHIP is asked of `ProcessHandle` on BOTH sides, not of OSHI — the opposite of the
+        // identity check above, and for the same underlying reason. Identity compares against this
+        // plugin's own sample because only that shares a clock with the `startTime` column. Ownership
+        // compares two answers from one API, because OSHI's user string is formatted per platform
+        // (a name here, a domain-qualified name or a numeric uid elsewhere) and comparing it to
+        // `user.name` would refuse every kill on the platforms where they disagree.
+        //
+        // FAIL CLOSED. An earlier version skipped the check when it could not determine the current
+        // user, which is exactly backwards: not knowing who you are is a reason to refuse, and it is
+        // the privileged JVM that is most likely to be unable to say.
+        final Optional<String> owner = handle.get().info().user();
+        final Optional<String> me = ProcessHandle.current().info().user();
+        if (!ownedByMe(owner, me)) {
+            callback.reject("REFUSED", ownerRefusal(pid, owner, me), List.of());
+            return null;
+        }
+        return handle.get();
+    }
+
+    /**
+     * Why a kill {@link #ownedByMe} refused is refused: an owner that cannot be established on either
+     * side, or the other owner. Extracted for the reason {@code ownedByMe} is: the unknown side is the
+     * case a developer's machine cannot produce.
+     */
+    static String ownerRefusal(final long pid, final Optional<String> owner, final Optional<String> me) {
+        return owner.isEmpty() || me.isEmpty()
+                ? "cannot establish the owner of process " + pid + "; refusing"
+                : "process " + pid + " belongs to " + owner.get() + ", not to you";
     }
 
     /**
@@ -794,64 +821,48 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     private static FieldMap changedProcessFields(final ProcessSample prior, final double priorCpu,
             final ProcessSample current, final double cpu) {
         final FieldMap.Builder patch = FieldMap.builder();
-        boolean changed = false;
-        if (!prior.name().equals(current.name())) {
-            patch.string(COL_NAME, current.name());
-            changed = true;
-        }
-        if (!prior.user().equals(current.user())) {
-            patch.string(COL_USER, current.user());
-            changed = true;
-        }
-        if (!prior.state().equals(current.state())) {
-            patch.string(COL_STATE, current.state());
-            changed = true;
-        }
+        // `|=` evaluates every diff, so each changed column is put, and in this order.
+        boolean changed = diff(patch, COL_NAME, prior.name(), current.name());
+        changed |= diff(patch, COL_USER, prior.user(), current.user());
+        changed |= diff(patch, COL_STATE, prior.state(), current.state());
         if (Double.compare(priorCpu, cpu) != 0) {
             patch.float64(COL_CPU_PERCENT, cpu);
             changed = true;
         }
-        if (prior.rssBytes() != current.rssBytes()) {
-            patch.int64(COL_RSS_BYTES, current.rssBytes());
-            changed = true;
-        }
-        if (prior.threadCount() != current.threadCount()) {
-            patch.int64(COL_THREAD_COUNT, current.threadCount());
-            changed = true;
-        }
+        changed |= diff(patch, COL_RSS_BYTES, prior.rssBytes(), current.rssBytes());
+        changed |= diff(patch, COL_THREAD_COUNT, prior.threadCount(), current.threadCount());
         // The detail columns are diffed like every other, not assumed static. Most never move for the
         // life of a pid — which is the point, since an unchanged column costs nothing after the seed
         // — but `openFiles` and `virtualBytes` move constantly, and a record view showing a value the
         // list has already corrected would be worse than one showing none.
-        if (!prior.commandLine().equals(current.commandLine())) {
-            patch.string(COL_COMMAND_LINE, current.commandLine());
-            changed = true;
-        }
-        if (!prior.path().equals(current.path())) {
-            patch.string(COL_PATH, current.path());
-            changed = true;
-        }
-        if (!prior.workingDirectory().equals(current.workingDirectory())) {
-            patch.string(COL_WORKING_DIR, current.workingDirectory());
-            changed = true;
-        }
-        if (prior.parentPid() != current.parentPid()) {
-            patch.int64(COL_PARENT_PID, current.parentPid());
-            changed = true;
-        }
-        if (prior.priority() != current.priority()) {
-            patch.int64(COL_PRIORITY, current.priority());
-            changed = true;
-        }
-        if (prior.virtualBytes() != current.virtualBytes()) {
-            patch.int64(COL_VIRTUAL_BYTES, current.virtualBytes());
-            changed = true;
-        }
-        if (prior.openFiles() != current.openFiles()) {
-            patch.int64(COL_OPEN_FILES, current.openFiles());
-            changed = true;
-        }
+        changed |= diff(patch, COL_COMMAND_LINE, prior.commandLine(), current.commandLine());
+        changed |= diff(patch, COL_PATH, prior.path(), current.path());
+        changed |= diff(patch, COL_WORKING_DIR, prior.workingDirectory(), current.workingDirectory());
+        changed |= diff(patch, COL_PARENT_PID, prior.parentPid(), current.parentPid());
+        changed |= diff(patch, COL_PRIORITY, prior.priority(), current.priority());
+        changed |= diff(patch, COL_VIRTUAL_BYTES, prior.virtualBytes(), current.virtualBytes());
+        changed |= diff(patch, COL_OPEN_FILES, prior.openFiles(), current.openFiles());
         return changed ? patch.build() : FieldMap.empty();
+    }
+
+    /** Put {@code current} in {@code patch} when it differs from {@code prior}; true when it did. */
+    private static boolean diff(final FieldMap.Builder patch, final String column, final String prior,
+            final String current) {
+        if (prior.equals(current)) {
+            return false;
+        }
+        patch.string(column, current);
+        return true;
+    }
+
+    /** Put {@code current} in {@code patch} when it differs from {@code prior}; true when it did. */
+    private static boolean diff(final FieldMap.Builder patch, final String column, final long prior,
+            final long current) {
+        if (prior == current) {
+            return false;
+        }
+        patch.int64(column, current);
+        return true;
     }
 
     /**
@@ -1011,25 +1022,30 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                     return;
                 }
                 final double sampleCpu = cpuOf(cpu, sample.pid());
-                final Tracked prior = tracked.get(sample.pid());
-                if (!emitted.contains(sample.pid())) {
-                    listener.onRecord(pidKey(sample.pid()), processRow(sample, sampleCpu));
-                    emitted.add(sample.pid());
-                } else if (prior == null || prior.sample().startTimeMs() != sample.startTimeMs()) {
-                    // Recycled pid: a different process under the same key — replace wholesale.
-                    listener.onDelete(pidKey(sample.pid()));
-                    listener.onRecord(pidKey(sample.pid()), processRow(sample, sampleCpu));
-                } else {
-                    final FieldMap changed =
-                            changedProcessFields(prior.sample(), prior.cpuPercent(), sample, sampleCpu);
-                    if (changed.size() > 0) {
-                        listener.onPatch(pidKey(sample.pid()), changed);
-                    }
-                }
+                emit(sample, sampleCpu);
                 // Advance only after successful delivery so a contained listener failure re-diffs here.
                 tracked.put(sample.pid(), new Tracked(sample, sampleCpu));
             }
             firstSweepDone = true;
+        }
+
+        /** Deliver one kept pid: a new row, a recycled pid's replacement, or the patch of what changed. */
+        private void emit(final ProcessSample sample, final double sampleCpu) {
+            final Tracked prior = tracked.get(sample.pid());
+            if (!emitted.contains(sample.pid())) {
+                listener.onRecord(pidKey(sample.pid()), processRow(sample, sampleCpu));
+                emitted.add(sample.pid());
+            } else if (prior == null || prior.sample().startTimeMs() != sample.startTimeMs()) {
+                // Recycled pid: a different process under the same key — replace wholesale.
+                listener.onDelete(pidKey(sample.pid()));
+                listener.onRecord(pidKey(sample.pid()), processRow(sample, sampleCpu));
+            } else {
+                final FieldMap changed =
+                        changedProcessFields(prior.sample(), prior.cpuPercent(), sample, sampleCpu);
+                if (changed.size() > 0) {
+                    listener.onPatch(pidKey(sample.pid()), changed);
+                }
+            }
         }
 
         /** Top-N by CPU% (ties by pid) from the second sweep on; the full sweep before that. */

@@ -142,6 +142,46 @@ class SystemInfoPluginKillTest {
     }
 
     @Test
+    @DisplayName("fails closed without the pid — the parameter that names the process")
+    void refusesMissingPid() {
+        final CapturingCallback cb = new CapturingCallback();
+        plugin(sampler(process(4242, currentUser()))).execute(
+                new CommandRequest(SystemInfoPlugin.KILL_COMMAND_ID, UUID.randomUUID(),
+                        FieldMap.builder().int64(SystemInfoPlugin.PARAM_STARTED_AT, START_MICROS).build(),
+                        Map.of(), TIMEOUT),
+                cb);
+        assertEquals("INVALID_PARAMS", cb.rejectCode);
+        assertEquals("a process id is required", cb.rejectMessage);
+        assertEquals(SystemInfoPlugin.PARAM_PID, cb.fieldErrors.get(0).field());
+        assertEquals("missing", cb.fieldErrors.get(0).message());
+    }
+
+    @Test
+    @DisplayName("refuses a sampled pid the OS has no process for — gone between the sweep and the handle")
+    void refusesASampledPidWithNoHandle() {
+        // No OS allows a pid this high (Linux caps pid_max at 2^22, macOS at 99999), so the sample is
+        // live, its start time matches, and only the handle lookup can refuse it.
+        final long noSuchPid = Integer.MAX_VALUE - 1L;
+        assumeTrue(ProcessHandle.of(noSuchPid).isEmpty(), "this host has a process at the test's pid");
+        final CapturingCallback cb = new CapturingCallback();
+        plugin(sampler(process(noSuchPid, currentUser()))).execute(kill(noSuchPid, START_MICROS), cb);
+        assertEquals("GONE", cb.rejectCode);
+        assertEquals("process " + noSuchPid + " is no longer running", cb.rejectMessage);
+    }
+
+    @Test
+    @DisplayName("an owner refusal names the other owner, or says it cannot establish one")
+    void anOwnerRefusalSaysWhy() {
+        final Optional<String> alice = Optional.of("alice");
+        final Optional<String> bob = Optional.of("bob");
+        assertEquals("process 7 belongs to alice, not to you", SystemInfoPlugin.ownerRefusal(7, alice, bob));
+        final String unknown = "cannot establish the owner of process 7; refusing";
+        assertEquals(unknown, SystemInfoPlugin.ownerRefusal(7, Optional.empty(), bob));
+        assertEquals(unknown, SystemInfoPlugin.ownerRefusal(7, alice, Optional.empty()));
+        assertEquals(unknown, SystemInfoPlugin.ownerRefusal(7, Optional.empty(), Optional.empty()));
+    }
+
+    @Test
     @DisplayName("refuses a command this source does not service")
     void refusesUnknownCommand() {
         final CapturingCallback cb = new CapturingCallback();

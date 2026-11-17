@@ -168,51 +168,72 @@ final class MarketFeed {
                 if (stopped || taps.isEmpty()) {
                     return;
                 }
-                final OrderBookMarket.Event event = market.step();
-                final int i = event.symbol();
-                final List<Delta> bookDeltas = diffBook(i);
-                // The projections update on every event, whoever is subscribed, so a later sync is current.
-                final @Nullable FieldMap trade = event.trade();
-                final @Nullable FieldMap pricesPatch = diffPrices(i, trade);
-                final @Nullable FieldMap barPatch = trade == null ? null : nextBar(i, trade);
-                final RecordKey symbolKey = RecordKey.of(market.symbol(i));
+                final EventChanges changes = step();
                 for (final Tap tap : List.copyOf(taps)) {
                     if (!tap.synced || tap.closed) {
                         continue;
                     }
                     try {
-                        switch (tap.table) {
-                            case BOOK -> {
-                                for (final Delta delta : bookDeltas) {
-                                    if (tap.closed) {
-                                        break;
-                                    }
-                                    delta.deliver(tap.listener);
-                                }
-                            }
-                            case TRADES -> {
-                                if (trade != null) {
-                                    tap.listener.onRecord(RecordKey.of(Objects.requireNonNull(event.tradeKey(),
-                                            "a trade event carries its key: step() sets both")), trade);
-                                }
-                            }
-                            case PRICES -> {
-                                if (pricesPatch != null) {
-                                    tap.listener.onPatch(symbolKey, pricesPatch);
-                                }
-                            }
-                            case OHLC -> {
-                                if (barPatch != null) {
-                                    tap.listener.onPatch(symbolKey, barPatch);
-                                }
-                            }
-                            default -> throw new IllegalStateException("unknown table " + tap.table);
-                        }
+                        deliver(tap, changes);
                     } catch (final RuntimeException failure) {
                         failed(tap, failure);
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * What one market event changed, in each table's terms: the book's deltas, the trade (null for a book
+     * change), and the {@code prices} and {@code ohlc-bars} patches (null when unchanged).
+     */
+    private record EventChanges(OrderBookMarket.Event event, List<Delta> bookDeltas, @Nullable FieldMap trade,
+            @Nullable FieldMap pricesPatch, @Nullable FieldMap barPatch, RecordKey symbolKey) {
+    }
+
+    /** Advance the market one event and update the projections, whoever is subscribed. */
+    private EventChanges step() {
+        final OrderBookMarket.Event event = market.step();
+        final int i = event.symbol();
+        final List<Delta> bookDeltas = diffBook(i);
+        // The projections update on every event, whoever is subscribed, so a later sync is current.
+        final @Nullable FieldMap trade = event.trade();
+        final @Nullable FieldMap pricesPatch = diffPrices(i, trade);
+        final @Nullable FieldMap barPatch = trade == null ? null : nextBar(i, trade);
+        return new EventChanges(event, bookDeltas, trade, pricesPatch, barPatch, RecordKey.of(market.symbol(i)));
+    }
+
+    /** Deliver one event's changes to a synced subscriber, in its table's terms. */
+    private static void deliver(final Tap tap, final EventChanges changes) {
+        switch (tap.table) {
+            case BOOK -> {
+                for (final Delta delta : changes.bookDeltas()) {
+                    if (tap.closed) {
+                        break;
+                    }
+                    delta.deliver(tap.listener);
+                }
+            }
+            case TRADES -> {
+                final @Nullable FieldMap trade = changes.trade();
+                if (trade != null) {
+                    tap.listener.onRecord(RecordKey.of(Objects.requireNonNull(changes.event().tradeKey(),
+                            "a trade event carries its key: step() sets both")), trade);
+                }
+            }
+            case PRICES -> {
+                final @Nullable FieldMap pricesPatch = changes.pricesPatch();
+                if (pricesPatch != null) {
+                    tap.listener.onPatch(changes.symbolKey(), pricesPatch);
+                }
+            }
+            case OHLC -> {
+                final @Nullable FieldMap barPatch = changes.barPatch();
+                if (barPatch != null) {
+                    tap.listener.onPatch(changes.symbolKey(), barPatch);
+                }
+            }
+            default -> throw new IllegalStateException("unknown table " + tap.table);
         }
     }
 

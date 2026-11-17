@@ -827,12 +827,8 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     }
 
     private void placeOrder(final CommandRequest request, final long qty) {
-        final String symbol = request.params().getString(COL_SYMBOL);
-        final String orderSymbol = symbol == null ? "?" : symbol;
-        // The SIDE the command actually carried (#227). Absent for a target that binds none — a plain
-        // "Buy 1 now" button — which is what the default means, and present for every dropdown pick.
-        final String side = request.params().getString(COL_SIDE);
-        final String orderSide = side == null || side.isEmpty() ? DEFAULT_ORDER_SIDE : side;
+        final String orderSymbol = orderSymbol(request);
+        final String orderSide = orderSide(request);
         final long id = orderSeq.incrementAndGet();
         final String orderId = "ORD-" + id;
         // A limit order carries its price and fills at it; a market order fills along a random walk. Only
@@ -848,34 +844,65 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
             ctx().logger().log(System.Logger.Level.DEBUG, "order " + orderId + " not booked: the plugin is stopped");
             return;
         }
-        final boolean buy = !"SELL".equals(orderSide);
-        final BigDecimal base = limit != null ? limit
-                : feed != null ? feed.fillPrice(Objects.requireNonNull(modelled,
-                        "a feed is fetched only for a modelled symbol"), buy) : basePrice(orderSymbol);
+        final BigDecimal base = orderBase(limit, feed, modelled, !"SELL".equals(orderSide), orderSymbol);
         final long[] fillQtys = splitQty(qty, fillsPerOrder);
-        final BigDecimal[] fillPrices = new BigDecimal[fillsPerOrder];
-        if (feed == null) {
-            final Random rnd = new Random(seed * 31L + id);
-            BigDecimal price = base;
-            for (int k = 0; k < fillsPerOrder; k++) {
-                price = limit != null ? limit : nextPrice(price, rnd);
-                fillPrices[k] = price;
-            }
-        }
+        final BigDecimal[] fillPrices = feed == null ? drawnFillPrices(base, limit, id) : new BigDecimal[fillsPerOrder];
         final OrderState state = new OrderState(orderId, orderSymbol, orderSide, qty, base, nowMicros(),
                 fillQtys, fillPrices, modelled == null ? -1 : modelled);
-        synchronized (blotterLock) {
-            orders.put(orderId, state);
-            final FieldMap row = orderRow(state);
-            for (final SubscriptionListener listener : blotterListeners) {
-                listener.onRecord(RecordKey.of(orderId), row);
-            }
-            evictOldestOverCap();
-        }
+        bookOrder(state);
         for (int k = 1; k <= fillsPerOrder; k++) {
             final int index = k;
             ctx().scheduler().schedule(() -> emitFill(state, index),
                     Duration.ofMillis((long) fillDelayMs * k));
+        }
+    }
+
+    /** The symbol the command carried, or {@code ?} for one that carried none. */
+    private static String orderSymbol(final CommandRequest request) {
+        final String symbol = request.params().getString(COL_SYMBOL);
+        return symbol == null ? "?" : symbol;
+    }
+
+    /**
+     * The SIDE the command actually carried (#227). Absent for a target that binds none — a plain
+     * "Buy 1 now" button — which is what the default means, and present for every dropdown pick.
+     */
+    private static String orderSide(final CommandRequest request) {
+        final String side = request.params().getString(COL_SIDE);
+        return side == null || side.isEmpty() ? DEFAULT_ORDER_SIDE : side;
+    }
+
+    /** The order's base price: its limit, else the model's best price for its side, else the symbol's base. */
+    private BigDecimal orderBase(final @Nullable BigDecimal limit, final @Nullable MarketFeed feed,
+            final @Nullable Integer modelled, final boolean buy, final String orderSymbol) {
+        if (limit != null) {
+            return limit;
+        }
+        return feed != null ? feed.fillPrice(Objects.requireNonNull(modelled,
+                "a feed is fetched only for a modelled symbol"), buy) : basePrice(orderSymbol);
+    }
+
+    /** The drawn fills: each at the limit, or a random walk from {@code base} seeded by the order id. */
+    private BigDecimal[] drawnFillPrices(final BigDecimal base, final @Nullable BigDecimal limit, final long id) {
+        final BigDecimal[] fillPrices = new BigDecimal[fillsPerOrder];
+        final Random rnd = new Random(seed * 31L + id);
+        BigDecimal price = base;
+        for (int k = 0; k < fillsPerOrder; k++) {
+            price = limit != null ? limit : nextPrice(price, rnd);
+            fillPrices[k] = price;
+        }
+        return fillPrices;
+    }
+
+    /** Book a new order: record it, send its root row to every blotter subscriber, then evict over the cap. */
+    private void bookOrder(final OrderState state) {
+        synchronized (blotterLock) {
+            orders.put(state.id, state);
+            final FieldMap row = orderRow(state);
+            for (final SubscriptionListener listener : blotterListeners) {
+                listener.onRecord(RecordKey.of(state.id), row);
+            }
+            evictOldestOverCap();
         }
     }
 

@@ -132,6 +132,37 @@ class LockMaterializerTest {
         assertNull(m.holderIfLive(S, 1_200L), "a released tenure is not resurrected by a duplicate renewal");
     }
 
+    /**
+     * A renewal refreshes only the live holder's OWN tenure: another member's, the holder's with another
+     * acquisition offset, and the holder's after its lease has expired are all ignored, so none of them
+     * extends the lease. Mutation: drop any one guard of the refresh → that renewal keeps A alive at 2_400.
+     */
+    @Test
+    void onlyTheLiveHoldersRenewalOfItsOwnTenureRefreshesIt() {
+        for (final LockClaim stray : new LockClaim[] {renew("B", 0L), renew("A", 3L)}) {
+            final LockMaterializer m = new LockMaterializer(TTL);
+            m.apply(S, acquire("A"), 0L, 1_000L);
+            m.apply(S, stray, 5L, 1_800L);
+            assertEquals("A", m.holderIfLive(S, 1_900L).holder(), "a stray renewal does not unseat the holder");
+            assertNull(m.holderIfLive(S, 2_400L), stray + " extended the lease");
+        }
+        final LockMaterializer m = new LockMaterializer(TTL);
+        m.apply(S, acquire("A"), 0L, 1_000L);
+        m.apply(S, renew("A", 0L), 5L, 2_100L);   // past the TTL: the tenure has expired
+        assertNull(m.holderIfLive(S, 2_200L), "an expired tenure is not revived by its own late renewal");
+    }
+
+    /** A release frees the lease only when it names the holder's CURRENT tenure. */
+    @Test
+    void aReleaseNamingAnotherTenureOfTheHolderIsIgnored() {
+        final LockMaterializer m = new LockMaterializer(TTL);
+        m.apply(S, acquire("A"), 0L, 1_000L);
+        m.apply(S, release("A", 4L), 1L, 1_100L);
+        assertEquals("A", m.holderIfLive(S, 1_200L).holder(), "a release of another tenure freed the lease");
+        m.apply(S, release("A", 0L), 2L, 1_300L);
+        assertNull(m.holderIfLive(S, 1_400L), "precondition: the holder's own release frees it");
+    }
+
     @Test
     void aBackwardAppendTimestampIsClampedSoItCannotShortenTheTenure() {
         // A backward broker append-time (clock step / leader change) must not shrink lastTs and let a bid

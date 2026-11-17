@@ -222,6 +222,36 @@ class MarketSimulatorBlotterTest {
                 injected.compareTo(e.fields().getDecimal(MarketSimulatorPlugin.COL_PRICE))));
     }
 
+    /**
+     * An order that carries no symbol is booked under {@code ?}, and one whose side is empty (as one that
+     * carries none) records the default BUY; a SELL is recorded as sent.
+     */
+    @Test
+    void anOrderWithNoSymbolOrAnEmptySideIsBookedWithTheDefaults() {
+        final CapturingListener listener = new CapturingListener();
+        final MarketSimulatorPlugin plugin =
+                started((source, spec) -> { }, Map.of("fillsPerOrder", "1", "fillDelayMs", "1"));
+        plugin.subscribe(blotterSpec(), listener);
+
+        plugin.execute(new CommandRequest("cmd.order", UUID.randomUUID(),
+                FieldMap.builder().int64("qty", 5L).build(), Map.of(), Duration.ofSeconds(2)), new NoopCallback());
+        plugin.execute(new CommandRequest("cmd.order", UUID.randomUUID(),
+                FieldMap.builder().string("symbol", "AAPL").string("side", "").int64("qty", 5L).build(),
+                Map.of(), Duration.ofSeconds(2)), new NoopCallback());
+        plugin.execute(new CommandRequest("cmd.order", UUID.randomUUID(),
+                FieldMap.builder().string("symbol", "AAPL").string("side", "SELL").int64("qty", 5L).build(),
+                Map.of(), Duration.ofSeconds(2)), new NoopCallback());
+
+        final List<FieldMap> roots = records(listener).stream().map(Event::fields)
+                .filter(f -> "order".equals(f.getString(MarketSimulatorPlugin.COL_KIND))).toList();
+        assertEquals(3, roots.size());
+        assertEquals("?", roots.get(0).getString(MarketSimulatorPlugin.COL_SYMBOL));
+        assertEquals("BUY", roots.get(0).getString(MarketSimulatorPlugin.COL_SIDE));
+        assertEquals("AAPL", roots.get(1).getString(MarketSimulatorPlugin.COL_SYMBOL));
+        assertEquals("BUY", roots.get(1).getString(MarketSimulatorPlugin.COL_SIDE));
+        assertEquals("SELL", roots.get(2).getString(MarketSimulatorPlugin.COL_SIDE));
+    }
+
     @Test
     void lateSubscriberReplaysBookRootsBeforeChildren() {
         final MarketSimulatorPlugin plugin =

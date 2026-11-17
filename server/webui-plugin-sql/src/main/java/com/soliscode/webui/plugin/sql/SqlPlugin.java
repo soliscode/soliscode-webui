@@ -421,9 +421,9 @@ public final class SqlPlugin implements DataSourcePlugin {
         int i = 0;
         while (i < n) {
             final char c = sql.charAt(i);
-            if (c == '-' && i + 1 < n && sql.charAt(i + 1) == '-') {
+            if (sql.startsWith("--", i)) {
                 i = copyLineComment(sql, i, out);
-            } else if (c == '/' && i + 1 < n && sql.charAt(i + 1) == '*') {
+            } else if (sql.startsWith("/*", i)) {
                 i = copyBlockComment(sql, i, out);
             } else if (c == '\'' || c == '"') {
                 i = copyQuoted(sql, i, c, out);
@@ -431,23 +431,29 @@ public final class SqlPlugin implements DataSourcePlugin {
                 final int end = dollarQuoteEnd(sql, i);
                 out.append(sql, i, end);
                 i = end;
-            } else if (c == ':' && i + 1 < n && sql.charAt(i + 1) == ':') {
+            } else if (sql.startsWith("::", i)) {
                 out.append("::");   // a cast, not a parameter
                 i += 2;
             } else if (c == ':' && i + 1 < n && Character.isJavaIdentifierStart(sql.charAt(i + 1))) {
-                int j = i + 1;
-                while (j < n && Character.isJavaIdentifierPart(sql.charAt(j))) {
-                    j++;
-                }
-                names.add(sql.substring(i + 1, j));
-                out.append('?');
-                i = j;
+                i = bindPlaceholder(sql, i, out, names);
             } else {
                 out.append(c);
                 i++;
             }
         }
         return new BoundSql(out.toString(), names);
+    }
+
+    /** Bind the {@code :name} at {@code start}: record its name, write {@code ?}; returns the index past it. */
+    private static int bindPlaceholder(final String sql, final int start, final StringBuilder out,
+            final List<String> names) {
+        int j = start + 1;
+        while (j < sql.length() && Character.isJavaIdentifierPart(sql.charAt(j))) {
+            j++;
+        }
+        names.add(sql.substring(start + 1, j));
+        out.append('?');
+        return j;
     }
 
     private static int copyLineComment(final String sql, final int start, final StringBuilder out) {

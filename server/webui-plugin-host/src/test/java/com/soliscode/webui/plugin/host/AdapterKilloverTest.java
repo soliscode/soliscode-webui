@@ -28,6 +28,7 @@ import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.SourceLease;
 import com.soliscode.webui.transport.spi.TableStatus;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -119,6 +120,39 @@ class AdapterKilloverTest {
         await(() -> ui.states.contains(TableStatus.State.STALE), "the host marked the table STALE on loss");
         assertTrue(thief.tryAcquireOrRenew(),
                 "the new member keeps the lease — the stepped-down host does not contend for or reclaim it");
+    }
+
+    /**
+     * The active member's heartbeat RENEWS the lease it holds and keeps serving: with the clock moved
+     * on by less than the TTL between heartbeats, past several TTLs in all, nobody else can take the
+     * lease. Mutation: skip the renewal of a held lease → it expires and the other member takes it.
+     */
+    @Test
+    void anActiveSingletonRenewsItsLeaseOnEachHeartbeat() {
+        final MutableClock clock = new MutableClock(Instant.EPOCH);
+        final InProcTransport leasedBus = new InProcTransport(clock, Duration.ofMillis(50));
+        closeables.add(leasedBus);
+        leasedBus.demandPublisher("ui-server").demand(Set.of(TABLE));
+        final DefaultPluginHost host = newHost(leasedBus, Duration.ofMillis(20));
+        host.startSource(singletonSource());
+        await(() -> state(host) == SupervisionState.RUNNING, "the host became the active member");
+        final SourceLease other = leasedBus.leaseManager().lease(SOURCE, "other");
+
+        for (int step = 0; step < 4; step++) {
+            clock.advanceMillis(40);   // under the 50 ms TTL since the last renewal, 160 ms in all
+            pause(300);                // many 20 ms heartbeats: the host renews at the new time
+            assertTrue(state(host) == SupervisionState.RUNNING, "the host kept serving at step " + step);
+        }
+        assertFalse(other.tryAcquireOrRenew(), "the renewed lease is still the host's");
+    }
+
+    private static void pause(final long millis) {
+        try {
+            TimeUnit.MILLISECONDS.sleep(millis);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
     }
 
     private DefaultPluginHost newHost(final InProcTransport bus, final Duration heartbeat) {

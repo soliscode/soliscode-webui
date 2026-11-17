@@ -85,108 +85,136 @@ public final class VirtualTablePipelineFactory {
         for (int i = 0; i < spec.pipeline().size(); i++) {
             final StageSpec stage = spec.pipeline().get(i);
             final int stageIndex = i;
-            switch (stage) {
-                case StageSpec.Filter filter -> {
-                    final CelExpression predicate = CelExpression.compile(filter.expr(), schema);
-                    if (predicate.resultKind() != CelExpression.ResultKind.BOOL) {
-                        throw new IllegalArgumentException("filter expression must be boolean, but \""
-                                + filter.expr() + "\" is " + predicate.resultKind());
-                    }
-                    stages.add(new PipelineStage.Single(new FilterOperator(predicate::evalBoolean)));
-                }
-                case StageSpec.Project project -> {
-                    final Map<String, FieldType> narrowed = new LinkedHashMap<>();
-                    for (final String column : project.columns()) {
-                        narrowed.put(column, requireColumn(schema, column, "project input"));
-                    }
-                    stages.add(new PipelineStage.Single(new ProjectOperator(project.columns())));
-                    // The projection narrows the schema to exactly the selected columns (order preserved).
-                    schema.clear();
-                    schema.putAll(narrowed);
-                }
-                case StageSpec.Join join -> {
-                    final Map<String, FieldType> rightSchema = requireSchema(tableSchemas, join.rightTable());
-                    for (final JoinOn pair : join.on()) {
-                        final FieldType leftType = requireColumn(schema, pair.leftColumn(), "left input");
-                        final FieldType rightType =
-                                requireColumn(rightSchema, pair.rightColumn(), join.rightTable());
-                        if (leftType != rightType) {
-                            throw new IllegalArgumentException("join key type mismatch: left '"
-                                    + pair.leftColumn() + "' is " + leftType + " but right '"
-                                    + pair.rightColumn() + "' is " + rightType);
-                        }
-                    }
-                    join.select().forEach((outColumn, rightColumn) -> {
-                        if (schema.containsKey(outColumn)) {
-                            throw new IllegalArgumentException(
-                                    "join select column '" + outColumn + "' collides with an existing column");
-                        }
-                        schema.put(outColumn, requireColumn(rightSchema, rightColumn, join.rightTable()));
-                    });
-                    stages.add(new PipelineStage.Join(new JoinOperator(join.on(), join.select()), join.rightTable()));
-                }
-                case StageSpec.Derive derive -> {
-                    final List<DerivedColumn> columns = new ArrayList<>();
-                    for (final StageSpec.Derive.Column column : derive.columns()) {
-                        final CelExpression expression = CelExpression.compile(column.expr(), schema);
-                        final FieldType type = column.type();
-                        requireDerivable(column.id(), expression.resultKind(), type);
-                        columns.add(new DerivedColumn(column.id(), row -> convert(expression.eval(row), type)));
-                    }
-                    stages.add(new PipelineStage.Single(new DeriveOperator(columns)));
-                    derive.columns().forEach(column -> schema.put(column.id(), column.type()));
-                }
-                case StageSpec.Aggregate aggregate -> {
-                    for (final AggregateSpec aggregateSpec : aggregate.aggregates()) {
-                        if (aggregateSpec.fn() == AggregateFn.COUNT) {
-                            continue;
-                        }
-                        final FieldType ofType =
-                                requireColumn(schema, aggregateSpec.of(), "aggregate input");
-                        // Indexed fns PASS THE VALUE THROUGH, so any carrier is legal — only the
-                        // additive fns compute a number and need a numeric input (#135).
-                        if (!aggregateSpec.fn().isIndexed() && !isNumeric(ofType)) {
-                            throw new IllegalArgumentException("aggregate '" + aggregateSpec.id()
-                                    + "' input '" + aggregateSpec.of() + "' is " + ofType + ", not numeric");
-                        }
-                        final String orderColumn = aggregateSpec.orderColumn();
-                        if (orderColumn != null && !orderColumn.equals(aggregateSpec.of())) {
-                            requireColumn(schema, orderColumn, "aggregate 'by'");
-                        }
-                    }
-                    stages.add(new PipelineStage.Single(
-                            new AggregateOperator(aggregate.groupBy(), aggregate.aggregates())));
-                    // The aggregate's output is a fresh table; replace the in-flight schema in place
-                    // (keep the same map reference so the capturing lambdas above stay valid).
-                    final Map<String, FieldType> aggregated = aggregateSchema(aggregate, schema);
-                    schema.clear();
-                    schema.putAll(aggregated);
-                }
-                case StageSpec.Union union -> {
-                    if (stageIndex != 0) {
-                        throw new IllegalArgumentException("union must be the head (first) stage of the pipeline");
-                    }
-                    // inputs[0] IS the pipeline source head (they must agree — the head port is wired to input 0).
-                    final List<String> inputs = union.inputs();
-                    if (!inputs.get(0).equals(spec.sourceTable())) {
-                        throw new IllegalArgumentException("union inputs[0] '" + inputs.get(0)
-                                + "' must be the pipeline source table '" + spec.sourceTable() + "'");
-                    }
-                    // Its schema is already in `schema`; every other input must be schema-aligned (same columns
-                    // + types). The merged output keeps inputs[0]'s schema, so `schema` is unchanged. Key
-                    // alignment is validated upstream (the parser has the per-table keys, the factory does not).
-                    for (int k = 1; k < inputs.size(); k++) {
-                        final Map<String, FieldType> inputSchema = requireSchema(tableSchemas, inputs.get(k));
-                        if (!inputSchema.equals(schema)) {
-                            throw new IllegalArgumentException("union input '" + inputs.get(k)
-                                    + "' is not schema-aligned with '" + inputs.get(0) + "'");
-                        }
-                    }
-                    stages.add(new PipelineStage.Union(new UnionOperator(), inputs.subList(1, inputs.size())));
-                }
-            }
+            stages.add(switch (stage) {
+                case StageSpec.Filter filter -> filterStage(filter, schema);
+                case StageSpec.Project project -> projectStage(project, schema);
+                case StageSpec.Join join -> joinStage(join, tableSchemas, schema);
+                case StageSpec.Derive derive -> deriveStage(derive, schema);
+                case StageSpec.Aggregate aggregate -> aggregateStage(aggregate, schema);
+                case StageSpec.Union union -> unionStage(union, stageIndex, spec, tableSchemas, schema);
+            });
         }
         return new CompiledPipeline(new OperatorPipeline(spec.sourceTable(), stages, output), schema);
+    }
+
+    /** A filter stage: its CEL predicate, compiled against the schema in force, must be boolean. */
+    private static PipelineStage filterStage(final StageSpec.Filter filter, final Map<String, FieldType> schema) {
+        final CelExpression predicate = CelExpression.compile(filter.expr(), schema);
+        if (predicate.resultKind() != CelExpression.ResultKind.BOOL) {
+            throw new IllegalArgumentException("filter expression must be boolean, but \""
+                    + filter.expr() + "\" is " + predicate.resultKind());
+        }
+        return new PipelineStage.Single(new FilterOperator(predicate::evalBoolean));
+    }
+
+    /** A project stage; it narrows {@code schema} to exactly the selected columns (order preserved). */
+    private static PipelineStage projectStage(final StageSpec.Project project, final Map<String, FieldType> schema) {
+        final Map<String, FieldType> narrowed = new LinkedHashMap<>();
+        for (final String column : project.columns()) {
+            narrowed.put(column, requireColumn(schema, column, "project input"));
+        }
+        final PipelineStage stage = new PipelineStage.Single(new ProjectOperator(project.columns()));
+        // The projection narrows the schema to exactly the selected columns (order preserved).
+        schema.clear();
+        schema.putAll(narrowed);
+        return stage;
+    }
+
+    /** A join stage: its key pairs must agree in type; its selected right columns are added to {@code schema}. */
+    private static PipelineStage joinStage(final StageSpec.Join join,
+            final Map<String, Map<String, FieldType>> tableSchemas, final Map<String, FieldType> schema) {
+        final Map<String, FieldType> rightSchema = requireSchema(tableSchemas, join.rightTable());
+        for (final JoinOn pair : join.on()) {
+            final FieldType leftType = requireColumn(schema, pair.leftColumn(), "left input");
+            final FieldType rightType =
+                    requireColumn(rightSchema, pair.rightColumn(), join.rightTable());
+            if (leftType != rightType) {
+                throw new IllegalArgumentException("join key type mismatch: left '"
+                        + pair.leftColumn() + "' is " + leftType + " but right '"
+                        + pair.rightColumn() + "' is " + rightType);
+            }
+        }
+        join.select().forEach((outColumn, rightColumn) -> {
+            if (schema.containsKey(outColumn)) {
+                throw new IllegalArgumentException(
+                        "join select column '" + outColumn + "' collides with an existing column");
+            }
+            schema.put(outColumn, requireColumn(rightSchema, rightColumn, join.rightTable()));
+        });
+        return new PipelineStage.Join(new JoinOperator(join.on(), join.select()), join.rightTable());
+    }
+
+    /** A derive stage: each column's CEL result must fit its carrier; the columns are added to {@code schema}. */
+    private static PipelineStage deriveStage(final StageSpec.Derive derive, final Map<String, FieldType> schema) {
+        final List<DerivedColumn> columns = new ArrayList<>();
+        for (final StageSpec.Derive.Column column : derive.columns()) {
+            final CelExpression expression = CelExpression.compile(column.expr(), schema);
+            final FieldType type = column.type();
+            requireDerivable(column.id(), expression.resultKind(), type);
+            columns.add(new DerivedColumn(column.id(), row -> convert(expression.eval(row), type)));
+        }
+        final PipelineStage stage = new PipelineStage.Single(new DeriveOperator(columns));
+        derive.columns().forEach(column -> schema.put(column.id(), column.type()));
+        return stage;
+    }
+
+    /** An aggregate stage: its inputs are checked, and {@code schema} becomes the aggregate's output. */
+    private static PipelineStage aggregateStage(final StageSpec.Aggregate aggregate,
+            final Map<String, FieldType> schema) {
+        for (final AggregateSpec aggregateSpec : aggregate.aggregates()) {
+            if (aggregateSpec.fn() == AggregateFn.COUNT) {
+                continue;
+            }
+            final FieldType ofType =
+                    requireColumn(schema, aggregateSpec.of(), "aggregate input");
+            // Indexed fns PASS THE VALUE THROUGH, so any carrier is legal — only the
+            // additive fns compute a number and need a numeric input (#135).
+            if (!aggregateSpec.fn().isIndexed() && !isNumeric(ofType)) {
+                throw new IllegalArgumentException("aggregate '" + aggregateSpec.id()
+                        + "' input '" + aggregateSpec.of() + "' is " + ofType + ", not numeric");
+            }
+            final String orderColumn = aggregateSpec.orderColumn();
+            if (orderColumn != null && !orderColumn.equals(aggregateSpec.of())) {
+                requireColumn(schema, orderColumn, "aggregate 'by'");
+            }
+        }
+        final PipelineStage stage = new PipelineStage.Single(
+                new AggregateOperator(aggregate.groupBy(), aggregate.aggregates()));
+        // The aggregate's output is a fresh table; replace the in-flight schema in place
+        // (keep the same map reference so the capturing lambdas above stay valid).
+        final Map<String, FieldType> aggregated = aggregateSchema(aggregate, schema);
+        schema.clear();
+        schema.putAll(aggregated);
+        return stage;
+    }
+
+    /**
+     * A union stage: the head stage, whose {@code inputs[0]} is the source table and whose every other
+     * input has its schema; {@code schema} is unchanged (the merged output keeps {@code inputs[0]}'s).
+     */
+    private static PipelineStage unionStage(final StageSpec.Union union, final int stageIndex,
+            final VirtualTableSpec spec, final Map<String, Map<String, FieldType>> tableSchemas,
+            final Map<String, FieldType> schema) {
+        if (stageIndex != 0) {
+            throw new IllegalArgumentException("union must be the head (first) stage of the pipeline");
+        }
+        // inputs[0] IS the pipeline source head (they must agree — the head port is wired to input 0).
+        final List<String> inputs = union.inputs();
+        if (!inputs.get(0).equals(spec.sourceTable())) {
+            throw new IllegalArgumentException("union inputs[0] '" + inputs.get(0)
+                    + "' must be the pipeline source table '" + spec.sourceTable() + "'");
+        }
+        // Its schema is already in `schema`; every other input must be schema-aligned (same columns
+        // + types). The merged output keeps inputs[0]'s schema, so `schema` is unchanged. Key
+        // alignment is validated upstream (the parser has the per-table keys, the factory does not).
+        for (int k = 1; k < inputs.size(); k++) {
+            final Map<String, FieldType> inputSchema = requireSchema(tableSchemas, inputs.get(k));
+            if (!inputSchema.equals(schema)) {
+                throw new IllegalArgumentException("union input '" + inputs.get(k)
+                        + "' is not schema-aligned with '" + inputs.get(0) + "'");
+            }
+        }
+        return new PipelineStage.Union(new UnionOperator(), inputs.subList(1, inputs.size()));
     }
 
     /**

@@ -78,46 +78,54 @@ final class LockMaterializer {
         final Tenure cur = current.get(sourceId);
         final boolean expired = cur != null && logical - cur.lastTs() >= ttlMillis;
         switch (claim.kind()) {
-            case ACQUIRE -> {
-                // The acquisition offset IS this record's own offset (monotone) so an acquire never regresses
-                // the epoch; the value's acqOffset is ignored.
-                if (cur == null || expired) {
-                    accept(sourceId, new Tenure(claim.memberId(), offset, logical));
-                }
-                // else: a losing bid against a live holder — ignored (deterministically re-ignored on replay).
-            }
-            case RENEW -> {
-                final long a = claim.acqOffset();
-                if (cur != null && cur.holder().equals(claim.memberId()) && cur.acqOffset() == a && !expired) {
-                    current.put(sourceId, new Tenure(cur.holder(), cur.acqOffset(), logical)); // refresh lastTs
-                } else if ((cur == null || expired)
-                        && a >= 0 && a < offset && a > maxAcqOffset.getOrDefault(sourceId, -1L)) {
-                    // Mid-tenure bootstrap: the acquisition aged out of the window; adopt the tenure with its
-                    // ORIGINAL epoch. Guarded 0 <= A < O (no malformed/self/future offset) AND A STRICTLY above
-                    // the highest epoch ever seen — so a late/duplicate renewal of a RELEASED or expired tenure
-                    // (a == max) can't resurrect it (it must re-ACQUIRE), and a stale older tenure can't regress
-                    // the fencing token.
-                    accept(sourceId, new Tenure(claim.memberId(), a, logical));
-                }
-                // else: a stale/duplicate renewal that isn't a genuine mid-tenure recovery — ignored.
-            }
-            case RELEASE -> {
-                // Only the current holder can free the lease; maxAcqOffset stays (it was set by the ACQUIRE
-                // and never decreases, so a later stale renewal below it is still rejected by the adopt guard).
-                // A RELEASE deliberately does NOT itself raise maxAcqOffset: a well-shaped-but-phantom release
-                // (one referencing a tenure that was never acquired here — e.g. a truncated replay, or a
-                // buggy writer) must not be able to inflate the epoch floor and reject the real holder's
-                // renewals. The only cost is that a truncated replay whose window BEGINS at a release (the
-                // acquisition aged out — vanishingly rare, since retention ≫ TTL) can adopt a following stale
-                // zombie renewal; that is the documented split-brain residual (fence-covered, self-healing).
-                if (cur != null && cur.holder().equals(claim.memberId())
-                        && cur.acqOffset() == claim.acqOffset()) {
-                    current.remove(sourceId);
-                }
-            }
+            case ACQUIRE -> acquire(sourceId, claim, offset, logical, cur, expired);
+            case RENEW -> renew(sourceId, claim, offset, logical, cur, expired);
+            case RELEASE -> release(sourceId, claim, cur);
             default -> {
                 // unreachable: Kind is exhaustive
             }
+        }
+    }
+
+    private void acquire(final String sourceId, final LockClaim claim, final long offset, final long logical,
+            final @Nullable Tenure cur, final boolean expired) {
+        // The acquisition offset IS this record's own offset (monotone) so an acquire never regresses
+        // the epoch; the value's acqOffset is ignored.
+        if (cur == null || expired) {
+            accept(sourceId, new Tenure(claim.memberId(), offset, logical));
+        }
+        // else: a losing bid against a live holder — ignored (deterministically re-ignored on replay).
+    }
+
+    private void renew(final String sourceId, final LockClaim claim, final long offset, final long logical,
+            final @Nullable Tenure cur, final boolean expired) {
+        final long a = claim.acqOffset();
+        if (cur != null && cur.holder().equals(claim.memberId()) && cur.acqOffset() == a && !expired) {
+            current.put(sourceId, new Tenure(cur.holder(), cur.acqOffset(), logical)); // refresh lastTs
+        } else if ((cur == null || expired)
+                && a >= 0 && a < offset && a > maxAcqOffset.getOrDefault(sourceId, -1L)) {
+            // Mid-tenure bootstrap: the acquisition aged out of the window; adopt the tenure with its
+            // ORIGINAL epoch. Guarded 0 <= A < O (no malformed/self/future offset) AND A STRICTLY above
+            // the highest epoch ever seen — so a late/duplicate renewal of a RELEASED or expired tenure
+            // (a == max) can't resurrect it (it must re-ACQUIRE), and a stale older tenure can't regress
+            // the fencing token.
+            accept(sourceId, new Tenure(claim.memberId(), a, logical));
+        }
+        // else: a stale/duplicate renewal that isn't a genuine mid-tenure recovery — ignored.
+    }
+
+    private void release(final String sourceId, final LockClaim claim, final @Nullable Tenure cur) {
+        // Only the current holder can free the lease; maxAcqOffset stays (it was set by the ACQUIRE
+        // and never decreases, so a later stale renewal below it is still rejected by the adopt guard).
+        // A RELEASE deliberately does NOT itself raise maxAcqOffset: a well-shaped-but-phantom release
+        // (one referencing a tenure that was never acquired here — e.g. a truncated replay, or a
+        // buggy writer) must not be able to inflate the epoch floor and reject the real holder's
+        // renewals. The only cost is that a truncated replay whose window BEGINS at a release (the
+        // acquisition aged out — vanishingly rare, since retention ≫ TTL) can adopt a following stale
+        // zombie renewal; that is the documented split-brain residual (fence-covered, self-healing).
+        if (cur != null && cur.holder().equals(claim.memberId())
+                && cur.acqOffset() == claim.acqOffset()) {
+            current.remove(sourceId);
         }
     }
 
