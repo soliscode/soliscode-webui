@@ -337,6 +337,66 @@ class CommandRouterTest {
         assertEquals(2, outbound.events.size());
     }
 
+    /**
+     * The ACK waits for BOTH gates in either order: a hand-off that completes before the submission audit
+     * does not ACK on its own, and the audit completing afterwards does. Mutation: drop {@code !auditDone}
+     * from the gate → an ACK before the audit's disposition is known.
+     */
+    @Test
+    void aHandoffThatCompletesBeforeTheAuditWaitsForItToAck() {
+        final List<Runnable> audits = new ArrayList<>();
+        try (CommandRouter router = new CommandRouter(catalog, client, CommandAdmission.ALLOW_ALL,
+                new RecordingAudit(), scheduler, 256, audits::add)) {
+            router.submit(ctx(Set.of("trader")), validFrame());
+            assertEquals(1, client.sent.size(), "handed off");
+            assertTrue(outbound.events.isEmpty(), "no ACK while the submission audit is outstanding");
+            audits.forEach(Runnable::run);
+            assertEquals(1, outbound.events.size());
+            assertInstanceOf(CommandEvent.Ack.class, outbound.events.get(0), "the audit's completion ACKs");
+        }
+    }
+
+    /**
+     * A hand-off that FAILS before the audit completes is the command's one terminal: the audit landing
+     * afterwards finds it terminal and ACKs nothing. Mutation: drop {@code terminal} from the gate → an
+     * ACK after the ROUTING_UNAVAILABLE reject.
+     */
+    @Test
+    void anAuditCompletingAfterAFailedHandoffDoesNotAck() {
+        final List<Runnable> audits = new ArrayList<>();
+        client.failSend = true;
+        try (CommandRouter router = new CommandRouter(catalog, client, CommandAdmission.ALLOW_ALL,
+                new RecordingAudit(), scheduler, 256, audits::add)) {
+            router.submit(ctx(Set.of("trader")), validFrame());
+            assertEquals(CommandRouter.ROUTING_UNAVAILABLE, onlyReject().code());
+            audits.forEach(Runnable::run);
+            assertEquals(1, outbound.events.size(), "nothing after the terminal");
+            assertEquals(CommandRouter.ROUTING_UNAVAILABLE, onlyReject().code());
+        }
+    }
+
+    /**
+     * A REJECT that arrives before the ACK decision is bundled after the ACK, with its code as the
+     * audited outcome. Mutation: audit every bundled reply as RESULT → the outcome reads RESULT.
+     */
+    @Test
+    void aBufferedRejectBeforeTheAckIsEmittedAfterItAndAuditedByItsCode() {
+        final RecordingAudit audit = new RecordingAudit();
+        client.deferHandoff = true;
+        try (CommandRouter router = new CommandRouter(catalog, client, CommandAdmission.ALLOW_ALL, audit,
+                scheduler, 256, Runnable::run)) {
+            router.submit(ctx(Set.of("trader")), validFrame());
+            client.reply(new CommandReply.Reject(client.lastRouteId(), "INSUFFICIENT_FUNDS", "no", List.of()));
+            assertTrue(outbound.events.isEmpty(), "the early reject is buffered, not emitted");
+            client.completeHandoff();
+            assertEquals(2, outbound.events.size());
+            assertInstanceOf(CommandEvent.Ack.class, outbound.events.get(0));
+            assertEquals("INSUFFICIENT_FUNDS",
+                    assertInstanceOf(CommandEvent.Reject.class, outbound.events.get(1)).code());
+            assertEquals(List.of("REJECT:INSUFFICIENT_FUNDS"), audit.outcomes);
+        }
+    }
+
     @Test
     void defaultConstructorOwnsAndClosesItsAuditExecutor() {
         try (CommandRouter router = new CommandRouter(catalog, client, CommandAdmission.ALLOW_ALL,

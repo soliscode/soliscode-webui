@@ -118,14 +118,20 @@ public record ParamValidator(String id, @Nullable FieldType type, boolean requir
         if (!enumValues.isEmpty() && !enumValues.contains(value)) {
             return Optional.of("must be one of " + enumValues);
         }
-        if (minimum != null || maximum != null) {
-            final BigDecimal numeric = toDecimal(value);
-            if (minimum != null && numeric.compareTo(minimum) < 0) {
-                return Optional.of("must be >= " + minimum);
-            }
-            if (maximum != null && numeric.compareTo(maximum) > 0) {
-                return Optional.of("must be <= " + maximum);
-            }
+        return checkBounds(value);
+    }
+
+    /** The min/max rule over a value of the param's type; empty when it is unbounded or within bounds. */
+    private Optional<String> checkBounds(final Object value) {
+        if (minimum == null && maximum == null) {
+            return Optional.empty();
+        }
+        final BigDecimal numeric = toDecimal(value);
+        if (minimum != null && numeric.compareTo(minimum) < 0) {
+            return Optional.of("must be >= " + minimum);
+        }
+        if (maximum != null && numeric.compareTo(maximum) > 0) {
+            return Optional.of("must be <= " + maximum);
         }
         return Optional.empty();
     }
