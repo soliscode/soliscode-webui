@@ -49,6 +49,26 @@ class FilterExprTest {
         assertFalse(new FilterExpr.Compare("qty", FilterExpr.Op.LT, 5L).evaluate(row()));
     }
 
+    /** Each operator answers false as well as true: at, below and above the row's value. */
+    @Test
+    void eachOperatorIsFalseWhereItsComparisonFails() {
+        assertFalse(new FilterExpr.Compare("qty", FilterExpr.Op.NE, 10L).evaluate(row()));
+        assertFalse(new FilterExpr.Compare("qty", FilterExpr.Op.LTE, 9L).evaluate(row()));
+        assertTrue(new FilterExpr.Compare("qty", FilterExpr.Op.LTE, 10L).evaluate(row()));
+        assertFalse(new FilterExpr.Compare("qty", FilterExpr.Op.GT, 10L).evaluate(row()));
+        assertFalse(new FilterExpr.Compare("qty", FilterExpr.Op.GTE, 11L).evaluate(row()));
+        assertTrue(new FilterExpr.Compare("qty", FilterExpr.Op.GTE, 9L).evaluate(row()));
+    }
+
+    /** A byte[] column equals only a byte[] literal of the same content, never another carrier. */
+    @Test
+    void aByteArrayColumnIsNotEqualToANonArrayLiteral() {
+        final FieldMap blob = FieldMap.builder().put("b", new byte[] {1, 2}).build();
+        assertFalse(new FilterExpr.Compare("b", FilterExpr.Op.EQ, "ab").evaluate(blob));
+        assertTrue(new FilterExpr.Compare("b", FilterExpr.Op.NE, 1L).evaluate(blob));
+        assertFalse(new FilterExpr.Compare("qty", FilterExpr.Op.EQ, new byte[] {10}).evaluate(row()));
+    }
+
     @Test
     void ordersStringsLexicographically() {
         assertTrue(new FilterExpr.Compare("sym", FilterExpr.Op.GT, "A").evaluate(row()));
