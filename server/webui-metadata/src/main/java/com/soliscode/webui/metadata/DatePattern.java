@@ -95,20 +95,7 @@ public final class DatePattern {
             while (i + width < pattern.length() && pattern.charAt(i + width) == ch) {
                 width += 1;
             }
-            final String unsupported = UNSUPPORTED.get(ch);
-            if (unsupported != null) {
-                throw new InvalidPatternException("'" + ch + "' (" + unsupported
-                        + ") is not a field this framework renders; quote it ('" + ch + "') for a literal");
-            }
-            final Integer max = FIELD_WIDTHS.get(ch);
-            if (max == null) {
-                throw new InvalidPatternException("'" + ch
-                        + "' is a reserved pattern letter with no meaning; quote it ('" + ch
-                        + "') for a literal");
-            }
-            if (width > max) {
-                throw new InvalidPatternException("'" + ch + "' accepts at most " + max + " repetitions");
-            }
+            checkField(ch, width);
             fields += 1;
             i += width;
         }
@@ -116,6 +103,24 @@ public final class DatePattern {
             // An all-literal date pattern renders the same text for every row. ICU allows it; an
             // author who wrote one made a mistake with a plausible-looking output.
             throw new InvalidPatternException("date format pattern has no date fields");
+        }
+    }
+
+    /** One run of a pattern letter: a field this framework renders, at a width it supports. */
+    private static void checkField(final char ch, final int width) {
+        final String unsupported = UNSUPPORTED.get(ch);
+        if (unsupported != null) {
+            throw new InvalidPatternException("'" + ch + "' (" + unsupported
+                    + ") is not a field this framework renders; quote it ('" + ch + "') for a literal");
+        }
+        final Integer max = FIELD_WIDTHS.get(ch);
+        if (max == null) {
+            throw new InvalidPatternException("'" + ch
+                    + "' is a reserved pattern letter with no meaning; quote it ('" + ch
+                    + "') for a literal");
+        }
+        if (width > max) {
+            throw new InvalidPatternException("'" + ch + "' accepts at most " + max + " repetitions");
         }
     }
 
