@@ -448,13 +448,18 @@ public final class MarketDataBackend {
             // handle at all cannot be subscribed, so this is not the NEITHER case.
             final VirtualScopeContract.Reads own = tables.containsKey(tableRef)
                     ? new VirtualScopeContract.Reads(Set.of(scope), Set.of()) : null;
-            return settledAt(captured) ? own : null;
+            return ifSettled(captured, own);
         }
         if (!tables.containsKey(tableRef)) {
             return null;   // in the contract, unserved: NEITHER
         }
         final VirtualScopeContract.Reads reads = current.readsOf(tableRef, scope.params());
-        return settledAt(captured) ? reads : null;
+        return ifSettled(captured, reads);
+    }
+
+    /** {@code value} if nothing intervened since {@code captured} was taken — the seqlock's re-check — else null. */
+    private <T> @Nullable T ifSettled(final long captured, final @Nullable T value) {
+        return settledAt(captured) ? value : null;
     }
 
     /**
@@ -687,26 +692,17 @@ public final class MarketDataBackend {
      */
     @PreDestroy
     public void stop() {
+        // No null guards: start() assigns every one of these unconditionally, and the container calls
+        // this only for a bean whose @PostConstruct returned — it registers the destroy callback after
+        // initialisation, so a start() that threw is never stopped.
         instance = null;
-        if (virtualTableService != null) {
-            virtualTableService.shutdown(); // detach the virtual tables' taps from the source tables
-        }
-        if (commandService != null) {
-            commandService.close();
-        }
-        if (demandCoordinator != null) {
-            demandCoordinator.close();
-        }
-        if (demandPublisher != null) {
-            demandPublisher.close();
-        }
-        if (host != null) {
-            host.close();   // stops the source: the simulator and its subscription are torn down
-        }
+        virtualTableService.shutdown(); // detach the virtual tables' taps from the source tables
+        commandService.close();
+        demandCoordinator.close();
+        demandPublisher.close();
+        host.close();   // stops the source: the simulator and its subscription are torn down
         feeds.forEach(SourceTableFeed::close);
-        if (transport != null) {
-            transport.close();
-        }
+        transport.close();
     }
 
     /**
