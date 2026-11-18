@@ -1251,4 +1251,31 @@ describe('pack view: a declared core type (ADR-0052, #278)', () => {
     await settle();
     expect(mounted).toHaveBeenCalledTimes(1);
   });
+
+  it('a terminal reject after the view mounted unmounts it: dispose runs, and its ctx can no longer paint over the problem', async () => {
+    const dispose = vi.fn();
+    let seen: PanelContext | undefined;
+    const registry = withCorePanels(createPackRegistry(), {
+      markdown: () =>
+        Promise.resolve((element: HTMLElement, ctx: PanelContext) => {
+          seen = ctx;
+          element.textContent = 'live markdown';
+          return { dispose };
+        }),
+    });
+    const { h } = mount(
+      registry,
+      view({ type: 'markdown', bind: { content: 'body' }, options: {}, coreDeclared: true })
+    );
+    h.subscribed([{ id: 'body', type: STRING }]);
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('live markdown');
+    });
+    h.reject({ terminal: true, message: 'UNAUTHORIZED' });
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('UNAUTHORIZED');
+    seen?.reportProblem({ title: 'late paint' });
+    expect(container.textContent).toContain('UNAUTHORIZED');
+    expect(container.textContent).not.toContain('late paint');
+  });
 });
