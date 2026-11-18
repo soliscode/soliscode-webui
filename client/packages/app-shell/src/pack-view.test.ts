@@ -1175,4 +1175,23 @@ describe('pack view: a declared core type (ADR-0052, #278)', () => {
     await settle();
     expect(problem()).toContain("'value'");
   });
+
+  it('loads with a neutral placeholder, not the pack one (ADR-0054 D3)', () => {
+    mount(core(), kpi({ value: 'v' }));
+    expect(container.querySelector('.sc-panel-loading')?.textContent).toBe('Loading…');
+  });
+
+  it('mounts the markdown panel through its lazy loader, over a string column (#279)', async () => {
+    const { h } = mount(
+      core(),
+      view({ type: 'markdown', bind: { content: 'body' }, options: {}, coreDeclared: true })
+    );
+    expect(h.specs[0]).toMatchObject({ tableRef: 't', first: 0, last: 0 });
+    h.subscribed([{ id: 'body', type: STRING }]);
+    await settle();
+    h.delta({ upserts: [{ key: 'a', index: 0, fields: { body: '# Hello' } }], totalRows: 1 });
+    await vi.waitFor(() => {
+      expect(container.querySelector('.sc-markdown h1')?.textContent).toBe('Hello');
+    });
+  });
 });

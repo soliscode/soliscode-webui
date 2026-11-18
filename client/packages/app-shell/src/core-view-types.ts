@@ -67,31 +67,80 @@ export const CORE_VIEW_TYPES: readonly unknown[] = [
       ],
     },
   },
+  {
+    since: '1.33',
+    declaration: {
+      name: 'markdown',
+      title: 'Markdown',
+      data: { mode: 'rows', window: 1, sort: { slot: 'time', dir: 'desc' } },
+      slots: {
+        content: { types: ['string'], required: true },
+        time: { types: ['timestamp', 'int64'], required: false },
+      },
+      options: [
+        {
+          id: 'format',
+          type: 'enum',
+          values: ['markdown', 'text'],
+          default: 'markdown',
+          title: 'How the content is rendered',
+        },
+      ],
+    },
+  },
 ];
 
-/** Each declared core type's mount, by name. */
-const MOUNTS: Readonly<Record<string, MountPanel>> = { kpi: mountKpi };
+/**
+ * Each declared core type's mount loader, by name (ADR-0054 D3). `markdown` is a dynamic import, so
+ * markdown-it is fetched only when a markdown panel first mounts.
+ */
+type Loaders = Readonly<Record<string, () => Promise<MountPanel>>>;
+
+const LOADERS: Loaders = {
+  kpi: () => Promise.resolve(mountKpi),
+  markdown: () => import('./core-panels/markdown.js').then((module) => module.mountMarkdown),
+};
 
 interface CoreEntry {
   readonly type: CoreViewType;
   /** `since`'s minor (every declared core type is major 1). */
   readonly sinceMinor: number;
-  readonly mount: MountPanel;
+  readonly load: () => Promise<MountPanel>;
 }
 
-/** Parsed once. A copy that does not parse, or a type with no mount, is a programming error (tested). */
+/** Parsed once. A copy that does not parse, or a type with no loader, is a programming error (tested). */
 const ENTRIES: ReadonlyMap<string, CoreEntry> = new Map(
   CORE_VIEW_TYPES.map((entry) => {
     const parsed = parseCoreViewType(entry);
     const type = parsed.viewType;
     const name = type?.declaration.type ?? '';
-    const mount = MOUNTS[name];
-    if (type === undefined || mount === undefined || !type.since.startsWith('1.')) {
+    const load = LOADERS[name];
+    if (type === undefined || load === undefined || !type.since.startsWith('1.')) {
       throw new Error(`invalid declared core view type: ${JSON.stringify(parsed.errors)}`);
     }
-    return [name, { type, sinceMinor: Number(type.since.slice(2)), mount }];
+    return [name, { type, sinceMinor: Number(type.since.slice(2)), load }];
   })
 );
+
+/**
+ * A declared core type's load (ADR-0054 D3): a rejected loader is a problem, NOT memoised. Unlike an
+ * operator-installed pack, a core chunk that failed (deploy skew, a dropped connection) is the
+ * framework's own, so the next mount or SUBSCRIBED calls the loader again.
+ */
+function loadCore(
+  title: string,
+  load: () => Promise<MountPanel>
+): ReturnType<PackRegistry['load']> {
+  return load().then(
+    (mount) => ({ contract: 1 as const, mount }),
+    (error: unknown) => ({
+      problem: {
+        title: `The ${title} panel did not load.`,
+        detail: error instanceof Error ? error.message : String(error),
+      },
+    })
+  );
+}
 
 /** The minor of the metadataVersion that introduces declared core type `type`, else undefined. */
 export function coreViewTypeSince(type: string): number | undefined {
@@ -107,8 +156,9 @@ export function coreViewTypes(): readonly CoreViewType[] {
  * The window's pack registry with the declared core types answered first (ADR-0052 D4). It registers
  * nothing INTO the pack registry, whose "no client registration" rule stands: the core set is fixed at
  * build time. A core type's declaration is always known, so its panels never wait for the pack index.
+ * `loaders` replaces the mount loaders (tests: a loader that rejects).
  */
-export function withCorePanels(registry: PackRegistry): PackRegistry {
+export function withCorePanels(registry: PackRegistry, loaders: Loaders = LOADERS): PackRegistry {
   const core = (type: string): CoreEntry | undefined => ENTRIES.get(type);
   return {
     ...registry,
@@ -118,7 +168,7 @@ export function withCorePanels(registry: PackRegistry): PackRegistry {
     load: (type) => {
       const entry = core(type);
       return entry !== undefined
-        ? Promise.resolve({ contract: 1 as const, mount: entry.mount })
+        ? loadCore(entry.type.declaration.title, loaders[type] ?? entry.load)
         : registry.load(type);
     },
     consumedSettings: (type) => (core(type) !== undefined ? [] : registry.consumedSettings(type)),

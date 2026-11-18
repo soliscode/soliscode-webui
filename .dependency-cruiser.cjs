@@ -75,6 +75,7 @@ module.exports = {
     {
       // ADR-0052 D4: a DECLARED core view type (the KPI tile, #278) is the doc 16 G4 proof for core types,
       // so its mount may import only the public contract and the shared modules, exactly as a pack may.
+      // And markdown-it (ADR-0054 D1), bundled, not shared: an out-of-repo pack could bundle it too.
       name: 'core-panels-use-only-the-public-contract',
       severity: 'error',
       from: {
@@ -87,6 +88,8 @@ module.exports = {
           '^(client/packages/panel-sdk/|@soliscode/panel-sdk$)',
           '(^|/)node_modules/(react|react-dom|antd|echarts)/',
           '^(react|react-dom|antd|echarts)($|/)',
+          '(^|/)node_modules/markdown-it/',
+          '^markdown-it($|/)',
         ],
       },
     },

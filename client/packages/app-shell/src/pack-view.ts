@@ -107,12 +107,15 @@ export function renderProblem(container: HTMLElement, problem: PanelProblem): HT
   return box;
 }
 
-/** The placeholder a pack panel shows until its pack mounts: never a blank region (D8). */
-function renderLoading(container: HTMLElement): void {
+/**
+ * The placeholder a pack panel shows until its pack mounts: never a blank region (D8). A declared core
+ * type loads no pack, so its text is neutral (ADR-0054 D3).
+ */
+function renderLoading(container: HTMLElement, core = false): void {
   const box = document.createElement('div');
   box.className = 'sc-panel-loading';
   box.setAttribute('role', 'status');
-  box.textContent = 'Loading panel pack…';
+  box.textContent = core ? 'Loading…' : 'Loading panel pack…';
   container.replaceChildren(box);
 }
 
@@ -179,7 +182,7 @@ export function mountPackView(
   if (view.table === undefined) {
     return fail({ title: `${viewType.title} needs a table.` });
   }
-  renderLoading(container);
+  renderLoading(container, view.coreDeclared === true);
 
   const store = new PanelStore(deps.frames.member().raf);
   disposers.push(() => {
