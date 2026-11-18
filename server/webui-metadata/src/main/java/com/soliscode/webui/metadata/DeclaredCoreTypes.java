@@ -29,7 +29,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 final class DeclaredCoreTypes {
 
     /** The declared core type names: no pack may take one as its id (ADR-0052 D3). */
-    static final Set<String> NAMES = Set.of("kpi");
+    static final Set<String> NAMES = Set.of("kpi", "markdown");
 
     private DeclaredCoreTypes() {
     }

@@ -310,9 +310,9 @@ rule = next((r for r in rules if r.get("if", {}).get("properties", {}).get("type
 bind = (rule or {}).get("then", {}).get("properties", {}).get("bind", {})
 ok = rule is not None and bind.get("additionalProperties") is False and bind.get("required") == ["label"]
 examples = schema["$defs"]["view"]["properties"]["type"].get("examples", [])
-# Exactly the core types (the declared core type kpi included, ADR-0052) plus this pack: no pack is built
+# Exactly the core types (the declared core types kpi and markdown included, ADR-0052) plus this pack: no pack is built
 # in, finance included (ADR-0046 D8).
-ok = ok and examples == ["table", "chart", "form", "record", "kpi", "example.list"]
+ok = ok and examples == ["table", "chart", "form", "record", "kpi", "markdown", "example.list"]
 print("  ok    the CLI ran with no React or antd resolvable; the schema names the core types and example.list (no built-in pack), its bind closed with label required" if ok
       else f"  FAIL  the schema's example.list rule is {rule!r}; view types {examples!r}")
 sys.exit(0 if ok else 1)

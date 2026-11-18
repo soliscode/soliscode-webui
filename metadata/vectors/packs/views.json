@@ -9185,6 +9185,728 @@
         "coreDeclared": true,
         "panelDefaults": {}
       }
+    },
+    {
+      "name": "markdown (#279, 1.33): a declared core view with every slot and option, with no pack installed",
+      "comment": "A declared core type needs no pack. The content is data: publish checks only the binding and the format.",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "content": "body", "time": "at" },
+              "config": { "format": "text" }
+            }
+          }
+        ]
+      },
+      "server": { "valid": true },
+      "client": {
+        "type": "markdown",
+        "bind": { "content": "body", "time": "at" },
+        "options": { "format": "text" },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "markdown (1.33): content alone is enough; format defaults to markdown",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": { "type": "markdown", "table": "notes", "bind": { "content": "body" } }
+          }
+        ]
+      },
+      "server": { "valid": true },
+      "client": {
+        "type": "markdown",
+        "bind": { "content": "body" },
+        "options": {},
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "markdown (1.33): a resubscribe consume is accepted",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "content": "body", "time": "at" },
+              "config": { "format": "text" },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "resubscribe",
+                    "fields": { "sym": "id.ticker" }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": { "valid": true },
+      "client": {
+        "type": "markdown",
+        "bind": { "content": "body", "time": "at" },
+        "options": { "format": "text" },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "markdown at 1.32 is refused with exactly ONE error, and the client does not treat it as declared",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.32",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "content": "body", "time": "at" },
+              "config": { "format": "text" }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["view type 'markdown' requires metadataVersion 1.33+"],
+        "errorCount": 1
+      },
+      "client": { "type": "markdown", "panelDefaults": {} }
+    },
+    {
+      "name": "markdown at 1.21 (below the 1.22 pack keys) is refused with exactly ONE error",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.21",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "content": "body", "time": "at" },
+              "config": { "format": "text" }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["view type 'markdown' requires metadataVersion 1.33+"],
+        "errorCount": 1
+      },
+      "client": { "type": "markdown", "panelDefaults": {} }
+    },
+    {
+      "name": "markdown: a table is required",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "bind": { "content": "body", "time": "at" },
+              "config": { "format": "text" }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["a 'markdown' view requires a 'table'"] },
+      "client": {
+        "type": "markdown",
+        "bind": { "content": "body", "time": "at" },
+        "options": { "format": "text" },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "markdown: the content slot is required",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "time": "at" },
+              "config": { "format": "text" }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["required slot 'content' is not bound"] },
+      "client": {
+        "type": "markdown",
+        "bind": { "time": "at" },
+        "options": { "format": "text" },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "markdown: a column of a type the slot does not accept",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "content": "n" },
+              "config": { "format": "text" }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["slot 'content' accepts"] },
+      "client": {
+        "type": "markdown",
+        "bind": { "content": "n" },
+        "options": { "format": "text" },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "markdown: a slot it does not declare",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "content": "body", "title": "sym" },
+              "config": { "format": "text" }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["'title' is not a slot of markdown"] },
+      "client": {
+        "type": "markdown",
+        "bind": { "content": "body", "title": "sym" },
+        "options": { "format": "text" },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "markdown: an option it does not declare",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "content": "body", "time": "at" },
+              "config": { "format": "text", "html": true }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["'html' is not an option of markdown"] },
+      "client": {
+        "type": "markdown",
+        "bind": { "content": "body", "time": "at" },
+        "options": { "format": "text", "html": true },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "markdown: a format it does not list",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "content": "body", "time": "at" },
+              "config": { "format": "html" }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["option 'format' does not accept"] },
+      "client": {
+        "type": "markdown",
+        "bind": { "content": "body", "time": "at" },
+        "options": { "format": "html" },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "markdown: a settingDefaults entry (the type consumes no setting)",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "content": "body", "time": "at" },
+              "config": { "format": "text" },
+              "settingDefaults": { "grid.flashDurationMs": 300 }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a 'markdown' view does not consume setting 'grid.flashDurationMs'"]
+      },
+      "client": {
+        "type": "markdown",
+        "bind": { "content": "body", "time": "at" },
+        "options": { "format": "text" },
+        "coreDeclared": true,
+        "panelDefaults": { "grid.flashDurationMs": 300 },
+        "settingDefaults": { "grid.flashDurationMs": 300 }
+      }
+    },
+    {
+      "name": "markdown: commands, even empty",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "content": "body", "time": "at" },
+              "config": { "format": "text" },
+              "commands": {}
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["'commands' is for pack view types"] },
+      "client": {
+        "type": "markdown",
+        "bind": { "content": "body", "time": "at" },
+        "options": { "format": "text" },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "markdown: a highlight consume",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "content": "body", "time": "at" },
+              "config": { "format": "text" },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "highlight",
+                    "fields": { "sym": "id.ticker" }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a 'markdown' view cannot declare a 'highlight' consume"]
+      },
+      "client": {
+        "type": "markdown",
+        "bind": { "content": "body", "time": "at" },
+        "options": { "format": "text" },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "markdown: an emit rule (the panel reports no selection, ADR-0052 D3)",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "content": "body", "time": "at" },
+              "config": { "format": "text" },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": { "id.ticker": "sym" }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a 'markdown' view reports no selection, so it cannot emit"]
+      },
+      "client": {
+        "type": "markdown",
+        "bind": { "content": "body", "time": "at" },
+        "options": { "format": "text" },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
+    },
+    {
+      "name": "markdown: params (a pack-style view is scoped by linking, ADR-0045 D5)",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "content": "body", "time": "at" },
+              "config": { "format": "text" },
+              "params": [{ "id": "sym", "from": "sym" }]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["only a record or table view may declare params"]
+      },
+      "client": {
+        "type": "markdown",
+        "bind": { "content": "body", "time": "at" },
+        "options": { "format": "text" },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
     }
   ]
 }
