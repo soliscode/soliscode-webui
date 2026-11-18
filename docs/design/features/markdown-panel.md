@@ -82,7 +82,8 @@ gates (doc 09 *Client static analysis*) apply unchanged.
 made with `document.createElement`. Text is written with `textContent` (a `Text` node). Attributes are
 never copied from a token: the panel reads exactly `href` and `title` (links), `src` and `title`
 (images), and a table cell's alignment, each through the rule below. An image's description is **not**
-its token's `alt` attribute, which `parse()` leaves empty (markdown-it's renderer fills it in): it is
+its token's `alt` attribute, which `parse()` leaves empty (markdown-it's renderer fills it in), nor
+its `content`, which is the raw Markdown source: it is
 the plain text of the image token's children, nested images included, walked without recursion. A token type not in the map
 renders its text content only.
 
@@ -115,7 +116,7 @@ on: the panel's rule is the gate. A destination `validateLink` refuses (`javascr
 to a link token the panel's rule refuses (`http:`, `mailto:`, `//host`).
 
 **M5. Images.** An image's `src` is used only if `isSafeAssetRef` accepts it (ADR-0026: a same-origin
-relative path; `img-src 'self'`, ADR-0025, is the runtime backstop). It is an `img` with its `alt`,
+relative path; `img-src 'self'`, ADR-0025, is the runtime backstop). It is an `img` with its description (M3) as `alt`,
 `loading="lazy"`, `referrerPolicy="no-referrer"` and `max-width: 100%`, its `src` assigned as a property
 after the rule. Any other image token renders as its description; an image `validateLink` refuses
 stays literal text, as for a link (M4).
