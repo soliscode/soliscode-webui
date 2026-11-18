@@ -183,7 +183,9 @@ because each reads a declaration's slots, options and intents, never its pack (f
   core name, as the wrapper would.
 - `mountPackView` is unchanged. Every message a core view can reach is already type-neutral (it names
   the view type's `title`); the pack-specific ones (*"Loading panel pack…"*, *"No installed panel pack
-  provides…"*, the index messages) are reached only for a type with no declaration. A declared core type's
+  provides…"*, the index messages) are reached only for a type with no declaration. *(Corrected by
+  ADR-0054 D3: "Loading panel pack…" is shown to every declared type before its first mount; it becomes
+  "Loading…" for a declared core type, and a declared core type's mount may load lazily.)* A declared core type's
   declaration is always known (fact 2), so its panels never wait for, or depend on, `/packs/index.json`.
 
 ### D5. Version

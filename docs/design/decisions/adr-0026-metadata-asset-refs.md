@@ -3,7 +3,9 @@
 - **Status**: Accepted (Codex design gate 2026-08-17: approve-with-changes; the four findings —
   `soundRef` metadata defaults, exact codepoints, the icon-validation table, and a miscited "safe"
   promise — are folded in below). **Amended 2026-08-21** by §6 for #143, itself through the design
-  gate (approve-with-changes: the forbidden package edge, two composition roots, widget draft state)
+  gate (approve-with-changes: the forbidden package edge, two composition roots, widget draft state).
+  **Amended 2026-11-18** by ADR-0054 D2 (#279): the rule's third consumer, the Markdown panel, guards
+  data rather than metadata, so the TS rule moves to the leaf `@soliscode/theme/asset-ref` (§6's option (d))
 - **Issue**: #141; §6 is #143
 - **Defines**: the "**safe** `{asset}` ref" that doc 07, ADR-0019 and the actions-framework spec
   already promise in four places and have never specified

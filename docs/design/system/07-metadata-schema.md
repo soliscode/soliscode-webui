@@ -542,7 +542,7 @@ setting), a `linking.emits` rule (it reports no selection) and `onUnlink: "keep"
 
 The second is the Markdown or text panel, `markdown` (features/markdown-panel.md), from 1.33 (*"view
 type 'markdown' requires metadataVersion 1.33+"* below it). Its content is a bound string column, so
-the Markdown itself is data the server never sees; publish checks the binding and `format` only:
+the server streams the Markdown but never validates it; publish checks the binding and `format` only:
 
 ```json
 "view": { "type": "markdown", "table": "process-notes", "bind": { "content": "notes" } }
