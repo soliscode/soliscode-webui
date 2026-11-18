@@ -123,7 +123,8 @@ export const mountMarkdown: MountPanel = (
     rebuild();
     const again = index >= 0 ? links()[index] : undefined;
     if (again !== undefined && again.href === href) {
-      again.focus();
+      // It was on screen when it had focus: moving it back must not scroll the panel.
+      again.focus({ preventScroll: true });
     }
   };
 

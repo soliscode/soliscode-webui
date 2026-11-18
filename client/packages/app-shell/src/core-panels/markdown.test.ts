@@ -376,6 +376,21 @@ describe('markdown mount', () => {
     expect(document.activeElement).not.toBe(root().querySelectorAll('a')[1]);
   });
 
+  it('M9: focus outside the panel is left where it is by a rebuild', () => {
+    // The rebuild adds a link with the same href AHEAD of the focused outside one in document order, so
+    // a lookup over the document rather than the panel would move focus into the panel.
+    const f = shown('no links yet');
+    const outside = document.createElement('a');
+    outside.href = '/one';
+    document.body.append(outside);
+    outside.focus();
+    vi.advanceTimersByTime(REBUILD_MS);
+    f.setContent('[a](/one)');
+    expect(root().querySelector('a')).not.toBeNull();
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
   it('M6: an unchanged content string keeps the DOM', () => {
     const f = shown('# x');
     const h1 = root().querySelector('h1');

@@ -39,6 +39,7 @@ async function selectProcess(page: Page, not = ''): Promise<string> {
   for (let attempt = 0; attempt < 5; attempt++) {
     const pids = (await rows.locator('[data-col="pid"]').allTextContents()).map(digits);
     const target = pids.findIndex((pid) => pid !== '' && pid !== not);
+    expect(target, `a row with a pid other than ${not}`).toBeGreaterThanOrEqual(0);
     const cell = rows.nth(target).locator('[data-col="pid"]');
     await cell.scrollIntoViewIfNeeded();
     await cell.click();
