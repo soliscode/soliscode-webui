@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 
-import { isSafeAssetRef } from './asset-ref.js';
+import { isSafeAssetRef } from '@soliscode/theme/asset-ref';
 import { BUILTIN_ICONS, UNKNOWN_ICON, type BuiltinIcon } from './gen/icons-builtin.js';
 
 /**

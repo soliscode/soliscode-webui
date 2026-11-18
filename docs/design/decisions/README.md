@@ -62,6 +62,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0051](adr-0051-server-build-on-soliscode-parent.md) | The server build inherits soliscode-parent; webui keeps its stricter rules as its own executions, and releases carry the parent POM (amends ADR-0043) | Accepted |
 | [ADR-0052](adr-0052-declared-core-view-types.md) | A new core view type may be declared like a pack type (slots, options) and written on the public panel contract; the KPI tile is the first (amends ADR-0045 D2/D4/D5) | Accepted |
 | [ADR-0053](adr-0053-audit-source-address.md) | Audit rows record the socket's source address, as the container's forwarded-header policy resolves it; the policy ships off (amends ADR-0044) | Accepted |
+| [ADR-0054](adr-0054-markdown-rendering.md) | Markdown from data: markdown-it's token stream built into DOM by an allowlist, no HTML sink; the asset-ref rule moves to the leaf `@soliscode/theme/asset-ref`; a declared core mount may load lazily (amends ADR-0026 §6, ADR-0052 D4) | Accepted |
 
 ## Format
 

@@ -198,6 +198,14 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   into CSS (AntD's generated `<style>`, `:root` custom properties) and into ECharts' HTML `style`
   attributes, where escaping does not apply, so its SYNTAX is checked instead (#310, Known gaps §5).
   Code-editor content is sandboxed to the editor model.
+- **Rich content from data** (the `markdown` view type, ADR-0054): the string comes from a data
+  source and never passes publish, so the browser is the only check. It is parsed by markdown-it with
+  raw HTML off and built into DOM from the token stream by an element allowlist; no string reaches an
+  HTML parser. Links must be `https:` or a same-origin relative path and open in a new tab
+  (`noopener noreferrer`); images must be a same-origin relative path (`isSafeAssetRef`), with
+  `img-src 'self'` as the backstop. A data writer can therefore make viewers' browsers issue
+  same-origin `GET`s, which carry no ambient credential. Size (64 KiB), element (16,384) and depth (32)
+  caps bound the main-thread cost.
 - CSRF does not apply to the WebSocket-token design (no ambient cookie auth); the `Origin` header
   is still checked on upgrade as defense in depth.
 - Multi-window trust: MessagePort/BroadcastChannel are same-origin by construction; the worker
@@ -301,9 +309,10 @@ replaced.
    and dropped at the sink by the client, with `img-src`/`media-src 'self'` still the backstop. One
    rule, pinned across both languages by `metadata/vectors/assets/asset-refs.json`.
    `soundRef` values **written by a user** were deferred at §4 and closed by §6 (#143): the same
-   rule reaches `@soliscode/settings` by injection, since the module graph does not permit it to
-   import the predicate. Not a security control — settings are per-principal and the value reaches
-   one self-triggered sink — but it is checked, and the framing is recorded in §6 so it is rechecked
+   rule reaches `@soliscode/settings` by injection, since, when §6 was written, the module graph did
+   not permit it to import the predicate. (ADR-0054 D2 moved the rule to `@soliscode/theme/asset-ref`,
+   which `settings` may import; the move to a direct import is a follow-up.) Not a security control:
+   settings are per-principal and the value reaches one self-triggered sink — but it is checked, and the framing is recorded in §6 so it is rechecked
    if sound overrides (#145) or any settings/workspace sharing ever land.
 3. Dev-dependency CVEs — `audit:client` runs `--prod`, so the build chain (vite, vitest, playwright,
    eslint, buf) is unaudited.

@@ -53,6 +53,27 @@
           }
         ]
       }
+    },
+    {
+      "since": "1.33",
+      "declaration": {
+        "name": "markdown",
+        "title": "Markdown",
+        "data": { "mode": "rows", "window": 1, "sort": { "slot": "time", "dir": "desc" } },
+        "slots": {
+          "content": { "types": ["string"], "required": true },
+          "time": { "types": ["timestamp", "int64"], "required": false }
+        },
+        "options": [
+          {
+            "id": "format",
+            "type": "enum",
+            "values": ["markdown", "text"],
+            "default": "markdown",
+            "title": "How the content is rendered"
+          }
+        ]
+      }
     }
   ]
 }

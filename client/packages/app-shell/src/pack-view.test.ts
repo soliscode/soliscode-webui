@@ -93,6 +93,7 @@ interface Harness {
   unsubscribe: ReturnType<typeof vi.fn>;
   subscribed(schema: { id: string; type: number }[]): void;
   delta(d: Partial<DecodedDelta>): void;
+  reject(r: { terminal: boolean; message: string }): void;
 }
 
 function harness(): Harness {
@@ -101,6 +102,9 @@ function harness(): Harness {
   const unsubscribe = vi.fn();
   let onSubscribed: ((info: SubscribedInfo) => void) | undefined;
   let onDelta: ((d: DecodedDelta) => void) | undefined;
+  let onReject:
+    | ((r: { code: number; message: string; terminal: boolean; stale: boolean }) => void)
+    | undefined;
   const connection = {
     subscribe: (spec: SubscribeSpec) => {
       specs.push(spec);
@@ -114,7 +118,10 @@ function harness(): Harness {
           return () => undefined;
         },
         onResnapshot: () => () => undefined,
-        onReject: () => () => undefined,
+        onReject: (cb: typeof onReject) => {
+          onReject = cb;
+          return () => undefined;
+        },
         updateFilter,
         unsubscribe,
       } as unknown as SubscriptionChannel;
@@ -127,6 +134,9 @@ function harness(): Harness {
     unsubscribe,
     subscribed: (schema) => {
       onSubscribed?.({ schema, totalRows: 0 });
+    },
+    reject: (r) => {
+      onReject?.({ code: 1, stale: false, ...r });
     },
     delta: (d) => {
       onDelta?.({
@@ -1174,5 +1184,98 @@ describe('pack view: a declared core type (ADR-0052, #278)', () => {
     h.subscribed([{ id: 'v', type: STRING }]);
     await settle();
     expect(problem()).toContain("'value'");
+  });
+
+  it('loads with a neutral placeholder, not the pack one (ADR-0054 D3)', () => {
+    mount(core(), kpi({ value: 'v' }));
+    expect(container.querySelector('.sc-panel-loading')?.textContent).toBe('Loading…');
+  });
+
+  it('mounts the markdown panel through its lazy loader, over a string column (#279)', async () => {
+    const { h } = mount(
+      core(),
+      view({ type: 'markdown', bind: { content: 'body' }, options: {}, coreDeclared: true })
+    );
+    expect(h.specs[0]).toMatchObject({ tableRef: 't', first: 0, last: 0 });
+    h.subscribed([{ id: 'body', type: STRING }]);
+    await settle();
+    h.delta({ upserts: [{ key: 'a', index: 0, fields: { body: '# Hello' } }], totalRows: 1 });
+    await vi.waitFor(() => {
+      expect(container.querySelector('.sc-markdown h1')?.textContent).toBe('Hello');
+    });
+  });
+
+  it('a terminal reject while the lazy mount loads wins: the problem stays and nothing mounts', async () => {
+    let finish: (mount: MountPanel) => void = () => undefined;
+    const mounted = vi.fn();
+    const registry = withCorePanels(createPackRegistry(), {
+      markdown: () =>
+        new Promise<MountPanel>((resolve) => {
+          finish = resolve;
+        }),
+    });
+    const { h } = mount(
+      registry,
+      view({ type: 'markdown', bind: { content: 'body' }, options: {}, coreDeclared: true })
+    );
+    h.subscribed([{ id: 'body', type: STRING }]);
+    h.reject({ terminal: true, message: 'UNAUTHORIZED' });
+    finish(() => {
+      mounted();
+      return { dispose: () => undefined };
+    });
+    await settle();
+    expect(mounted).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('UNAUTHORIZED');
+  });
+
+  it('a non-terminal reject (a refused filter) leaves the stream, so the pending mount still mounts', async () => {
+    let finish: (mount: MountPanel) => void = () => undefined;
+    const mounted = vi.fn();
+    const registry = withCorePanels(createPackRegistry(), {
+      markdown: () =>
+        new Promise<MountPanel>((resolve) => {
+          finish = resolve;
+        }),
+    });
+    const { h } = mount(
+      registry,
+      view({ type: 'markdown', bind: { content: 'body' }, options: {}, coreDeclared: true })
+    );
+    h.subscribed([{ id: 'body', type: STRING }]);
+    h.reject({ terminal: false, message: 'bad filter' });
+    finish(() => {
+      mounted();
+      return { dispose: () => undefined };
+    });
+    await settle();
+    expect(mounted).toHaveBeenCalledTimes(1);
+  });
+
+  it('a terminal reject after the view mounted unmounts it: dispose runs, and its ctx can no longer paint over the problem', async () => {
+    const dispose = vi.fn();
+    let seen: PanelContext | undefined;
+    const registry = withCorePanels(createPackRegistry(), {
+      markdown: () =>
+        Promise.resolve((element: HTMLElement, ctx: PanelContext) => {
+          seen = ctx;
+          element.textContent = 'live markdown';
+          return { dispose };
+        }),
+    });
+    const { h } = mount(
+      registry,
+      view({ type: 'markdown', bind: { content: 'body' }, options: {}, coreDeclared: true })
+    );
+    h.subscribed([{ id: 'body', type: STRING }]);
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('live markdown');
+    });
+    h.reject({ terminal: true, message: 'UNAUTHORIZED' });
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('UNAUTHORIZED');
+    seen?.reportProblem({ title: 'late paint' });
+    expect(container.textContent).toContain('UNAUTHORIZED');
+    expect(container.textContent).not.toContain('late paint');
   });
 });

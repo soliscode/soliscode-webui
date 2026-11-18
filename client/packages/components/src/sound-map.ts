@@ -9,7 +9,7 @@
  * it; `'default'`/absent falls back to the metadata declaration (or silent if none).
  */
 
-import { isSafeAssetRef } from './asset-ref.js';
+import { isSafeAssetRef } from '@soliscode/theme/asset-ref';
 
 /** A metadata `sounds[]` entry: the default asset for an event class, and whether users may override it. */
 export interface SoundDeclaration {

@@ -93,7 +93,10 @@ peerDependencies wherever used. Architecture context:
   `semantic`/`component`; density flat), `ThemeStore` port interface, draft authoring
   (`createTheme`/`copyTheme`/`preview`/`saveTheme`/`deleteTheme` — the last two delegate to the
   injected store), `generateRamp` (OKLCH/HCT), `useTheme`/`useToken`, semantic-tier AntD + ECharts
-  derivations, built-in `light/dark × compact/normal/spacious`, OS dark-mode sync helper.
+  derivations, built-in `light/dark × compact/normal/spacious`, OS dark-mode sync helper. Subpath
+  `@soliscode/theme/asset-ref`: `isSafeAssetRef`, the ADR-0026 rule, here because `theme` is the
+  dependency-free leaf every consumer already depends on (ADR-0054 D2); `components` re-exports it and
+  `panel-sdk` exports it.
 - **Internal**: token-graph resolver (topological, cycle-rejecting), semantic→AntD/ECharts mapping
   tables, `:root` variable writer, ramp generator, contrast lint.
 - **Dependencies**: none internal; peer AntD/echarts for the bridge entry points; `culori`/

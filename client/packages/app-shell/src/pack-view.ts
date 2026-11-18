@@ -107,12 +107,15 @@ export function renderProblem(container: HTMLElement, problem: PanelProblem): HT
   return box;
 }
 
-/** The placeholder a pack panel shows until its pack mounts: never a blank region (D8). */
-function renderLoading(container: HTMLElement): void {
+/**
+ * The placeholder a pack panel shows until its pack mounts: never a blank region (D8). A declared core
+ * type loads no pack, so its text is neutral (ADR-0054 D3).
+ */
+function renderLoading(container: HTMLElement, core = false): void {
   const box = document.createElement('div');
   box.className = 'sc-panel-loading';
   box.setAttribute('role', 'status');
-  box.textContent = 'Loading panel pack…';
+  box.textContent = core ? 'Loading…' : 'Loading panel pack…';
   container.replaceChildren(box);
 }
 
@@ -179,7 +182,7 @@ export function mountPackView(
   if (view.table === undefined) {
     return fail({ title: `${viewType.title} needs a table.` });
   }
-  renderLoading(container);
+  renderLoading(container, view.coreDeclared === true);
 
   const store = new PanelStore(deps.frames.member().raf);
   disposers.push(() => {
@@ -202,18 +205,6 @@ export function mountPackView(
   });
   channel.onResnapshot(() => {
     store.beginResnapshot();
-  });
-  channel.onReject((reject) => {
-    if (reject.stale) {
-      queueMicrotask(() => {
-        deps.host.requestReload();
-      });
-      return;
-    }
-    renderProblem(container, {
-      title: 'The panel could not subscribe to its data.',
-      detail: reject.message,
-    });
   });
 
   const element = document.createElement('div');
@@ -277,6 +268,25 @@ export function mountPackView(
   disposers.push(() => {
     disposed = true;
     unmountPack();
+  });
+
+  channel.onReject((reject) => {
+    if (reject.stale) {
+      queueMicrotask(() => {
+        deps.host.requestReload();
+      });
+      return;
+    }
+    if (reject.terminal) {
+      // The stream is closed: no SUBSCRIBED it gave may still mount (a module still loading would
+      // otherwise mount over this problem with the closed stream's rows), and a mounted pack stops.
+      latest = { ok: false, columns: latest.columns };
+      unmountPack();
+    }
+    renderProblem(container, {
+      title: 'The panel could not subscribe to its data.',
+      detail: reject.message,
+    });
   });
 
   const mountPack = async (): Promise<void> => {

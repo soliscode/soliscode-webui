@@ -1,7 +1,9 @@
 /**
- * The rule deciding whether a metadata-supplied asset URL may be used (ADR-0026, #141).
+ * The rule deciding whether an asset URL may be used (ADR-0026, #141): a metadata ref (icons, sounds) or
+ * a URL in data (the `markdown` view's images and relative links, ADR-0054).
  *
- * This is the CLIENT half of one rule. The server's `AssetRef.isSafe` (webui-metadata) is the publish
+ * It lives in this dependency-free leaf, exported as `@soliscode/theme/asset-ref`, so `components`, the
+ * panel SDK and `settings` can all import it (ADR-0054 D2). This is the CLIENT half of one rule. The server's `AssetRef.isSafe` (webui-metadata) is the publish
  * gate that fails a document loudly; this is the fail-safe for metadata that reached a browser anyway —
  * from an older server, a misconfigured one, or an app calling `resolveIcon` directly. Both are pinned
  * against each other by `metadata/vectors/assets/asset-refs.json`, so they cannot drift into two rules
@@ -39,7 +41,7 @@ const DEL = 0x7f;
  * call sites are typed `string`, so this is about the two implementations being the same TOTAL
  * function rather than about a reachable path — a parity gap the JSON fixture cannot express.
  *
- * @param ref the raw metadata value
+ * @param ref the raw value (a metadata ref, or a URL from data)
  * @returns true when the ref is a same-origin relative path
  */
 export function isSafeAssetRef(ref: string | null | undefined): boolean {

@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.32",
+  "metadataVersion": "1.33",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
@@ -302,6 +302,25 @@
           "op": "filter",
           "input": "cpu-history",
           "expr": "core == 'total'"
+        }
+      ]
+    },
+    {
+      "id": "process-notes",
+      "type": "virtual",
+      "key": ["pid"],
+      "requiredRoles": ["system.read"],
+      "pipeline": [
+        {
+          "op": "derive",
+          "input": "processes",
+          "columns": [
+            {
+              "id": "notes",
+              "type": "string",
+              "expr": "'### Process `' + name + '`\\n\\nPID: `' + string(pid) + '`  \\nUser: `' + user + '`'"
+            }
+          ]
         }
       ]
     },
@@ -929,6 +948,28 @@
           "change": "none",
           "goodDirection": "down",
           "trendPoints": 120
+        }
+      }
+    },
+    {
+      "id": "panel.process-notes",
+      "title": "Process Notes",
+      "view": {
+        "type": "markdown",
+        "table": "process-notes",
+        "bind": {
+          "content": "notes"
+        },
+        "linking": {
+          "consumes": [
+            {
+              "type": "org.soliscode.process",
+              "reaction": "resubscribe",
+              "fields": {
+                "pid": "id.pid"
+              }
+            }
+          ]
         }
       }
     }

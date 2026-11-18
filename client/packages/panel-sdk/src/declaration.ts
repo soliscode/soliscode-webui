@@ -36,7 +36,7 @@ export type ColumnType = (typeof COLUMN_TYPES)[number];
  * The names of the declared core view types (ADR-0052): core types the framework ships on this contract,
  * which no pack may take as its id. Pinned to metadata/vectors/view-types/core-view-types.json by a test.
  */
-export const DECLARED_CORE_NAMES: readonly string[] = ['kpi'];
+export const DECLARED_CORE_NAMES: readonly string[] = ['kpi', 'markdown'];
 
 const NAME = /^[a-z][a-z0-9-]*$/;
 const SLOT = /^[a-zA-Z][a-zA-Z0-9]*$/;

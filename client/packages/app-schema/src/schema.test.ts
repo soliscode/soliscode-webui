@@ -396,6 +396,7 @@ describe('no pack is built in; a deployment composes finance like any pack (ADR-
       'form',
       'record',
       'kpi',
+      'markdown',
     ]);
   });
 
@@ -453,5 +454,30 @@ describe('a declared core view (ADR-0052, #278)', () => {
     expect(validate(kpi({ commands: {} }), []).map((e) => e.instancePath)).toContain(
       '/panels/0/view'
     );
+  });
+});
+
+describe('the markdown declared core view (#279)', () => {
+  const markdown = (view: Record<string, unknown>): Doc => ({
+    metadataVersion: '1.33',
+    app: { id: 'a', version: '1' },
+    tables: [],
+    panels: [
+      {
+        id: 'p',
+        title: 'P',
+        view: { type: 'markdown', table: 't', bind: { content: 'c' }, ...view },
+      },
+    ],
+  });
+
+  it('accepts a markdown view with a format', () => {
+    expect(shown(validate(markdown({ config: { format: 'text' } }), []))).toBe('');
+  });
+
+  it('closes its bind and config', () => {
+    const paths = (doc: Doc): string[] => validate(doc, []).map((e) => e.instancePath);
+    expect(paths(markdown({ bind: { content: 'c', body: 'b' } }))).not.toEqual([]);
+    expect(paths(markdown({ config: { format: 'html' } }))).not.toEqual([]);
   });
 });

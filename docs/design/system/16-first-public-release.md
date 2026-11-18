@@ -80,7 +80,7 @@ Status as of 2026-10-28, established from `app-shell.tsx` `mountViewContent` (th
 | KPI or stat tile: one value, its change, a trend line | core | **done** (#278): `kpi`, metadata 1.32 | [features/kpi-tile.md](../features/kpi-tile.md); a declared core type on the public contract (ADR-0052) |
 | Scatter chart | core | **done** (#280) | [features/charts/scatter.md](../features/charts/scatter.md), metadata 1.30 |
 | Histogram | core | **done** (#280) | [features/charts/histogram.md](../features/charts/histogram.md), metadata 1.30 |
-| Text or Markdown panel | core | **gap** | new view type, on the public contract (G4). The Markdown is rendered without raw HTML, images follow the asset-ref rule (ADR-0026), and links are limited to `https:` and same-origin paths. |
+| Text or Markdown panel | core | **done** (#279): `markdown`, metadata 1.33 | [features/markdown-panel.md](../features/markdown-panel.md); a declared core type (ADR-0052) over a bound string column. Rendered from markdown-it's token stream with no raw HTML, images follow the asset-ref rule (ADR-0026), and links are limited to `https:` and same-origin paths. |
 | Event log (`sc-event-log`) | core | **have** | **done** (#282): enabled from metadata, `chrome.eventLog` (ADR-0049) |
 | Notification centre | core | **have** | none |
 | Candlestick with volume | **finance pack** | **done** (#274): `finance.candlestick` | moved to the pack (ADR-0045 D9) |

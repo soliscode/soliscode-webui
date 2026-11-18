@@ -676,6 +676,23 @@ reference column), and `goodDirection: down`. The document moves to metadata 1.3
 `e2e-system/cpu-load.spec.ts`: it asserts the value's form and that the trend draws once two sweeps
 have arrived, never a host-dependent number.
 
+## The Process Notes panel (#279 consumer)
+
+**`panel.process-notes`** ("Process Notes", opened from Add panel, not in the `defaultWorkspace`) is the
+running consumer of the metadata 1.33 `markdown` view type (features/markdown-panel.md): the selected
+process as a short Markdown note, a heading with its name, then its PID and user as code spans. The
+name is inside a code span too, because the CEL here has no string `replace` to escape it: a code span
+keeps `*`, `_` and `[` literal. A backtick or a line break in the name can still end the span early
+(a heading ends at its line); the rest is then shown as Markdown, which is safe (no HTML sink). It binds
+**`process-notes`**, a virtual table over `processes` whose `derive` builds the `notes` string with CEL
+string `+` from stable fields only (`name`, `string(pid)`, `user`; not `cpuPercent`, which changes every
+sample and would rebuild the panel each sweep). A `resubscribe` consume on `org.soliscode.process` scopes it
+to the selected process. Until a process is selected (or after it is unlinked) the subscription is
+unscoped, so the panel shows the note of whichever process the server's unsorted window holds first:
+the linking semantics every resubscribe consumer has (ADR-0050), recorded rather than hidden (#363). The document moves to metadata 1.33 for it. The e2e suite is
+`e2e-system/process-notes.spec.ts`: it links the panel to Processes, selects a process, and asserts a
+rendered heading (no raw `###`) and the PID code span, then that selecting another process replaces it.
+
 ## Later slices (roadmap, not designed here)
 
 5. **More tables** — filesystems, network interfaces, JVM runtime — exercising column formats
