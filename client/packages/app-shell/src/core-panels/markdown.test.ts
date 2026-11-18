@@ -117,7 +117,6 @@ function shown(content: unknown, options: Record<string, unknown> = {}): Fake {
   return f;
 }
 
-/** The attributes the builder may set: the URL and description properties, and its own fixed styles. */
 /** The style properties the builder's fixed styles and a cell's alignment set (markdown-dom.ts STYLES). */
 const OWN_STYLE_PREFIXES = [
   'font-',
@@ -132,6 +131,7 @@ const OWN_STYLE_PREFIXES = [
   'text-align',
 ];
 
+/** The attributes the builder may set: the URL and description properties, and its own fixed styles. */
 const OWN_ATTRIBUTES = new Set([
   'href',
   'target',
