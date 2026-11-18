@@ -80,8 +80,10 @@ gates (doc 09 *Client static analysis*) apply unchanged.
 
 **M3. The token-to-DOM map is an allowlist.** Each token type the panel renders maps to one element
 made with `document.createElement`. Text is written with `textContent` (a `Text` node). Attributes are
-never copied from a token: the panel reads exactly `href` and `title` (links), `src`, `alt` and `title`
-(images), and a table cell's alignment, each through the rule below. A token type not in the map
+never copied from a token: the panel reads exactly `href` and `title` (links), `src` and `title`
+(images), and a table cell's alignment, each through the rule below. An image's description is **not**
+its token's `alt` attribute, which `parse()` leaves empty (markdown-it's renderer fills it in): it is
+the plain text of the image token's children, nested images included, walked without recursion. A token type not in the map
 renders its text content only.
 
 | Tokens | Element |
@@ -107,12 +109,16 @@ navigates the application away. A relative `#frag` or `?q` passes `isSafeAssetRe
 application at that URL in a new tab, which is harmless. `href` is assigned as a property (`a.href =`)
 after the rule, never through `setAttribute` (ADR-0054 D1). Any other link (`http:`, `javascript:`, `data:`, `mailto:`, `//host`)
 renders as its link text with no anchor. markdown-it's own `validateLink` runs first and is not relied
-on: the panel's rule is the gate.
+on: the panel's rule is the gate. A destination `validateLink` refuses (`javascript:`, `vbscript:`,
+`file:`, a non-image `data:`) never becomes a link token: markdown-it leaves the whole construct,
+`[label](javascript:…)`, as literal text, and the panel shows that text. The label-only fallback applies
+to a link token the panel's rule refuses (`http:`, `mailto:`, `//host`).
 
 **M5. Images.** An image's `src` is used only if `isSafeAssetRef` accepts it (ADR-0026: a same-origin
 relative path; `img-src 'self'`, ADR-0025, is the runtime backstop). It is an `img` with its `alt`,
 `loading="lazy"`, `referrerPolicy="no-referrer"` and `max-width: 100%`, its `src` assigned as a property
-after the rule. Any other image renders as its alt text.
+after the rule. Any other image token renders as its description; an image `validateLink` refuses
+stays literal text, as for a link (M4).
 
 **The trust model is not ADR-0026's.** There, a bad ref needs publish rights. Here anyone who can write
 the bound column can make every viewer's browser issue same-origin `GET`s when the panel paints. That
@@ -203,9 +209,16 @@ The ADR-0052 path needs no new mechanism; these lists name the declared core typ
   image class; M6 the truncation boundary (a surrogate pair at 65,535).
 - **Property, the URL rules**: a generated corpus of destinations (schemes and their case and entity
   forms, C0 and whitespace codepoints at every position, `\`, `/`, `%2F`, fullwidth solidus, userinfo,
-  empty and missing hosts), each in inline, reference, autolink and image form, through markdown-it and
-  the rules: every accepted `href` resolves (`new URL(href, base)`) to `https:` or to the base's
-  origin, and every accepted `src` to the base's origin.
+  empty and missing hosts), each in inline, reference, autolink and image form, through markdown-it with
+  the production options and the rules, **asserted per branch**, against an `https:` base: an `href`
+  that `isSafeAssetRef` admits, and every admitted `src`, resolves (`new URL(x, base)`) to the base's
+  origin; an `href` admitted by the `https:` branch starts with `https://` (any case) and resolves to
+  `https:` with a host. (One combined "resolves to `https:` or the base origin" assertion would pass
+  `//other.example/x` against an `https:` base.) A mutation that lets `//` through the relative branch
+  fails it.
+- **Unit, the parser's own refusals**: `[label](javascript:x)` and `![label](data:text/plain,x)` render
+  as their full literal text; `[label](http://x)` renders as `label` with no anchor; an image's
+  description comes from its children (accepted: the `alt`; refused: the text).
 - **Unit, the mount** (fake `PanelContext`, jsdom, app-shell's test environment): M2 `<script>`, `<img onerror>` and an
   `<a href=javascript:>` in the content land as text in both formats, and the DOM has no `script`,
   no `on*` attribute and no `style` attribute other than the panel's own; M3 every mapped token type,
