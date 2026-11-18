@@ -449,6 +449,8 @@ describe('markdown mount', () => {
     f.setTokens({ '--sc-color-primary': '#123456', '--sc-color-border': 'bogus' });
     expect(root().style.getPropertyValue('--sc-md-link')).toBe('#123456');
     expect(root().style.getPropertyValue('--sc-md-border')).toBe('currentColor');
+    // A code background with no usable token is none, never the text colour (which would hide the code).
+    expect(root().style.getPropertyValue('--sc-md-code')).toBe('transparent');
     expect(root().querySelector('a')).toBe(link);
   });
 

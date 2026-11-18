@@ -318,7 +318,7 @@
             {
               "id": "notes",
               "type": "string",
-              "expr": "'### ' + name + '\\n\\nPID: `' + string(pid) + '`  \\nUser: `' + user + '`'"
+              "expr": "'### Process `' + name + '`\\n\\nPID: `' + string(pid) + '`  \\nUser: `' + user + '`'"
             }
           ]
         }

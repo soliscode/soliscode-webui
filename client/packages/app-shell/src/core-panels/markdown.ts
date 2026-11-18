@@ -27,12 +27,16 @@ const ROOT_STYLE =
 const TEXT_STYLE = 'white-space:pre-wrap;margin:0';
 const NOTE_STYLE = 'color:var(--sc-md-muted);margin:0.4em 0';
 
-/** The root's custom property → the theme token it carries (M7). */
-const COLOURS: Readonly<Record<string, string>> = {
-  '--sc-md-link': '--sc-color-primary',
-  '--sc-md-muted': '--sc-color-text-secondary',
-  '--sc-md-code': '--sc-color-bg-elevated',
-  '--sc-md-border': '--sc-color-border',
+/**
+ * The root's custom property → the theme token it carries, and the fallback for a token that is empty or
+ * not a colour (M7). A foreground or border falls back to the text colour; the code BACKGROUND falls back
+ * to none, since `currentColor` there would paint the code in its own text colour and hide it.
+ */
+const COLOURS: Readonly<Record<string, readonly [token: string, fallback: string]>> = {
+  '--sc-md-link': ['--sc-color-primary', 'currentColor'],
+  '--sc-md-muted': ['--sc-color-text-secondary', 'currentColor'],
+  '--sc-md-code': ['--sc-color-bg-elevated', 'transparent'],
+  '--sc-md-border': ['--sc-color-border', 'currentColor'],
 };
 
 /** A theme colour the panel may paint, or '' (inherit): only a value the browser parses as a colour. */
@@ -99,8 +103,8 @@ export const mountMarkdown: MountPanel = (
   };
 
   const colour = (): void => {
-    for (const [property, token] of Object.entries(COLOURS)) {
-      root.style.setProperty(property, paintable(ctx.theme.token(token)) || 'currentColor');
+    for (const [property, [token, fallback]] of Object.entries(COLOURS)) {
+      root.style.setProperty(property, paintable(ctx.theme.token(token)) || fallback);
     }
   };
 

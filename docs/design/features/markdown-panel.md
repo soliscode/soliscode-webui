@@ -160,7 +160,9 @@ hostile corpus becomes a unit test (*Tests*).
 
 **M7. Theme.** Links use `--sc-color-primary`, *No content* and the truncation line
 `--sc-color-text-secondary`, inline code and code blocks a `--sc-color-bg-elevated` background, table
-borders and the blockquote bar `--sc-color-border` (each a token of `theme/src/built-in-themes.ts`). Each token value is used only if the browser parses it as a colour
+borders and the blockquote bar `--sc-color-border` (each a token of `theme/src/built-in-themes.ts`). A
+token that is empty or refused falls back to `currentColor` for a foreground or border, and to
+`transparent` for the code background (the text colour there would hide the code). Each token value is used only if the browser parses it as a colour
 (`CSS.supports`) and is assigned through the CSSOM, never written into markup (as `kpi` T4). A theme
 change repaints the colours, not the content.
 

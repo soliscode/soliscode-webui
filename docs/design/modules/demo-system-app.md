@@ -680,7 +680,10 @@ have arrived, never a host-dependent number.
 
 **`panel.process-notes`** ("Process Notes", opened from Add panel, not in the `defaultWorkspace`) is the
 running consumer of the metadata 1.33 `markdown` view type (features/markdown-panel.md): the selected
-process as a short Markdown note, a heading with its name, then its PID and user as code spans. It binds
+process as a short Markdown note, a heading with its name, then its PID and user as code spans. The
+name is inside a code span too, because the CEL here has no string `replace` to escape it: a code span
+keeps `*`, `_` and `[` literal and turns a line break into a space. A name containing a backtick can
+still end the span early; the panel then shows that text as Markdown, which is safe (no HTML sink). It binds
 **`process-notes`**, a virtual table over `processes` whose `derive` builds the `notes` string with CEL
 string `+` from stable fields only (`name`, `string(pid)`, `user`; not `cpuPercent`, which changes every
 sample and would rebuild the panel each sweep). A `resubscribe` consume on `org.soliscode.process` scopes it
