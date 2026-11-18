@@ -114,8 +114,9 @@ export const mountMarkdown: MountPanel = (
   const build = (content: string | undefined): void => {
     built = content;
     // Only a content build starts the interval: the empty state at mount must not delay the first row.
+    // `performance.now()`, not `Date.now()`: a wall clock stepped backwards would hold the trailing rebuild.
     if (content !== undefined) {
-      lastBuild = Date.now();
+      lastBuild = performance.now();
     }
     root.replaceChildren(...(content === undefined ? [note(EMPTY_TEXT)] : render(content, format)));
   };
@@ -129,7 +130,7 @@ export const mountMarkdown: MountPanel = (
       if (content === built) {
         return;
       }
-      const wait = lastBuild + REBUILD_MS - Date.now();
+      const wait = lastBuild + REBUILD_MS - performance.now();
       if (wait > 0) {
         // M6: one trailing rebuild, which reads the latest row when it fires.
         timer ??= setTimeout(() => {

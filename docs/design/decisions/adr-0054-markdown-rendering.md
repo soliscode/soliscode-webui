@@ -1,6 +1,7 @@
 # ADR-0054 — Markdown from data: markdown-it's token stream, and the asset-ref rule in a leaf
 
-**Status**: Proposed (#279), 2026-11-18
+**Status**: Accepted (#279), 2026-11-18. Design gate: the stand-in reviewer, 3 rounds, ALL CLEAR; Codex round 1,
+CHANGES REQUESTED (2 Major, 1 Minor, all on markdown-it's token output), fixed and checked by the stand-in
 **Issue**: [#279](https://gitlab.com/soliscode/soliscode-webui/-/issues/279) (doc 16 G1/G4: the Markdown panel)
 **Feature spec**: [features/markdown-panel.md](../features/markdown-panel.md)
 

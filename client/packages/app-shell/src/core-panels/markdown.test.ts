@@ -117,12 +117,51 @@ function shown(content: unknown, options: Record<string, unknown> = {}): Fake {
   return f;
 }
 
-/** No element in the built DOM may carry an `on*` attribute, and none is a script, iframe or object. */
+/** The attributes the builder may set: the URL and description properties, and its own fixed styles. */
+/** The style properties the builder's fixed styles and a cell's alignment set (markdown-dom.ts STYLES). */
+const OWN_STYLE_PREFIXES = [
+  'font-',
+  'margin',
+  'padding',
+  'border',
+  'display',
+  'overflow',
+  'max-width',
+  'color',
+  'background',
+  'text-align',
+];
+
+const OWN_ATTRIBUTES = new Set([
+  'href',
+  'target',
+  'rel',
+  'title',
+  'src',
+  'alt',
+  'loading',
+  'referrerpolicy',
+  'start',
+  'style',
+]);
+
+/**
+ * No element in the built DOM is a script, iframe or object, none carries an attribute the builder does
+ * not set, and a `style` is the builder's own: a fixed element style, or a cell's `text-align` (M2, M3).
+ */
 function inert(node: ParentNode): void {
   expect(node.querySelector('script, iframe, object, embed, form, input, style, link')).toBeNull();
   for (const e of node.querySelectorAll('*')) {
     for (const attr of e.getAttributeNames()) {
-      expect(attr.startsWith('on'), `${e.tagName} ${attr}`).toBe(false);
+      expect(OWN_ATTRIBUTES.has(attr), `${e.tagName} ${attr}`).toBe(true);
+    }
+    const style = e.getAttribute('style');
+    if (style !== null) {
+      const own = (e as HTMLElement).style;
+      const extra = Array.from({ length: own.length }, (_, i) => own.item(i)).filter(
+        (p) => !OWN_STYLE_PREFIXES.some((prefix) => p.startsWith(prefix))
+      );
+      expect(extra, `${e.tagName} style`).toEqual([]);
     }
   }
 }
@@ -237,6 +276,18 @@ describe('markdown mount', () => {
     // A tight list's paragraphs are hidden tokens: no <p> inside the <li>.
     expect(r.querySelector('li p')).toBeNull();
     inert(r);
+  });
+
+  it('M3: a list starting at 1 carries no start (markdown-it omits it), so it numbers from 1', () => {
+    shown('1. a\n2. b');
+    const ol = root().querySelector('ol') as HTMLOListElement;
+    expect(ol.getAttribute('start')).toBeNull();
+    expect(ol.start).toBe(1);
+  });
+
+  it('M5: a soft or hard break in an image description is a space', () => {
+    shown('![a\nb](/x.png) ![c  \nd](/y.png)');
+    expect([...root().querySelectorAll('img')].map((i) => i.alt)).toEqual(['a b', 'c d']);
   });
 
   it('M4: an https or relative link opens in a new tab with noopener noreferrer', () => {
@@ -461,6 +512,8 @@ describe('M6: the hostile corpus at 64 KiB', () => {
     vi.useRealTimers();
     const quarter = make(MAX_CONTENT / 4);
     parseMs(content); // warm the parser's code paths for this shape
+    // The 1 ms floor means a case whose 16 KiB parse is under 1 ms is not guarded by the ratio: that is
+    // why a quadratic mutation fails 18 of the 21 cases, not all of them.
     const growth = parseMs(content) / Math.max(parseMs(quarter), 1);
     expect(growth).toBeLessThan(10);
     const holder = document.createElement('div');

@@ -9907,6 +9907,49 @@
         "coreDeclared": true,
         "panelDefaults": {}
       }
+    },
+    {
+      "name": "markdown: an unknown column",
+      "packs": [],
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s1", "plugin": "p", "adapterGroup": "g" }],
+        "tables": [
+          {
+            "id": "notes",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              { "id": "sym", "type": "string" },
+              { "id": "body", "type": "string" },
+              { "id": "at", "type": "timestamp" },
+              { "id": "n", "type": "int64" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "type": "markdown",
+              "table": "notes",
+              "bind": { "content": "missing" },
+              "config": { "format": "text" }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["unknown column: missing"] },
+      "client": {
+        "type": "markdown",
+        "bind": { "content": "missing" },
+        "options": { "format": "text" },
+        "coreDeclared": true,
+        "panelDefaults": {}
+      }
     }
   ]
 }

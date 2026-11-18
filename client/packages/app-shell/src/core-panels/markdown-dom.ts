@@ -151,7 +151,9 @@ function openToken(b: Builder, token: Token): void {
       el.title = title;
     }
   } else if (el instanceof HTMLOListElement) {
-    const start = Number(token.attrGet('start'));
+    // markdown-it sets `start` only when the first marker is not 1; absent, the list starts at 1.
+    const raw = token.attrGet('start');
+    const start = raw === null ? Number.NaN : Number(raw);
     if (Number.isSafeInteger(start)) {
       el.start = start;
     }
@@ -173,6 +175,8 @@ function altText(token: Token): string {
   for (let child = pending.pop(); child !== undefined; child = pending.pop()) {
     if (child.type === 'image') {
       pending.push(...[...(child.children ?? [])].reverse());
+    } else if (child.type === 'softbreak' || child.type === 'hardbreak') {
+      alt += ' ';
     } else {
       alt += child.content;
     }

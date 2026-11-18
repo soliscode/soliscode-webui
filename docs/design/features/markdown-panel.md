@@ -222,7 +222,8 @@ The ADR-0052 path needs no new mechanism; these lists name the declared core typ
   description comes from its children (accepted: the `alt`; refused: the text).
 - **Unit, the mount** (fake `PanelContext`, jsdom, app-shell's test environment): M2 `<script>`, `<img onerror>` and an
   `<a href=javascript:>` in the content land as text in both formats, and the DOM has no `script`,
-  no `on*` attribute and no `style` attribute other than the panel's own; M3 every mapped token type,
+  no attribute the builder does not set, and no style property beyond the builder's fixed styles and a
+  cell's `text-align`; M3 every mapped token type,
   `ordered_list` start, cell alignment, an unmapped token's text; M4 `target`/`rel`; M6 the depth cap
   (`'*'.repeat(n) + 'a' + '*'.repeat(n)`, n = 32,768, a token nesting of 16,385, builds no element
   deeper than 32), the element cap and its notice, the reparse skip and the 250 ms trailing rebuild (fake
