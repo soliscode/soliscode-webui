@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./asset-ref": {
+      "types": "./dist/asset-ref.d.ts",
+      "import": "./dist/asset-ref.js"
     }
   },
   "files": [

@@ -16,6 +16,7 @@ export default defineConfig({
         '@soliscode/connection',
         '@soliscode/data',
         '@soliscode/theme',
+        '@soliscode/theme/asset-ref',
       ],
     },
   },

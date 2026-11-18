@@ -22,6 +22,7 @@ export default defineConfig({
         /^echarts(\/.*)?$/,
         '@soliscode/settings',
         '@soliscode/theme',
+        '@soliscode/theme/asset-ref',
       ],
     },
   },

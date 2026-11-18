@@ -18,6 +18,7 @@ export default defineConfig({
         '@soliscode/settings',
         '@soliscode/settings/values',
         '@soliscode/theme',
+        '@soliscode/theme/asset-ref',
       ],
     },
     sourcemap: true,

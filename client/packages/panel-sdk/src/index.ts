@@ -46,3 +46,5 @@ export { bindingProblem } from './bindings.js';
 export { intentParamsProblem, MAX_DECIMAL_LENGTH } from './intents.js';
 export { own, slotRow, toNumber } from './slots.js';
 export { resolveOptions, toSettingDeclaration } from './values.js';
+// The asset-ref rule (ADR-0026) from its leaf (ADR-0054 D2): a pack that renders a URL from data checks it.
+export { isSafeAssetRef } from '@soliscode/theme/asset-ref';
