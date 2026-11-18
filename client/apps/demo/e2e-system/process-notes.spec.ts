@@ -10,8 +10,8 @@ import { linkPanelTo } from '../e2e/helpers';
  * (ADR-0052, ADR-0054). Linked to Processes by a `resubscribe` consume, so selecting a process shows
  * THAT process's text, and selecting another replaces it.
  *
- * A process name may contain Markdown punctuation, so the heading is only counted, and the PID is read
- * from the paragraph's first code span, which the name (in the heading) cannot reach.
+ * A process name is live data and may contain anything, so every assertion is anchored on the derive's
+ * own literals (`Process ` in the heading, `PID:` in the paragraph), never on the name.
  */
 const NOTES = '[data-sc-panel="panel.process-notes"]';
 const PROCESSES = '[data-sc-panel="panel.processes"]';
@@ -78,16 +78,18 @@ test('the Process Notes panel renders the selected process as Markdown, and re-s
   const first = await selectProcess(page);
   expect(first).not.toBe('');
   await show(page, 'Process Notes', NOTES);
-  // Rendered from the token stream: a real heading and code spans, never the raw Markdown source.
-  const pid = body.locator('p code').first();
+  // Rendered from the token stream: a real heading whose text starts with the derive's literal `Process `
+  // (a raw `### ` would precede it), and the PID as the code span of the paragraph that says `PID:`. Both
+  // are anchored on the derive's own literals, never on the live process name, which may hold anything.
+  const pid = body.locator('p', { hasText: 'PID:' }).locator('code').first();
+  const heading = body.locator('h3').first();
   await expect(pid).toHaveText(first, { timeout: 30_000 });
-  await expect(body.locator('h3')).toHaveCount(1);
-  await expect(body).not.toContainText('###');
+  await expect(heading).toHaveText(/^Process /);
 
   await show(page, 'Processes', PROCESSES);
   const second = await selectProcess(page, first);
   expect(second).not.toBe(first);
   await show(page, 'Process Notes', NOTES);
   await expect(pid).toHaveText(second, { timeout: 30_000 });
-  await expect(body.locator('h3')).toHaveCount(1);
+  await expect(heading).toHaveText(/^Process /);
 });
