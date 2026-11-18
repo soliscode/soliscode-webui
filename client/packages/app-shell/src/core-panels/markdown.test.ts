@@ -363,6 +363,19 @@ describe('markdown mount', () => {
     expect(holder.textContent).toContain('a');
   });
 
+  it('M9: a rebuild keeps focus on the same link; a changed link does not take it', () => {
+    const f = shown('[a](/one) and [b](/two)');
+    (root().querySelectorAll('a')[1] as HTMLAnchorElement).focus();
+    vi.advanceTimersByTime(REBUILD_MS);
+    f.setContent('Now [a](/one) and [b](/two)');
+    const after = root().querySelectorAll('a')[1];
+    expect(after?.textContent).toBe('b');
+    expect(document.activeElement).toBe(after);
+    vi.advanceTimersByTime(REBUILD_MS);
+    f.setContent('[a](/one) and [b](/elsewhere)');
+    expect(document.activeElement).not.toBe(root().querySelectorAll('a')[1]);
+  });
+
   it('M6: an unchanged content string keeps the DOM', () => {
     const f = shown('# x');
     const h1 = root().querySelector('h1');

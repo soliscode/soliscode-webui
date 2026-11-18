@@ -111,6 +111,22 @@ export const mountMarkdown: MountPanel = (
   let lastBuild = -Infinity;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
+  /**
+   * M9: a rebuild replaces every node, so a focused link would drop focus to the body. The link at the
+   * same position with the same `href` gets it back; any other change leaves focus where the browser put it.
+   */
+  const keepFocus = (rebuild: () => void): void => {
+    const active = document.activeElement;
+    const links = (): HTMLAnchorElement[] => [...root.querySelectorAll('a')];
+    const index = active instanceof HTMLAnchorElement ? links().indexOf(active) : -1;
+    const href = index >= 0 ? (active as HTMLAnchorElement).href : '';
+    rebuild();
+    const again = index >= 0 ? links()[index] : undefined;
+    if (again !== undefined && again.href === href) {
+      again.focus();
+    }
+  };
+
   const build = (content: string | undefined): void => {
     built = content;
     // Only a content build starts the interval: the empty state at mount must not delay the first row.
@@ -118,7 +134,11 @@ export const mountMarkdown: MountPanel = (
     if (content !== undefined) {
       lastBuild = performance.now();
     }
-    root.replaceChildren(...(content === undefined ? [note(EMPTY_TEXT)] : render(content, format)));
+    keepFocus(() => {
+      root.replaceChildren(
+        ...(content === undefined ? [note(EMPTY_TEXT)] : render(content, format))
+      );
+    });
   };
 
   const paint = (): void => {

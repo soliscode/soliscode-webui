@@ -71,6 +71,10 @@ refused, as for any pack view (ADR-0045 D5).
   scoped one (a `resubscribe` consume on the row's key), or bind `time`.
 - No row, an absent value, or an empty string: the panel shows *No content* in the secondary text
   colour.
+- A `resubscribe` consume scopes the window once a link context arrives. Before one arrives (or after
+  `onUnlink: "clear"`), the subscription is unscoped, as for any linked chart or pack view (ADR-0050):
+  the panel shows the unscoped window's row. A declared view takes no `params`, so it has no "nothing
+  selected" state; an option that waits for a context is a follow-up (#363).
 
 **M2. Format.** `format: "text"` writes the string with `textContent` in a `white-space: pre-wrap`
 block. `format: "markdown"` parses it with **markdown-it** (`html: false`, `linkify: false`,
@@ -164,7 +168,9 @@ change repaints the colours, not the content.
 horizontally inside its own box. Headings are scaled down for a panel (h1 1.4em to h6 1em).
 
 **M9. Accessibility.** The root is a `role="document"` region named by `ctx.regionLabel`. Links are
-ordinary focusable anchors; an image without alt text gets `alt=""`.
+ordinary focusable anchors; an image without alt text gets `alt=""`. A rebuild that replaces a focused
+link puts focus back on the link at the same position if its `href` is unchanged, so a changing row does
+not throw a keyboard user out of the panel.
 
 **M10. Visibility, problems, disposal.** While hidden the panel does not paint; it paints once on being
 shown. A paint that throws reports one problem (`ctx.reportProblem`) and the panel stops painting. An
@@ -242,7 +248,8 @@ The ADR-0052 path needs no new mechanism; these lists name the declared core typ
 - **e2e**: the demo-system application gains a Markdown panel linked to the selected process, over a
   virtual table over `processes` whose `derive` builds Markdown with CEL string `+` from stable fields
   (`name`, `user`, `string(pid)`; not `cpuPercent`, which changes every sample); a spec reads the
-  heading and a code span, and checks that re-selecting a process replaces the text. A process name may
+  heading and a code span, and checks that selecting a different process (chosen by pid, so a re-sort
+cannot skip the check) replaces the text. A process name may
   contain Markdown punctuation; the assertions read text, not structure, for it.
 
 ## Not in this release
