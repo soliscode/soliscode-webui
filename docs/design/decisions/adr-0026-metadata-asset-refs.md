@@ -185,8 +185,9 @@ something true.
 `soundRef` declaration's `default` is returned by `SettingsService` as the effective value when no
 scope holds an override, and the settings widget plays it with `new Audio()` — but
 `@soliscode/settings` does not depend on `@soliscode/components`, so that sink can only import the
-rule by adding a package dependency or keeping a second copy of it. Both are worse than the
-alternative, so this one is checked at the **parse boundary** in `interpreter.ts` instead, where the
+rule by adding a package dependency or keeping a second copy of it. *(Amended by ADR-0054 D2: the rule
+is now in `@soliscode/theme/asset-ref`, which `settings` may import; the injection stays until the
+follow-up.)* Both are worse than the alternative, so this one is checked at the **parse boundary** in `interpreter.ts` instead, where the
 value is still metadata and the rule is already in scope.
 
 So the boundary is: **guard at the sink where the sink can see the rule; guard at the parse boundary
@@ -281,7 +282,8 @@ value, and already gates both `set()` and the load-time `revalidateStoredValues(
 there covers new writes *and* values already stored. It is the same shape as every other type's rule.
 
 **The obstacle is layering, again**: `@soliscode/settings` does not depend on `@soliscode/components`,
-where `isSafeAssetRef` lives. Three ways out, and the choice is the whole decision:
+where `isSafeAssetRef` lived. *(Amended by ADR-0054 D2: the rule is now in `@soliscode/theme/asset-ref`,
+which `settings` may import; the injection stays until the follow-up.)* Three ways out, and the choice is the whole decision:
 
 | | |
 |---|---|

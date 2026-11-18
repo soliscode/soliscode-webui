@@ -311,8 +311,8 @@ replaced.
    `soundRef` values **written by a user** were deferred at §4 and closed by §6 (#143): the same
    rule reaches `@soliscode/settings` by injection, since, when §6 was written, the module graph did
    not permit it to import the predicate. (ADR-0054 D2 moved the rule to `@soliscode/theme/asset-ref`,
-   which `settings` may import; the move to a direct import is a follow-up.) Not a security control — settings are per-principal and the value reaches
-   one self-triggered sink — but it is checked, and the framing is recorded in §6 so it is rechecked
+   which `settings` may import; the move to a direct import is a follow-up.) Not a security control:
+   settings are per-principal and the value reaches one self-triggered sink — but it is checked, and the framing is recorded in §6 so it is rechecked
    if sound overrides (#145) or any settings/workspace sharing ever land.
 3. Dev-dependency CVEs — `audit:client` runs `--prod`, so the build chain (vite, vitest, playwright,
    eslint, buf) is unaudited.

@@ -94,7 +94,7 @@ mount. `kpi`'s loader resolves at once; `markdown`'s is a dynamic `import()` of 
 markdown-it is fetched only when a markdown panel first mounts. `load` turns a rejected loader into
 `{ problem: { title: 'The <title> panel did not load.', detail } }`. It is **not memoised**: unlike an
 operator-installed pack, a core chunk that failed (deploy skew, a dropped connection) is the
-framework's own and is retried on the next mount. The check that every declared type has a loader stays
+framework's own, so the loader is called again on the next mount or SUBSCRIBED. The check that every declared type has a loader stays
 a programming error at module load (tested).
 
 While a declared core type loads, `mountPackView` shows **"Loading…"**, not *"Loading panel pack…"*

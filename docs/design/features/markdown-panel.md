@@ -134,7 +134,8 @@ thread, so its cost is bounded:
 - **Reparse only on change**: a paint whose content string and `format` equal the last paint's keeps
   the DOM (a streaming row re-sent unchanged costs a string compare).
 - **Rebuild rate**: a changed string rebuilds at most every **250 ms**. A change inside that interval
-  schedules one trailing rebuild with the latest string; `PanelStore` paints at frame rate, so without
+  schedules one trailing rebuild with the latest string (`dispose` clears it, and one that falls
+  while the panel is hidden does not paint); `PanelStore` paints at frame rate, so without
   this a value changing every frame would rebuild every frame.
 
 *Measured* (2026-11-18, Node 24, markdown-it 14.3.3, the hostile corpus in the scratchpad probe, each
@@ -167,7 +168,9 @@ and the panel's DOM.
 `du -h node_modules/markdown-it/dist/markdown-it.min.js`) are loaded only when a markdown panel first
 mounts: `withCorePanels`' loader imports the mount dynamically (ADR-0054 D3), so an application with no
 markdown panel does not fetch it. While it loads the panel shows *Loading…*. A failed import shows the
-problem *The Markdown panel did not load.* with the error as detail, and is retried on the next mount.
+problem *The Markdown panel did not load.* with the error as detail; the loader is called again on the
+next mount or the next SUBSCRIBED of the view (whether the browser then refetches a module whose fetch
+failed is its module map's choice).
 
 ## Where the shared rule lives, and the dependency
 
@@ -186,7 +189,11 @@ The ADR-0052 path needs no new mechanism; these lists name the declared core typ
 - `KNOWN_METADATA_VERSIONS` (`MetadataValidator.java`) and the advisory schema's version list
   (`app-schema/src/describe.ts`), plus its corpus test document;
 - the pack template's core-type list (`tools/pack-template/verify.sh`), which only that gate checks;
-- `.dependency-cruiser.cjs` (`core-panels-use-only-the-public-contract` admits `markdown-it`).
+- `.dependency-cruiser.cjs` (`core-panels-use-only-the-public-contract` admits `markdown-it`);
+- the subpath (ADR-0054 D2): `theme`'s second lib entry (`vite.config.ts`) and its
+  `exports["./asset-ref"]`, and `'@soliscode/theme/asset-ref'` in the `external` lists of
+  `components`, `panel-sdk` and `app-shell` (Rolldown matches an external by exact id, so a missing one
+  bundles a private copy of the rule), plus a knip entry if knip needs one.
 
 ## Tests
 
