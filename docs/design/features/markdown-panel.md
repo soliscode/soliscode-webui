@@ -228,9 +228,12 @@ The ADR-0052 path needs no new mechanism; these lists name the declared core typ
   deeper than 32), the element cap and its notice, the reparse skip and the 250 ms trailing rebuild (fake
   timers); M7 a refused colour token; M10 hidden, shown,
   throw-once, dispose; M11 a rejecting loader gives the problem, and the next mount retries it.
-- **Hostile corpus**: every M6 case at 64 KiB **parses** within 400 ms (the measured worst near 64 KiB is
-  29 ms, a wide table at 80 KiB, so ≥ 10× margin under a loaded test pool), and its **build** is asserted structurally, not
-  timed: at most 16,384 elements, depth ≤ 32 below the panel's root.
+- **Hostile corpus**: every M6 case at 64 KiB **parses linearly**, asserted against itself: the
+  median of three parses at 64 KiB costs under 10× the same case at 16 KiB (linear is about 4×; the
+  measured worst under a loaded, coverage-instrumented pool is 4.9×; a quadratic parse is 16×, and a
+  mutation that makes the parse quadratic fails 18 of the cases). A fixed wall-clock budget is not
+  portable: the same pool ran a 25 ms parse in 734 ms. The **build** is asserted structurally, not timed:
+  at most 16,384 elements, depth ≤ 32 below the panel's root.
 - **Shared vectors**: `packs/views.json` (`markdown` at 1.21, 1.32 and 1.33, every refusal listed under
   *Publish*), `link-unlink/cases.json` (`keep` refused), `packs/declarations.json` (`markdown` is a
   reserved pack id), `view-types/core-view-types.json` (both copies), `assets/asset-refs.json` (its test, `asset-ref.vectors.test.ts`, moves to

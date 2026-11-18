@@ -135,7 +135,7 @@ function openTag(b: Builder, token: Token): string | undefined {
   return BLOCK_TAGS.has(token.tag) ? token.tag : undefined;
 }
 
-function open(b: Builder, token: Token): void {
+function openToken(b: Builder, token: Token): void {
   const tag = openTag(b, token);
   const el = tag === undefined ? null : element(b, tag);
   if (el === null) {
@@ -253,7 +253,7 @@ function leaf(b: Builder, token: Token): void {
 
 function step(b: Builder, token: Token): void {
   if (token.nesting === 1) {
-    open(b, token);
+    openToken(b, token);
   } else if (token.nesting === -1) {
     if (b.frames.pop() === true) {
       b.open.pop();

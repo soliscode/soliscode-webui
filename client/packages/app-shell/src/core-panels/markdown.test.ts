@@ -29,7 +29,7 @@ interface Fake {
 }
 
 const row = (content: unknown): SlotRow =>
-  slotRow({ key: 'k', fields: { notes: content } } as Parameters<typeof slotRow>[0], {
+  slotRow({ key: 'k', fields: { notes: content } } as unknown as Parameters<typeof slotRow>[0], {
     content: 'notes',
   });
 
@@ -400,58 +400,71 @@ describe('markdown mount', () => {
   });
 });
 
-/** M6's hostile corpus, each case at the 64 KiB cap. */
-const K = MAX_CONTENT;
-const HOSTILE: Record<string, () => string> = {
-  quotes: () => '>'.repeat(K - 2) + ' x',
-  quotesSpaced: () => '> '.repeat(K / 2 - 1) + 'x',
-  listsDeep: () => '- '.repeat(K / 2 - 1) + 'x',
-  listsIndented: () =>
+/** M6's hostile corpus: each generator makes a case of about `K` code units. */
+const HOSTILE: Record<string, (n: number) => string> = {
+  quotes: (n) => '>'.repeat(n - 2) + ' x',
+  quotesSpaced: (n) => '> '.repeat(n / 2 - 1) + 'x',
+  listsDeep: (n) => '- '.repeat(n / 2 - 1) + 'x',
+  listsIndented: (n) =>
     Array.from({ length: 300 }, (_, i) => '  '.repeat(i) + '- a')
       .join('\n')
-      .slice(0, K),
-  nestedEmphasis: () => '*'.repeat(K / 2 - 1) + 'a' + '*'.repeat(K / 2 - 1),
-  spreadEmphasis: () => '*a '.repeat(K / 6) + 'a* '.repeat(K / 6),
-  spreadStrike: () => '~~a '.repeat(K / 8) + 'a~~ '.repeat(K / 8),
-  brackets: () => '['.repeat(K / 2) + ']'.repeat(K / 2),
-  links: () => '[a]('.repeat(K / 4),
-  images: () => '![a]('.repeat(K / 5),
-  linkEmphasis: () => ('[*'.repeat(K / 8) + 'a' + '*](/x)'.repeat(K / 8)).slice(0, K),
-  mixed: () => '[*_`~'.repeat(K / 5),
-  backticks: () =>
-    Array.from({ length: K / 50 }, (_, i) => '`'.repeat((i % 40) + 1) + 'x')
+      .slice(0, n),
+  nestedEmphasis: (n) => '*'.repeat(n / 2 - 1) + 'a' + '*'.repeat(n / 2 - 1),
+  spreadEmphasis: (n) => '*a '.repeat(n / 6) + 'a* '.repeat(n / 6),
+  spreadStrike: (n) => '~~a '.repeat(n / 8) + 'a~~ '.repeat(n / 8),
+  brackets: (n) => '['.repeat(n / 2) + ']'.repeat(n / 2),
+  links: (n) => '[a]('.repeat(n / 4),
+  images: (n) => '![a]('.repeat(n / 5),
+  linkEmphasis: (n) => ('[*'.repeat(n / 8) + 'a' + '*](/x)'.repeat(n / 8)).slice(0, n),
+  mixed: (n) => '[*_`~'.repeat(n / 5),
+  backticks: (n) =>
+    Array.from({ length: n / 50 }, (_, i) => '`'.repeat((i % 40) + 1) + 'x')
       .join(' ')
-      .slice(0, K),
-  tableLong: () => ('|a|b|\n|-|-|\n' + '|x|y|\n'.repeat(K / 6)).slice(0, K),
-  tableWide: () => {
+      .slice(0, n),
+  tableLong: (n) => ('|a|b|\n|-|-|\n' + '|x|y|\n'.repeat(n / 6)).slice(0, n),
+  tableWide: (n) => {
     const head = '|' + 'a|'.repeat(256) + '\n|' + '-|'.repeat(256) + '\n';
-    return (head + 'x\n'.repeat((K - head.length) / 2)).slice(0, K);
+    return (head + 'x\n'.repeat((n - head.length) / 2)).slice(0, n);
   },
-  refdefs: () =>
+  refdefs: (n) =>
     (
-      Array.from({ length: K / 40 }, (_, i) => `[r${String(i)}]: /p${String(i)}`).join('\n') +
+      Array.from({ length: n / 40 }, (_, i) => `[r${String(i)}]: /p${String(i)}`).join('\n') +
       '\n' +
-      Array.from({ length: K / 40 }, (_, i) => `[r${String(i)}]`).join(' ')
-    ).slice(0, K),
-  entities: () => '&#x'.repeat(K / 3),
-  angles: () => '<'.repeat(K),
-  autolinks: () => '<a'.repeat(K / 2),
-  backslashes: () => '\\'.repeat(K),
-  escapes: () => '\\*'.repeat(K / 2),
+      Array.from({ length: n / 40 }, (_, i) => `[r${String(i)}]`).join(' ')
+    ).slice(0, n),
+  entities: (n) => '&#x'.repeat(n / 3),
+  angles: (n) => '<'.repeat(n),
+  autolinks: (n) => '<a'.repeat(n / 2),
+  backslashes: (n) => '\\'.repeat(n),
+  escapes: (n) => '\\*'.repeat(n / 2),
 };
 
-describe('M6: the hostile corpus at 64 KiB', () => {
-  it.each(Object.keys(HOSTILE))('%s parses within budget and builds a bounded DOM', (name) => {
-    const content = (HOSTILE[name] as () => string)();
-    expect(content.length).toBeLessThanOrEqual(K);
-    vi.useRealTimers();
+/** The median of three timed parses of `content`, in milliseconds. */
+function parseMs(content: string): number {
+  const times: number[] = [];
+  for (let i = 0; i < 3; i++) {
     const start = performance.now();
-    const tokens = parseMarkdown(content);
-    const parsed = performance.now() - start;
-    // The measured worst near 64 KiB is 29 ms; 400 ms leaves a wide margin under a loaded test pool.
-    expect(parsed).toBeLessThan(400);
+    parseMarkdown(content);
+    times.push(performance.now() - start);
+  }
+  return times.sort((a, b) => a - b)[1] ?? 0;
+}
+
+describe('M6: the hostile corpus at 64 KiB', () => {
+  // A wall-clock budget is not portable (a loaded pool with coverage ran a 25 ms parse in 734 ms), so each
+  // case's LINEARITY is asserted against itself: four times the input must cost well under 16 times the
+  // time. A linear parser is about 4x; the rejected one was quadratic or worse in nesting (spec M6).
+  it.each(Object.keys(HOSTILE))('%s parses linearly and builds a bounded DOM', (name) => {
+    const make = HOSTILE[name] as (n: number) => string;
+    const content = make(MAX_CONTENT);
+    expect(content.length).toBeLessThanOrEqual(MAX_CONTENT);
+    vi.useRealTimers();
+    const quarter = make(MAX_CONTENT / 4);
+    parseMs(content); // warm the parser's code paths for this shape
+    const growth = parseMs(content) / Math.max(parseMs(quarter), 1);
+    expect(growth).toBeLessThan(10);
     const holder = document.createElement('div');
-    holder.append(buildTokens(document, tokens).fragment);
+    holder.append(buildTokens(document, parseMarkdown(content)).fragment);
     expect(holder.querySelectorAll('*').length).toBeLessThanOrEqual(MAX_ELEMENTS);
     expect(maxDepth(holder)).toBeLessThanOrEqual(MAX_DEPTH);
     inert(holder);
