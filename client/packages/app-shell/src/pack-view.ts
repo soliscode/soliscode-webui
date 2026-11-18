@@ -206,18 +206,6 @@ export function mountPackView(
   channel.onResnapshot(() => {
     store.beginResnapshot();
   });
-  channel.onReject((reject) => {
-    if (reject.stale) {
-      queueMicrotask(() => {
-        deps.host.requestReload();
-      });
-      return;
-    }
-    renderProblem(container, {
-      title: 'The panel could not subscribe to its data.',
-      detail: reject.message,
-    });
-  });
 
   const element = document.createElement('div');
   element.className = 'sc-pack-view';
@@ -280,6 +268,25 @@ export function mountPackView(
   disposers.push(() => {
     disposed = true;
     unmountPack();
+  });
+
+  channel.onReject((reject) => {
+    if (reject.stale) {
+      queueMicrotask(() => {
+        deps.host.requestReload();
+      });
+      return;
+    }
+    if (reject.terminal) {
+      // The stream is closed: no SUBSCRIBED it gave may still mount (a module still loading would
+      // otherwise mount over this problem with the closed stream's rows), and a mounted pack stops.
+      latest = { ok: false, columns: latest.columns };
+      unmountPack();
+    }
+    renderProblem(container, {
+      title: 'The panel could not subscribe to its data.',
+      detail: reject.message,
+    });
   });
 
   const mountPack = async (): Promise<void> => {
