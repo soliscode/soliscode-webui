@@ -11,6 +11,7 @@ function def(opts: {
   view?: unknown;
   panels?: unknown[];
   commands?: unknown[];
+  version?: string;
 }): AppModel {
   const columns = opts.columns ?? [
     { id: 'symbol', type: 'string' },
@@ -25,6 +26,7 @@ function def(opts: {
   const panels = opts.panels ?? [{ id: 'p', title: 'P', view }];
   return parseAppModel(
     JSON.stringify({
+      ...(opts.version === undefined ? {} : { metadataVersion: opts.version }),
       app: { id: 'a', version: '1.0.0', title: 'A' },
       tables: [{ id: 't', type: 'source', columns, key: opts.key ?? ['symbol'] }],
       panels,
@@ -250,6 +252,51 @@ describe('classifyPanelChange', () => {
     });
     expect(classifyPanelChange(panel(a), panel(b), a, b)).toBe('additive');
     expect(changedViewIds(mustPanel(a), mustPanel(b), a, b).has('v')).toBe(true);
+  });
+
+  describe('a form view at 1.34 (ADR-0055 D9)', () => {
+    const commands = [
+      {
+        id: 'c',
+        params: [
+          { id: 'symbol', type: 'string', required: true },
+          { id: 'px', type: 'decimal' },
+        ],
+      },
+    ];
+    const form = (extra: Record<string, unknown>): AppModel =>
+      def({
+        version: '1.34',
+        commands,
+        panels: [{ id: 'p', title: 'P', view: { id: 'v', type: 'form', command: 'c', ...extra } }],
+      });
+    const row = (load: Record<string, string>): Record<string, unknown> => ({
+      table: 't',
+      params: { symbol: { scopes: 'symbol' } },
+      config: { load },
+    });
+
+    it('re-adopts a changed layout or onSuccess in place (presentation)', () => {
+      const a = form({ config: { onSuccess: 'keep' } });
+      const b = form({
+        config: { onSuccess: 'reset', layout: { sections: [{ fields: ['symbol', 'px'] }] } },
+      });
+      expect(classifyPanelChange(panel(a), panel(b), a, b)).toBe('additive');
+      expect(changedViewIds(mustPanel(a), mustPanel(b), a, b).has('v')).toBe(true);
+    });
+
+    it('is breaking when the row a form edits changes: load, params, or the binding itself', () => {
+      const a = form(row({ symbol: 'symbol' }));
+      const loadChanged = form(row({ symbol: 'symbol', px: 'price' }));
+      const unbound = form({});
+      const rescoped = form({
+        ...row({ symbol: 'symbol' }),
+        params: { sym: { scopes: 'symbol' } },
+      });
+      expect(classifyPanelChange(panel(a), panel(loadChanged), a, loadChanged)).toBe('breaking');
+      expect(classifyPanelChange(panel(a), panel(unbound), a, unbound)).toBe('breaking');
+      expect(classifyPanelChange(panel(a), panel(rescoped), a, rescoped)).toBe('breaking');
+    });
   });
 
   it('breaking when a form command is removed', () => {

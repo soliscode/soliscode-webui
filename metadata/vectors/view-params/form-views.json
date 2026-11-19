@@ -140,7 +140,20 @@
       "server": {
         "valid": true
       },
-      "comment": "The accept direction first: without it every refusal below passes against a validator that refuses every form."
+      "comment": "The accept direction first: without it every refusal below passes against a validator that refuses every form.",
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "close",
+            "sections": 2,
+            "load": ["limitPrice", "orderId", "qty", "side"],
+            "invalid": false
+          }
+        },
+        "params": {
+          "orderId": "orderId"
+        }
+      }
     },
     {
       "name": "a form with only sections publishes",
@@ -256,6 +269,16 @@
       },
       "server": {
         "valid": true
+      },
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": 2,
+            "load": null,
+            "invalid": false
+          }
+        }
       }
     },
     {
@@ -373,6 +396,16 @@
       "server": {
         "valid": false,
         "errorsContain": ["requires metadataVersion 1.34"]
+      },
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": null,
+            "load": null,
+            "invalid": false
+          }
+        }
       }
     },
     {
@@ -607,6 +640,17 @@
       "server": {
         "valid": false,
         "errorsContain": ["requires metadataVersion 1.34"]
+      },
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": null,
+            "load": null,
+            "invalid": false
+          }
+        },
+        "params": {}
       }
     },
     {
@@ -715,6 +759,16 @@
       "server": {
         "valid": false,
         "errorsContain": ["must be { \"sections\""]
+      },
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": null,
+            "load": null,
+            "invalid": false
+          }
+        }
       }
     },
     {
@@ -1618,7 +1672,17 @@
         "valid": false,
         "errorsContain": ["not placed: [reason]"]
       },
-      "comment": "Hiding a field is visibleWhen's job; an unplaced required param would make the form unsubmittable."
+      "comment": "Hiding a field is visibleWhen's job; an unplaced required param would make the form unsubmittable.",
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": 1,
+            "load": null,
+            "invalid": false
+          }
+        }
+      }
     },
     {
       "name": "an unknown onSuccess",
@@ -1724,6 +1788,16 @@
       "server": {
         "valid": false,
         "errorsContain": ["'onSuccess' must be 'keep', 'reset' or 'close'"]
+      },
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": null,
+            "load": null,
+            "invalid": false
+          }
+        }
       }
     },
     {
@@ -1843,6 +1917,16 @@
       "server": {
         "valid": false,
         "errorsContain": ["requires the form to be its panel's only view"]
+      },
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": null,
+            "load": null,
+            "invalid": false
+          }
+        }
       }
     },
     {
@@ -1954,6 +2038,16 @@
       },
       "server": {
         "valid": true
+      },
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "close",
+            "sections": null,
+            "load": null,
+            "invalid": false
+          }
+        }
       }
     },
     {
@@ -2075,6 +2169,17 @@
       "server": {
         "valid": false,
         "errorsContain": ["declares 'table', 'params' and 'config.load' together"]
+      },
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": null,
+            "load": null,
+            "invalid": true
+          }
+        },
+        "params": {}
       }
     },
     {
@@ -3810,6 +3915,17 @@
       "server": {
         "valid": false,
         "errorsContain": ["a form's 'load' must be a non-empty object"]
+      },
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": null,
+            "load": null,
+            "invalid": true
+          }
+        },
+        "params": {}
       }
     },
     {
@@ -3936,6 +4052,17 @@
       "server": {
         "valid": false,
         "errorsContain": ["'load' maps param 'qty' to a column id"]
+      },
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": null,
+            "load": null,
+            "invalid": true
+          }
+        },
+        "params": {}
       }
     },
     {
@@ -4609,6 +4736,17 @@
       "server": {
         "valid": false,
         "errorsContain": ["declares 'table', 'params' and 'config.load' together"]
+      },
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "close",
+            "sections": 2,
+            "load": null,
+            "invalid": true
+          }
+        },
+        "params": {}
       }
     },
     {
@@ -4733,6 +4871,257 @@
         "valid": false,
         "errorsContain": ["a form's 'load' must be a non-empty object"]
       }
+    },
+    {
+      "name": "the client keeps a param's rules from 1.34",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "visibleWhen": "params.side == 'BUY'"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal",
+                "requiredWhen": "  "
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"],
+                "enabledWhen": 5
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "layout": {
+                  "sections": [
+                    {
+                      "title": "Order",
+                      "columns": 2,
+                      "fields": ["orderId", "qty", "limitPrice"]
+                    },
+                    {
+                      "fields": ["side", "reason"]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'enabledWhen' must be a string"]
+      },
+      "client": {
+        "rules": {
+          "cmd.amend/qty": ["visibleWhen"]
+        },
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": 2,
+            "load": null,
+            "invalid": false
+          }
+        }
+      },
+      "comment": "A blank rule is absent and a non-string one is dropped; publish refuses the non-string."
+    },
+    {
+      "name": "the client ignores a param's rules below 1.34",
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64",
+                "visibleWhen": "params.side == 'BUY'"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal",
+                "requiredWhen": "  "
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend"
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires metadataVersion 1.34"]
+      },
+      "client": {
+        "rules": {},
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": null,
+            "load": null,
+            "invalid": false
+          }
+        }
+      },
+      "comment": "A blank rule is absent and a non-string one is dropped; publish refuses the non-string."
     }
   ]
 }

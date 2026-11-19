@@ -136,3 +136,44 @@ describe('mountFormView', () => {
     container.remove();
   });
 });
+
+describe('mountFormView at 1.34 (ADR-0055)', () => {
+  const tracker = { submit: vi.fn(), close: vi.fn() } as unknown as CommandTracker;
+  const TWO: CommandDefinition = {
+    ...COMMAND,
+    params: [...COMMAND.params, { id: 'qty', type: 'int64', title: 'Qty' }],
+  };
+
+  it('renders a partial row binding as a problem, never an empty amend form (D10)', () => {
+    const container = document.createElement('div');
+    const view: ViewModel = {
+      ...VIEW,
+      form: { onSuccess: 'keep', invalidRowBinding: 'bad binding' },
+    };
+    mountFormView(container, view, VIEW_KEY, tracker, () => COMMAND, testMountPortal());
+    expect(container.textContent).toBe('bad binding');
+  });
+
+  it('re-reads the layout on readopt (D9)', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const mounted = mountFormView(container, VIEW, VIEW_KEY, tracker, () => TWO, testMountPortal());
+    await waitFor(() => {
+      expect(container.querySelector('input')).not.toBeNull();
+    });
+    expect(container.querySelector('h4')).toBeNull();
+    const next: ViewModel = {
+      ...VIEW,
+      form: {
+        onSuccess: 'keep',
+        layout: { sections: [{ title: 'Order', fields: ['symbol', 'qty'] }] },
+      },
+    };
+    expect(mounted.readopt?.(next)).toBe('adopted');
+    await waitFor(() => {
+      expect(container.querySelector('h4')?.textContent).toBe('Order');
+    });
+    mounted.dispose();
+    container.remove();
+  });
+});

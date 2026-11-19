@@ -44,6 +44,17 @@ interface ViewParamCase {
     hierarchies?: string[];
     /** The ids of the views whose hierarchy the client dropped AND said so (#324: it warns). */
     warned?: string[];
+    /**
+     * Each FORM view's 1.34 config as the client reads it (ADR-0055 D10): its effective `onSuccess`, how
+     * many layout sections it kept (null: the default layout), the params it loads (null: it edits no
+     * row), and whether its row binding is the problem state.
+     */
+    forms?: Record<
+      string,
+      { onSuccess: string; sections: number | null; load: string[] | null; invalid: boolean }
+    >;
+    /** Each command param that kept a rule: `<command>/<param>` → the rule keys it kept. */
+    rules?: Record<string, string[]>;
   };
 }
 
@@ -123,6 +134,32 @@ describe('view-params vectors — the client half of ADR-0033', () => {
             .filter((message) => message.includes('cannot be scoped by params'))
             .map((message) => /view "([^"]*)"/.exec(message)?.[1] ?? message);
           expect(actual.sort()).toEqual([...expected.warned].sort());
+        }
+        if (expected.forms) {
+          const actual: Record<string, unknown> = {};
+          for (const view of views.filter((v) => v.type === 'form')) {
+            actual[view.id] = {
+              onSuccess: view.form?.onSuccess ?? 'keep',
+              sections: view.form?.layout?.sections.length ?? null,
+              load: view.form?.load === undefined ? null : Object.keys(view.form.load).sort(),
+              invalid: view.form?.invalidRowBinding !== undefined,
+            };
+          }
+          expect(actual).toEqual(expected.forms);
+        }
+        if (expected.rules) {
+          const actual: Record<string, string[]> = {};
+          for (const command of model.commands.values()) {
+            for (const param of command.params) {
+              const kept = (['visibleWhen', 'requiredWhen', 'enabledWhen'] as const).filter(
+                (k) => param[k] !== undefined
+              );
+              if (kept.length > 0) {
+                actual[`${command.id}/${param.id}`] = kept;
+              }
+            }
+          }
+          expect(actual).toEqual(expected.rules);
         }
         if (expected.consumeReactions) {
           const actual = views.flatMap((v) => (v.linking?.consumes ?? []).map((c) => c.reaction));

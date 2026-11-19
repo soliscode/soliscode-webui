@@ -151,6 +151,7 @@ export {
   compileFields,
   buildCommandParams,
   fromCommandValue,
+  compareDecimal,
   type FieldContract,
   type ParamDeclaration,
   type ParamType,

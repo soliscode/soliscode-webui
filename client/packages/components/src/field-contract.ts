@@ -143,7 +143,7 @@ function isZeroMagnitude(text: string): boolean {
  * Compare two decimal strings exactly (sign + integer magnitude + zero-padded fraction). A zero is
  * unsigned, as the server's `BigDecimal.compareTo` treats it: `"-0"` equals `"0"` (#320).
  */
-function compareDecimal(a: string, b: string): number {
+export function compareDecimal(a: string, b: string): number {
   const negA = a.startsWith('-') && !isZeroMagnitude(a.slice(1));
   const negB = b.startsWith('-') && !isZeroMagnitude(b.slice(1));
   if (negA !== negB) {

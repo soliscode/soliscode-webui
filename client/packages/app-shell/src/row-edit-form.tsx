@@ -1,0 +1,448 @@
+/**
+ * A form that edits one row (metadataVersion 1.34, ADR-0055 D7): the record view's one-row subscription,
+ * state machine and param controls, presented as the command's form instead of a label/value list.
+ *
+ * The form loads ONCE per scope and never overwrites a value. A row change it does not already match shows
+ * "changed since it was loaded" with Reload, whether or not anything was edited, so nobody submits values
+ * they did not see. The one exception is the form's own success: it re-baselines to the row as of the
+ * result and then follows the row until the next edit, so an amend landing late, or a value the servicer
+ * normalised, does not warn about itself. A deleted row disables submit; a re-scope remounts the form.
+ */
+import {
+  CommandForm,
+  compareDecimal,
+  fromCommandValue,
+  type CommandDefinition,
+  type FieldDeclaration,
+  type FormNotice,
+} from '@soliscode/components';
+import type {
+  CommandValue,
+  ConnectionClient,
+  FrameScheduler,
+  PanelRow,
+} from '@soliscode/connection';
+import type { CommandHandle, CommandTracker } from '@soliscode/data';
+import { Alert, Button } from 'antd';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+
+import type { ViewModel } from './interpreter.js';
+import type { ParamSink } from './link-coordinator.js';
+import type { MountedView, PanelHost } from './panel-host.js';
+import type { ParamControlsHost } from './param-controls.js';
+import type { MountPortal } from './portal-mount.js';
+import { mountRecordView, type RecordState } from './record-view.js';
+
+type Wire = Readonly<Record<string, CommandValue>>;
+
+// The field contract's own decimal form (field-contract.ts DECIMAL_RE), and not ReDoS-able for the reason
+// given there: `\d` and `\.` are disjoint, so no input has two ways to match a prefix.
+// eslint-disable-next-line security/detect-unsafe-regex
+const DECIMAL_CELL = /^-?\d+(\.\d+)?$/;
+
+/** What a cell loads as: an exact wire value, or why it cannot be loaded. */
+type Loaded = { value: CommandValue } | { tooLarge: true } | { mismatch: true };
+
+/**
+ * A row cell as the param's wire value (ADR-0055 D7). The row store decodes int64 and timestamp cells to
+ * numbers (`worker-core.ts`), so one past 2^53 is already rounded: it is not loaded, since a rounded id or
+ * time is a wrong value that looks right.
+ */
+export function cellToWire(type: string, cell: unknown): Loaded {
+  switch (type) {
+    case 'string':
+    case 'enum':
+      return typeof cell === 'string' ? { value: { t: type, v: cell } } : { mismatch: true };
+    case 'int64':
+    case 'timestamp':
+      if (typeof cell !== 'number' || !Number.isInteger(cell)) {
+        return { mismatch: true };
+      }
+      return Number.isSafeInteger(cell)
+        ? { value: { t: type, v: BigInt(cell) } }
+        : { tooLarge: true };
+    case 'decimal':
+      return typeof cell === 'string' && DECIMAL_CELL.test(cell)
+        ? { value: { t: 'decimal', v: cell } }
+        : { mismatch: true };
+    case 'float64':
+      return typeof cell === 'number' ? { value: { t: 'float64', v: cell } } : { mismatch: true };
+    case 'bool':
+      return typeof cell === 'boolean' ? { value: { t: 'bool', v: cell } } : { mismatch: true };
+    default:
+      return { mismatch: true };
+  }
+}
+
+/** Exact equality of two wire values (D7): bigint, the decimal comparison, and NaN equal to NaN. */
+export function wireEquals(a: CommandValue | undefined, b: CommandValue | undefined): boolean {
+  if (a === undefined || b === undefined) {
+    return a === b;
+  }
+  if (a.t !== b.t) {
+    return false;
+  }
+  if (a.t === 'decimal' && b.t === 'decimal') {
+    return compareDecimal(a.v, b.v) === 0;
+  }
+  if (a.t === 'float64' && b.t === 'float64') {
+    return a.v === b.v || (Number.isNaN(a.v) && Number.isNaN(b.v));
+  }
+  return a.v === b.v;
+}
+
+/** An identity param's value from the scope string (exact: the scope, never the rounded cell). */
+function scopeToWire(type: string, text: string): CommandValue | undefined {
+  if (type === 'int64' || type === 'timestamp') {
+    return /^-?\d+$/.test(text) ? { t: type, v: BigInt(text) } : undefined;
+  }
+  if (type === 'decimal') {
+    return { t: 'decimal', v: text };
+  }
+  return type === 'string' || type === 'enum' ? { t: type, v: text } : undefined;
+}
+
+interface RowFrame {
+  readonly state: RecordState;
+  readonly row: PanelRow | undefined;
+  readonly refusal: string;
+  readonly scope: Readonly<Record<string, string>>;
+  readonly generation: number;
+}
+
+interface RowEditProps {
+  readonly frame: RowFrame;
+  readonly view: ViewModel;
+  readonly command: CommandDefinition;
+  readonly tracker: CommandTracker;
+  readonly host: PanelHost | undefined;
+  /** The panel is badged for reload: its binding no longer matches the command the server validates (D9). */
+  readonly stale: boolean;
+}
+
+/** What the row says now, for every mapped param that can be loaded exactly. */
+function rowWire(
+  view: ViewModel,
+  command: CommandDefinition,
+  row: PanelRow,
+  identity: Wire
+): { wire: Record<string, CommandValue>; tooLarge: string[] } {
+  const types = new Map(command.params.map((p) => [p.id, p.type]));
+  const wire: Record<string, CommandValue> = { ...identity };
+  const tooLarge: string[] = [];
+  for (const [param, column] of Object.entries(view.form?.load ?? {})) {
+    if (identity[param] !== undefined) {
+      continue; // the identity comes from the scope (exact), never the cell
+    }
+    const loaded = cellToWire(types.get(param) ?? '', row.fields[column]);
+    if ('value' in loaded) {
+      wire[param] = loaded.value;
+    } else if ('tooLarge' in loaded) {
+      tooLarge.push(param);
+    } else if (row.fields[column] !== undefined) {
+      console.warn(
+        `[forms] column '${column}' does not load as param '${param}'; leaving it empty`
+      );
+    }
+  }
+  return { wire, tooLarge };
+}
+
+/** The identity params (D7): each loaded from a key column, valued from the scope, read-only. */
+function identityOf(
+  view: ViewModel,
+  command: CommandDefinition,
+  scope: Readonly<Record<string, string>>
+): Wire {
+  const keys = new Set(view.keyColumns ?? []);
+  const types = new Map(command.params.map((p) => [p.id, p.type]));
+  const out: Record<string, CommandValue> = {};
+  for (const [param, column] of Object.entries(view.form?.load ?? {})) {
+    if (!keys.has(column)) {
+      continue;
+    }
+    const name = Object.entries(view.params ?? {}).find(([, p]) => p.scopes === column)?.[0];
+    const text = name === undefined ? undefined : scope[name];
+    const value = text === undefined ? undefined : scopeToWire(types.get(param) ?? '', text);
+    if (value !== undefined) {
+      out[param] = value;
+    }
+  }
+  return out;
+}
+
+/** One loaded scope's session: remounted per generation, so a re-scope discards edits (D7). */
+export function RowEditSession({
+  frame,
+  view,
+  command,
+  tracker,
+  host,
+  stale,
+}: RowEditProps): ReactElement {
+  const identity = useMemo(
+    () => identityOf(view, command, frame.scope),
+    [view, command, frame.scope]
+  );
+  const current = frame.row === undefined ? undefined : rowWire(view, command, frame.row, identity);
+
+  // The values loaded and sent until edited; replaced by a reload or by the form's own success.
+  const [baseline, setBaseline] = useState<{
+    wire: Record<string, CommandValue>;
+    tooLarge: string[];
+    unmapped: Record<string, CommandValue>;
+    key: number;
+  }>();
+  const [formWire, setFormWire] = useState<Wire>({});
+  const [edits, setEdits] = useState(0);
+  const [inFlight, setInFlight] = useState(false);
+  const [follow, setFollow] = useState(false);
+  const [done, setDone] = useState(false);
+  const [seenRow, setSeenRow] = useState<PanelRow | undefined>(undefined);
+  // What the result's re-baseline reads: the row and the form AS OF THE RESULT, not as of the render the
+  // submit closed over (a result arrives renders later).
+  const latest = useRef({ current, formWire });
+  useEffect(() => {
+    latest.current = { current, formWire };
+  });
+
+  const load = (
+    from: { wire: Record<string, CommandValue>; tooLarge: string[] },
+    unmapped: Record<string, CommandValue>
+  ): void => {
+    setBaseline((prev) => ({ ...from, unmapped, key: (prev?.key ?? 0) + 1 }));
+    setFormWire(from.wire);
+    setEdits(0);
+  };
+
+  // The first row of this scope loads the form (once); after the form's own success, a row change
+  // reloads it while nothing has been edited. Decided during render, the derived-state pattern.
+  if (frame.row !== seenRow) {
+    setSeenRow(frame.row);
+    if (current !== undefined && (baseline === undefined || (follow && edits === 0))) {
+      load(current, baseline?.unmapped ?? {});
+    }
+  }
+
+  // Stable per loaded baseline: the form re-decides its rules whenever `held` changes identity, and a new
+  // object every render would loop through `onWire` back into this component.
+  const held = useMemo(
+    () => (baseline === undefined ? undefined : { ...baseline.wire, ...baseline.unmapped }),
+    [baseline]
+  );
+  const initialValues = useMemo(
+    () =>
+      held === undefined
+        ? undefined
+        : Object.fromEntries(Object.entries(held).map(([p, v]) => [p, fromCommandValue(v)])),
+    [held]
+  );
+  const readOnly = useMemo(() => new Set(Object.keys(identity)), [identity]);
+
+  if (baseline === undefined || held === undefined) {
+    return <RowMessage frame={frame} />;
+  }
+
+  const mapped = Object.keys(view.form?.load ?? {});
+  const conflict =
+    !inFlight &&
+    current !== undefined &&
+    mapped.some(
+      (p) =>
+        baseline.wire[p] !== undefined &&
+        current.wire[p] !== undefined &&
+        !wireEquals(current.wire[p], baseline.wire[p]) &&
+        !wireEquals(current.wire[p], formWire[p])
+    );
+  const deleted = frame.state === 'not-found';
+
+  const unmappedOf = (wire: Wire): Record<string, CommandValue> =>
+    Object.fromEntries(Object.entries(wire).filter(([p]) => !mapped.includes(p)));
+
+  const reload = (): void => {
+    if (current !== undefined) {
+      setFollow(false);
+      setDone(false);
+      load(current, {}); // Reload is a first load: mapped from the row, the rest to defaults
+    }
+  };
+
+  // Tracks the command in flight, so the notice is held while the form is read-only (D7).
+  const watched = Object.assign(Object.create(tracker) as CommandTracker, {
+    submit: (...args: Parameters<CommandTracker['submit']>): CommandHandle => {
+      const [id, params, opts] = args;
+      const handle = tracker.submit(id, params, opts);
+      setInFlight(true);
+      const off = handle.onChange((state) => {
+        if (state.phase === 'result' || state.phase === 'reject' || state.phase === 'timeout') {
+          setInFlight(false);
+          queueMicrotask(off);
+        }
+      });
+      return handle;
+    },
+  });
+
+  const onSuccess = view.form?.onSuccess ?? 'keep';
+  const notices = (
+    <>
+      {baseline.tooLarge.map((p) => (
+        <Alert
+          key={p}
+          type="warning"
+          showIcon
+          title={`${titleOf(command, p)}: too large to load exactly; re-enter it.`}
+        />
+      ))}
+      {conflict ? (
+        <Alert
+          type="warning"
+          showIcon
+          title="This row has changed since it was loaded."
+          action={
+            <Button size="small" onClick={reload}>
+              Reload
+            </Button>
+          }
+        />
+      ) : null}
+      {done && edits === 0 ? <Alert type="success" showIcon title="Done." /> : null}
+    </>
+  );
+
+  return (
+    <CommandForm
+      key={baseline.key}
+      command={command}
+      tracker={watched}
+      held={held}
+      initialValues={initialValues}
+      readOnly={readOnly}
+      {...(view.form?.layout === undefined ? {} : { layout: view.form.layout })}
+      {...(host?.notify === undefined ? {} : { notify: (n: FormNotice) => host.notify?.(n) })}
+      onSuccess={onSuccess === 'close' ? 'close' : 'keep'}
+      onClose={() => host?.requestClose?.()}
+      onResult={() => {
+        // Re-baseline to the row as of the result (D7): mapped params only; `keep` leaves the unmapped
+        // as the user left them, `reset` returns them to their defaults.
+        setDone(true);
+        setFollow(true);
+        const asOfResult = latest.current;
+        load(
+          asOfResult.current ?? { wire: baseline.wire, tooLarge: baseline.tooLarge },
+          onSuccess === 'reset' ? {} : unmappedOf(asOfResult.formWire)
+        );
+      }}
+      onWire={(wire, edited) => {
+        setFormWire(wire);
+        setEdits(edited.size);
+        if (edited.size > 0) {
+          setFollow(false); // the follow window ends at the first edit after a success
+          setDone(false);
+        }
+      }}
+      {...(stale
+        ? { blocked: 'This form changed; reload it to submit.' }
+        : deleted
+          ? { blocked: 'This row no longer exists.' }
+          : {})}
+      banner={notices}
+    />
+  );
+}
+
+function titleOf(command: CommandDefinition, id: string): string {
+  return command.params.find((p: FieldDeclaration) => p.id === id)?.title ?? id;
+}
+
+/** What a form shows before its row has loaded: the record view's states, in its words. */
+function RowMessage({ frame }: { frame: RowFrame }): ReactElement {
+  const [title, detail] =
+    frame.state === 'unset'
+      ? ['Nothing selected', 'Link this panel to a list, or pick a value.']
+      : frame.state === 'refused'
+        ? ['Cannot edit this record', frame.refusal]
+        : frame.state === 'not-found'
+          ? ['No longer available', 'Nothing matches the selection any more.']
+          : ['Loading…', ''];
+  return (
+    <div className="sc-record-empty" style={{ padding: 16, fontSize: 12 }}>
+      <div style={{ fontWeight: 600, marginBottom: 4 }}>{title}</div>
+      {detail === '' ? null : <div>{detail}</div>}
+    </div>
+  );
+}
+
+/**
+ * Mount a row-editing form view. Returns the record view's handle, whose param sink the shell hands to
+ * `wireViewLinking`, so a `parameter` reaction writes the scope the form edits (ADR-0033 §1).
+ */
+export function mountRowEditForm(
+  container: HTMLElement,
+  view: ViewModel,
+  viewKey: string,
+  deps: {
+    connection: ConnectionClient;
+    frames: FrameScheduler;
+    tracker: CommandTracker;
+    getCommand: (id: string) => CommandDefinition | undefined;
+    mountPortal: MountPortal;
+    host?: PanelHost;
+    controls?: ParamControlsHost;
+  }
+): MountedView & { params: ParamSink } {
+  let portal: ReturnType<MountPortal> | undefined;
+  let stale = false;
+  let last: RowFrame | undefined;
+  const present = (frame: RowFrame): void => {
+    last = frame;
+    const command = deps.getCommand(view.command ?? '');
+    portal?.render(
+      command === undefined ? (
+        <RowMessage
+          frame={{ ...frame, state: 'refused', refusal: 'The form references an unknown command.' }}
+        />
+      ) : (
+        <RowEditSession
+          key={frame.generation}
+          frame={frame}
+          view={view}
+          command={command}
+          tracker={deps.tracker}
+          host={deps.host}
+          stale={stale}
+        />
+      )
+    );
+  };
+  const mounted = mountRecordView(
+    container,
+    view,
+    deps.connection,
+    deps.frames,
+    deps.host,
+    deps.controls,
+    {
+      attach: (body) => {
+        const portalHost = document.createElement('div');
+        portalHost.className = 'sc-form-portal-host';
+        portalHost.style.cssText = 'height:100%;min-height:0;overflow:auto';
+        body.replaceChildren(portalHost);
+        portal = deps.mountPortal(`${viewKey}#row-edit`, portalHost);
+      },
+      present,
+      dispose: () => {
+        portal?.dispose();
+      },
+    }
+  );
+  return {
+    ...mounted,
+    stale: () => {
+      stale = true;
+      if (last !== undefined) {
+        present(last);
+      }
+    },
+  };
+}

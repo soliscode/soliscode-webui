@@ -1,0 +1,212 @@
+/**
+ * A form that edits one row (ADR-0055 D7): load once, never overwrite, a notice with Reload when the row
+ * changes, the follow window after the form's own success, a deleted row, a stale binding, and the
+ * identity params loaded from the scope, read-only.
+ */
+import type { CommandDefinition, FormNotice } from '@soliscode/components';
+import type { CommandValue, PanelRow } from '@soliscode/connection';
+import type { CommandHandle, CommandState, CommandTracker } from '@soliscode/data';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import type { ViewModel } from './interpreter.js';
+import type { PanelHost } from './panel-host.js';
+import type { RecordState } from './record-view.js';
+import { cellToWire, RowEditSession, wireEquals } from './row-edit-form.js';
+
+class FakeTracker {
+  readonly submits: Record<string, CommandValue>[] = [];
+  private readonly listeners = new Set<(s: CommandState) => void>();
+
+  submit(_id: string, params: Record<string, CommandValue>): CommandHandle {
+    this.submits.push(params);
+    return {
+      correlation: 1,
+      state: () => ({ phase: 'sent' }),
+      settled: new Promise<CommandState>(() => undefined),
+      onChange: (cb) => {
+        this.listeners.add(cb);
+        cb({ phase: 'sent' });
+        return () => this.listeners.delete(cb);
+      },
+    };
+  }
+
+  emit(state: CommandState): void {
+    for (const l of [...this.listeners]) {
+      l(state);
+    }
+  }
+}
+
+const COMMAND: CommandDefinition = {
+  id: 'cmd.amend',
+  title: 'Amend',
+  timeoutMs: 1000,
+  params: [
+    { id: 'orderId', type: 'string', required: true, title: 'Order' },
+    { id: 'qty', type: 'int64', title: 'Qty' },
+    { id: 'reason', type: 'string', title: 'Reason' },
+  ],
+};
+
+const VIEW: ViewModel = {
+  id: 'amend',
+  type: 'form',
+  command: 'cmd.amend',
+  table: 'orders',
+  keyColumns: ['orderId'],
+  params: { orderId: { scopes: 'orderId' } },
+  form: { onSuccess: 'keep', load: { orderId: 'orderId', qty: 'qty' } },
+  columns: [],
+  defaultSort: [],
+} as unknown as ViewModel;
+
+function row(qty: unknown): PanelRow {
+  return { key: 'O-1', index: 0, fields: { orderId: 'O-1', qty } } as PanelRow;
+}
+
+function frame(state: RecordState, r: PanelRow | undefined, generation = 1) {
+  return { state, row: r, refusal: '', scope: { orderId: 'O-1' }, generation };
+}
+
+function setup(host?: Partial<PanelHost>) {
+  const tracker = new FakeTracker();
+  const props = {
+    view: VIEW,
+    command: COMMAND,
+    tracker: tracker as unknown as CommandTracker,
+    host: host as PanelHost | undefined,
+    stale: false,
+  };
+  const r = render(<RowEditSession frame={frame('loading', undefined)} {...props} />);
+  const show = (f: ReturnType<typeof frame>, stale = false): void => {
+    r.rerender(<RowEditSession frame={f} {...props} stale={stale} />);
+  };
+  return { tracker, show };
+}
+
+const qtyInput = (): HTMLInputElement => screen.getByLabelText('Qty');
+
+describe('cellToWire and wireEquals (D7)', () => {
+  it('loads exact values and refuses a rounded one', () => {
+    expect(cellToWire('int64', 5)).toEqual({ value: { t: 'int64', v: 5n } });
+    expect(cellToWire('int64', 2 ** 60)).toEqual({ tooLarge: true });
+    expect(cellToWire('timestamp', 1_000_001)).toEqual({
+      value: { t: 'timestamp', v: 1_000_001n },
+    });
+    expect(cellToWire('decimal', '1.50')).toEqual({ value: { t: 'decimal', v: '1.50' } });
+    expect(cellToWire('decimal', 1.5)).toEqual({ mismatch: true });
+    expect(cellToWire('enum', 'BUY')).toEqual({ value: { t: 'enum', v: 'BUY' } });
+    expect(cellToWire('bool', 'true')).toEqual({ mismatch: true });
+    expect(cellToWire('list', [])).toEqual({ mismatch: true });
+  });
+
+  it('compares exactly: decimals by value, NaN equal to NaN', () => {
+    expect(wireEquals({ t: 'decimal', v: '1.50' }, { t: 'decimal', v: '1.5' })).toBe(true);
+    expect(
+      wireEquals({ t: 'int64', v: 9007199254740993n }, { t: 'int64', v: 9007199254740992n })
+    ).toBe(false);
+    expect(wireEquals({ t: 'float64', v: Number.NaN }, { t: 'float64', v: Number.NaN })).toBe(true);
+    expect(wireEquals({ t: 'string', v: 'a' }, { t: 'enum', v: 'a' })).toBe(false);
+    expect(wireEquals(undefined, undefined)).toBe(true);
+    expect(wireEquals(undefined, { t: 'string', v: 'a' })).toBe(false);
+  });
+});
+
+describe('RowEditSession (D7)', () => {
+  it('shows the record states until the row loads, then loads it once', () => {
+    const { show } = setup();
+    expect(screen.getByText('Loading…')).toBeInTheDocument();
+    show(frame('found', row(5)));
+    expect(qtyInput().value).toBe('5');
+    expect(screen.getByLabelText('Order')).toBeDisabled(); // the identity, from the scope
+  });
+
+  it('never overwrites a value: a row change shows the notice, and Reload loads it', async () => {
+    const { show } = setup();
+    show(frame('found', row(5)));
+    show(frame('found', row(7)));
+    expect(qtyInput().value).toBe('5');
+    expect(
+      await screen.findByText('This row has changed since it was loaded.')
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() => {
+      expect(qtyInput().value).toBe('7');
+    });
+    expect(screen.queryByText('This row has changed since it was loaded.')).toBeNull();
+  });
+
+  it('shows no notice for a row change the form already matches', async () => {
+    const { show } = setup();
+    show(frame('found', row(5)));
+    fireEvent.change(qtyInput(), { target: { value: '7' } });
+    show(frame('found', row(7)));
+    await waitFor(() => {
+      expect(screen.queryByText('This row has changed since it was loaded.')).toBeNull();
+    });
+  });
+
+  it('after its own success, re-baselines to the row and follows it until the next edit', async () => {
+    const { show, tracker } = setup();
+    show(frame('found', row(5)));
+    fireEvent.change(qtyInput(), { target: { value: '6' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Amend' }));
+    await waitFor(() => {
+      expect(tracker.submits).toHaveLength(1);
+    });
+    expect(tracker.submits[0]?.['orderId']).toEqual({ t: 'string', v: 'O-1' });
+    act(() => {
+      tracker.emit({ phase: 'result', payload: {} });
+    });
+    // The servicer normalised the amend to 10 and the delta lands after the result: no warning.
+    show(frame('found', row(10)));
+    await waitFor(() => {
+      expect(qtyInput().value).toBe('10');
+    });
+    expect(screen.queryByText('This row has changed since it was loaded.')).toBeNull();
+    // An edit closes the window: the next change is a stated conflict again.
+    fireEvent.change(qtyInput(), { target: { value: '11' } });
+    show(frame('found', row(12)));
+    expect(
+      await screen.findByText('This row has changed since it was loaded.')
+    ).toBeInTheDocument();
+  });
+
+  it('disables submit while the row is deleted', () => {
+    const { show } = setup();
+    show(frame('found', row(5)));
+    show(frame('not-found', undefined));
+    expect(screen.getByText('This row no longer exists.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Amend' })).toBeDisabled();
+  });
+
+  it('disables submit on a stale binding (the panel is badged for reload, D9)', () => {
+    const { show } = setup();
+    show(frame('found', row(5)), true);
+    expect(screen.getByText('This form changed; reload it to submit.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Amend' })).toBeDisabled();
+  });
+
+  it('leaves a value too large to load exactly empty, and says so', () => {
+    const { show } = setup();
+    show(frame('found', row(2 ** 60)));
+    expect(qtyInput().value).toBe('');
+    expect(screen.getByText('Qty: too large to load exactly; re-enter it.')).toBeInTheDocument();
+  });
+
+  it('raises a reject through the host', async () => {
+    const notices: FormNotice[] = [];
+    const { show, tracker } = setup({ notify: (n) => notices.push(n) });
+    show(frame('found', row(5)));
+    fireEvent.click(screen.getByRole('button', { name: 'Amend' }));
+    await waitFor(() => {
+      expect(tracker.submits).toHaveLength(1);
+    });
+    act(() => {
+      tracker.emit({ phase: 'reject', code: 'V', message: 'no', fieldErrors: [] });
+    });
+    expect(notices).toHaveLength(1);
+  });
+});

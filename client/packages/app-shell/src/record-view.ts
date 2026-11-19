@@ -40,7 +40,29 @@ import type { MountedView, PanelHost } from './panel-host.js';
 import { mountParamControls, type ParamControlsHost } from './param-controls.js';
 
 /** What the view is showing, which is not the same question as what its store holds. */
-type RecordState = 'unset' | 'loading' | 'found' | 'not-found' | 'refused';
+export type RecordState = 'unset' | 'loading' | 'found' | 'not-found' | 'refused';
+
+/**
+ * Who draws a one-row view, when it is not the record view's own label/value list: a form that edits the
+ * row (ADR-0055 D7). It gets the same state machine, generation guard and controls, and is called on every
+ * render with what the record view would have drawn.
+ */
+export interface RecordPresenter {
+  /** Called once, with the element the presenter owns for as long as the view is mounted. */
+  attach(body: HTMLElement): void;
+  present(frame: {
+    readonly state: RecordState;
+    /** The row, once `found` and the store holds this generation's row; else undefined. */
+    readonly row: PanelRow | undefined;
+    /** The refusal, when `refused`. */
+    readonly refusal: string;
+    /** The current param values (the scope), by param name. */
+    readonly scope: Readonly<Record<string, string>>;
+    /** Bumped on every re-scope: a presenter keys its per-row state on it. */
+    readonly generation: number;
+  }): void;
+  dispose(): void;
+}
 
 /** A record view's persisted state (ADR-0033 §1): the param values, so a reload comes back where it was. */
 interface RecordViewState {
@@ -123,7 +145,9 @@ export function mountRecordView(
    * the panel header exactly as #158 folds the toolbar. Absent ⇒ params are link-driven only, which
    * is also what a view declaring no control gets.
    */
-  controls?: ParamControlsHost
+  controls?: ParamControlsHost,
+  /** Who draws the view instead of the label/value list (a row-editing form, ADR-0055 D7). */
+  presenter?: RecordPresenter
 ): MountedView & { params: ParamSink } {
   const declared = view.params ?? {};
   const table = view.table;
@@ -134,6 +158,7 @@ export function mountRecordView(
   body.className = 'sc-record';
   body.dataset['testid'] = 'record-view';
   container.replaceChildren(body);
+  presenter?.attach(body);
 
   // Its own scheduler member, like every other per-frame task: one store flush, joined to the
   // smaller cohort so the scheduler's split stays balanced.
@@ -187,6 +212,16 @@ export function mountRecordView(
 
   const render = (): void => {
     body.dataset['state'] = state;
+    if (presenter !== undefined) {
+      presenter.present({
+        state,
+        row: state === 'found' && storeCurrent ? store.rows()[0] : undefined,
+        refusal,
+        scope: values,
+        generation,
+      });
+      return;
+    }
     if (state === 'unset') {
       body.replaceChildren(
         message('Nothing selected', 'Link this panel to a list, or pick a value.')
@@ -522,6 +557,7 @@ export function mountRecordView(
     dispose: () => {
       onValuesChanged = () => undefined;
       paramControls.dispose();
+      presenter?.dispose();
       for (const off of offs) {
         off();
       }

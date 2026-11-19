@@ -28,6 +28,7 @@ import {
   type SoundPlayer,
   type ToastNotifier,
   type ChoiceOption,
+  type FormNotice,
 } from '@soliscode/components';
 import {
   createFrameScheduler,
@@ -86,6 +87,7 @@ import {
 } from './dialog-window.js';
 import { DialogWindowShell } from './dialog-window-shell.js';
 import { mountFormView } from './form-view.js';
+import { mountRowEditForm } from './row-edit-form.js';
 import {
   interpret,
   LINK_PANEL_FROM_LIST_ACTION,
@@ -260,10 +262,13 @@ function ParamsDialogBody({
   invocation,
   close,
   onClosed,
+  notify,
 }: {
   invocation: ParamsInvocation;
   close: () => void;
   onClosed: (token: number) => void;
+  /** Where a reject or timeout is raised, including one for a command still in flight at close (ADR-0055 D8). */
+  notify?: (notice: FormNotice) => void;
 }): ReactElement {
   const token = invocation.token;
   useEffect(
@@ -281,6 +286,7 @@ function ParamsDialogBody({
         initialValues={invocation.initialValues}
         onSuccess="close"
         onClose={close}
+        {...(notify === undefined ? {} : { notify })}
       />
     </>
   );
@@ -889,7 +895,8 @@ function mountPanel(
         regionLabel,
         rowInline,
         foldedHost,
-        panelTitleOf
+        panelTitleOf,
+        staleHooks
       )
     );
   };
@@ -900,10 +907,20 @@ function mountPanel(
   // the top; the shell shows it when a breaking metadata change means this panel keeps running on its
   // prior definition until reloaded (dynamic-loading.md).
   let unregisterBadge: (() => void) | undefined;
+  // Each mounted view's `stale` hook: a badged panel tells its views it runs an old definition (D9).
+  const staleHooks = new Set<() => void>();
   if (liveAdopt) {
     const badge = createReloadBadge(panel.id, liveAdopt.onReload);
     container.appendChild(badge.element);
-    unregisterBadge = liveAdopt.registerBadge(panel.id, badge.control);
+    unregisterBadge = liveAdopt.registerBadge(panel.id, {
+      show: () => {
+        badge.control.show();
+        for (const hook of staleHooks) {
+          hook();
+        }
+      },
+      hide: badge.control.hide,
+    });
   }
   // The panel-header surface (ADR-0019 Phase B, B3c): its own host above the panel's view layout, so the
   // strip and the layout never fight for one container. Appended AFTER the reload badge (the badge stays
@@ -1006,7 +1023,9 @@ function mountViewContent(
    * metadata update replaces the model, and a log opened before it would keep naming panels from the
    * catalog it was mounted against.
    */
-  panelTitleOf?: (panelId: string) => string | undefined
+  panelTitleOf?: (panelId: string) => string | undefined,
+  /** Where a view registers its `stale` hook, called when its panel is badged for reload (ADR-0055 D9). */
+  staleHooks?: Set<() => void>
 ): () => void {
   // Split the leaf into a view-toolbar strip (ADR-0019 Phase B) above the view content: the toolbar and
   // the imperatively-mounted grid/form/chart get SEPARATE hosts so they never fight for the same
@@ -1030,6 +1049,10 @@ function mountViewContent(
   // Register a mounted view's readopt (O8) keyed by viewKey when it offers one, and return a disposer
   // that unregisters, tears down its link wiring, disposes the view, then drops the toolbar portal.
   const wire = (mounted: MountedView, disposeLink: () => void): (() => void) => {
+    const stale = mounted.stale;
+    if (stale !== undefined) {
+      staleHooks?.add(stale);
+    }
     const unregister =
       mounted.readopt && registerView ? registerView(viewKey, mounted.readopt) : undefined;
     const unregisterRefresh =
@@ -1043,6 +1066,9 @@ function mountViewContent(
         ? registerColumns(viewKey, mounted.openColumns)
         : undefined;
     return () => {
+      if (stale !== undefined) {
+        staleHooks?.delete(stale);
+      }
       unregister?.();
       unregisterRefresh?.();
       unregisterSearch?.();
@@ -1137,13 +1163,39 @@ function mountViewContent(
     // Resolve the command through the fresh catalog accessor (editing.getCommand → the live model), so
     // an additive command-params change re-renders the form on the current definition (O8). The form
     // renders through the app-shell's React tree via the portal seam (issue #49) — no per-panel root.
+    const host = makeHost(viewKey);
+    if (view.form?.load !== undefined && view.form.invalidRowBinding === undefined) {
+      // A form that edits one row (1.34, ADR-0055 D7): the record view's one-row subscription, presented
+      // as the form, with its param sink handed to the linking exactly as a record view's is.
+      const rowEdit = mountRowEditForm(contentHost, view, viewKey, {
+        connection,
+        frames,
+        tracker,
+        getCommand: (id) => editing.getCommand(id),
+        mountPortal,
+        host,
+        controls: { toolbarHost, mountPortal, viewKey },
+      });
+      return wire(
+        rowEdit,
+        wireViewLinking(
+          view.linking,
+          host.selection,
+          host.link,
+          coordinator,
+          undefined,
+          rowEdit.params
+        )
+      );
+    }
     const mounted = mountFormView(
       contentHost,
       view,
       viewKey,
       tracker,
       (id) => editing.getCommand(id),
-      mountPortal
+      mountPortal,
+      host
     );
     return wire(mounted, () => {});
   }
@@ -1958,6 +2010,9 @@ function MainShell({
             invocation={paramsInvocation}
             close={host.close}
             onClosed={forgetParamsInvocation}
+            notify={(notice) => {
+              notificationRef.current?.center.raise(notice);
+            }}
           />
         ),
       // ADR-0029 §9b. Not in KNOWN_DIALOGS: the host has no `presentationOptions` entry for this id,
@@ -2792,6 +2847,22 @@ function MainShell({
    * and never creates one: a targeted replay can reach a view after its closed panel's entry was
    * reconciled away, and a created entry would hand a reopened panel the closed one's state.
    */
+  /**
+   * A form's two shell ports (ADR-0055 D6/D8): closing its panel, and raising a notification. Refs, read
+   * at call time, so a view mounted before the controller or the notification runtime still reaches them.
+   */
+  const formHostPorts = useCallback(
+    (panelId: string) => ({
+      close: () => {
+        controllerRef.current?.closePanel(panelId);
+      },
+      notify: (notice: FormNotice) => {
+        notificationRef.current?.center.raise(notice);
+      },
+    }),
+    []
+  );
+
   const keptPortFor = useCallback(
     (panelId: string, viewId: string | undefined): KeptPort | undefined =>
       viewId === undefined
@@ -3531,7 +3602,8 @@ function MainShell({
                   panelId,
                   viewId: viewIdOf(viewKey, panelId),
                 }),
-                keptPortFor(panelId, viewIdOf(viewKey, panelId))
+                keptPortFor(panelId, viewIdOf(viewKey, panelId)),
+                formHostPorts(panelId)
               ),
             editingServices,
             engine,
@@ -3608,7 +3680,8 @@ function MainShell({
                     panelId: contentId,
                     viewId: viewIdOf(viewKey, contentId),
                   }),
-                  keptPortFor(contentId, viewIdOf(viewKey, contentId))
+                  keptPortFor(contentId, viewIdOf(viewKey, contentId)),
+                  formHostPorts(contentId)
                 ),
               editingServices,
               engine,

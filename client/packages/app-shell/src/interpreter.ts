@@ -14,6 +14,7 @@ import type {
   CommandDefinition,
   EditBinding,
   FieldDeclaration,
+  FormLayout,
   GridSortSpec,
   IconRef,
   ParamType,
@@ -486,6 +487,8 @@ export interface ViewModel {
   sourceParams?: readonly TableParamModel[];
   /** The bound command id (form views). */
   command?: string;
+  /** A form view's 1.34 config (ADR-0055 D5-D7); absent below 1.34 and on other view types. */
+  form?: FormViewConfig;
   columns: ViewColumn[];
   defaultSort: SortSpec[];
   /**
@@ -544,6 +547,21 @@ export interface ViewModel {
    * over the one root `intent`. A malformed entry is dropped (that intent is then unavailable).
    */
   commands?: Readonly<Record<string, PackCommandMapping>>;
+}
+
+/** A form view's sections, `onSuccess`, and the row it edits (1.34, ADR-0055 D5-D7). */
+export interface FormViewConfig {
+  /** Sections and columns; absent when undeclared or malformed (the default layout, D10). */
+  readonly layout?: FormLayout;
+  /** `keep` (default) | `reset` | `close`; an unknown value, or `close` on a shared panel, is `keep`. */
+  readonly onSuccess: 'keep' | 'reset' | 'close';
+  /** A form that edits one row: command param → the column it loads from. */
+  readonly load?: Readonly<Record<string, string>>;
+  /**
+   * Present when the row binding (`table`, `params`, `load`) is partial or malformed: the view renders a
+   * problem, never an empty amend form (D10).
+   */
+  readonly invalidRowBinding?: string;
 }
 
 /** One intent's mapping onto an application command (ADR-0048 D2). */
@@ -2205,7 +2223,7 @@ export function parseAppModel(json: string): AppModel {
       // failure modes) rather than being silently dropped and submitted incomplete.
       params: arr(c['params'])
         .map(obj)
-        .map(interpretParam)
+        .map((p) => interpretParam(p, gates.minor >= 34))
         .filter((p) => p.id !== ''),
     });
   }
@@ -3219,9 +3237,24 @@ function bound(value: unknown): number | string | undefined {
   return typeof value === 'number' || typeof value === 'string' ? value : undefined;
 }
 
+/**
+ * A param rule's source as both evaluators read it (ADR-0055 D1): a trimmed, non-empty string; anything
+ * else is absent. Honoured only from 1.34, where publish checks it.
+ */
+function ruleSource(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+}
+
 /** Interpret one command parameter declaration into a {@link FieldDeclaration} for the forms engine. */
-function interpretParam(p: Json): FieldDeclaration {
+function interpretParam(p: Json, rules: boolean): FieldDeclaration {
+  const rule = (key: string): Partial<FieldDeclaration> => {
+    const source = rules ? ruleSource(p[key]) : undefined;
+    return source === undefined ? {} : { [key]: source };
+  };
   return {
+    ...rule('visibleWhen'),
+    ...rule('requiredWhen'),
+    ...rule('enabledWhen'),
     id: str(p['id']),
     type: str(p['type']) as ParamType,
     // The element scalar type for a `list` param (#67); absent for a scalar. Preserved verbatim so the
@@ -3379,7 +3412,9 @@ function interpretPanel(
       }),
     };
   };
-  const layout = p['layout'] !== undefined ? walk(obj(p['layout'])) : leaf(obj(p['view']));
+  const layout = downgradeSharedClose(
+    p['layout'] !== undefined ? walk(obj(p['layout'])) : leaf(obj(p['view']))
+  );
   return {
     id,
     title: str(p['title'], id),
@@ -3389,6 +3424,30 @@ function interpretPanel(
     requiredRoles: roles(p['requiredRoles']),
     intents: arr(p['intents']).filter((i): i is string => typeof i === 'string' && !isBlank(i)),
   };
+}
+
+/** A layout's leaf views, in document order. */
+function leavesOf(node: LayoutNode): ViewModel[] {
+  return node.kind === 'view' ? [node.view] : node.children.flatMap((c) => leavesOf(c.node));
+}
+
+/**
+ * `onSuccess: close` closes the panel, so on a form sharing its panel it would take the other views with
+ * it: publish refuses that, and a document it did not check reads it as `keep` (ADR-0055 D6/D10).
+ */
+function downgradeSharedClose(layout: LayoutNode): LayoutNode {
+  if (leavesOf(layout).length === 1) {
+    return layout;
+  }
+  const fix = (node: LayoutNode): LayoutNode => {
+    if (node.kind === 'view') {
+      return node.view.form?.onSuccess === 'close'
+        ? { kind: 'view', view: { ...node.view, form: { ...node.view.form, onSuccess: 'keep' } } }
+        : node;
+    }
+    return { ...node, children: node.children.map((c) => ({ ...c, node: fix(c.node) })) };
+  };
+  return fix(layout);
 }
 
 /**
@@ -3617,8 +3676,11 @@ function interpretView(
   // view in an older document, is one publish rejects — interpreting its params here would give it
   // a behaviour on the client that publish denies, which is how the two ends of one rule start to
   // disagree.
+  const form = type === 'form' && gates.minor >= 34 ? interpretFormConfig(v, config) : undefined;
   const params =
-    type === RECORD_VIEW_TYPE || (type === 'table' && gates.v115)
+    type === RECORD_VIEW_TYPE ||
+    (type === 'table' && gates.v115) ||
+    (form?.load !== undefined && form.invalidRowBinding === undefined)
       ? interpretViewParams(v['params'], gates)
       : undefined;
   const chartConfig =
@@ -3646,6 +3708,12 @@ function interpretView(
     // Only a FORM has a command (#290): any other type's `config.command` is its own config, and a
     // pack view type may declare an option named `command`. The same rule as publish's ViewCommand.
     command: type === 'form' ? str(config['command']) || str(v['command']) || undefined : undefined,
+    ...(form === undefined ? {} : { form }),
+    // A row-editing form carries its table's key, so it can tell which loaded params are the row's
+    // identity (read-only and loaded from the scope, ADR-0055 D7).
+    ...(form?.load !== undefined && table !== undefined && tables.get(table) !== undefined
+      ? { keyColumns: tables.get(table)?.key }
+      : {}),
     columns,
     defaultSort,
     params,
@@ -3672,6 +3740,78 @@ function interpretView(
     ...(gates.v122 ? interpretPackKeys(v, type, gates) : {}),
     ...(gates.v123 && isPackViewType(type) ? interpretPackCommands(v, id) : {}),
   };
+}
+
+/**
+ * A form view's 1.34 config, read leniently (ADR-0055 D10): a malformed `layout` is the default layout, an
+ * unknown `onSuccess` is `keep`, and a partial or malformed row binding is a problem the view renders.
+ * `close` on a panel shared with other views is downgraded by {@link interpretPanel}, which sees the panel.
+ */
+function interpretFormConfig(v: Json, config: Json): FormViewConfig {
+  const onSuccess = config['onSuccess'];
+  const out: {
+    layout?: FormLayout;
+    onSuccess: FormViewConfig['onSuccess'];
+    load?: Record<string, string>;
+    invalidRowBinding?: string;
+  } = {
+    onSuccess: onSuccess === 'reset' || onSuccess === 'close' ? onSuccess : 'keep',
+  };
+  const layout = interpretFormLayout(config['layout']);
+  if (layout !== undefined) {
+    out.layout = layout;
+  }
+  const declared = [v['table'], v['params'], config['load']].filter(
+    (x) => x !== undefined && x !== null
+  );
+  if (declared.length === 0) {
+    return out;
+  }
+  const rawLoad = config['load'];
+  const load =
+    typeof rawLoad === 'object' && rawLoad !== null && !Array.isArray(rawLoad) ? obj(rawLoad) : {};
+  const entries = Object.entries(load).filter(
+    (e): e is [string, string] => typeof e[1] === 'string' && e[1] !== ''
+  );
+  if (
+    declared.length < 3 ||
+    str(v['table']) === '' ||
+    Object.keys(obj(v['params'])).length === 0 ||
+    entries.length === 0 ||
+    entries.length !== Object.keys(load).length
+  ) {
+    out.invalidRowBinding =
+      "This form's row binding is invalid: it needs 'table', 'params' and 'config.load' together.";
+    console.warn(`[metadata] form view: ${out.invalidRowBinding}`);
+    return out;
+  }
+  out.load = Object.fromEntries(entries);
+  return out;
+}
+
+/** A form's `layout.sections`, or undefined when absent or malformed (the default layout, ADR-0055 D10). */
+function interpretFormLayout(raw: unknown): FormLayout | undefined {
+  if (raw === undefined || raw === null) {
+    return undefined;
+  }
+  const sections = obj(raw)['sections'];
+  if (!Array.isArray(sections) || sections.length === 0) {
+    console.warn('[metadata] form view: a malformed layout; using the default');
+    return undefined;
+  }
+  const out: { title?: string; columns?: number; fields: string[] }[] = [];
+  for (const section of sections.map(obj)) {
+    const fields = arr(section['fields']).filter((f): f is string => typeof f === 'string');
+    const columns = section['columns'];
+    out.push({
+      ...(typeof section['title'] === 'string' ? { title: section['title'] } : {}),
+      ...(typeof columns === 'number' && Number.isInteger(columns) && columns >= 1 && columns <= 4
+        ? { columns }
+        : {}),
+      fields,
+    });
+  }
+  return { sections: out };
 }
 
 /**

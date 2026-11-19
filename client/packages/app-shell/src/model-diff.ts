@@ -135,8 +135,22 @@ function viewBroke(
   if (after.table !== undefined && tableColumnsBroke(after.table, oldModel, newModel)) {
     return true;
   }
-  if (after.type === 'form' && after.command !== undefined) {
-    return commandBroke(oldModel.commands.get(after.command), newModel.commands.get(after.command));
+  if (after.type === 'form') {
+    if (
+      after.command !== undefined &&
+      commandBroke(oldModel.commands.get(after.command), newModel.commands.get(after.command))
+    ) {
+      return true;
+    }
+    // Which row a form edits (ADR-0055 D9): its `load` and whether its binding is valid. Its `table` and
+    // view `params` are checked with every view's above and below. A breaking change badges the panel,
+    // whose stale form refuses to submit until the user reloads it.
+    if (
+      JSON.stringify(before.form?.load ?? null) !== JSON.stringify(after.form?.load ?? null) ||
+      before.form?.invalidRowBinding !== after.form?.invalidRowBinding
+    ) {
+      return true;
+    }
   }
   // A pack view's mapped commands (ADR-0048): the mount checks its key on every send, so any change
   // fences it; classifying the change as breaking also badges the panel, so the user is told why.
