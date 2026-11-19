@@ -52,7 +52,7 @@ rejected before any rule reads it. Every hidden param is removed from
 the frame, and each visible param's validator then runs with its effective requiredness. From there the
 stripped frame is the only frame: the validation reject's audit, the fingerprint, the duplicate and
 in-flight rejects, the submission audit and the handoff. Every **declared** param a servicer sees has
-been validated; an undeclared id still passes through unvalidated, as before (a follow-up). `enabledWhen` is presentation and is not compiled. The shared `metadata/vectors/expr/` and
+been validated; an undeclared id still passes through unvalidated, as before (#367). `enabledWhen` is presentation and is not compiled. The shared `metadata/vectors/expr/` and
 `metadata/vectors/command-rules/` vectors pin both sides.
 
 **Publish refuses what the compile refuses (#313).** The declaration rules the compile needs (the

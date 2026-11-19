@@ -150,7 +150,7 @@ not require.
   the SPI's "already schema-validated" holds for declared params whichever surface sent the command. An
   **undeclared** id still passes through unvalidated, as it does today (`FieldValues.toFieldMap` decodes
   the whole map, `SwpEndpoint.java:410`, and validation iterates declared params only); this ADR does
-  not change that, and a follow-up issue decides it for every command.
+  not change that, and [#367](https://gitlab.com/soliscode/soliscode-webui/-/issues/367) decides it for every command.
 
 **Rule parity, not acceptance parity.** The two sides evaluate every rule identically over the same
 wire values. Whether a frame is **accepted** can still differ, by the existing, documented asymmetry of
@@ -390,9 +390,10 @@ A metadata update reaches a mounted form through `readopt` (fact 11):
   (`model-diff.ts:214-215`), the panel keeps running its old definition, badged, until the user
   reloads it; the reload discards edits, which is the user's choice to make, not the update's. Until
   then the stale edit form is **not submittable** (*"This form changed; reload it to submit"*), since
-  its binding no longer matches the command the server validates against. D7's `required` rule covers
-  the window before the client learns of the update; a regression case asserts that a frame built on
-  the old binding is rejected with no handoff;
+  its binding no longer matches the command the server validates against. In the window before the
+  client learns of the update, D7's `required` rule refuses a frame **missing** the new identity
+  param (a regression case asserts that rejection, with no handoff); a frame whose identity now means
+  another row is not caught, and is #366;
 - rule changes ride the command, which `readopt` already re-renders.
 `model-diff.test.ts` gains a case for each.
 
@@ -418,7 +419,9 @@ The client's read is lenient, pinned in `metadata/vectors/panels/` with the rest
   step. CLAUDE.md's example of a one-side-narrower fixture (expr value expectations) goes stale.
 - `CommandRequest.params`' javadoc (webui-datasource-spi, a published surface: the plugin template gate
   runs) is scoped to "the declared parameters, validated by the host".
-- Out of scope, filed as follow-ups: a static check of enum literals in rules; per-field column spans;
+- Out of scope, as follow-ups: [#366](https://gitlab.com/soliscode/soliscode-webui/-/issues/366) (a
+  metadata revision on COMMAND, D7); [#367](https://gitlab.com/soliscode/soliscode-webui/-/issues/367)
+  (undeclared ids pass through, D2); a static check of enum literals in rules; per-field column spans;
   exact int64 row cells; `persistDraft` (T14).
 
 ## Alternatives considered
