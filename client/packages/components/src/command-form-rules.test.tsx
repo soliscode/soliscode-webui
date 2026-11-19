@@ -239,6 +239,56 @@ describe('CommandForm param rules (ADR-0055 D1)', () => {
     expect(screen.getByRole('button', { name: 'Go' })).toBeEnabled();
   });
 
+  it('says why a read-only required list blocks submit', () => {
+    const locked: CommandDefinition = {
+      id: 'cmd.lst',
+      title: 'Go',
+      timeoutMs: 1000,
+      params: [
+        {
+          id: 'tags',
+          type: 'list',
+          items: 'string',
+          title: 'Tags',
+          requiredWhen: 'true',
+          enabledWhen: 'false',
+        },
+      ],
+    };
+    mount(locked);
+    expect(screen.getByText('is required')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Go' })).toBeDisabled();
+  });
+
+  it('seeds a param a live update adds, so the rules and the submit read the same default', async () => {
+    const tracker = new FakeTracker();
+    const before: CommandDefinition = {
+      id: 'cmd.o',
+      title: 'Go',
+      timeoutMs: 1000,
+      params: [{ id: 'sym', type: 'string', title: 'Sym', default: 'X' }],
+    };
+    const after: CommandDefinition = {
+      ...before,
+      params: [
+        ...before.params,
+        { id: 'mode', type: 'enum', values: ['MARKET', 'LIMIT'], title: 'Mode', default: 'MARKET' },
+      ],
+    };
+    const { rerender } = render(
+      <CommandForm command={before} tracker={tracker as unknown as CommandTracker} />
+    );
+    rerender(<CommandForm command={after} tracker={tracker as unknown as CommandTracker} />);
+    await waitFor(() => {
+      expect(screen.getByTitle('MARKET')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+    await waitFor(() => {
+      expect(tracker.submits).toHaveLength(1);
+    });
+    expect(tracker.submits[0]?.params['mode']).toEqual({ t: 'enum', v: 'MARKET' });
+  });
+
   it('shows an exhausted rule budget on the oversized field and keeps submit disabled (D3)', async () => {
     const command: CommandDefinition = {
       id: 'cmd.c',

@@ -3676,7 +3676,8 @@ function interpretView(
   // view in an older document, is one publish rejects — interpreting its params here would give it
   // a behaviour on the client that publish denies, which is how the two ends of one rule start to
   // disagree.
-  const form = type === 'form' && gates.minor >= 34 ? interpretFormConfig(v, config) : undefined;
+  const form =
+    type === 'form' && gates.minor >= 34 ? interpretFormConfig(v, config, bound?.key) : undefined;
   const params =
     type === RECORD_VIEW_TYPE ||
     (type === 'table' && gates.v115) ||
@@ -3747,7 +3748,12 @@ function interpretView(
  * unknown `onSuccess` is `keep`, and a partial or malformed row binding is a problem the view renders.
  * `close` on a panel shared with other views is downgraded by {@link interpretPanel}, which sees the panel.
  */
-function interpretFormConfig(v: Json, config: Json): FormViewConfig {
+function interpretFormConfig(
+  v: Json,
+  config: Json,
+  /** The bound table's key columns, when the table is known: `load` must map every one (D7). */
+  key: readonly string[] | undefined
+): FormViewConfig {
   const onSuccess = config['onSuccess'];
   const out: {
     layout?: FormLayout;
@@ -3782,6 +3788,14 @@ function interpretFormConfig(v: Json, config: Json): FormViewConfig {
   ) {
     out.invalidRowBinding =
       "This form's row binding is invalid: it needs 'table', 'params' and 'config.load' together.";
+    console.warn(`[metadata] form view: ${out.invalidRowBinding}`);
+    return out;
+  }
+  const loaded = new Set(entries.map(([, column]) => column));
+  const unmapped = (key ?? []).filter((column) => !loaded.has(column));
+  if (unmapped.length > 0) {
+    // Without its whole identity the form could submit a command naming no row, or another one (D7).
+    out.invalidRowBinding = `This form's row binding is invalid: 'load' does not map the key column(s) ${unmapped.join(', ')}.`;
     console.warn(`[metadata] form view: ${out.invalidRowBinding}`);
     return out;
   }

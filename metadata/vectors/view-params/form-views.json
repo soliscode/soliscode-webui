@@ -5290,6 +5290,143 @@
         "valid": false,
         "errorsContain": ["must map every key column of the table to a param; not mapped: orderId"]
       }
+    },
+    {
+      "name": "the client refuses a row binding whose load leaves a key column unmapped",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "qty": "qty"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must map every key column of the table to a param; not mapped: orderId"]
+      },
+      "comment": "D10: a document publish did not check gets the problem state, never a form that names no row.",
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": null,
+            "load": null,
+            "invalid": true
+          }
+        },
+        "params": {}
+      }
     }
   ]
 }

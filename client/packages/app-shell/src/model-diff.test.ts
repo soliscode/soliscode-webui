@@ -297,6 +297,21 @@ describe('classifyPanelChange', () => {
       expect(classifyPanelChange(panel(a), panel(unbound), a, unbound)).toBe('breaking');
       expect(classifyPanelChange(panel(a), panel(rescoped), a, rescoped)).toBe('breaking');
     });
+
+    it('is breaking when the source params of the table a row-editing form scopes change', () => {
+      const a = form(row({ symbol: 'symbol' }));
+      const withParams = (paramId: string): AppModel => {
+        const m = form(row({ symbol: 'symbol' }));
+        const v = m.panels.get('p')?.layout;
+        if (v?.kind === 'view') {
+          (v.view as { sourceParams?: unknown }).sourceParams = [{ id: paramId, column: 'symbol' }];
+        }
+        return m;
+      };
+      expect(classifyPanelChange(panel(withParams('sym')), panel(withParams('ticker')), a, a)).toBe(
+        'breaking'
+      );
+    });
   });
 
   it('breaking when a form command is removed', () => {

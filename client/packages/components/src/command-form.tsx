@@ -174,12 +174,15 @@ function control(declaration: FieldDeclaration, disabled: boolean): React.ReactN
 function ListField({
   declaration,
   disabled,
-  budget,
+  required,
+  error,
 }: {
   declaration: FieldDeclaration;
   disabled: boolean;
-  /** An exhausted rule budget on this list (ADR-0055 D3), shown as the field's error. */
-  budget?: string;
+  /** The effective requiredness (a `requiredWhen` included, ADR-0055 D1). */
+  required: boolean;
+  /** An exhausted rule budget, or a locked list's own error (ADR-0055 D1/D3), shown on the field. */
+  error?: string;
 }): React.ReactElement {
   const itemDeclaration: FieldDeclaration = {
     ...declaration,
@@ -195,8 +198,8 @@ function ListField({
     <Form.Item
       label={declaration.title ?? declaration.id}
       tooltip={declaration.help}
-      required={declaration.required}
-      {...(budget === undefined ? {} : { validateStatus: 'error' as const, help: budget })}
+      required={required}
+      {...(error === undefined ? {} : { validateStatus: 'error' as const, help: error })}
     >
       <Form.List name={declaration.id}>
         {(entries, { add, remove }) => (
@@ -445,6 +448,20 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
     setDecided({ wire, outcome: evaluate(wire), rules, held });
   }
   const outcome = decided.outcome;
+  // A live update that adds a param with a default (O8) re-decides from the initial values above, but the
+  // mounted form's store has never seen the new field: seed it, so the control, the rules and the submit read
+  // the same value. Form API only, never React state, so it causes no extra render loop.
+  useEffect(() => {
+    const store = form.getFieldsValue(true) as Record<string, unknown>;
+    const missing = Object.fromEntries(
+      Object.entries(mergedInitialValues).filter(
+        ([id, value]) => value !== undefined && !Object.hasOwn(store, id)
+      )
+    );
+    if (Object.keys(missing).length > 0) {
+      form.setFieldsValue(missing);
+    }
+  }, [form, mergedInitialValues]);
   const onWireRef = useRef(onWire);
   useEffect(() => {
     onWireRef.current = onWire;
@@ -596,7 +613,11 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
           key={declaration.id}
           declaration={declaration}
           disabled={disabled}
-          {...(budget === undefined ? {} : { budget })}
+          required={contracts.get(declaration.id)?.required === true}
+          {...(() => {
+            const shown = readOnlyError(declaration, disabled && !inFlight, budget).help;
+            return shown === undefined ? {} : { error: shown };
+          })()}
         />
       );
     }

@@ -147,7 +147,11 @@ function viewBroke(
     // whose stale form refuses to submit until the user reloads it.
     if (
       JSON.stringify(before.form?.load ?? null) !== JSON.stringify(after.form?.load ?? null) ||
-      before.form?.invalidRowBinding !== after.form?.invalidRowBinding
+      before.form?.invalidRowBinding !== after.form?.invalidRowBinding ||
+      // The scope the mounted subscription sends (record-view scopeOf reads the mount-time sourceParams):
+      // a renamed source param would be sent under its old name until the form remounts.
+      (after.form?.load !== undefined &&
+        JSON.stringify(before.sourceParams ?? null) !== JSON.stringify(after.sourceParams ?? null))
     ) {
       return true;
     }
