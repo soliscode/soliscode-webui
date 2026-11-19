@@ -196,6 +196,19 @@ describe('CommandForm param rules (ADR-0055 D1)', () => {
     });
   });
 
+  it('says why a read-only field blocks submit, without a validation trigger', () => {
+    const locked: CommandDefinition = {
+      id: 'cmd.k',
+      title: 'Go',
+      timeoutMs: 1000,
+      params: [{ id: 'code', type: 'string', required: true, title: 'Code', enabledWhen: 'false' }],
+    };
+    mount(locked);
+    expect(screen.getByLabelText('Code')).toBeDisabled();
+    expect(screen.getByText('is required')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Go' })).toBeDisabled();
+  });
+
   it('shows an exhausted rule budget on the oversized field and keeps submit disabled (D3)', async () => {
     const command: CommandDefinition = {
       id: 'cmd.c',
@@ -210,6 +223,22 @@ describe('CommandForm param rules (ADR-0055 D1)', () => {
     fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'a'.repeat(4097) } });
     expect(await screen.findByText('is too large to evaluate a rule')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Go' })).toBeDisabled();
+  });
+});
+
+describe('CommandForm onSuccess (ADR-0055 D6, forms T8)', () => {
+  it('resets the fields on success and still says it worked', async () => {
+    const { tracker } = mount(ORDER, { onSuccess: 'reset' });
+    fireEvent.change(screen.getByLabelText('TIF'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => {
+      expect(tracker.submits).toHaveLength(1);
+    });
+    act(() => {
+      tracker.emit({ phase: 'result', payload: {} });
+    });
+    expect(await screen.findByText('Done.')).toBeInTheDocument();
+    expect(screen.getByLabelText<HTMLInputElement>('TIF').value).toBe('');
   });
 });
 

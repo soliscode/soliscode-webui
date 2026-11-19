@@ -91,22 +91,28 @@ export function wireEquals(a: CommandValue | undefined, b: CommandValue | undefi
   return a.v === b.v;
 }
 
-/** An identity param's value from the scope string (exact: the scope, never the rounded cell). */
-function scopeToWire(type: string, text: string): CommandValue | undefined {
+/**
+ * An identity param's value from the scope string, decoded with the rules the server's scope filter uses
+ * (`RowFilters`: trimmed; an int64 may carry a sign; a bool is case-insensitive), so a scope that loaded the
+ * row always yields its identity. Exact: the scope, never the rounded cell.
+ */
+function scopeToWire(type: string, raw: string): CommandValue | undefined {
+  const text = raw.trim();
   if (type === 'int64' || type === 'timestamp') {
-    return /^-?\d+$/.test(text) ? { t: type, v: BigInt(text) } : undefined;
+    return /^[+-]?\d+$/.test(text) ? { t: type, v: BigInt(text) } : undefined;
   }
   if (type === 'decimal') {
-    return { t: 'decimal', v: text };
+    return text === '' ? undefined : { t: 'decimal', v: text };
   }
   if (type === 'bool') {
-    return text === 'true' || text === 'false' ? { t: 'bool', v: text === 'true' } : undefined;
+    const lower = text.toLowerCase();
+    return lower === 'true' || lower === 'false' ? { t: 'bool', v: lower === 'true' } : undefined;
   }
   if (type === 'float64') {
     const n = Number(text);
-    return text.trim() !== '' && Number.isFinite(n) ? { t: 'float64', v: n } : undefined;
+    return text !== '' && Number.isFinite(n) ? { t: 'float64', v: n } : undefined;
   }
-  return type === 'string' || type === 'enum' ? { t: type, v: text } : undefined;
+  return type === 'string' || type === 'enum' ? { t: type, v: raw } : undefined;
 }
 
 interface RowFrame {
@@ -416,7 +422,9 @@ export function RowEditSession({
           ? { blocked: `This form cannot name its row (${identity.underivable.join(', ')}).` }
           : deleted
             ? { blocked: 'This row no longer exists.' }
-            : {})}
+            : frame.state === 'refused'
+              ? { blocked: `This row is no longer available: ${frame.refusal}` }
+              : {})}
       banner={notices}
     />
   );

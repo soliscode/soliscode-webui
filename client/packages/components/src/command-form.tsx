@@ -531,10 +531,10 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
       if (next.phase === 'result') {
         onResult?.(next.payload);
         if (onSuccess === 'reset') {
+          // The fields reset; the outcome stays on screen ("Done.") so the user can tell it worked.
           const none = new Set<string>();
           setEdited(none);
           form.resetFields();
-          setState(undefined);
           const reset = wireOf(form.getFieldsValue(true) as Record<string, unknown>, none);
           setDecided({ wire: reset, outcome: evaluate(reset), rules, held });
         } else if (onSuccess === 'close') {
@@ -566,6 +566,23 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
     const disabled =
       inFlight || !outcome.enabled.has(declaration.id) || readOnly?.has(declaration.id) === true;
     const budget = outcome.errors.get(declaration.id);
+    /**
+     * The error a field shows without a validation trigger: an exhausted budget, or the contract's own
+     * error on a READ-ONLY field (ADR-0055 D1). The user cannot change one, so its validator never fires and
+     * the disabled submit would otherwise be the only sign; it says why.
+     */
+    const readOnlyError = (
+      d: FieldDeclaration,
+      locked: boolean,
+      exhausted: string | undefined
+    ): { validateStatus?: 'error'; help?: string } => {
+      const message =
+        exhausted ??
+        (locked
+          ? contracts.get(d.id)?.validate(valueFor(d, form.getFieldValue(d.id) as unknown))
+          : undefined);
+      return message === undefined ? {} : { validateStatus: 'error', help: message };
+    };
     if (declaration.type === 'list') {
       return (
         <ListField
@@ -585,7 +602,7 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
         valuePropName={declaration.type === 'bool' ? 'checked' : 'value'}
         {...(declaration.type === 'timestamp' ? { getValueProps: pickerValue } : {})}
         required={contracts.get(declaration.id)?.required}
-        {...(budget === undefined ? {} : { validateStatus: 'error' as const, help: budget })}
+        {...readOnlyError(declaration, disabled && !inFlight, budget)}
         rules={[
           {
             validator: (_rule, value: unknown) => {

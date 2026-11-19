@@ -334,6 +334,37 @@ describe('RowEditSession (D7)', () => {
     expect(screen.getByLabelText<HTMLInputElement>('Lots').value).toBe('');
   });
 
+  it('blocks submit when the subscription is refused after the row loaded', () => {
+    const { show } = setup();
+    show(frame('found', row(5)));
+    show({ ...frame('refused', undefined), refusal: 'not permitted' });
+    expect(screen.getByText('This row is no longer available: not permitted')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Amend' })).toBeDisabled();
+  });
+
+  it('decodes a key scope with the server filter rules (a padded, signed int64)', () => {
+    const command: CommandDefinition = {
+      ...COMMAND,
+      params: [
+        { id: 'orderId', type: 'int64', required: true, title: 'Order' },
+        ...COMMAND.params.slice(1),
+      ],
+    };
+    const tracker = new FakeTracker();
+    render(
+      <RowEditSession
+        frame={{ ...frame('found', row(5)), scope: { orderId: ' +42 ' } }}
+        view={VIEW}
+        command={command}
+        tracker={tracker as unknown as CommandTracker}
+        host={undefined}
+        stale={false}
+      />
+    );
+    expect(screen.getByLabelText<HTMLInputElement>('Order').value).toBe('42');
+    expect(screen.getByRole('button', { name: 'Amend' })).toBeEnabled();
+  });
+
   it('disables submit while the row is deleted', () => {
     const { show } = setup();
     show(frame('found', row(5)));
