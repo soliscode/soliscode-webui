@@ -1,7 +1,7 @@
 # ADR-0055 — Forms: rules on command params the server enforces, sections, `onSuccess`, editing a row
 
 **Status**: Proposed (#281), 2026-11-19. Design gate: stand-in round 1 CHANGES REQUESTED (1 Blocker,
-5 Major), round 2 CHANGES REQUESTED (1 Major), revised.
+5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR.
 **Issue**: [#281](https://gitlab.com/soliscode/soliscode-webui/-/issues/281) (doc 16 §Forms)
 **Feature spec**: [features/forms.md](../features/forms.md) (T6, T8, T9, T12, T16)
 
@@ -262,8 +262,10 @@ overwrites a value, with one window of exception:
 
 **A re-scope** (a new link value or pick) remounts the form on the new row, discarding edits, as a
 record view clears its row (ADR-0033). So does a terminal stale reject's `requestReload`. A command in
-flight then is reported through the notification panel (D8). **`onSuccess: reset`** on an edit form
-reloads from the current row.
+flight then is reported through the notification panel (D8). The re-baseline after a success reloads
+**mapped** params only: under `keep` an unmapped param (a free-text `reason`, say) stays as the user left
+it, and under **`reset`** it returns to its default. A delta that lands after the result **and** after
+the user's next edit raises the notice about the form's own amend: truthful, and pinned by a test.
 
 ### D8. A form's outcome reaches the notification panel
 
