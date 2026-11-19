@@ -48,7 +48,8 @@ commands: [../system/08-protocol.md](../system/08-protocol.md).
   declared on the **command param** (metadataVersion 1.34, ADR-0055 D1) as action expressions over
   `params.<id>`: `visibleWhen` (hidden: not shown, validated, sent or required; the server strips a
   value sent for it), `requiredWhen` (required, enforced by the **server** too) and `enabledWhen` (read-only, still sent). Every surface
-  that renders the command applies them; publish checks that each reads only params of its command and
+  that renders the command applies them; a rule that reads or builds a value longer than 4096 rejects
+  the submission (an evaluation budget, ADR-0055 D3); publish checks that each reads only params of its command and
   that `visibleWhen` has no cycle (ADR-0055 D2–D4).
 
 ### Command lifecycle UX

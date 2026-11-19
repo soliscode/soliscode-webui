@@ -881,7 +881,9 @@ submission audit and the handoff all see the stripped params; `requiredWhen` tru
 makes it required and the **server enforces it**; `enabledWhen` false makes it
 read-only and it is still sent. A rule reads each param's wire value (int64, timestamp in epoch
 microseconds and decimal as numbers); an absent param is an absent key (`has(params.x)`); a hidden one
-reads as absent; a runtime error is false. Publish refuses a rule below 1.34, a non-string or
+reads as absent; a runtime error is false. A rule reading a string longer than 4096 UTF-16 units (or
+a list longer than 4096), or building one, **rejects** the submission with *"is too large to evaluate a
+rule"* on that field: a rule over a free-text param rejects every value past that length. Publish refuses a rule below 1.34, a non-string or
 unparseable one, any read but `params.<a param of this command>`, `required: true` with `requiredWhen`,
 and a cycle among `visibleWhen` dependencies. A blank rule is absent. Publish also refuses a rule naming `params.__proto__`,
 `params.constructor` or `params.prototype`. Publish does not require a `requiredWhen` param to be bound

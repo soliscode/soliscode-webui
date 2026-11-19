@@ -1,7 +1,7 @@
 # ADR-0055 — Forms: rules on command params the server enforces, sections, `onSuccess`, editing a row
 
 **Status**: Proposed (#281), 2026-11-19. Design gate: stand-in round 1 CHANGES REQUESTED (1 Blocker,
-5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised.
+5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised; stand-in round 5 ALL CLEAR.
 **Issue**: [#281](https://gitlab.com/soliscode/soliscode-webui/-/issues/281) (doc 16 §Forms)
 **Feature spec**: [features/forms.md](../features/forms.md) (T6, T8, T9, T12, T16)
 
@@ -168,22 +168,33 @@ outside it. Both evaluators recurse on that depth; a 1996-deep `!` chain (`!…!
 evaluate (JS's and the JVM's default stacks hold it with margin).
 
 **An evaluation budget.** Depth does not bound the size of what is computed: the values are untrusted
-(a string param is as long as the frame allows, 1 MiB by default, `SessionLimits.java:39`), and a rule
+(a string param is as long as the frame allows, 1 MiB by default, `SessionLimits.java:40`), and a rule
 concatenating `params.note` 200 times would build 100 MiB from a 512 KiB value, while `in` over two
 long strings is quadratic in Java's `String.contains`. Both evaluators therefore enforce one shared
-budget, and an exhausted budget is a distinct outcome, not a runtime error:
+budget **when evaluating a command-param rule** (an evaluation mode, `compile(src, { budget: true })`
+in TS and its Java twin); action guards and binds are evaluated exactly as before. An exhausted budget
+is a distinct outcome, not a runtime error:
 - reading a string value longer than **4096** UTF-16 units, or a list longer than **4096** elements or
   holding such a string, through `params.<id>` exhausts the budget, as does any `+` whose string result would exceed 4096;
 - with every string and list at most 4096, each operator is at most O(4096²) (`in` on strings) and a
   tree has at most 2000 nodes, each evaluated at most once (no operator re-evaluates a subtree), so a
   rule's work is bounded by construction, with no step counter to keep in step;
-- **exhaustion rejects** the frame: the server adds a field error *"is too large to evaluate a rule"*
-  on the param whose rule exhausted it, before any validator runs and without a handoff; the form
-  shows the same error on that field and keeps submit disabled. It is never read as false, since a
-  false `requiredWhen` would let an oversized value switch a requirement off.
-Pinned by hostile-input cases in both vectors (a 4097-unit string read, a concatenation crossing the
-cap, a 4097-element list), and the server path is measured at implementation on the worst case at the
-cap (`in` on two 4096-unit strings, the 200-way concatenation) through `CommandRouter.submit`.
+- **exhaustion rejects** the frame. The field error *"is too large to evaluate a rule"* goes on each
+  param whose oversized value was read, or, for a `+` crossing the cap from values within it, on every
+  param the exhausting rule read with a present value. Those are always visible fields: a hidden param
+  reads as absent, so its value is never read. The server rejects before any validator runs and
+  without a handoff, auditing the frame as received (redacted), like the earlier rejects, since the
+  strip is not complete; the form shows the same errors and keeps submit disabled. It is never read
+  as false, since a false `requiredWhen` would let an oversized value switch a requirement off.
+- `has(params.note)` reads presence, not the value, so it never exhausts. Evaluation order decides
+  which of a runtime error and an exhaustion comes first (`(1 - 'a') || params.note == 'x'` is a
+  runtime error, before the read).
+Pinned by hostile-input cases in `rules.json` (a 4097-unit string read, a concatenation crossing the
+cap, a 4097-element list, the attribution of each error, `has` on an oversized value, the ordering
+case); `expressions.json` gains the budget-mode cases too, run in that mode. The server path is
+measured at implementation through `CommandRouter.submit` on the worst authorable shapes at the cap:
+the 200-way concatenation, and a 2000-character rule of about 100 `in`s over 4096-unit params (about
+4×10⁸ character comparisons, bounded because rules are trusted metadata).
 
 **Vectors.**
 - `metadata/vectors/expr/expressions.json`: its `value` and `bool` cases run on both sides (a new Java
@@ -267,8 +278,13 @@ one param, so the whole identity is bound; and requires each such param to be **
 no `visibleWhen` or `requiredWhen`** in the command, so it is never stripped and the server refuses a
 frame without it. Each is read-only and exact (below), so a submission always names the row the form
 shows. The `required` rule is what holds across an activation: a form still mounted on an older
-binding (D9) that sends an identity param the new command no longer has, or hides, cannot reach a
-servicer with no identity, because the new command's identity param is required and absent.
+binding (D9) that sends an identity param the new command no longer has, or hides, is refused while the
+new document still has an edit form that loads the command's identity, because that identity param is
+required and absent. **Residual case:** a republish that also removes every such edit form leaves
+nothing that forces the new identity param to be required, so in the window before the client learns
+of the update an old form's frame could reach the servicer without it. A command that amends a row is
+therefore documented as one whose servicer refuses a frame with no identity, as any servicer must
+refuse a request naming no target.
 Pinned by `metadata/vectors/view-params/`.
 
 **Loading.** States are the record view's (unset, loading, not-found, refused), then the form; params
