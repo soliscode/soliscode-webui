@@ -1,7 +1,7 @@
 # ADR-0055 — Forms: rules on command params the server enforces, sections, `onSuccess`, editing a row
 
 **Status**: Proposed (#281), 2026-11-19. Design gate: stand-in round 1 CHANGES REQUESTED (1 Blocker,
-5 Major), revised.
+5 Major), round 2 CHANGES REQUESTED (1 Major), revised.
 **Issue**: [#281](https://gitlab.com/soliscode/soliscode-webui/-/issues/281) (doc 16 §Forms)
 **Feature spec**: [features/forms.md](../features/forms.md) (T6, T8, T9, T12, T16)
 
@@ -200,7 +200,8 @@ field leaves no gap. The action dialog has no view, so it always uses the defaul
 
 A form view's `config.onSuccess` is `keep` (default), `reset` or `close` (1.34). `close` closes the
 panel: `PanelHost` gains `requestClose()`, routed to the layout controller's `closePanel(id)`
-(`layout-controller.ts:61`), and the user reopens it as any panel is reopened (its `openPanel` action). Publish refuses `close` on a form
+(`layout-controller.ts:61`), and the user reopens it as any panel is reopened (the panel catalog's Add Panel, doc 07, or an `openPanel`
+action). Publish refuses `close` on a form
 that is not its panel's only view, since closing would take the other views with it. The action dialog
 keeps its fixed `close`. Publish refuses any other value.
 
@@ -238,17 +239,23 @@ param's type and then a form value through `fromCommandValue` (fact 7), the one 
 
 **Comparison** is exact, in `CommandValue` space: bigint equality for int64 and timestamp, the decimal
 comparison the field contract already uses for bounds (so `"1.50"` equals `1.5`), `===` otherwise.
-"The form's value" is its `toWire` result (an invalid value never equals a row value).
+"The form's value" is its `toWire` result (an invalid value never equals a row value). A mapped cell
+that was not loaded (an unsafe int64 or timestamp, or a non-convertible cell) has no exact value, so it
+takes no part in conflict or follow decisions. A float64 `NaN` equals a `NaN` here, so a `NaN` cell is
+not a permanent conflict.
 
-**The row changes while the form is open.** Values are never overwritten while the form is **dirty**
-(a field edited since the last load).
-- **Pristine** (nothing edited since the load or the last successful result): a row change reloads the
-  form silently. This is what keeps a successful amend from warning about itself, whenever its delta
-  arrives and whatever value the servicer normalised it to.
-- **Dirty**: a mapped param is in **conflict** when the row's value differs from the one loaded and
+**The row changes while the form is open.** The form loads **once** per scope, and a row change never
+overwrites a value, with one window of exception:
+- **After the form's own success.** A successful result re-baselines: the loaded values become the row
+  **as of the result**, and the form reloads to them (so a delta that landed during flight, or a value
+  the servicer normalised, is shown rather than left behind). Until the user's first edit after that, a
+  row change reloads the form silently too, since the delta of the amend may arrive after its result.
+  This keeps a successful amend from warning about itself. A freshly loaded form never follows.
+- **Otherwise**, a mapped param is in **conflict** when the row's value differs from the one loaded and
   from the form's value. The notice *"This row has changed since it was loaded"* with **Reload** is
   recomputed on each row change and each edit, so it goes away if the row reverts or the user matches
-  it. Reload reloads the whole form as a first load does (mapped params from the row, the rest to
+  it. This holds whether or not the user has edited anything: an untouched form whose row moved shows
+  the notice too, so nobody submits values they did not see. Reload reloads the whole form as a first load does (mapped params from the row, the rest to
   defaults). While a command is in flight (sent or acked) the notice is held, since the form is
   read-only.
 - **Deleted**: *"This row no longer exists"*, and submit is disabled. If it returns, it is a change.
@@ -260,28 +267,32 @@ reloads from the current row.
 
 ### D8. A form's outcome reaches the notification panel
 
-`mountFormView` gains a `notify` dependency, the same `center.raise` the form-less senders use (fact
-10). A form raises a notification for a reject and for a timeout (T9, T10), as well as showing them
+`CommandForm` gains a `notify` prop, the same `center.raise` the form-less senders use (fact 10), and
+both hosts pass it: `mountFormView` (a new dependency) and the action dialog (`app-shell.tsx:278`). A
+form raises a notification for a reject and for a timeout (T9, T10), as well as showing them
 inline. On unmount with a command still in flight, the form does not unsubscribe: it hands the handle
 to `notify`, which reports its terminal reject or timeout, and then disposes. This is what makes a
-re-scope (D7) or a closed panel lose no outcome. Built for every form view, edit or not, since T9 asks
-for it.
+re-scope (D7), a closed panel or a dismissed dialog lose no outcome. Built for every form, edit or not,
+since T9 asks for it.
 
 ### D9. Re-adoption
 
 A metadata update reaches a mounted form through `readopt` (fact 11):
 - `layout` and `onSuccess` are presentation: `readopt` re-renders from `nextView`'s, in place;
 - a change to `table`, `params` or `load`, adding or removing them included, is **breaking**: it
-  changes which row the form edits, so `model-diff` classifies it so and the shell remounts the view;
+  changes which row the form edits, so `model-diff` classifies it so. As for every breaking change
+  (`model-diff.ts:214-215`), the panel keeps running its old definition, badged, until the user
+  reloads it; the reload discards edits, which is the user's choice to make, not the update's;
 - rule changes ride the command, which `readopt` already re-renders.
 `model-diff.test.ts` gains a case for each.
 
 ### D10. What the client does with a document publish did not check
 
 The client's read is lenient, pinned in `metadata/vectors/panels/` with the rest:
-- a malformed `layout` (a bad shape, an unknown or repeated id) is ignored, the form falls back to the
-  default layout, and a param left out is appended in a trailing section, so nothing is unreachable;
-- an unknown `onSuccess` is `keep`;
+- a malformed `layout` (a bad shape, an unknown or repeated id) is ignored and the form uses the default
+  layout; a well-formed layout that leaves a param out gets it appended in an untitled trailing section,
+  so nothing is unreachable;
+- an unknown `onSuccess` is `keep`, and so is `close` on a form that is not its panel's only view;
 - a partial `table`/`params`/`load` set, or a malformed one, renders the view's problem state
   (*"This form's row binding is invalid"*), never an empty amend form;
 - a rule that does not parse is false (hidden, not required, read-only) and logs a warning. The server
@@ -306,7 +317,11 @@ The client's read is lenient, pinned in `metadata/vectors/panels/` with the rest
   would hand the servicer an unvalidated value under a declared id, and the form and the form-less
   senders would deliver two shapes.
 - **Live-follow untouched fields while editing a row.** Rejected by the product owner in favour of the
-  notice. D7's pristine-form reload is narrower: it applies only when nothing has been edited.
+  notice: a value that changes under the user's eye is worse than a stated conflict. D7 follows the row
+  only in the window after the form's own successful result, which shows the user the outcome of what
+  they just sent.
+- **Follow the row while the form is pristine** (round 1's revision). Rejected (round 2): it is
+  live-follow for a form the user is reading but has not edited, and they may submit what they read.
 - **Server evaluation through the CEL library the virtual tables use** (`CelExpression`). Rejected: a
   different grammar from the client's subset, so the two sides would disagree on what an expression
   means.

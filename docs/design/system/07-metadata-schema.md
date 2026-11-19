@@ -489,10 +489,9 @@ type, and publish refused such an option's value as an unknown command.
   `params` follow the record view's one-row rules (§View parameters). `load` maps a param of the
   command to a column of the table of the same type (an `enum` param may take a `string` column; a
   `list` param takes none; not checked on a virtual table). A param loaded from a key column takes the
-  view param's exact value and is read-only. The form loads the row once per scope, reloads silently
-  while nothing is edited, shows a notice with Reload when a mapped value it does not match changes
-  under an edit, disables submit while the row is deleted, and remounts on a re-scope or a change to
-  `table`/`params`/`load`. `metadata/vectors/view-params/` pins the refusals; `metadata/vectors/panels/`
+  view param's exact value and is read-only. The form loads the row once per scope (and again after its
+  own successful result, following the row until the next edit), shows a notice with Reload when a
+  mapped value it does not match changes, disables submit while the row is deleted, and remounts on a re-scope; a change to `table`/`params`/`load` is a breaking update. `metadata/vectors/view-params/` pins the refusals; `metadata/vectors/panels/`
   the client's lenient read (ADR-0055 D10).
 
 ### `defaultWorkspace` and `chrome.eventLog` (1.24, ADR-0049)
