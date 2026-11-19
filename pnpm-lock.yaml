@@ -258,6 +258,9 @@ importers:
       '@soliscode/data':
         specifier: workspace:*
         version: link:../data
+      '@soliscode/expr':
+        specifier: workspace:*
+        version: link:../expr
       '@soliscode/theme':
         specifier: workspace:*
         version: link:../theme
@@ -286,6 +289,9 @@ importers:
       antd:
         specifier: ^6.4.4
         version: 6.4.4(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      dayjs:
+        specifier: 1.11.21
+        version: 1.11.21
       echarts:
         specifier: ^6.1.0
         version: 6.1.0
