@@ -1,6 +1,6 @@
 # ADR-0055 — Forms: rules on command params the server enforces, sections, `onSuccess`, editing a row
 
-**Status**: Proposed (#281), 2026-11-19. Design gate: stand-in round 1 CHANGES REQUESTED (1 Blocker,
+**Status**: Accepted (#281), 2026-11-19; implemented on the same branch (see *Implementation notes*). Design gate: stand-in round 1 CHANGES REQUESTED (1 Blocker,
 5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised; stand-in round 5 ALL CLEAR; Codex round 3 CHANGES REQUESTED (2 Major, 1 Minor), revised; stand-in round 6 CHANGES REQUESTED (1 Major: the window is not dev-only), round 7 and 8 CHANGES REQUESTED on a client-side hold (D11), which was then withdrawn in favour of #366 (product owner); round 9 ALL CLEAR; Codex round 4 CHANGES REQUESTED (1 Major on a test's ordering, 1 Minor on doc 07), fixed without a re-run (not substantive).
 **Issue**: [#281](https://gitlab.com/soliscode/soliscode-webui/-/issues/281) (doc 16 §Forms)
 **Feature spec**: [features/forms.md](../features/forms.md) (T6, T8, T9, T12, T16)
@@ -222,9 +222,9 @@ the 200-way concatenation, and a 2000-character rule of about 100 `in`s over 409
   `server` (`{ "client": "accepted", "server": { "fieldErrors": ["qty"] } }`), and each side asserts
   its own, so the asymmetry is pinned in both directions rather than skipped on one. A case pairs a hidden value with an invalid visible one, so the
   validation reject's audit is checked to hold the stripped frame (Java). Runners: Java `CommandRulesVectorTest` (webui-command, through the compiled
-  catalog and `CommandRouter`'s validation) and TS `command-rules.vectors.test.ts` (components). A
-  second array, `refusals`, holds declarations publish refuses and its message, run by
-  `MetadataValidatorTest`'s vector runner.
+  catalog and `CommandRouter`'s validation) and TS `command-rules.vectors.test.ts` (components). The
+  publish refusals live in the existing `metadata/vectors/command-compile/cases.json`, which runs every
+  case against both gates (publish and the catalog compile) already.
 
 ### D4. Publish rules for D1
 
@@ -401,7 +401,7 @@ A metadata update reaches a mounted form through `readopt` (fact 11):
 
 ### D10. What the client does with a document publish did not check
 
-The client's read is lenient, pinned in `metadata/vectors/panels/` with the rest:
+The client's read is lenient, pinned by the `client` half of `metadata/vectors/view-params/form-views.json`:
 - a malformed `layout` (a bad shape, an unknown or repeated id) is ignored and the form uses the default
   layout; a well-formed layout that leaves a param out gets it appended in an untitled trailing section,
   so nothing is unreachable;
@@ -423,8 +423,26 @@ The client's read is lenient, pinned in `metadata/vectors/panels/` with the rest
   runs) is scoped to "the declared parameters, validated by the host".
 - Out of scope, as follow-ups: [#366](https://gitlab.com/soliscode/soliscode-webui/-/issues/366) (a
   metadata revision on COMMAND, D7); [#367](https://gitlab.com/soliscode/soliscode-webui/-/issues/367)
-  (undeclared ids pass through, D2); a static check of enum literals in rules; per-field column spans;
-  exact int64 row cells; `persistDraft` (T14).
+  (undeclared ids pass through, D2); [#368](https://gitlab.com/soliscode/soliscode-webui/-/issues/368)
+  (a static check of enum literals in rules); [#370](https://gitlab.com/soliscode/soliscode-webui/-/issues/370)
+  (per-field column spans); [#369](https://gitlab.com/soliscode/soliscode-webui/-/issues/369) (exact int64 row
+  cells); `persistDraft` (T14).
+
+## Implementation notes
+
+What the build settled that the decisions above leave open, each pinned where stated:
+- **Exhaustion attribution.** Evaluation stops at the first oversized read, so the error lands on that one
+  param (`ExprBudgetException.readAs` / `ExprBudgetError.readAs`); a concatenation crossing the cap from
+  values within it blames every present param the rule reads (`rules.json`).
+- **`enabledWhen` never rejects.** The server does not compile it, so on the client an exhausted or broken
+  `enabledWhen` reads as disabled, not as a rejection, keeping the two sides' acceptance equal.
+- **The row-editing form** is the record view's subscription with a `RecordPresenter` seam
+  (`record-view.ts`), rendering `RowEditSession` (`row-edit-form.tsx`). A badged panel reaches its views
+  through `MountedView.stale` (D9).
+- **A timestamp control** takes a millisecond prefill: the picker needs a dayjs, so `dayjs` became a peer of
+  `@soliscode/components` (the pre-existing server-defaults prefill had the same gap).
+- **`model-diff`'s form branch** used to return before a form's `params` and linking were compared; it now
+  falls through, so a re-scoped row-editing form is breaking too.
 
 ## Alternatives considered
 

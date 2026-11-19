@@ -492,8 +492,8 @@ type, and publish refused such an option's value as an unknown command.
   loaded from a key column must be `required: true` with no `visibleWhen` or `requiredWhen`. A param loaded from a key column takes the
   view param's exact value and is read-only. The form loads the row once per scope (and again after its
   own successful result, following the row until the next edit), shows a notice with Reload when a
-  mapped value it does not match changes, disables submit while the row is deleted, and remounts on a re-scope; a change to `table`/`params`/`load` is a breaking update. `metadata/vectors/view-params/` pins the refusals; `metadata/vectors/panels/`
-  the client's lenient read (ADR-0055 D10).
+  mapped value it does not match changes, disables submit while the row is deleted, and remounts on a re-scope; a change to `table`/`params`/`load` is a breaking update. `metadata/vectors/view-params/form-views.json` pins the refusals and,
+  in its `client` half, the client's lenient read (ADR-0055 D10).
 
 ### `defaultWorkspace` and `chrome.eventLog` (1.24, ADR-0049)
 

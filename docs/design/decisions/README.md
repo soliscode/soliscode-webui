@@ -63,7 +63,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0052](adr-0052-declared-core-view-types.md) | A new core view type may be declared like a pack type (slots, options) and written on the public panel contract; the KPI tile is the first (amends ADR-0045 D2/D4/D5) | Accepted |
 | [ADR-0053](adr-0053-audit-source-address.md) | Audit rows record the socket's source address, as the container's forwarded-header policy resolves it; the policy ships off (amends ADR-0044) | Accepted |
 | [ADR-0054](adr-0054-markdown-rendering.md) | Markdown from data: markdown-it's token stream built into DOM by an allowlist, no HTML sink; the asset-ref rule moves to the leaf `@soliscode/theme/asset-ref`; a declared core mount may load lazily (amends ADR-0026 §6, ADR-0052 D4) | Accepted |
-| [ADR-0055](adr-0055-form-rules-layout-row-editing.md) | Forms: `visibleWhen`/`requiredWhen`/`enabledWhen` on command params, the first two enforced by the server through a Java twin of the action-expression evaluator (`enabledWhen` is presentation); form sections, `onSuccess`, and a form that edits one row (amends forms.md T6, ADR-0019 B5b-2, ADR-0033) | Proposed |
+| [ADR-0055](adr-0055-form-rules-layout-row-editing.md) | Forms: `visibleWhen`/`requiredWhen`/`enabledWhen` on command params, the first two enforced by the server through a Java twin of the action-expression evaluator (`enabledWhen` is presentation); form sections, `onSuccess`, and a form that edits one row (amends forms.md T6, ADR-0019 B5b-2, ADR-0033) | Accepted |
 
 ## Format
 
