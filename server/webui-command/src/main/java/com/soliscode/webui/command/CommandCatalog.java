@@ -132,7 +132,7 @@ public final class CommandCatalog {
             }
         }
         return new CompiledCommand(id, sourceId, adapterGroup, timeoutMs, roles, params, sensitive,
-                refreshes.apply(command));
+                refreshes.apply(command), ParamRuleSet.compile(command.path("params")));
     }
 
     private static ParamValidator compileParam(final String commandId, final JsonNode param) {
