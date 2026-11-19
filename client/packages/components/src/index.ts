@@ -151,6 +151,7 @@ export {
   compileFields,
   buildCommandParams,
   fromCommandValue,
+  compareDecimal,
   type FieldContract,
   type ParamDeclaration,
   type ParamType,
@@ -162,7 +163,10 @@ export {
   type CommandDefinition,
   type CommandFormProps,
   type FieldDeclaration,
+  type FormLayout,
+  type FormNotice,
 } from './command-form.js';
+export { compileRules, ruleValue, type CompiledRules, type RuleOutcome } from './param-rules.js';
 export {
   createNotificationCenter,
   SEVERITIES,

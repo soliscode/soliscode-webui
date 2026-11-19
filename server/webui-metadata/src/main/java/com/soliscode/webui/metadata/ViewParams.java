@@ -39,6 +39,9 @@ final class ViewParams {
      */
     static final String TABLE_VIEW = "table";
 
+    /** The {@code form} view type, which may edit one row from metadataVersion 1.34 (ADR-0055 D7). */
+    static final String FORM_VIEW = "form";
+
     /** The consume reaction that writes params rather than overlaying the view's own data. */
     static final String PARAMETER_REACTION = "parameter";
 
@@ -242,7 +245,7 @@ final class ViewParams {
             final BiConsumer<String, String> err) {
         final String table = view.path("table").asText("");
         if (table.isEmpty()) {
-            err.accept(base + "/table", "a record view requires a 'table'");
+            err.accept(base + "/table", "a " + view.path("type").asText("record") + " view requires a 'table'");
         } else if (!tableIds.contains(table)) {
             err.accept(base + "/table", "unknown table: " + table);
         }
@@ -262,7 +265,9 @@ final class ViewParams {
             final Set<String> tableIds, final Map<String, Map<String, String>> tableColumns,
             final Map<String, List<String>> tableKeys, final String version,
             final BiConsumer<String, String> err) {
-        if (RECORD_VIEW.equals(type)) {
+        final boolean formEditsRow = FORM_VIEW.equals(type) && !MetadataVersions.below(version, 1, 34)
+                && view.path("params").isObject();
+        if (RECORD_VIEW.equals(type) || formEditsRow) {
             checkTable(view, base, tableIds, err);
         }
         final JsonNode params = view.path("params");
@@ -277,17 +282,7 @@ final class ViewParams {
             }
             return;
         }
-        // Params are valid on a `record` view, and from 1.15 on a `table` view too (ADR-0035). The
-        // composition questions ADR-0033 declined to answer are answered in its own §5: the param
-        // scope is the view's BASE scope, and a user filter or the search box ANDs onto it and may
-        // never widen past it. Every other view type still has no defined answer, so it still refuses.
-        if (!RECORD_VIEW.equals(type) && !TABLE_VIEW.equals(type)) {
-            err.accept(base + "/params", "only a record or table view may declare params");
-            return;
-        }
-        if (TABLE_VIEW.equals(type) && versionBelow(version)) {
-            err.accept(base + "/params", "params on a table view require metadataVersion "
-                    + TABLE_PARAMS_VERSION + " or later (document declares " + version + ")");
+        if (!mayDeclareParams(type, formEditsRow, version, base, err)) {
             return;
         }
         if (!params.isObject() || params.isEmpty()) {
@@ -307,6 +302,27 @@ final class ViewParams {
             return;
         }
         checkRecordParams(params, base, table, columns, keys, tableColumns, err);
+    }
+
+    /**
+     * Params are valid on a {@code record} view, from 1.15 on a {@code table} view (ADR-0035), and from 1.34 on a
+     * form that edits a row (ADR-0055 D7). The composition questions ADR-0033 declined to answer are answered in
+     * its own §5: the param scope is the view's BASE scope, and a user filter or the search box ANDs onto it and
+     * may never widen past it. Every other view type still has no defined answer, so it still refuses.
+     */
+    private static boolean mayDeclareParams(final String type, final boolean formEditsRow, final String version,
+            final String base, final BiConsumer<String, String> err) {
+        if (!RECORD_VIEW.equals(type) && !TABLE_VIEW.equals(type) && !formEditsRow) {
+            err.accept(base + "/params", "only a record or table view may declare params (or, from 1.34, a form"
+                    + " that edits a row)");
+            return false;
+        }
+        if (TABLE_VIEW.equals(type) && versionBelow(version)) {
+            err.accept(base + "/params", "params on a table view require metadataVersion "
+                    + TABLE_PARAMS_VERSION + " or later (document declares " + version + ")");
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -504,10 +520,11 @@ final class ViewParams {
     static void checkReaction(final JsonNode view, final String reaction, final String rbase,
             final Set<String> knownReactions, final BiConsumer<String, String> err) {
         final String type = view.path("type").asText("");
-        if (RECORD_VIEW.equals(type) && !PARAMETER_REACTION.equals(reaction)
-                && knownReactions.contains(reaction)) {
+        // A form that edits a row is a one-row view like a record view (ADR-0055 D7).
+        final boolean oneRow = RECORD_VIEW.equals(type) || (FORM_VIEW.equals(type) && view.path("params").isObject());
+        if (oneRow && !PARAMETER_REACTION.equals(reaction) && knownReactions.contains(reaction)) {
             err.accept(rbase + "/reaction",
-                    "a record view may only consume with the 'parameter' reaction");
+                    "a " + type + " view may only consume with the 'parameter' reaction");
             return;
         }
         if (SCOPING_REACTIONS.contains(reaction) && view.path("params").isObject()) {

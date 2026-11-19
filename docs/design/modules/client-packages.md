@@ -63,8 +63,8 @@ peerDependencies wherever used. Architecture context:
   (live/stale/gap-recovering/error), cell formatters (`price`, `compactInt`, …).
 - **Internal**: row-element pooling, flash batching, sound playback (`AudioContext`,
   per-class throttles), ECharts option assembly.
-- **Dependencies**: `@soliscode/data`, `@soliscode/theme`, `@soliscode/protocol`; peers:
-  React, AntD, echarts, TanStack.
+- **Dependencies**: `@soliscode/data`, `@soliscode/theme`, `@soliscode/protocol`, `@soliscode/expr`
+  (command-param rules, ADR-0055); peers: React, AntD, dayjs, echarts, TanStack.
 - **Testing**: Vitest + Testing Library (forms, notifications, status strip); grid delta
   rendering via jsdom unit tests; visual/perf behavior via Playwright in dev-harness
   (screenshots per theme-axis combination).

@@ -185,12 +185,14 @@ public final class CommandRouter implements AutoCloseable {
             rejectImmediate(ctx, frame, command, FORBIDDEN, "not permitted", List.of());
             return;
         }
-        final List<CommandEvent.FieldError> errors = validate(command, frame.params());
-        if (!errors.isEmpty()) {
-            rejectImmediate(ctx, frame, command, VALIDATION, "invalid parameters", errors);
+        final Validation checked = validate(command, frame);
+        if (!checked.errors().isEmpty()) {
+            // A shape or budget reject audits the frame as received; a validator reject, the stripped one
+            // (ADR-0055 D2).
+            rejectImmediate(ctx, checked.frame(), command, VALIDATION, "invalid parameters", checked.errors());
             return;
         }
-        route(ctx, frame, command);
+        route(ctx, checked.frame(), command);
     }
 
     private void route(final CommandContext ctx, final CommandFrame frame, final CompiledCommand command) {
@@ -389,13 +391,47 @@ public final class CommandRouter implements AutoCloseable {
                 Duration.ofMillis(state.timeoutMs * 2));
     }
 
-    private List<CommandEvent.FieldError> validate(final CompiledCommand command, final FieldMap params) {
+    /**
+     * What param validation decided: the field errors (empty to route) and the frame every later step takes.
+     *
+     * @param errors the field errors; non-empty means reject
+     * @param frame the frame as received (a shape or budget reject) or with hidden params stripped
+     */
+    private record Validation(List<CommandEvent.FieldError> errors, CommandFrame frame) { }
+
+    /**
+     * Param validation (ADR-0055 D2): the shape gate over every present declared param; the param rules, which
+     * hide (and strip) params and may require others; then each visible param's validator with its effective
+     * requiredness. After the strip, the stripped frame is the only frame.
+     */
+    private static Validation validate(final CompiledCommand command, final CommandFrame frame) {
+        final List<CommandEvent.FieldError> shape = new ArrayList<>();
+        for (final ParamValidator validator : command.params()) {
+            final Object value = frame.params().get(validator.id());
+            if (value != null) {
+                validator.carrierError(value)
+                        .ifPresent(message -> shape.add(new CommandEvent.FieldError(validator.id(), message)));
+            }
+        }
+        if (!shape.isEmpty()) {
+            return new Validation(shape, frame);
+        }
+        final ParamRuleSet.Outcome ruled = command.rules().apply(frame.params());
+        if (!ruled.errors().isEmpty()) {
+            return new Validation(ruled.errors(), frame);
+        }
+        final CommandFrame stripped = ruled.hidden().isEmpty() ? frame : new CommandFrame(frame.subId(),
+                frame.correlation(), frame.commandId(), ruled.params(), frame.groupId());
         final List<CommandEvent.FieldError> errors = new ArrayList<>();
         for (final ParamValidator validator : command.params()) {
-            validator.validate(params.get(validator.id()))
+            if (ruled.hidden().contains(validator.id())) {
+                continue; // never required, never refused: it is no longer in the frame
+            }
+            final boolean required = validator.required() || ruled.required().contains(validator.id());
+            validator.validate(stripped.params().get(validator.id()), required)
                     .ifPresent(message -> errors.add(new CommandEvent.FieldError(validator.id(), message)));
         }
-        return errors;
+        return new Validation(errors, stripped);
     }
 
     private static FieldMap redact(final FieldMap params, final Set<String> sensitiveIds) {

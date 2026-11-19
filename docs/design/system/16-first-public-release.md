@@ -99,10 +99,10 @@ release needs, against what exists today (`grep` of `client/packages/*/src`):
 | Feature (forms.md) | Status | Release |
 |---|---|---|
 | Field types T1, param-driven config T2, validation T4/T5, command lifecycle T7–T11 | built | keep |
-| `onSuccess: reset \| close \| keep` (T8) | in `CommandForm`, not read from metadata | wire it |
-| Sections and columns (T12) | not built | **in** |
-| Cross-field rules (T6) | `visibleWhen` / `enabledWhen` built for **actions** only (`interpreter.ts:697-699`); `requiredWhen` not built anywhere; none for form fields | **in** |
-| Edit an existing row: load a row's values into the form, then submit a command | not specified | **in**, specified in the forms issue; the row comes through the record view's params (ADR-0033) |
+| `onSuccess: reset \| close \| keep` (T8) | **done** (#281): read from the view, metadata 1.34 | ADR-0055 D6 |
+| Sections and columns (T12) | **done** (#281): `config.layout.sections`, metadata 1.34 | ADR-0055 D5 |
+| Cross-field rules (T6) | `visibleWhen` / `enabledWhen` built for **actions** only (`interpreter.ts:697-699`); `requiredWhen` not built anywhere; none for form fields | **done** (#281): on command params, the server enforcing `visibleWhen`/`requiredWhen`, metadata 1.34 (ADR-0055 D1–D4) |
+| Edit an existing row: load a row's values into the form, then submit a command | **done** (#281): `table` + `params` + `config.load`, metadata 1.34 | ADR-0055 D7; the row comes through the record view's params (ADR-0033) |
 | `persistDraft` (T14) | not built | out |
 | Multi-step wizards, file upload | out of scope in forms.md | out |
 
@@ -127,6 +127,7 @@ Open issues proposed as release blockers (to be confirmed). Each stays its own i
 - ~~**#269**: forged key ids can spend the JWKS refetch budget so valid tokens are refused.~~ Measured: they cannot, except a token under a just-rotated key, for up to one 30 s window (ADR-0044, `key_not_found`).
 - **#237**: two concurrent resumes can interleave replayed frames.
 - **#194**: a hung plugin snapshot is unbounded, while the table reports LIVE.
+- **#366**: a COMMAND built on an old metadata model (after a deploy's reconnect) is checked against the new catalog, so a command whose meaning changed can act on the wrong row (ADR-0055 D7).
 - ~~**#200**: the REST plugin takes a decimal's scale straight from remote JSON.~~ Measured: it cannot. A number with an exponent or a fraction reads as a float64; a decimal comes only from an integer too big for a long, built at scale 0, and a response's numbers are bounded at 1000 digits (`RestPlugin.MAX_NUMBER_TEXT`).
 - ~~**#253**: the license allowlist admits a non-OSI BSD variant.~~ Removed: `BSD License`, `The BSD License` and `GNU Lesser General Public License` named no variant (`tools/license-check/README.md`).
 

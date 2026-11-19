@@ -1,0 +1,782 @@
+{
+  "description": "ADR-0055 D2 (#281): a command's param rules applied to typed WIRE params ({t, v} as CommandValue spells them; int64 and timestamp v are digit strings). visible: the params not hidden by a visibleWhen; required: the visible params that are declared required or made required by a requiredWhen; sent: the params that survive the strip and are handed on; enabled (client-only): the visible params whose enabledWhen holds; outcome: 'accepted', {fieldErrors: [ids]}, or {client, server} for the #320 asymmetry. serverOnly cases (the shape gate, the audit) run in Java only; messages pins a field error's text; audited pins the params a reject's audit row holds. In a wire value, {\"$repeat\": [s, n]} is s repeated n times. Run by CommandRulesVectorTest (webui-command, through CommandCatalog.compile and CommandRouter.submit) and command-rules.vectors.test.ts (components).",
+  "cases": [
+    {
+      "name": "a limit order shows and requires its price",
+      "params": [
+        {
+          "id": "orderType",
+          "type": "enum",
+          "values": ["MARKET", "LIMIT", "STOP"],
+          "required": true
+        },
+        {
+          "id": "limitPrice",
+          "type": "decimal",
+          "required": true,
+          "visibleWhen": "params.orderType == 'LIMIT'"
+        },
+        {
+          "id": "stopPrice",
+          "type": "decimal",
+          "requiredWhen": "params.orderType == 'STOP'",
+          "visibleWhen": "params.orderType != 'MARKET'"
+        },
+        {
+          "id": "tif",
+          "type": "enum",
+          "values": ["DAY", "GTC"],
+          "enabledWhen": "params.orderType != 'MARKET'"
+        }
+      ],
+      "wire": {
+        "orderType": {
+          "t": "enum",
+          "v": "LIMIT"
+        },
+        "limitPrice": {
+          "t": "decimal",
+          "v": "1.50"
+        },
+        "tif": {
+          "t": "enum",
+          "v": "DAY"
+        }
+      },
+      "visible": ["orderType", "limitPrice", "stopPrice", "tif"],
+      "required": ["orderType", "limitPrice"],
+      "sent": ["orderType", "limitPrice", "tif"],
+      "enabled": ["orderType", "limitPrice", "stopPrice", "tif"],
+      "outcome": "accepted"
+    },
+    {
+      "name": "a limit order without its price is refused on the price",
+      "params": [
+        {
+          "id": "orderType",
+          "type": "enum",
+          "values": ["MARKET", "LIMIT", "STOP"],
+          "required": true
+        },
+        {
+          "id": "limitPrice",
+          "type": "decimal",
+          "required": true,
+          "visibleWhen": "params.orderType == 'LIMIT'"
+        },
+        {
+          "id": "stopPrice",
+          "type": "decimal",
+          "requiredWhen": "params.orderType == 'STOP'",
+          "visibleWhen": "params.orderType != 'MARKET'"
+        },
+        {
+          "id": "tif",
+          "type": "enum",
+          "values": ["DAY", "GTC"],
+          "enabledWhen": "params.orderType != 'MARKET'"
+        }
+      ],
+      "wire": {
+        "orderType": {
+          "t": "enum",
+          "v": "LIMIT"
+        }
+      },
+      "visible": ["orderType", "limitPrice", "stopPrice", "tif"],
+      "required": ["orderType", "limitPrice"],
+      "sent": ["orderType"],
+      "enabled": ["orderType", "limitPrice", "stopPrice", "tif"],
+      "outcome": {
+        "fieldErrors": ["limitPrice"]
+      }
+    },
+    {
+      "name": "a market order hides both prices, and a value sent for one is stripped",
+      "params": [
+        {
+          "id": "orderType",
+          "type": "enum",
+          "values": ["MARKET", "LIMIT", "STOP"],
+          "required": true
+        },
+        {
+          "id": "limitPrice",
+          "type": "decimal",
+          "required": true,
+          "visibleWhen": "params.orderType == 'LIMIT'"
+        },
+        {
+          "id": "stopPrice",
+          "type": "decimal",
+          "requiredWhen": "params.orderType == 'STOP'",
+          "visibleWhen": "params.orderType != 'MARKET'"
+        },
+        {
+          "id": "tif",
+          "type": "enum",
+          "values": ["DAY", "GTC"],
+          "enabledWhen": "params.orderType != 'MARKET'"
+        }
+      ],
+      "wire": {
+        "orderType": {
+          "t": "enum",
+          "v": "MARKET"
+        },
+        "limitPrice": {
+          "t": "decimal",
+          "v": "1.50"
+        },
+        "tif": {
+          "t": "enum",
+          "v": "DAY"
+        }
+      },
+      "visible": ["orderType", "tif"],
+      "required": ["orderType"],
+      "sent": ["orderType", "tif"],
+      "enabled": ["orderType"],
+      "outcome": "accepted",
+      "comment": "A form never sends a hidden value; a form-less sender may. The server strips it before validation, audit and handoff, so the servicer sees one shape."
+    },
+    {
+      "name": "a stop order requires its stop price",
+      "params": [
+        {
+          "id": "orderType",
+          "type": "enum",
+          "values": ["MARKET", "LIMIT", "STOP"],
+          "required": true
+        },
+        {
+          "id": "limitPrice",
+          "type": "decimal",
+          "required": true,
+          "visibleWhen": "params.orderType == 'LIMIT'"
+        },
+        {
+          "id": "stopPrice",
+          "type": "decimal",
+          "requiredWhen": "params.orderType == 'STOP'",
+          "visibleWhen": "params.orderType != 'MARKET'"
+        },
+        {
+          "id": "tif",
+          "type": "enum",
+          "values": ["DAY", "GTC"],
+          "enabledWhen": "params.orderType != 'MARKET'"
+        }
+      ],
+      "wire": {
+        "orderType": {
+          "t": "enum",
+          "v": "STOP"
+        }
+      },
+      "visible": ["orderType", "stopPrice", "tif"],
+      "required": ["orderType", "stopPrice"],
+      "sent": ["orderType"],
+      "enabled": ["orderType", "stopPrice", "tif"],
+      "outcome": {
+        "fieldErrors": ["stopPrice"]
+      }
+    },
+    {
+      "name": "a limit order shows the stop price without requiring it",
+      "params": [
+        {
+          "id": "orderType",
+          "type": "enum",
+          "values": ["MARKET", "LIMIT", "STOP"],
+          "required": true
+        },
+        {
+          "id": "limitPrice",
+          "type": "decimal",
+          "required": true,
+          "visibleWhen": "params.orderType == 'LIMIT'"
+        },
+        {
+          "id": "stopPrice",
+          "type": "decimal",
+          "requiredWhen": "params.orderType == 'STOP'",
+          "visibleWhen": "params.orderType != 'MARKET'"
+        },
+        {
+          "id": "tif",
+          "type": "enum",
+          "values": ["DAY", "GTC"],
+          "enabledWhen": "params.orderType != 'MARKET'"
+        }
+      ],
+      "wire": {
+        "orderType": {
+          "t": "enum",
+          "v": "LIMIT"
+        },
+        "limitPrice": {
+          "t": "decimal",
+          "v": "2"
+        }
+      },
+      "visible": ["orderType", "limitPrice", "stopPrice", "tif"],
+      "required": ["orderType", "limitPrice"],
+      "sent": ["orderType", "limitPrice"],
+      "enabled": ["orderType", "limitPrice", "stopPrice", "tif"],
+      "outcome": "accepted"
+    },
+    {
+      "name": "a hidden param reads as absent to a later rule, whatever the declaration order",
+      "params": [
+        {
+          "id": "t",
+          "type": "string"
+        },
+        {
+          "id": "c",
+          "type": "string",
+          "visibleWhen": "has(params.b)"
+        },
+        {
+          "id": "b",
+          "type": "string",
+          "visibleWhen": "params.t == 'x'"
+        }
+      ],
+      "wire": {
+        "t": {
+          "t": "string",
+          "v": "y"
+        },
+        "b": {
+          "t": "string",
+          "v": "v"
+        },
+        "c": {
+          "t": "string",
+          "v": "w"
+        }
+      },
+      "visible": ["t"],
+      "required": [],
+      "sent": ["t"],
+      "enabled": ["t"],
+      "outcome": "accepted",
+      "comment": "c is declared before b but reads it, so b is decided first; b is hidden (t != 'x'), so has(params.b) is false and c is hidden too. Both values are stripped."
+    },
+    {
+      "name": "the same chain with b visible keeps c",
+      "params": [
+        {
+          "id": "t",
+          "type": "string"
+        },
+        {
+          "id": "c",
+          "type": "string",
+          "visibleWhen": "has(params.b)"
+        },
+        {
+          "id": "b",
+          "type": "string",
+          "visibleWhen": "params.t == 'x'"
+        }
+      ],
+      "wire": {
+        "t": {
+          "t": "string",
+          "v": "x"
+        },
+        "b": {
+          "t": "string",
+          "v": "v"
+        },
+        "c": {
+          "t": "string",
+          "v": "w"
+        }
+      },
+      "visible": ["t", "c", "b"],
+      "required": [],
+      "sent": ["t", "c", "b"],
+      "enabled": ["t", "c", "b"],
+      "outcome": "accepted"
+    },
+    {
+      "name": "a rule's runtime error is false: an absent qty hides the note",
+      "params": [
+        {
+          "id": "qty",
+          "type": "int64"
+        },
+        {
+          "id": "note",
+          "type": "string",
+          "visibleWhen": "params.qty > 10"
+        }
+      ],
+      "wire": {
+        "note": {
+          "t": "string",
+          "v": "hi"
+        }
+      },
+      "visible": ["qty"],
+      "required": [],
+      "sent": [],
+      "enabled": ["qty"],
+      "outcome": "accepted",
+      "comment": "params.qty is absent (undefined), and `undefined > 10` is a type error, so the visibleWhen is false and the note is hidden and stripped."
+    },
+    {
+      "name": "an int64 is read as a number",
+      "params": [
+        {
+          "id": "qty",
+          "type": "int64"
+        },
+        {
+          "id": "note",
+          "type": "string",
+          "visibleWhen": "params.qty > 10"
+        }
+      ],
+      "wire": {
+        "qty": {
+          "t": "int64",
+          "v": "11"
+        },
+        "note": {
+          "t": "string",
+          "v": "hi"
+        }
+      },
+      "visible": ["qty", "note"],
+      "required": [],
+      "sent": ["qty", "note"],
+      "enabled": ["qty", "note"],
+      "outcome": "accepted"
+    },
+    {
+      "name": "every zero is +0: a \"-0\" decimal does not make 1/d negative",
+      "params": [
+        {
+          "id": "d",
+          "type": "decimal"
+        },
+        {
+          "id": "neg",
+          "type": "string",
+          "visibleWhen": "1 / params.d < 0"
+        },
+        {
+          "id": "zero",
+          "type": "string",
+          "visibleWhen": "params.d == 0"
+        }
+      ],
+      "wire": {
+        "d": {
+          "t": "decimal",
+          "v": "-0"
+        },
+        "neg": {
+          "t": "string",
+          "v": "a"
+        },
+        "zero": {
+          "t": "string",
+          "v": "b"
+        }
+      },
+      "visible": ["d", "zero"],
+      "required": [],
+      "sent": ["d", "zero"],
+      "enabled": ["d", "zero"],
+      "outcome": "accepted",
+      "comment": "JS Number(\"-0\") is -0 and BigDecimal(\"-0\").doubleValue() is +0; both sides normalise to +0, so 1/d is Infinity on both."
+    },
+    {
+      "name": "a float64 -0 is +0 too",
+      "params": [
+        {
+          "id": "f",
+          "type": "float64"
+        },
+        {
+          "id": "neg",
+          "type": "string",
+          "visibleWhen": "1 / params.f < 0"
+        }
+      ],
+      "wire": {
+        "f": {
+          "t": "float64",
+          "v": -0.0
+        },
+        "neg": {
+          "t": "string",
+          "v": "a"
+        }
+      },
+      "visible": ["f"],
+      "required": [],
+      "sent": ["f"],
+      "enabled": ["f"],
+      "outcome": "accepted",
+      "comment": "A float64 -0 is -0 on both sides as received; both evaluators read it as +0, so 1/f is Infinity."
+    },
+    {
+      "name": "a timestamp is read in epoch microseconds",
+      "params": [
+        {
+          "id": "at",
+          "type": "timestamp"
+        },
+        {
+          "id": "late",
+          "type": "bool",
+          "requiredWhen": "params.at > 1700000000000000"
+        }
+      ],
+      "wire": {
+        "at": {
+          "t": "timestamp",
+          "v": "1700000000000001"
+        }
+      },
+      "visible": ["at", "late"],
+      "required": ["late"],
+      "sent": ["at"],
+      "enabled": ["at", "late"],
+      "outcome": {
+        "fieldErrors": ["late"]
+      }
+    },
+    {
+      "name": "a list param is read element by element",
+      "params": [
+        {
+          "id": "legs",
+          "type": "list",
+          "items": "string"
+        },
+        {
+          "id": "ratio",
+          "type": "float64",
+          "requiredWhen": "size(params.legs) > 1"
+        }
+      ],
+      "wire": {
+        "legs": {
+          "t": "list",
+          "v": [
+            {
+              "t": "string",
+              "v": "a"
+            },
+            {
+              "t": "string",
+              "v": "b"
+            }
+          ]
+        }
+      },
+      "visible": ["legs", "ratio"],
+      "required": ["ratio"],
+      "sent": ["legs"],
+      "enabled": ["legs", "ratio"],
+      "outcome": {
+        "fieldErrors": ["ratio"]
+      }
+    },
+    {
+      "name": "a float64 satisfies the rule's requirement",
+      "params": [
+        {
+          "id": "legs",
+          "type": "list",
+          "items": "string"
+        },
+        {
+          "id": "ratio",
+          "type": "float64",
+          "requiredWhen": "size(params.legs) > 1"
+        }
+      ],
+      "wire": {
+        "legs": {
+          "t": "list",
+          "v": [
+            {
+              "t": "string",
+              "v": "a"
+            },
+            {
+              "t": "string",
+              "v": "b"
+            }
+          ]
+        },
+        "ratio": {
+          "t": "float64",
+          "v": 0.5
+        }
+      },
+      "visible": ["legs", "ratio"],
+      "required": ["ratio"],
+      "sent": ["legs", "ratio"],
+      "enabled": ["legs", "ratio"],
+      "outcome": "accepted"
+    },
+    {
+      "name": "a rule reading a value past the budget rejects on that value",
+      "params": [
+        {
+          "id": "note",
+          "type": "string"
+        },
+        {
+          "id": "flag",
+          "type": "bool",
+          "visibleWhen": "params.note == 'x'"
+        }
+      ],
+      "wire": {
+        "note": {
+          "t": "string",
+          "v": {
+            "$repeat": ["a", 4097]
+          }
+        },
+        "flag": {
+          "t": "bool",
+          "v": true
+        }
+      },
+      "visible": ["note", "flag"],
+      "required": [],
+      "sent": ["note", "flag"],
+      "enabled": ["note", "flag"],
+      "outcome": {
+        "fieldErrors": ["note"]
+      },
+      "comment": "Never read as false: a false requiredWhen would let an oversized value switch a requirement off (ADR-0055 D3). The error goes on the oversized field."
+    },
+    {
+      "name": "a concatenation past the budget rejects on every param the rule read",
+      "params": [
+        {
+          "id": "a",
+          "type": "string"
+        },
+        {
+          "id": "b",
+          "type": "string"
+        },
+        {
+          "id": "flag",
+          "type": "bool",
+          "visibleWhen": "params.a + params.b == 'x'"
+        }
+      ],
+      "wire": {
+        "a": {
+          "t": "string",
+          "v": {
+            "$repeat": ["a", 2048]
+          }
+        },
+        "b": {
+          "t": "string",
+          "v": {
+            "$repeat": ["b", 2049]
+          }
+        }
+      },
+      "visible": ["a", "b", "flag"],
+      "required": [],
+      "sent": ["a", "b"],
+      "enabled": ["a", "b", "flag"],
+      "outcome": {
+        "fieldErrors": ["a", "b"]
+      }
+    },
+    {
+      "name": "#320: the client skips an unsafe number bound the server enforces",
+      "params": [
+        {
+          "id": "px",
+          "type": "decimal",
+          "maximum": 9007199254740993
+        }
+      ],
+      "wire": {
+        "px": {
+          "t": "decimal",
+          "v": "9007199254740994"
+        }
+      },
+      "visible": ["px"],
+      "required": [],
+      "sent": ["px"],
+      "enabled": ["px"],
+      "outcome": {
+        "client": "accepted",
+        "server": {
+          "fieldErrors": ["px"]
+        }
+      },
+      "comment": "The existing, documented asymmetry (doc 07 \u00a7Commands): rules add none, and this pins it in both directions."
+    },
+    {
+      "name": "the shape gate rejects a nested list before any rule reads it",
+      "params": [
+        {
+          "id": "legs",
+          "type": "list",
+          "items": "string"
+        },
+        {
+          "id": "other",
+          "type": "bool",
+          "visibleWhen": "params.legs == [['x']]"
+        }
+      ],
+      "wire": {
+        "legs": {
+          "t": "list",
+          "v": [
+            {
+              "t": "list",
+              "v": [
+                {
+                  "t": "string",
+                  "v": {
+                    "$repeat": ["a", 4097]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "visible": null,
+      "required": null,
+      "sent": null,
+      "enabled": null,
+      "outcome": {
+        "fieldErrors": ["legs"]
+      },
+      "serverOnly": true,
+      "messages": {
+        "legs": "item 1 must be of type"
+      },
+      "comment": "Ordering-sensitive (ADR-0055 D2): the rule would exhaust its budget on the oversized string, so a gate moved after the rules would report 'too large' instead of the carrier error. The form never builds a nested list, so this is server-only."
+    },
+    {
+      "name": "the shape gate covers a param that would be hidden",
+      "params": [
+        {
+          "id": "orderType",
+          "type": "enum",
+          "values": ["MARKET", "LIMIT", "STOP"],
+          "required": true
+        },
+        {
+          "id": "limitPrice",
+          "type": "decimal",
+          "required": true,
+          "visibleWhen": "params.orderType == 'LIMIT'"
+        },
+        {
+          "id": "stopPrice",
+          "type": "decimal",
+          "requiredWhen": "params.orderType == 'STOP'",
+          "visibleWhen": "params.orderType != 'MARKET'"
+        },
+        {
+          "id": "tif",
+          "type": "enum",
+          "values": ["DAY", "GTC"],
+          "enabledWhen": "params.orderType != 'MARKET'"
+        }
+      ],
+      "wire": {
+        "orderType": {
+          "t": "enum",
+          "v": "MARKET"
+        },
+        "limitPrice": {
+          "t": "string",
+          "v": "abc"
+        }
+      },
+      "visible": null,
+      "required": null,
+      "sent": null,
+      "enabled": null,
+      "outcome": {
+        "fieldErrors": ["limitPrice"]
+      },
+      "serverOnly": true,
+      "messages": {
+        "limitPrice": "must be of type DECIMAL"
+      }
+    },
+    {
+      "name": "a validation reject audits the stripped params",
+      "params": [
+        {
+          "id": "orderType",
+          "type": "enum",
+          "values": ["MARKET", "LIMIT", "STOP"],
+          "required": true
+        },
+        {
+          "id": "limitPrice",
+          "type": "decimal",
+          "required": true,
+          "visibleWhen": "params.orderType == 'LIMIT'"
+        },
+        {
+          "id": "stopPrice",
+          "type": "decimal",
+          "requiredWhen": "params.orderType == 'STOP'",
+          "visibleWhen": "params.orderType != 'MARKET'"
+        },
+        {
+          "id": "tif",
+          "type": "enum",
+          "values": ["DAY", "GTC"],
+          "enabledWhen": "params.orderType != 'MARKET'"
+        }
+      ],
+      "wire": {
+        "orderType": {
+          "t": "enum",
+          "v": "MARKET"
+        },
+        "limitPrice": {
+          "t": "decimal",
+          "v": "1"
+        },
+        "tif": {
+          "t": "enum",
+          "v": "NOPE"
+        }
+      },
+      "visible": ["orderType", "tif"],
+      "required": ["orderType"],
+      "sent": ["orderType", "tif"],
+      "enabled": ["orderType"],
+      "outcome": {
+        "fieldErrors": ["tif"]
+      },
+      "serverOnly": true,
+      "audited": ["orderType", "tif"],
+      "comment": "A hidden value beside an invalid visible one: the reject's audit row holds the frame after the strip."
+    }
+  ]
+}

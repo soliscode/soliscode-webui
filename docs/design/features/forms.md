@@ -45,8 +45,12 @@ commands: [../system/08-protocol.md](../system/08-protocol.md).
   Any server-side validation failure arrives as `COMMAND_REJECT` with `field_errors[]` and is
   rendered exactly like a local error on the named fields (covers rules the client cannot know).
 - T6. Cross-field rules beyond the param schema (e.g. limit price required when type=LIMIT) are
-  expressed in view config as CEL conditions over param values (`visibleWhen`, `requiredWhen`,
-  `enabledWhen`), type-checked at metadata publish.
+  declared on the **command param** (metadataVersion 1.34, ADR-0055 D1) as action expressions over
+  `params.<id>`: `visibleWhen` (hidden: not shown, validated, sent or required; the server strips a
+  value sent for it), `requiredWhen` (required, enforced by the **server** too) and `enabledWhen` (read-only, still sent). Every surface
+  that renders the command applies them; a rule that reads or builds a value longer than 4096 rejects
+  the submission (an evaluation budget, ADR-0055 D3); publish checks that each reads only params of its command and
+  that `visibleWhen` has no cycle (ADR-0055 D2–D4).
 
 ### Command lifecycle UX
 
@@ -54,10 +58,11 @@ commands: [../system/08-protocol.md](../system/08-protocol.md).
   enters **sent** state: submit disabled, inline spinner, fields read-only.
 - T8. `COMMAND_ACK` → **acked** ("accepted, working…") shown within L5 budget.
   `COMMAND_RESULT` → **success** state with result summary; the form resets or closes per view
-  config (`onSuccess: reset | close | keep`).
+  config (`onSuccess: reset | close | keep`, 1.34; `close` closes the panel, ADR-0055 D6).
 - T9. `COMMAND_REJECT` → **rejected**: `field_errors[]` map to inline field messages; the
   top-level reject message shows in the form's status area; fields re-enable for correction.
-  Rejects also log to the notification panel (never toast-only).
+  Rejects also log to the notification panel (never toast-only), as do timeouts, including for a
+  command still in flight when its form unmounts (ADR-0055 D8).
 - T10. `COMMAND_TIMEOUT` (per the command's `timeoutMs`) → **unknown outcome**: explicit warning
   with the command's metadata-supplied guidance string (`unknownOutcomeGuidance`,
   [../system/07-metadata-schema.md](../system/07-metadata-schema.md); risk R12 — no silent retry;
@@ -68,7 +73,8 @@ commands: [../system/08-protocol.md](../system/08-protocol.md).
 ### Form surfaces
 
 - T12. **Standalone form views**: `type: "form"` opens as a Panel (e.g. order entry docked
-  in the layout), with layout config (field order, sections, columns) from the view config.
+  in the layout), with layout config from the view config: `config.layout.sections[]`, each with a
+  `title`, `columns` (1..4) and the `fields` it places, every param exactly once (1.34, ADR-0055 D5).
 - T13. **Embedded forms**: views may embed a form bound to a command (e.g. order-entry strip in a
   watchlist; a dialog raised from a context-menu command). Embedded instances may be pre-filled
   from row context via param mappings (`{"symbol": "row.symbol"}`).
@@ -76,6 +82,10 @@ commands: [../system/08-protocol.md](../system/08-protocol.md).
   `persistDraft: true` (default off; sensitive fields never persist).
 - T15. Keyboard: full tab order, Enter submits when valid (configurable off for trading safety),
   Escape clears focus/cancels dialogs (Q5).
+- T16. **Editing a row**: a form view may declare a `table`, view `params` under the record view's
+  one-row rules, and `config.load` (param ← column). It loads the row once per scope; a later change
+  to a mapped value the user has not matched shows a "changed since it was loaded" notice with Reload,
+  a deleted row disables submit, and a re-scope remounts the form (1.34, ADR-0055 D7).
 
 ## Non-functional notes
 
@@ -88,7 +98,8 @@ commands: [../system/08-protocol.md](../system/08-protocol.md).
 
 Per [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `commands[]` (params with
 types/bounds/required, `timeoutMs`, `requiredRoles`, guidance strings) and form view config
-(layout, param mappings, conditional rules T6, `onSuccess`, `persistDraft`). The same command
+(layout, param mappings, `onSuccess`, `persistDraft`, the row-edit `table`/`params`/`load`); the
+conditional rules (T6) are on the command's params. The same command
 declaration drives server validation, the standalone form, embedded forms, and grid editors.
 
 ## Out of scope

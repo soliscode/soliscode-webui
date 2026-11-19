@@ -120,7 +120,8 @@ lowering are removed at metadataVersion 1.1; `builtin`/`separator` lowering is u
 >   **every `bind` source**. Decisions: **parse-only** — no evaluator is ported, because the server's
 >   obligation is publish-time accept/reject parity, not runtime truth (evaluation stays client-side), so
 >   there is no context, no AST exposed, and the fixture's `value`/`bool` expectations remain
->   client-only. A **parse failure rejects the whole document**, matching the existing publish contract
+>   client-only (amended by ADR-0055 D3: a Java evaluator twin now evaluates command-param rules, and
+>   the fixture's expectations run on both sides). A **parse failure rejects the whole document**, matching the existing publish contract
 >   (any `MetadataError` aborts publish) — the client's per-action drop is defensive runtime behaviour,
 >   not a server partial-publish model. Error **wording and positions are NOT pinned** across languages
 >   (accept/reject parity is the contract, so diagnostics can improve independently); positions are

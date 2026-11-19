@@ -25,11 +25,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code metadata/vectors/expr/expressions.json} the TypeScript {@code vectors.test.ts} runs is read here,
  * pinning the server's publish-time parse-check against the client parser.
  *
- * <p>The contract is <strong>accept/reject parity only</strong>: every case NOT marked
- * {@code parseError} must parse here, and every {@code parseError} case must be rejected. The {@code value}
- * and {@code bool} expectations are client-only — the server never evaluates a guard (evaluation stays
- * client-side per ADR-0019), so there is no evaluator to pin. Error wording/positions are deliberately not
- * pinned, so diagnostics can improve independently on either side.
+ * <p>This runner pins <strong>accept/reject parity</strong>: every case NOT marked {@code parseError} must
+ * parse here, and every {@code parseError} case must be rejected. The {@code value} and {@code bool}
+ * expectations are asserted against the Java evaluator by {@link ExprEvalVectorTest} (ADR-0055 D3), which
+ * the server uses for command-param rules; action guards are still evaluated client-side only. Error
+ * wording/positions are deliberately not pinned, so diagnostics can improve independently on either side.
  */
 class ExprVectorTest {
 

@@ -21,12 +21,39 @@ export class ExprRuntimeError extends Error {
   }
 }
 
+/**
+ * A budgeted evaluation read or built a value past {@link BUDGET_LIMIT} (ADR-0055 D3). Not a type error: a
+ * command-param rule that exhausts its budget REJECTS the submission, so {@link CompiledExpr.bool} rethrows
+ * it rather than reading it as `false`.
+ */
+export class ExprBudgetError extends Error {
+  /** The `root.member` whose oversized value was read, or `null` when a concatenation crossed the limit. */
+  readonly readAs: string | null;
+
+  constructor(message: string, readAs: string | null) {
+    super(message);
+    this.name = 'ExprBudgetError';
+    this.readAs = readAs;
+  }
+}
+
+/** The longest string, and the longest list, a budgeted evaluation may read or build (ADR-0055 D3). */
+export const BUDGET_LIMIT = 4096;
+
+/** How an expression is evaluated. `budget` is the command-param rule mode (ADR-0055 D3). */
+export interface CompileOptions {
+  budget?: boolean;
+}
+
 export interface CompiledExpr {
   /** The original source, for diagnostics. */
   readonly source: string;
   /** Evaluate to the raw resolved value; throws {@link ExprRuntimeError} on a type error. */
   eval(ctx: ExprContext): unknown;
-  /** Evaluate as a guard: a runtime error or a falsey result yields `false`, never throws. */
+  /**
+   * Evaluate as a guard: a runtime error or a falsey result yields `false`. It never throws, except an
+   * {@link ExprBudgetError} in budget mode, which is a rejection rather than a falsey value.
+   */
   bool(ctx: ExprContext): boolean;
 }
 
@@ -98,14 +125,14 @@ function compare(op: string, a: unknown, b: unknown): boolean {
 }
 
 /** Presence of the leaf member/index the AST node names — distinct from a truthiness check on its value. */
-function hasPresence(arg: Node, ctx: ExprContext): boolean {
+function hasPresence(arg: Node, ctx: ExprContext, budget: boolean): boolean {
   if (arg.kind === 'member') {
-    const base = evalNode(arg.object, ctx);
+    const base = evalNode(arg.object, ctx, budget);
     return isRecord(base) && ownHas(base, arg.property);
   }
   if (arg.kind === 'index') {
-    const base = evalNode(arg.object, ctx);
-    const idx = evalNode(arg.index, ctx);
+    const base = evalNode(arg.object, ctx, budget);
+    const idx = evalNode(arg.index, ctx, budget);
     if (Array.isArray(base)) {
       return typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx < base.length;
     }
@@ -117,7 +144,26 @@ function hasPresence(arg: Node, ctx: ExprContext): boolean {
   return false; // the parser guarantees has() args are member/index; belt-and-suspenders
 }
 
-function evalNode(node: Node, ctx: ExprContext): unknown {
+/** Whether a value read in budget mode is past {@link BUDGET_LIMIT}: a long string, or a long list or one holding one. */
+function oversized(value: unknown): boolean {
+  if (typeof value === 'string') {
+    return value.length > BUDGET_LIMIT;
+  }
+  if (Array.isArray(value)) {
+    return value.length > BUDGET_LIMIT || value.some(oversized);
+  }
+  return false;
+}
+
+/** A value read from the context, held to the budget in budget mode. `readAs` names a `root.member` read. */
+function checked(value: unknown, budget: boolean, readAs: string | null): unknown {
+  if (budget && oversized(value)) {
+    throw new ExprBudgetError(`a value exceeds the rule budget of ${String(BUDGET_LIMIT)}`, readAs);
+  }
+  return value;
+}
+
+function evalNode(node: Node, ctx: ExprContext, budget: boolean): unknown {
   switch (node.kind) {
     case 'num':
     case 'str':
@@ -126,49 +172,50 @@ function evalNode(node: Node, ctx: ExprContext): unknown {
     case 'null':
       return null;
     case 'ident':
-      return ownGet(ctx, node.name);
+      return checked(ownGet(ctx, node.name), budget, null);
     case 'list':
-      return node.elements.map((el) => evalNode(el, ctx));
+      return node.elements.map((el) => evalNode(el, ctx, budget));
     case 'member': {
-      const base = evalNode(node.object, ctx);
+      const base = evalNode(node.object, ctx, budget);
       if (!isRecord(base)) {
         throw new ExprRuntimeError(`cannot read "${node.property}" of ${describe(base)}`);
       }
-      return ownGet(base, node.property);
+      const readAs = node.object.kind === 'ident' ? `${node.object.name}.${node.property}` : null;
+      return checked(ownGet(base, node.property), budget, readAs);
     }
     case 'index': {
-      const base = evalNode(node.object, ctx);
-      const idx = evalNode(node.index, ctx);
+      const base = evalNode(node.object, ctx, budget);
+      const idx = evalNode(node.index, ctx, budget);
       if (Array.isArray(base)) {
         // List indexing is by a non-negative integer only; anything else is out of range → undefined.
         return typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 ? base[idx] : undefined;
       }
       if (isRecord(base)) {
-        return ownGet(base, String(idx));
+        return checked(ownGet(base, String(idx)), budget, null);
       }
       throw new ExprRuntimeError(`cannot index ${describe(base)}`);
     }
     case 'call':
-      return evalCall(node.callee, node.args, ctx);
+      return evalCall(node.callee, node.args, ctx, budget);
     case 'unary':
       return node.op === '!'
-        ? !truthy(evalNode(node.operand, ctx))
-        : -asNumber(evalNode(node.operand, ctx), '-');
+        ? !truthy(evalNode(node.operand, ctx, budget))
+        : -asNumber(evalNode(node.operand, ctx, budget), '-');
     case 'binary':
-      return evalBinary(node, ctx);
+      return evalBinary(node, ctx, budget);
   }
 }
 
-function evalCall(callee: string, args: Node[], ctx: ExprContext): unknown {
+function evalCall(callee: string, args: Node[], ctx: ExprContext, budget: boolean): unknown {
   const arg = args[0];
   if (arg === undefined) {
     throw new ExprRuntimeError(`${callee}() missing its argument`);
   }
   if (callee === 'has') {
-    return hasPresence(arg, ctx);
+    return hasPresence(arg, ctx, budget);
   }
   // size(x): length of a string/list, or the key count of an object.
-  const v = evalNode(arg, ctx);
+  const v = evalNode(arg, ctx, budget);
   if (typeof v === 'string' || Array.isArray(v)) {
     return v.length;
   }
@@ -178,16 +225,20 @@ function evalCall(callee: string, args: Node[], ctx: ExprContext): unknown {
   throw new ExprRuntimeError(`size() needs a string, list, or object, got ${describe(v)}`);
 }
 
-function evalBinary(node: { op: string; left: Node; right: Node }, ctx: ExprContext): unknown {
+function evalBinary(
+  node: { op: string; left: Node; right: Node },
+  ctx: ExprContext,
+  budget: boolean
+): unknown {
   // Short-circuit logical operators evaluate the right side only when needed.
   if (node.op === '&&') {
-    return truthy(evalNode(node.left, ctx)) && truthy(evalNode(node.right, ctx));
+    return truthy(evalNode(node.left, ctx, budget)) && truthy(evalNode(node.right, ctx, budget));
   }
   if (node.op === '||') {
-    return truthy(evalNode(node.left, ctx)) || truthy(evalNode(node.right, ctx));
+    return truthy(evalNode(node.left, ctx, budget)) || truthy(evalNode(node.right, ctx, budget));
   }
-  const left = evalNode(node.left, ctx);
-  const right = evalNode(node.right, ctx);
+  const left = evalNode(node.left, ctx, budget);
+  const right = evalNode(node.right, ctx, budget);
   switch (node.op) {
     case '==':
       return equals(left, right);
@@ -202,6 +253,12 @@ function evalBinary(node: { op: string; left: Node; right: Node }, ctx: ExprCont
       return isIn(left, right);
     case '+':
       if (typeof left === 'string' && typeof right === 'string') {
+        if (budget && left.length + right.length > BUDGET_LIMIT) {
+          throw new ExprBudgetError(
+            `a concatenation exceeds ${String(BUDGET_LIMIT)} characters`,
+            null
+          );
+        }
         return left + right;
       }
       return asNumber(left, '+') + asNumber(right, '+');
@@ -232,17 +289,21 @@ function isIn(needle: unknown, haystack: unknown): boolean {
 }
 
 /** Parse + wrap a source string as a reusable {@link CompiledExpr}. Throws `ExprParseError` on a syntax error. */
-export function compile(source: string): CompiledExpr {
+export function compile(source: string, options: CompileOptions = {}): CompiledExpr {
   const ast = parse(source);
+  const budget = options.budget === true;
   return {
     source,
-    eval: (ctx) => evalNode(ast, ctx),
+    eval: (ctx) => evalNode(ast, ctx, budget),
     // A guard NEVER throws: any evaluation failure — a type error, or an unexpected throw from a
     // getter-backed/hostile context — fails closed to `false` rather than crashing the surface.
     bool: (ctx) => {
       try {
-        return truthy(evalNode(ast, ctx));
-      } catch {
+        return truthy(evalNode(ast, ctx, budget));
+      } catch (e) {
+        if (e instanceof ExprBudgetError) {
+          throw e; // a rejection, never a falsey value (ADR-0055 D3)
+        }
         return false;
       }
     },

@@ -62,7 +62,11 @@ export function panelConsumeTypes(panel: PanelModel): ReadonlySet<string> {
   const types = new Set<string>();
   const walk = (node: LayoutNode): void => {
     if (node.kind === 'view') {
-      if (UNWIRED_VIEW_TYPES.has(node.view.type)) {
+      // A form is never wired for linking, except one that edits a row: its `parameter` reaction writes
+      // the scope it loads (ADR-0055 D7), so it consumes like a record view (and emits nothing).
+      const editsRow =
+        node.view.form?.load !== undefined && node.view.form.invalidRowBinding === undefined;
+      if (UNWIRED_VIEW_TYPES.has(node.view.type) && !editsRow) {
         return;
       }
       for (const rule of node.view.linking?.consumes ?? []) {

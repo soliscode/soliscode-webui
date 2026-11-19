@@ -14,7 +14,7 @@ fields. Implements the `form` view type and the grid's cell-editor validation re
 ```ts
 interface CommandFormProps extends PanelHostProps {
   command: CommandDefinition;            // doc 07 "commands" entry (params, timeoutMs, roles)
-  layout?: FormLayoutConfig;             // from form-view config: order, groups, widths
+  layout?: FormLayoutConfig;             // from form-view config: sections, columns (ADR-0055 D5)
   initialValues?: Record<string, unknown>;   // e.g. from selected grid row (multi-view panels)
   onResult?: (payload: unknown) => void;
 }
@@ -33,8 +33,10 @@ interface FieldFactory {
 **Metadata → form generation.** A `CommandDefinition.params[]` array (doc 07) drives generation:
 each param resolves a `FieldFactory` from the registry by `type` (or `ui.widget` hint), producing
 an `AntD Form.Item` with label (`title` or id), rules, and the mapped control. Form-view config
-supplies layout (groups, column spans, order); absent config falls back to declaration order,
-single column. The form is plain React/AntD — forms are low-rate UI, squarely in the
+supplies layout (`sections` with `columns` 1..4, every param placed once, ADR-0055 D5); absent config
+falls back to declaration order, single column. A param's `visibleWhen`/`requiredWhen`/`enabledWhen`
+(on the command, ADR-0055 D1) are evaluated on every change; a form view may also edit one row
+(ADR-0055 D7). The form is plain React/AntD — forms are low-rate UI, squarely in the
 React-owned layer (doc 05).
 
 **Field type mapping (defaults).**

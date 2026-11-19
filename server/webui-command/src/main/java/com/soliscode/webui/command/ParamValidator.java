@@ -102,12 +102,24 @@ public record ParamValidator(String id, @Nullable FieldType type, boolean requir
      *     passes
      */
     public Optional<String> validate(final @Nullable Object value) {
+        return validate(value, required);
+    }
+
+    /**
+     * Validate {@code value} with the requiredness a param rule decided (ADR-0055 D2) in place of the declared
+     * one.
+     *
+     * @param value the bound value of this parameter, or null when absent
+     * @param effectiveRequired whether a value must be present
+     * @return the first error found, or empty if the value passes
+     */
+    public Optional<String> validate(final @Nullable Object value, final boolean effectiveRequired) {
         final ParamValidator element = item;
         if (element != null) {
-            return validateList(value, element);
+            return validateList(value, element, effectiveRequired);
         }
         if (value == null) {
-            return required ? Optional.of("is required") : Optional.empty();
+            return effectiveRequired ? Optional.of("is required") : Optional.empty();
         }
         if (!matchesType(value, Objects.requireNonNull(type, "a scalar param has a type (the constructor)"))) {
             return Optional.of("must be of type " + type);
@@ -137,20 +149,48 @@ public record ParamValidator(String id, @Nullable FieldType type, boolean requir
     }
 
     /** A `list` param (#67): a List whose every element passes {@code item}; a required list needs ≥1. */
-    private Optional<String> validateList(final @Nullable Object value, final ParamValidator element) {
+    private Optional<String> validateList(final @Nullable Object value, final ParamValidator element,
+            final boolean effectiveRequired) {
         if (value == null) {
-            return required ? Optional.of("is required") : Optional.empty();
+            return effectiveRequired ? Optional.of("is required") : Optional.empty();
         }
         if (!(value instanceof final List<?> list)) {
             return Optional.of("must be a list");
         }
-        if (required && list.isEmpty()) {
+        if (effectiveRequired && list.isEmpty()) {
             return Optional.of("is required");
         }
         for (int i = 0; i < list.size(); i++) {
             final Optional<String> elementError = element.validate(list.get(i));
             if (elementError.isPresent()) {
                 return Optional.of("item " + (i + 1) + " " + elementError.get());
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * The shape gate (ADR-0055 D2): whether a PRESENT value has this param's carrier, a scalar of its type or a
+     * flat list of its {@code items} type, before any rule reads it. Requiredness, enums, finiteness and bounds
+     * are {@link #validate}'s.
+     *
+     * @param value the received value, never null
+     * @return the carrier error, or empty when the shape is right
+     */
+    public Optional<String> carrierError(final Object value) {
+        final ParamValidator element = item;
+        if (element == null) {
+            final FieldType scalar = Objects.requireNonNull(type, "a scalar param has a type (the constructor)");
+            return matchesType(value, scalar) ? Optional.empty() : Optional.of("must be of type " + scalar);
+        }
+        if (!(value instanceof final List<?> list)) {
+            return Optional.of("must be a list");
+        }
+        final FieldType itemType = Objects.requireNonNull(element.type, "a list's element is a scalar");
+        for (int i = 0; i < list.size(); i++) {
+            final Object e = list.get(i);
+            if (e == null || !matchesType(e, itemType)) {
+                return Optional.of("item " + (i + 1) + " must be of type " + itemType);
             }
         }
         return Optional.empty();

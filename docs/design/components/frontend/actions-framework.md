@@ -271,11 +271,13 @@ context shape and the `bind` grammar are a doc 07 fold-in obligation, alongside 
 checks.
 
 The server-side **parse-check** is **implemented** (B5b-2): `webui-expr` is a Java port of this parser
-(**parse-only** — evaluation stays client-side), and `MetadataValidator` parse-checks `enabledWhen` /
+(**parse-only** for action guards and binds — their evaluation stays client-side; from 1.34 the server
+also evaluates command-param rules with a Java evaluator twin, ADR-0055 D3), and `MetadataValidator` parse-checks `enabledWhen` /
 `visibleWhen` at every scope plus every `bind` source, so server-valid metadata can no longer silently
 drop an action client-side. Parity is pinned by the shared fixture at `metadata/vectors/expr/`, run by
-both languages; the contract is **accept/reject parity only** — `value`/`bool` expectations stay
-client-only, and error wording is deliberately not pinned. Two client semantics the server mirrors
+both languages; for action guards the contract is **accept/reject parity**, and since ADR-0055 D3 the
+`value`/`bool` expectations run on both sides too (bar a record indexed by a number, client-only); error
+wording is deliberately not pinned. Two client semantics the server mirrors
 exactly: a guard is **trimmed** and a blank one means *absent* (not an error), while a `bind` source
 gets no such path — a blank bind **is** a parse error on both sides.
 

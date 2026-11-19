@@ -14,7 +14,9 @@ import com.soliscode.webui.common.field.FieldMap;
  *
  * @param commandId    the metadata command id to execute
  * @param routeId      a unique id for this invocation (idempotency / correlation)
- * @param params       the bound command parameters (already schema-validated by the host)
+ * @param params       the bound command parameters: every DECLARED parameter here has been validated by the
+ *                     host, and one a param rule hid is not here at all (ADR-0055 D2); an undeclared id
+ *                     passes through unvalidated (#367)
  * @param traceContext trace-propagation headers to carry into the downstream call
  * @param timeout      the deadline after which the host abandons the call (must be positive)
  */

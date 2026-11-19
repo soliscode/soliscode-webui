@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.24",
+  "metadataVersion": "1.34",
   "app": {
     "id": "dev-harness",
     "version": "0.1.0",
@@ -291,6 +291,55 @@
           "required": false,
           "title": "Side",
           "values": ["BUY", "SELL", "SHORT", "COVER"]
+        }
+      ]
+    },
+    {
+      "id": "cmd.amendOrder",
+      "title": "Amend Order",
+      "source": "prices-sim",
+      "timeoutMs": 5000,
+      "unknownOutcomeGuidance": "Check the blotter before amending again — the amend may have been applied.",
+      "params": [
+        {
+          "id": "orderId",
+          "type": "string",
+          "required": true,
+          "title": "Order id"
+        },
+        {
+          "id": "status",
+          "type": "string",
+          "title": "Status",
+          "enabledWhen": "false"
+        },
+        {
+          "id": "qty",
+          "type": "int64",
+          "required": true,
+          "minimum": 1,
+          "title": "Quantity"
+        },
+        {
+          "id": "priceType",
+          "type": "enum",
+          "required": true,
+          "values": ["KEEP", "LIMIT"],
+          "default": "KEEP",
+          "title": "Price"
+        },
+        {
+          "id": "limitPrice",
+          "type": "decimal",
+          "required": true,
+          "title": "Limit price",
+          "visibleWhen": "params.priceType == 'LIMIT'"
+        },
+        {
+          "id": "reason",
+          "type": "string",
+          "title": "Reason",
+          "requiredWhen": "params.qty > 100"
         }
       ]
     }
@@ -770,6 +819,58 @@
             { "ref": "status" }
           ],
           "defaultSort": [{ "column": "time", "dir": "desc" }]
+        }
+      }
+    },
+    {
+      "id": "panel.amend",
+      "title": "Amend Order",
+      "description": "A form that edits one blotter row (ADR-0055 D7): pick an order, amend its quantity or price. Sections, param rules (the limit price shows only for LIMIT; a reason is required above 100), and a notice when the order moves under the form.",
+      "view": {
+        "id": "amend",
+        "type": "form",
+        "command": "cmd.amendOrder",
+        "table": "blotter",
+        "params": {
+          "order": {
+            "scopes": "id",
+            "control": {
+              "kind": "dropdown",
+              "label": "Order",
+              "from": {
+                "table": "blotter",
+                "value": "id",
+                "label": "symbol",
+                "orderBy": {
+                  "column": "time",
+                  "direction": "desc"
+                },
+                "limit": 50
+              }
+            }
+          }
+        },
+        "config": {
+          "load": {
+            "orderId": "id",
+            "status": "status",
+            "qty": "qty"
+          },
+          "onSuccess": "keep",
+          "layout": {
+            "sections": [
+              {
+                "title": "Order",
+                "columns": 2,
+                "fields": ["orderId", "status"]
+              },
+              {
+                "title": "Change",
+                "columns": 2,
+                "fields": ["qty", "priceType", "limitPrice", "reason"]
+              }
+            ]
+          }
         }
       }
     }

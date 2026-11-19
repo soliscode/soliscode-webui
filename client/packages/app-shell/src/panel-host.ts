@@ -6,6 +6,7 @@
  * panel-linking contract (ADR-0016) a view uses to report user selection and receive link-origin
  * selection.
  */
+import type { FormNotice } from '@soliscode/components';
 import type { SettingsAccessor } from '@soliscode/settings';
 
 import type { RefreshResult } from '@soliscode/connection';
@@ -26,6 +27,11 @@ export type ViewAdoptResult = 'adopted' | 'needs-reload';
 export interface MountedView {
   dispose: () => void;
   readopt?: (view: ViewModel) => ViewAdoptResult;
+  /**
+   * The panel was badged for reload: it keeps running this definition, which no longer matches the
+   * current one (O8). A row-editing form then refuses to submit until reloaded (ADR-0055 D9).
+   */
+  stale?: () => void;
   /**
    * Re-read this view's data from its source, now (ADR-0035 slice 4d) — resolving when the answer
    * arrives, so the control that asked can stop on an event rather than a guess.
@@ -77,6 +83,16 @@ export interface PanelHost {
    */
   requestReload(): void;
   /**
+   * Ask the shell to close this whole panel (a form's `onSuccess: close`, ADR-0055 D6). Absent where the
+   * shell cannot close one (a test host); a form then keeps its values.
+   */
+  requestClose?(): void;
+  /**
+   * Raise a notification (a form's reject or timeout, ADR-0055 D8). Absent where there is no notification
+   * panel (a test host).
+   */
+  notify?(notice: FormNotice): void;
+  /**
    * This view's effective settings, bound to `{ appId, panelId, viewId }` (ADR-0028 §5).
    *
    * The seam a mounted view needs to consume a panel-scope setting — before it existed, the only
@@ -112,7 +128,9 @@ export function createPanelHost(
   /** This view's settings accessor, already bound to `{ appId, panelId, viewId }` (ADR-0028 §5). */
   settings: SettingsAccessor,
   /** This view's kept link values (ADR-0050 D4). */
-  linkKept?: KeptPort
+  linkKept?: KeptPort,
+  /** Closing the panel and raising a notification, for a form (ADR-0055 D6/D8). */
+  forms?: { close: () => void; notify: (notice: FormNotice) => void }
 ): PanelHost {
   return {
     initialViewState: viewState.get(viewKey),
@@ -125,5 +143,6 @@ export function createPanelHost(
     settings,
     requestReload: reload,
     ...(linkKept !== undefined ? { linkKept } : {}),
+    ...(forms === undefined ? {} : { requestClose: forms.close, notify: forms.notify }),
   };
 }

@@ -478,6 +478,23 @@ other view type, so it is neither checked nor refused there, and a pack view typ
 named `command` (`metadata/vectors/packs/views.json`). Before #290 both sides read it on every view
 type, and publish refused such an option's value as an unknown command.
 
+**Form view config (1.34, ADR-0055 D5–D7).** Three keys, each refused below 1.34:
+
+- `config.layout`: `{ "sections": [{ "title"?, "columns"? (1..4, default 1), "fields": [param ids] }] }`.
+  Every param of the command is placed exactly once; an unknown key, an unknown or repeated id, or a
+  param left out is refused. Absent: one column, declaration order.
+- `config.onSuccess`: `keep` (default) | `reset` | `close` (closes the panel; refused on a form that is
+  not its panel's only view).
+- **Editing a row**: `table`, view `params` and `config.load` together, or none of them. `table` and
+  `params` follow the record view's one-row rules (§View parameters). `load` maps a param of the
+  command to a column of the table of the same type (an `enum` param may take a `string` column; a
+  `list` param takes none; not checked on a virtual table). `load` maps every key column, and a param
+  loaded from a key column must be `required: true` with no `visibleWhen` or `requiredWhen`. A param loaded from a key column takes the
+  view param's exact value and is read-only. The form loads the row once per scope (and again after its
+  own successful result, following the row until the next edit), shows a notice with Reload when a
+  mapped value it does not match changes, disables submit while the row is deleted, and remounts on a re-scope; a change to `table`/`params`/`load` is a breaking update. `metadata/vectors/view-params/form-views.json` pins the refusals and,
+  in its `client` half, the client's lenient read (ADR-0055 D10).
+
 ### `defaultWorkspace` and `chrome.eventLog` (1.24, ADR-0049)
 
 **`defaultWorkspace`** is what a user's FIRST RUN of the app opens: when their saved workspace for the
@@ -667,8 +684,9 @@ subscription to `<column> = <value>`.
 }
 ```
 
-`params` is an object keyed by param name, valid on a **`record`** view (1.11) and a **`table`** view
-(1.15) and refused on every other view type. A param whose column is a **source param** of the table
+`params` is an object keyed by param name, valid on a **`record`** view (1.11), a **`table`** view
+(1.15) and, with `table` and `config.load`, a **`form`** view that edits one row (1.34, ADR-0055 D7,
+under the record view's rules below), and refused on every other view type. A param whose column is a **source param** of the table
 (1.14, below) travels as a `Subscribe.params` entry, since it says which data exists; any other param
 travels as a filter clause on the same SUBSCRIBE. Either way the join is on the COLUMN, never on the
 name.
@@ -848,6 +866,32 @@ Publish refuses a command the server could not route or validate: its source nee
 `timeoutMs` a positive integer, `params` an array (not a non-empty object) of unique ids, and each param boolean
 `required`/`sensitive`, non-empty string `values` on an enum, and finite, ordered `minimum`/`maximum`
 on a numeric type only (component spec command-router.md §Validation, #313).
+
+**Param rules (1.34, ADR-0055).** A param may declare `visibleWhen`, `requiredWhen` and `enabledWhen`,
+each an action expression that reads only `params.<id>` of the same command:
+
+```json
+{ "id": "limitPrice", "type": "decimal", "required": true, "visibleWhen": "params.orderType == 'LIMIT'" }
+```
+
+A hidden param is not shown, validated, sent or required (`required` means *required while visible*),
+and the server **strips** a value sent for it during param validation. The order is: the
+unknown-command, rate-limit and role checks (which audit as before); a **shape gate** that rejects any
+present declared param whose carrier is not its declared one (a flat list for a `list` param), would-be
+hidden ones included, auditing the params as received (redacted); the rules, where an exhausted budget
+also rejects with the params as received; then the strip. Every reject after the strip, the submission
+audit and the handoff see the stripped params; `requiredWhen` true
+makes it required and the **server enforces it**; `enabledWhen` false makes it
+read-only and it is still sent. A rule reads each param's wire value (int64, timestamp in epoch
+microseconds and decimal as numbers); an absent param is an absent key (`has(params.x)`); a hidden one
+reads as absent; a runtime error is false. A rule reading a string longer than 4096 UTF-16 units (or
+a list longer than 4096), or building one, **rejects** the submission with *"is too large to evaluate a
+rule"* on that field: a rule over a free-text param rejects every value past that length. Publish refuses a rule below 1.34, a non-string or
+unparseable one, any read but `params.<a param of this command>`, `required: true` with `requiredWhen`,
+and a cycle among `visibleWhen` dependencies. A blank rule is absent. Publish also refuses a rule naming `params.__proto__`,
+`params.constructor` or `params.prototype`. Publish does not require a `requiredWhen` param to be bound
+at a toggle, dropdown or pack mapping; the server's check at send is authoritative. Pinned by
+`metadata/vectors/command-rules/` and the two-sided `metadata/vectors/expr/`.
 
 **A bound's exact form (#320).** On an `int64` or `decimal` param (or a `list` of either), `minimum` and
 `maximum` may be a JSON number or a **string** holding the exact value: `"9007199254740993"`,
@@ -1427,7 +1471,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently **1.33** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  currently **1.34** (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
   #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135; 1.7 the chart
   x-axis `range` and 1.8 its selectable `ranges` #137; 1.9 the action pin model, required
   `menuLocation` with `menuGroup`/`menuOrder`, the retirement of `primary` and of
@@ -1440,7 +1484,7 @@ theme whose name or value breaks the rule above is rejected, naming the token
   ADR-0035, #184; **1.18** a source table's `sourceOptions`, #217; **1.19** a view column's
   `searchable` must name a TEXT column, #223; **1.20** a view column's `hidden` — ADR-0042, #230;
   **1.21** a `literal` table param's `value` — ADR-0035 §6, #187; **1.22** panel-pack view types, `bind` and
-  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323; **1.27** a hierarchy table view may not be scoped by params, #324; **1.28** a hierarchy's `parentKey` must name a column of its source table, #325; **1.29** a command's `refreshes`, #316; **1.30** the `scatter` and `histogram` chart types, stacked series and a second y axis, #280; **1.31** the `heatmap` chart type, #126; **1.32** the `kpi` view type — ADR-0052, #278; **1.33** the `markdown` view type — features/markdown-panel.md, #279 — each extends ADR-0015): the server
+  `settingDefaults` — ADR-0045, #273; **1.23** a pack view's `commands` — ADR-0048, #299; **1.24** `defaultWorkspace` and `chrome.eventLog` — ADR-0049, #282; **1.25** a consume rule's `onUnlink` — ADR-0050, #314; **1.26** a table view's param `control` is checked at publish, #323; **1.27** a hierarchy table view may not be scoped by params, #324; **1.28** a hierarchy's `parentKey` must name a column of its source table, #325; **1.29** a command's `refreshes`, #316; **1.30** the `scatter` and `histogram` chart types, stacked series and a second y axis, #280; **1.31** the `heatmap` chart type, #126; **1.32** the `kpi` view type — ADR-0052, #278; **1.33** the `markdown` view type — features/markdown-panel.md, #279; **1.34** command-param `visibleWhen`/`requiredWhen`/`enabledWhen`, form `layout` and `onSuccess`, and a form that edits a row — ADR-0055, #281 — each extends ADR-0015): the server
   validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation
