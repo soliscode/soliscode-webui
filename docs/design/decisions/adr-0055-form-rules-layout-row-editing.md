@@ -1,7 +1,7 @@
 # ADR-0055 — Forms: rules on command params the server enforces, sections, `onSuccess`, editing a row
 
 **Status**: Proposed (#281), 2026-11-19. Design gate: stand-in round 1 CHANGES REQUESTED (1 Blocker,
-5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised; stand-in round 5 ALL CLEAR; Codex round 3 CHANGES REQUESTED (2 Major, 1 Minor), revised; stand-in round 6 CHANGES REQUESTED (1 Major: the window is not dev-only), round 7 and 8 CHANGES REQUESTED on a client-side hold (D11), which was then withdrawn in favour of #366 (product owner).
+5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised; stand-in round 5 ALL CLEAR; Codex round 3 CHANGES REQUESTED (2 Major, 1 Minor), revised; stand-in round 6 CHANGES REQUESTED (1 Major: the window is not dev-only), round 7 and 8 CHANGES REQUESTED on a client-side hold (D11), which was then withdrawn in favour of #366 (product owner); round 9 ALL CLEAR; Codex round 4 CHANGES REQUESTED (1 Major on a test's ordering, 1 Minor on doc 07), fixed without a re-run (not substantive).
 **Issue**: [#281](https://gitlab.com/soliscode/soliscode-webui/-/issues/281) (doc 16 §Forms)
 **Feature spec**: [features/forms.md](../features/forms.md) (T6, T8, T9, T12, T16)
 
@@ -124,9 +124,11 @@ decodes them recursively). A param that fails rejects the frame with the validat
 received (redacted), like an exhaustion. This holds for a param that would be hidden too: the gate
 runs before visibility is known, and a hidden value of the wrong carrier is a malformed frame, not a
 value to strip. The form never sends one, so the client has no twin. With the gate, every value a rule
-reads is a scalar or a flat list of scalars, which is what D3's bound assumes; a regression case in the
-Java router test (server-only by construction) feeds a nested list into an equality rule and asserts
-the rejection and no handoff.
+reads is a scalar or a flat list of scalars, which is what D3's bound assumes. The regression case in
+the Java router test (server-only by construction) is ordering-sensitive: a nested list in a visible
+param, read by an earlier rule that would exhaust the budget and by an equality rule, must reject
+with the **carrier** error (*"must be a list"* / *"must be of type …"*), not the exhaustion or an item
+error, and with no handoff; moving the gate after rule evaluation turns it red (the mutation is run).
 
 Visibility is evaluated first, in **dependency order**: a param's `visibleWhen` sees only params
 already decided, and a **hidden param reads as absent** to every later rule. Publish refuses a cycle

@@ -875,9 +875,12 @@ each an action expression that reads only `params.<id>` of the same command:
 ```
 
 A hidden param is not shown, validated, sent or required (`required` means *required while visible*),
-and the server **strips** a value sent for it as the first step of param validation (after the
-unknown-command, rate-limit and role checks, which audit as before), so the validation reject, the
-submission audit and the handoff all see the stripped params; `requiredWhen` true
+and the server **strips** a value sent for it during param validation. The order is: the
+unknown-command, rate-limit and role checks (which audit as before); a **shape gate** that rejects any
+present declared param whose carrier is not its declared one (a flat list for a `list` param), would-be
+hidden ones included, auditing the params as received (redacted); the rules, where an exhausted budget
+also rejects with the params as received; then the strip. Every reject after the strip, the submission
+audit and the handoff see the stripped params; `requiredWhen` true
 makes it required and the **server enforces it**; `enabledWhen` false makes it
 read-only and it is still sent. A rule reads each param's wire value (int64, timestamp in epoch
 microseconds and decimal as numbers); an absent param is an absent key (`has(params.x)`); a hidden one
