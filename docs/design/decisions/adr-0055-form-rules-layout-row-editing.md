@@ -1,7 +1,7 @@
 # ADR-0055 — Forms: rules on command params the server enforces, sections, `onSuccess`, editing a row
 
 **Status**: Proposed (#281), 2026-11-19. Design gate: stand-in round 1 CHANGES REQUESTED (1 Blocker,
-5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised; stand-in round 5 ALL CLEAR; Codex round 3 CHANGES REQUESTED (2 Major, 1 Minor), revised.
+5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised; stand-in round 5 ALL CLEAR; Codex round 3 CHANGES REQUESTED (2 Major, 1 Minor), revised; stand-in round 6 CHANGES REQUESTED (1 Major: the window is not dev-only), revised.
 **Issue**: [#281](https://gitlab.com/soliscode/soliscode-webui/-/issues/281) (doc 16 §Forms)
 **Feature spec**: [features/forms.md](../features/forms.md) (T6, T8, T9, T12, T16)
 
@@ -124,8 +124,9 @@ decodes them recursively). A param that fails rejects the frame with the validat
 received (redacted), like an exhaustion. This holds for a param that would be hidden too: the gate
 runs before visibility is known, and a hidden value of the wrong carrier is a malformed frame, not a
 value to strip. The form never sends one, so the client has no twin. With the gate, every value a rule
-reads is a scalar or a flat list of scalars, which is what D3's bound assumes; a regression case feeds a
-nested list into an equality rule and asserts the rejection and no handoff.
+reads is a scalar or a flat list of scalars, which is what D3's bound assumes; a regression case in the
+Java router test (server-only by construction) feeds a nested list into an equality rule and asserts
+the rejection and no handoff.
 
 Visibility is evaluated first, in **dependency order**: a param's `visibleWhen` sees only params
 already decided, and a **hidden param reads as absent** to every later rule. Publish refuses a cycle
@@ -297,16 +298,22 @@ of the update an old form's frame could reach the servicer without it. A command
 therefore documented as one whose servicer refuses a frame with no identity, as any servicer must
 refuse a request naming no target.
 
-**Out of scope: a command whose meaning changes under a connected client.** A republish can keep a
-command id and a required identity param (`id: int64`) while rebinding the edit form's `load` to another
-column (`orderId` → `replacementOrderId`); a form on the old binding then sends a valid `id` that means
-another row, and nothing in a COMMAND frame says which document it was built from (`command.proto`).
-This is not specific to edit forms: an action whose `bind` changes meaning, or a toggle, has the same
-window, and the cure is the same for all of them, a metadata revision carried on COMMAND and checked by
-the router, which is a protocol change of its own (a follow-up issue). Today the window exists only in
-development: metadata activates at boot (`MetadataService`), and the hot-swap path is
-`DevMetadataController`, `@Profile("dev & !demo & !demo-system")` (doc 07 §Commands, rollout note). D9
-closes it on the client once the update arrives.
+**A command whose meaning changes under a connected client.** A republish can keep a command id and a
+required identity param (`id: int64`) while rebinding the edit form's `load` to another column
+(`orderId` → `replacementOrderId`); a form on the old binding then sends a valid `id` that means another
+row, and nothing in a COMMAND frame says which document it was built from (`command.proto`). The window
+is not specific to edit forms (an action whose `bind` changes meaning has it too), and it is **not
+dev-only**: metadata activates at boot, so every deploy that changes the document restarts the server,
+and every connected client reconnects with its old model still mounted. The worker is `ready` on
+WELCOME before any metadata is fetched (`worker-core.ts:970`, RESUMED :999), and the shell's
+reconnect `refresh()` is a `getMetadata()` round trip plus an interpret pass (`app-shell.tsx:6018-6080`),
+so for that long a click sends a frame built on the old document. D11 closes that window for every
+surface, client-side. What remains is the dev-only push path (`DevMetadataController`,
+`@Profile("dev & !demo & !demo-system")`), between the server's activation and the push reaching the
+client. The full cure for both, a metadata revision on COMMAND checked by the router as `ActionParamsGet`
+already does (`metadata_version`/`metadata_etag`, `command.proto:66-70`, refused as
+`ACTION_PARAMS_STALE_METADATA`, `ActionParamsRules.java:167-176`), is an additive protocol change and a
+follow-up issue.
 Pinned by `metadata/vectors/view-params/`.
 
 **Loading.** States are the record view's (unset, loading, not-found, refused), then the form; params
@@ -394,6 +401,19 @@ The client's read is lenient, pinned in `metadata/vectors/panels/` with the rest
   (*"This form's row binding is invalid"*), never an empty amend form;
 - a rule that does not parse is false (hidden, not required, read-only) and logs a warning. The server
   would have refused its compile.
+
+### D11. No command is sent on an old model after a reconnect
+
+From a `connected` status that follows a `disconnected` one, and from a metadata-update push, until
+that refresh's model is **adopted**, the shell holds every command submission: `CommandTracker`
+refuses `submit` with a local reject (code `METADATA_REFRESHING`, *"The application is reloading its
+definition; try again."*), which no frame carries. It refuses rather than queues, because a queued
+submission was built on the old model and would be sent on the new one (R12: commands never queue).
+The hold covers every surface, since they all submit through the one tracker (fact 1). It lifts only
+on adoption: a refresh superseded by a newer one leaves the hold to the newer one, and a refresh that
+fails keeps it, with a notification asking the user to reload, since a model that could not be
+re-adopted is exactly the one that may disagree with the server. A regression case reconnects, submits
+before the refresh resolves, and asserts that no COMMAND frame is sent and the caller sees the reject.
 
 ## Consequences
 
