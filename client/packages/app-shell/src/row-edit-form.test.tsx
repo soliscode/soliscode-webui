@@ -365,6 +365,35 @@ describe('RowEditSession (D7)', () => {
     expect(screen.getByRole('button', { name: 'Amend' })).toBeEnabled();
   });
 
+  it('follows a patch delivered in place to the same row object after its own success', async () => {
+    const { show, tracker } = setup();
+    const r = row(5);
+    show(frame('found', r));
+    fireEvent.click(screen.getByRole('button', { name: 'Amend' }));
+    await waitFor(() => {
+      expect(tracker.submits).toHaveLength(1);
+    });
+    act(() => {
+      tracker.emit({ phase: 'result', payload: {} });
+    });
+    r.fields['qty'] = 9; // PanelStore.apply patches the stored row object in place
+    show(frame('found', r));
+    await waitFor(() => {
+      expect(qtyInput().value).toBe('9');
+    });
+    expect(screen.queryByText('This row has changed since it was loaded.')).toBeNull();
+  });
+
+  it('keeps the edits but blocks submit while the row is unconfirmed (loading after a gap)', () => {
+    const { show } = setup();
+    show(frame('found', row(5)));
+    fireEvent.change(qtyInput(), { target: { value: '6' } });
+    show(frame('loading', undefined));
+    expect(qtyInput().value).toBe('6');
+    expect(screen.getByText('Waiting for the row…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Amend' })).toBeDisabled();
+  });
+
   it('disables submit while the row is deleted', () => {
     const { show } = setup();
     show(frame('found', row(5)));

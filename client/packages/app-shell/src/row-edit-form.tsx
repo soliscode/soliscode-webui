@@ -179,6 +179,15 @@ interface Identity {
   readonly underivable: readonly string[];
 }
 
+/** A wire record as a comparable string (a bigint keeps its digits): what changed is a value question. */
+function signature(wire: Wire): string {
+  return JSON.stringify(
+    Object.entries(wire)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => [k, v.t, typeof v.v === 'bigint' ? `${v.v.toString()}n` : v.v])
+  );
+}
+
 /** The identity params (D7): each loaded from a key column, valued from the scope, read-only. */
 function identityOf(
   view: ViewModel,
@@ -237,7 +246,9 @@ export function RowEditSession({
   const [inFlight, setInFlight] = useState(false);
   const [follow, setFollow] = useState(false);
   const [done, setDone] = useState(false);
-  const [seenRow, setSeenRow] = useState<PanelRow | undefined>(undefined);
+  // What the row said when last seen, as a value: the store patches a row object IN PLACE
+  // (PanelStore.apply), so an identity check would miss a delta to the same row.
+  const [seenRow, setSeenRow] = useState<string | undefined>(undefined);
   // What the result's re-baseline reads: the row and the form AS OF THE RESULT, not as of the render the
   // submit closed over (a result arrives renders later).
   const latest = useRef({ current, formWire });
@@ -262,8 +273,9 @@ export function RowEditSession({
 
   // The first row of this scope loads the form (once); after the form's own success, a row change
   // reloads it while nothing has been edited. Decided during render, the derived-state pattern.
-  if (frame.row !== seenRow) {
-    setSeenRow(frame.row);
+  const rowNow = current === undefined ? undefined : signature(current.wire);
+  if (rowNow !== seenRow) {
+    setSeenRow(rowNow);
     // Never while a command is in flight: a remount would hand the command off and show a form that is
     // not in flight, which could be submitted again.
     if (current !== undefined && (baseline === undefined || (follow && edits === 0 && !inFlight))) {
@@ -426,7 +438,11 @@ export function RowEditSession({
             ? { blocked: 'This row no longer exists.' }
             : frame.state === 'refused'
               ? { blocked: `This row is no longer available: ${frame.refusal}` }
-              : {})}
+              : frame.row === undefined
+                ? // e.g. a gap recovery re-resolving to loading: keep the edits, send nothing until the
+                  // current subscription confirms the row exists (D7)
+                  { blocked: 'Waiting for the row…' }
+                : {})}
       banner={notices}
     />
   );
