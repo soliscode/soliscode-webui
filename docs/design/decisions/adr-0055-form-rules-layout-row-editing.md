@@ -162,7 +162,7 @@ marked client-only. Publish also refuses a rule reading `params.__proto__`, `par
 `params.prototype` (D4), so a param so named cannot carry a rule that each side reads differently.
 Recursion depth is bounded by the tree's depth, which is at most the source length (2000): the parser's
 depth counter bounds nested groups, lists and operator levels, but a unary chain (`!!!…`) recurses
-outside it. Both evaluators recurse on that depth; a 1999-deep `!` chain is a shared vector that both
+outside it. Both evaluators recurse on that depth; a 1996-deep `!` chain (`!…!true`, exactly 2000 characters; measured to parse and evaluate in TS) is a shared vector that both
 evaluate (JS's and the JVM's default stacks hold it with margin). Evaluation is linear in a list
 param's length.
 
