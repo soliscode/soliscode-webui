@@ -425,6 +425,17 @@ describe('CommandForm held values, read-only fields and a blocked submit (ADR-00
     expect(tracker.submits).toHaveLength(0);
   });
 
+  it('renders a timestamp list prefilled in epoch millis', () => {
+    const dates: CommandDefinition = {
+      id: 'cmd.d',
+      title: 'Go',
+      timeoutMs: 1000,
+      params: [{ id: 'when', type: 'list', items: 'timestamp', title: 'When' }],
+    };
+    mount(dates, { initialValues: { when: [86_400_000] } });
+    expect(document.querySelectorAll('[data-command-list="when"] input')).toHaveLength(1);
+  });
+
   it('makes a read-only field uneditable, and a blocked form unsubmittable', () => {
     mount(AT, {
       readOnly: new Set(['id']),

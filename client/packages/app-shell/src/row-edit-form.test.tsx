@@ -353,7 +353,10 @@ describe('RowEditSession (D7)', () => {
     const tracker = new FakeTracker();
     render(
       <RowEditSession
-        frame={{ ...frame('found', row(5)), scope: { orderId: ' +42 ' } }}
+        frame={{
+          ...frame('found', { key: '42', index: 0, fields: { orderId: 42, qty: 5 } } as PanelRow),
+          scope: { orderId: ' +42 ' },
+        }}
         view={VIEW}
         command={command}
         tracker={tracker as unknown as CommandTracker}
@@ -392,6 +395,75 @@ describe('RowEditSession (D7)', () => {
     expect(qtyInput().value).toBe('6');
     expect(screen.getByText('Waiting for the row…')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Amend' })).toBeDisabled();
+  });
+
+  it('blocks submit when a key cell is not of its param type (a virtual table publish could not check)', () => {
+    const command: CommandDefinition = {
+      ...COMMAND,
+      params: [
+        { id: 'orderId', type: 'int64', required: true, title: 'Order' },
+        ...COMMAND.params.slice(1),
+      ],
+    };
+    const tracker = new FakeTracker();
+    render(
+      <RowEditSession
+        frame={{
+          ...frame('found', {
+            key: '001',
+            index: 0,
+            fields: { orderId: '001', qty: 5 },
+          } as PanelRow),
+          scope: { orderId: '001' },
+        }}
+        view={VIEW}
+        command={command}
+        tracker={tracker as unknown as CommandTracker}
+        host={undefined}
+        stale={false}
+      />
+    );
+    expect(
+      screen.getByText("This form's key does not match its row's (orderId).")
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Amend' })).toBeDisabled();
+  });
+
+  it('keeps a hidden draft an unmapped field held, across a success under keep', async () => {
+    const command: CommandDefinition = {
+      ...COMMAND,
+      params: [
+        ...COMMAND.params,
+        { id: 'showNote', type: 'bool', title: 'Show note' },
+        { id: 'note', type: 'int64', title: 'Note', visibleWhen: 'params.showNote', minimum: 10 },
+      ],
+    };
+    const tracker = new FakeTracker();
+    render(
+      <RowEditSession
+        frame={frame('found', row(5))}
+        view={VIEW}
+        command={command}
+        tracker={tracker as unknown as CommandTracker}
+        host={undefined}
+        stale={false}
+      />
+    );
+    fireEvent.click(screen.getByLabelText('Show note'));
+    fireEvent.change(await screen.findByLabelText('Note'), { target: { value: '3' } }); // invalid (min 10)
+    fireEvent.click(screen.getByLabelText('Show note')); // hide it: the draft is not on the wire
+    fireEvent.click(screen.getByRole('button', { name: 'Amend' }));
+    await waitFor(() => {
+      expect(tracker.submits).toHaveLength(1);
+    });
+    act(() => {
+      tracker.emit({ phase: 'result', payload: {} });
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Done.')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByLabelText('Show note'));
+    expect(screen.getByLabelText<HTMLInputElement>('Note').value).toBe('3');
   });
 
   it('disables submit while the row is deleted', () => {

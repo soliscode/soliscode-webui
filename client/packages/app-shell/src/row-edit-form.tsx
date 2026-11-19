@@ -141,14 +141,26 @@ function rowWire(
   command: CommandDefinition,
   row: PanelRow,
   identity: Identity
-): { wire: Record<string, CommandValue>; tooLarge: string[]; cleared: string[] } {
+): {
+  wire: Record<string, CommandValue>;
+  tooLarge: string[];
+  cleared: string[];
+  keyMismatch: string[];
+} {
   const types = new Map(command.params.map((p) => [p.id, p.type]));
   const wire: Record<string, CommandValue> = { ...identity.wire };
   const tooLarge: string[] = [];
   const cleared: string[] = [];
+  const keyMismatch: string[] = [];
   for (const [param, column] of Object.entries(view.form?.load ?? {})) {
     if (identity.params.has(param)) {
-      continue; // the identity comes from the scope (exact), never the cell, even when it cannot
+      // The identity comes from the scope (exact), never the cell. But the CELL says what type the key
+      // really is: on a virtual table publish could not check it, and a string key "001" read as an int64
+      // param would send 1, naming another row. A key whose cell is not the param's type blocks submit.
+      if ('mismatch' in cellToWire(types.get(param) ?? '', row.fields[column])) {
+        keyMismatch.push(param);
+      }
+      continue;
     }
     const loaded = cellToWire(types.get(param) ?? '', row.fields[column]);
     if ('value' in loaded) {
@@ -166,7 +178,7 @@ function rowWire(
       }
     }
   }
-  return { wire, tooLarge, cleared };
+  return { wire, tooLarge, cleared, keyMismatch };
 }
 
 /** The row's identity (D7): every param loaded from a key column, and their values from the scope. */
@@ -236,12 +248,15 @@ export function RowEditSession({
     wire: Record<string, CommandValue>;
     tooLarge: string[];
     cleared: string[];
-    /** Unmapped fields the user cleared before a success under keep: they stay empty across follow reloads. */
-    emptied: readonly string[];
-    unmapped: Record<string, CommandValue>;
+    /**
+     * Unmapped fields carried across a remount under keep, as the CONTROLS' values (drafts included: an
+     * invalid value is not on the wire, and a cleared one is a key holding undefined), never as wire values.
+     */
+    unmapped: Readonly<Record<string, unknown>>;
     key: number;
   }>();
   const [formWire, setFormWire] = useState<Wire>({});
+  const [formValues, setFormValues] = useState<Readonly<Record<string, unknown>>>({});
   const [edits, setEdits] = useState(0);
   const [inFlight, setInFlight] = useState(false);
   const [follow, setFollow] = useState(false);
@@ -251,19 +266,19 @@ export function RowEditSession({
   const [seenRow, setSeenRow] = useState<string | undefined>(undefined);
   // What the result's re-baseline reads: the row and the form AS OF THE RESULT, not as of the render the
   // submit closed over (a result arrives renders later).
-  const latest = useRef({ current, formWire });
+  const latest = useRef({ current, formWire, formValues });
   useEffect(() => {
-    latest.current = { current, formWire };
+    latest.current = { current, formWire, formValues };
   });
 
   const load = (
     from: { wire: Record<string, CommandValue>; tooLarge: string[]; cleared: string[] },
-    unmapped: Record<string, CommandValue>,
-    emptied: readonly string[] = []
+    unmapped: Readonly<Record<string, unknown>>
   ): void => {
     setBaseline((prev) => ({
-      ...from,
-      emptied,
+      wire: from.wire,
+      tooLarge: from.tooLarge,
+      cleared: from.cleared,
       unmapped,
       key: (prev?.key ?? 0) + 1,
     }));
@@ -279,16 +294,13 @@ export function RowEditSession({
     // Never while a command is in flight: a remount would hand the command off and show a form that is
     // not in flight, which could be submitted again.
     if (current !== undefined && (baseline === undefined || (follow && edits === 0 && !inFlight))) {
-      load(current, baseline?.unmapped ?? {}, baseline?.emptied ?? []);
+      load(current, baseline?.unmapped ?? {});
     }
   }
 
   // Stable per loaded baseline: the form re-decides its rules whenever `held` changes identity, and a new
   // object every render would loop through `onWire` back into this component.
-  const held = useMemo(
-    () => (baseline === undefined ? undefined : { ...baseline.wire, ...baseline.unmapped }),
-    [baseline]
-  );
+  const held = useMemo(() => (baseline === undefined ? undefined : baseline.wire), [baseline]);
   const initialValues = useMemo(
     () =>
       held === undefined
@@ -300,12 +312,13 @@ export function RowEditSession({
               [
                 ...(baseline?.tooLarge ?? []),
                 ...(baseline?.cleared ?? []),
-                ...(baseline?.emptied ?? []),
                 // an underivable key shows empty, never a default that is not the row's id
                 ...identity.underivable,
               ].map((p) => [p, undefined])
             ),
             ...Object.fromEntries(Object.entries(held).map(([p, v]) => [p, fromCommandValue(v)])),
+            // the drafts carried under keep, as the user left them
+            ...baseline?.unmapped,
           },
     [held, baseline, identity]
   );
@@ -328,8 +341,8 @@ export function RowEditSession({
     );
   const deleted = frame.state === 'not-found';
 
-  const unmappedOf = (wire: Wire): Record<string, CommandValue> =>
-    Object.fromEntries(Object.entries(wire).filter(([p]) => !mapped.includes(p)));
+  const unmappedOf = (values: Readonly<Record<string, unknown>>): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(values).filter(([p]) => !mapped.includes(p)));
 
   const reload = (): void => {
     if (current !== undefined) {
@@ -413,17 +426,14 @@ export function RowEditSession({
             tooLarge: baseline.tooLarge,
             cleared: baseline.cleared,
           },
-          keep ? unmappedOf(asOfResult.formWire) : {},
-          // Under keep, an unmapped field the user cleared stays empty, never back at its default.
-          keep
-            ? command.params
-                .map((p) => p.id)
-                .filter((p) => !mapped.includes(p) && asOfResult.formWire[p] === undefined)
-            : []
+          // Under keep, the unmapped controls as the user left them: a draft, a cleared field (a key
+          // holding undefined, so never back at its default) and a value hidden by a rule alike.
+          keep ? unmappedOf(asOfResult.formValues) : {}
         );
       }}
-      onWire={(wire, edited) => {
+      onWire={(wire, edited, values) => {
         setFormWire(wire);
+        setFormValues(values);
         setEdits(edited.size);
         if (edited.size > 0) {
           setFollow(false); // the follow window ends at the first edit after a success
@@ -434,15 +444,19 @@ export function RowEditSession({
         ? { blocked: 'This form changed; reload it to submit.' }
         : identity.underivable.length > 0
           ? { blocked: `This form cannot name its row (${identity.underivable.join(', ')}).` }
-          : deleted
-            ? { blocked: 'This row no longer exists.' }
-            : frame.state === 'refused'
-              ? { blocked: `This row is no longer available: ${frame.refusal}` }
-              : frame.row === undefined
-                ? // e.g. a gap recovery re-resolving to loading: keep the edits, send nothing until the
-                  // current subscription confirms the row exists (D7)
-                  { blocked: 'Waiting for the row…' }
-                : {})}
+          : (current?.keyMismatch.length ?? 0) > 0
+            ? {
+                blocked: `This form's key does not match its row's (${current?.keyMismatch.join(', ') ?? ''}).`,
+              }
+            : deleted
+              ? { blocked: 'This row no longer exists.' }
+              : frame.state === 'refused'
+                ? { blocked: `This row is no longer available: ${frame.refusal}` }
+                : frame.row === undefined
+                  ? // e.g. a gap recovery re-resolving to loading: keep the edits, send nothing until the
+                    // current subscription confirms the row exists (D7)
+                    { blocked: 'Waiting for the row…' }
+                  : {})}
       banner={notices}
     />
   );

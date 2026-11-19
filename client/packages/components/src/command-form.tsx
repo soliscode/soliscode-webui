@@ -105,7 +105,12 @@ export interface CommandFormProps {
   /** Shown above the submit button (a row-edit form's notices). */
   banner?: React.ReactNode;
   /** Every change of the values the form would send, and which fields the user has edited. */
-  onWire?: (wire: Record<string, CommandValue>, edited: ReadonlySet<string>) => void;
+  onWire?: (
+    wire: Record<string, CommandValue>,
+    edited: ReadonlySet<string>,
+    /** The controls' own values (the whole store), which a host can carry across a remount as drafts. */
+    values: Readonly<Record<string, unknown>>
+  ) => void;
 }
 
 /** Convert an AntD form value to the value the field contract validates/serializes. A `list` recurses per
@@ -213,6 +218,7 @@ function ListField({
                   name={entry.name}
                   noStyle
                   valuePropName={itemDeclaration.type === 'bool' ? 'checked' : 'value'}
+                  {...(itemDeclaration.type === 'timestamp' ? { getValueProps: pickerValue } : {})}
                   rules={[
                     {
                       validator: (_rule, value: unknown) => {
@@ -467,7 +473,7 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
     onWireRef.current = onWire;
   });
   useEffect(() => {
-    onWireRef.current?.(decided.wire, edited);
+    onWireRef.current?.(decided.wire, edited, form.getFieldsValue(true) as Record<string, unknown>);
   }, [decided, edited]);
 
   // Each field's contract with the requiredness the rules decided (a declared `required` means "while visible").
