@@ -489,7 +489,7 @@ type, and publish refused such an option's value as an unknown command.
   `params` follow the record view's one-row rules (§View parameters). `load` maps a param of the
   command to a column of the table of the same type (an `enum` param may take a `string` column; a
   `list` param takes none; not checked on a virtual table). `load` maps every key column, and a param
-  loaded from a key column may not declare `visibleWhen`. A param loaded from a key column takes the
+  loaded from a key column must be `required: true` with no `visibleWhen` or `requiredWhen`. A param loaded from a key column takes the
   view param's exact value and is read-only. The form loads the row once per scope (and again after its
   own successful result, following the row until the next edit), shows a notice with Reload when a
   mapped value it does not match changes, disables submit while the row is deleted, and remounts on a re-scope; a change to `table`/`params`/`load` is a breaking update. `metadata/vectors/view-params/` pins the refusals; `metadata/vectors/panels/`
@@ -875,7 +875,9 @@ each an action expression that reads only `params.<id>` of the same command:
 ```
 
 A hidden param is not shown, validated, sent or required (`required` means *required while visible*),
-and the server **strips** a value sent for it before validation, audit and handoff; `requiredWhen` true
+and the server **strips** a value sent for it as the first step of param validation (after the
+unknown-command, rate-limit and role checks, which audit as before), so the validation reject, the
+submission audit and the handoff all see the stripped params; `requiredWhen` true
 makes it required and the **server enforces it**; `enabledWhen` false makes it
 read-only and it is still sent. A rule reads each param's wire value (int64, timestamp in epoch
 microseconds and decimal as numbers); an absent param is an absent key (`has(params.x)`); a hidden one

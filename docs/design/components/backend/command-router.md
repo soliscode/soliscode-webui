@@ -44,10 +44,13 @@ carry param ids for form mapping (doc 08).
 **Param rules (1.34, ADR-0055 D1–D3).** A param's `visibleWhen` and `requiredWhen` are compiled into
 the command as `Expr` trees (webui-expr's evaluator twin of `@soliscode/expr`). Param validation first
 evaluates visibility in the order publish proved acyclic, a hidden param reading as absent to later
-rules, then `requiredWhen` over the visible values; a runtime error is false. Every hidden param is
-removed from the frame, and each visible param's validator then runs with its effective requiredness.
-The stripped frame is what is fingerprinted, audited and handed off, so a servicer sees only validated
-params, in one shape whichever surface sent the command. `enabledWhen` is presentation and is not compiled. The shared `metadata/vectors/expr/` and
+rules, then `requiredWhen` over the visible values; a runtime error is false, and an exhausted
+evaluation budget (ADR-0055 D3) rejects. This is the first step of param validation, after the
+unknown-command, rate-limit and role checks (which audit as before). Every hidden param is removed from
+the frame, and each visible param's validator then runs with its effective requiredness. From there the
+stripped frame is the only frame: the validation reject's audit, the fingerprint, the duplicate and
+in-flight rejects, the submission audit and the handoff. Every **declared** param a servicer sees has
+been validated; an undeclared id still passes through unvalidated, as before (a follow-up). `enabledWhen` is presentation and is not compiled. The shared `metadata/vectors/expr/` and
 `metadata/vectors/command-rules/` vectors pin both sides.
 
 **Publish refuses what the compile refuses (#313).** The declaration rules the compile needs (the

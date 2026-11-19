@@ -1,7 +1,7 @@
 # ADR-0055 — Forms: rules on command params the server enforces, sections, `onSuccess`, editing a row
 
 **Status**: Proposed (#281), 2026-11-19. Design gate: stand-in round 1 CHANGES REQUESTED (1 Blocker,
-5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), revised.
+5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised.
 **Issue**: [#281](https://gitlab.com/soliscode/soliscode-webui/-/issues/281) (doc 16 §Forms)
 **Feature spec**: [features/forms.md](../features/forms.md) (T6, T8, T9, T12, T16)
 
@@ -165,8 +165,25 @@ marked client-only. Publish also refuses a rule reading `params.__proto__`, `par
 Recursion depth is bounded by the tree's depth, which is at most the source length (2000): the parser's
 depth counter bounds nested groups, lists and operator levels, but a unary chain (`!!!…`) recurses
 outside it. Both evaluators recurse on that depth; a 1996-deep `!` chain (`!…!true`, exactly 2000 characters; measured to parse and evaluate in TS) is a shared vector that both
-evaluate (JS's and the JVM's default stacks hold it with margin). Evaluation is linear in a list
-param's length.
+evaluate (JS's and the JVM's default stacks hold it with margin).
+
+**An evaluation budget.** Depth does not bound the size of what is computed: the values are untrusted
+(a string param is as long as the frame allows, 1 MiB by default, `SessionLimits.java:39`), and a rule
+concatenating `params.note` 200 times would build 100 MiB from a 512 KiB value, while `in` over two
+long strings is quadratic in Java's `String.contains`. Both evaluators therefore enforce one shared
+budget, and an exhausted budget is a distinct outcome, not a runtime error:
+- reading a string value longer than **4096** UTF-16 units, or a list longer than **4096** elements,
+  through `params.<id>` exhausts the budget, as does any `+` whose string result would exceed 4096;
+- with every string and list at most 4096, each operator is at most O(4096²) (`in` on strings) and a
+  tree has at most 2000 nodes, each evaluated at most once (no operator re-evaluates a subtree), so a
+  rule's work is bounded by construction, with no step counter to keep in step;
+- **exhaustion rejects** the frame: the server adds a field error *"is too large to evaluate a rule"*
+  on the param whose rule exhausted it, before any validator runs and without a handoff; the form
+  shows the same error on that field and keeps submit disabled. It is never read as false, since a
+  false `requiredWhen` would let an oversized value switch a requirement off.
+Pinned by hostile-input cases in both vectors (a 4097-unit string read, a concatenation crossing the
+cap, a 4097-element list), and the server path is measured at implementation on the worst case at the
+cap (`in` on two 4096-unit strings, the 200-way concatenation) through `CommandRouter.submit`.
 
 **Vectors.**
 - `metadata/vectors/expr/expressions.json`: its `value` and `bool` cases run on both sides (a new Java
@@ -176,8 +193,9 @@ param's length.
   `params` declaration, typed **wire** params (`{ "t": "decimal", "v": "-0" }` as `CommandValue`
   spells it), and the expected `visible`, `required`, `sent` (the stripped param ids), `enabled`
   (client-only), and the outcome: `accepted`, or the `fieldErrors` ids. The outcome runs on both
-  sides, except in a case marked `serverOnly` for the #320 skipped-bound asymmetry, which pins that
-  asymmetry rather than hiding it. A case pairs a hidden value with an invalid visible one, so the
+  sides. A case for the #320 skipped-bound asymmetry instead carries **two** outcomes, `client` and
+  `server` (`{ "client": "accepted", "server": { "fieldErrors": ["qty"] } }`), and each side asserts
+  its own, so the asymmetry is pinned in both directions rather than skipped on one. A case pairs a hidden value with an invalid visible one, so the
   validation reject's audit is checked to hold the stripped frame (Java). Runners: Java `CommandRulesVectorTest` (webui-command, through the compiled
   catalog and `CommandRouter`'s validation) and TS `command-rules.vectors.test.ts` (components). A
   second array, `refusals`, holds declarations publish refuses and its message, run by
@@ -245,8 +263,12 @@ skipped on a virtual table, whose columns are reconcile's to know, as for view p
 
 **The target row's identity.** The command inputs that say which row is amended are the params `load`
 maps from **key columns**. Publish requires `load` to map **every** key column of the table, each to
-one param, so the whole identity is bound; and refuses a `visibleWhen` on such a param, so it is never
-stripped. Each is read-only and exact (below), so a submission always names the row the form shows.
+one param, so the whole identity is bound; and requires each such param to be **`required: true` with
+no `visibleWhen` or `requiredWhen`** in the command, so it is never stripped and the server refuses a
+frame without it. Each is read-only and exact (below), so a submission always names the row the form
+shows. The `required` rule is what holds across an activation: a form still mounted on an older
+binding (D9) that sends an identity param the new command no longer has, or hides, cannot reach a
+servicer with no identity, because the new command's identity param is required and absent.
 Pinned by `metadata/vectors/view-params/`.
 
 **Loading.** States are the record view's (unset, loading, not-found, refused), then the form; params
@@ -315,7 +337,11 @@ A metadata update reaches a mounted form through `readopt` (fact 11):
 - a change to `table`, `params` or `load`, adding or removing them included, is **breaking**: it
   changes which row the form edits, so `model-diff` classifies it so. As for every breaking change
   (`model-diff.ts:214-215`), the panel keeps running its old definition, badged, until the user
-  reloads it; the reload discards edits, which is the user's choice to make, not the update's;
+  reloads it; the reload discards edits, which is the user's choice to make, not the update's. Until
+  then the stale edit form is **not submittable** (*"This form changed; reload it to submit"*), since
+  its binding no longer matches the command the server validates against. D7's `required` rule covers
+  the window before the client learns of the update; a regression case asserts that a frame built on
+  the old binding is rejected with no handoff;
 - rule changes ride the command, which `readopt` already re-renders.
 `model-diff.test.ts` gains a case for each.
 
@@ -339,6 +365,8 @@ The client's read is lenient, pinned in `metadata/vectors/panels/` with the rest
   declares a rule (they cannot below 1.34).
 - The expr vectors are now a cross-language contract; a grammar change must keep both evaluators in
   step. CLAUDE.md's example of a one-side-narrower fixture (expr value expectations) goes stale.
+- `CommandRequest.params`' javadoc (webui-datasource-spi, a published surface: the plugin template gate
+  runs) is scoped to "the declared parameters, validated by the host".
 - Out of scope, filed as follow-ups: a static check of enum literals in rules; per-field column spans;
   exact int64 row cells; `persistDraft` (T14).
 
