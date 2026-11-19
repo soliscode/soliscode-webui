@@ -46,6 +46,9 @@ import com.soliscode.webui.common.field.DecimalValues;
  * {@code metadata/vectors/command-compile/cases.json}, run against both gates by
  * {@code CommandCompileVectorTest}.
  *
+ * <p>From 1.34 a param may declare {@code visibleWhen}, {@code requiredWhen} and {@code enabledWhen}
+ * (ADR-0055 D4); {@link ParamRules} holds those rules, and below 1.34 any of the keys is refused.
+ *
  * <p>From 1.29 a command's {@code refreshes} names the snapshot tables a successful result makes stale
  * (#316, doc 07 §A command's {@code refreshes}): each entry a distinct non-blank string naming a SOURCE
  * table whose feed is {@code snapshot} and whose source is in the command source's adapter group. Below
@@ -141,8 +144,13 @@ public final class CommandRules {
         }
         final Map<String, JsonNode> tables = refreshesApply(root) ? tablesById(root) : null;
         final JsonNode commands = root.path("commands");
+        final boolean rulesApply = ParamRules.apply(root);
         for (int i = 0; commands.isArray() && i < commands.size(); i++) {
             command(commands.get(i), "/commands/" + i, groupBySource, err);
+            if (commands.get(i).path("params").isArray()) {
+                ParamRules.check(commands.get(i).path("id").asText(""), commands.get(i).path("params"),
+                        "/commands/" + i, rulesApply, err);
+            }
             if (tables != null) {
                 refreshes(commands.get(i), "/commands/" + i, groupBySource, tables, err);
             }

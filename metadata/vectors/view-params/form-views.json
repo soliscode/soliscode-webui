@@ -1,0 +1,4738 @@
+{
+  "description": "ADR-0055 D5-D7 (#281): a form view's config.layout, config.onSuccess, and a form that edits one row (table, view params under the record view's one-row rules, config.load), all from metadataVersion 1.34. Each case is fed to ViewParamsVectorTest (server, asserting `server`) and, where a case carries `client`, to view-params-vectors.test.ts.",
+  "cases": [
+    {
+      "name": "a form with sections, onSuccess and a row binding publishes",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "qty": "qty",
+                  "limitPrice": "price",
+                  "side": "side"
+                },
+                "layout": {
+                  "sections": [
+                    {
+                      "title": "Order",
+                      "columns": 2,
+                      "fields": ["orderId", "qty", "limitPrice"]
+                    },
+                    {
+                      "fields": ["side", "reason"]
+                    }
+                  ]
+                },
+                "onSuccess": "close"
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "comment": "The accept direction first: without it every refusal below passes against a validator that refuses every form."
+    },
+    {
+      "name": "a form with only sections publishes",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "layout": {
+                  "sections": [
+                    {
+                      "title": "Order",
+                      "columns": 2,
+                      "fields": ["orderId", "qty", "limitPrice"]
+                    },
+                    {
+                      "fields": ["side", "reason"]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      }
+    },
+    {
+      "name": "a form's layout below 1.34",
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "layout": {
+                  "sections": [
+                    {
+                      "title": "Order",
+                      "columns": 2,
+                      "fields": ["orderId", "qty", "limitPrice"]
+                    },
+                    {
+                      "fields": ["side", "reason"]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires metadataVersion 1.34"]
+      }
+    },
+    {
+      "name": "a form's onSuccess below 1.34",
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "onSuccess": "reset"
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires metadataVersion 1.34"]
+      }
+    },
+    {
+      "name": "a form's load below 1.34",
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "qty": "qty",
+                  "limitPrice": "price",
+                  "side": "side"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires metadataVersion 1.34"]
+      }
+    },
+    {
+      "name": "a layout that is not { sections }",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "layout": {
+                  "columns": 2
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be { \"sections\""]
+      }
+    },
+    {
+      "name": "a layout with no sections",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "layout": {
+                  "sections": []
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["at least one section"]
+      }
+    },
+    {
+      "name": "a layout section with an unknown key",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "layout": {
+                  "sections": [
+                    {
+                      "fields": ["orderId", "qty", "limitPrice", "side", "reason"],
+                      "span": 2
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown layout section key: span"]
+      }
+    },
+    {
+      "name": "a layout section with 5 columns",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "layout": {
+                  "sections": [
+                    {
+                      "columns": 5,
+                      "fields": ["orderId", "qty", "limitPrice", "side", "reason"]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'columns' must be an integer from 1 to 4"]
+      }
+    },
+    {
+      "name": "a layout section with a non-string title",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "layout": {
+                  "sections": [
+                    {
+                      "title": 1,
+                      "fields": ["orderId", "qty", "limitPrice", "side", "reason"]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'title' must be a string"]
+      }
+    },
+    {
+      "name": "a layout section with no fields",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "layout": {
+                  "sections": [
+                    {
+                      "title": "x",
+                      "fields": []
+                    },
+                    {
+                      "fields": ["orderId", "qty", "limitPrice", "side", "reason"]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["non-empty 'fields'"]
+      }
+    },
+    {
+      "name": "a layout naming an unknown param",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "layout": {
+                  "sections": [
+                    {
+                      "fields": ["orderId", "qty", "limitPrice", "side", "reason", "nope"]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must name a param of the form's command"]
+      }
+    },
+    {
+      "name": "a layout placing a param twice",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "layout": {
+                  "sections": [
+                    {
+                      "fields": ["orderId", "qty"]
+                    },
+                    {
+                      "fields": ["qty", "limitPrice", "side", "reason"]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["places param 'qty' twice"]
+      }
+    },
+    {
+      "name": "a layout leaving a param out",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "layout": {
+                  "sections": [
+                    {
+                      "fields": ["orderId", "qty", "limitPrice", "side"]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["not placed: [reason]"]
+      },
+      "comment": "Hiding a field is visibleWhen's job; an unplaced required param would make the form unsubmittable."
+    },
+    {
+      "name": "an unknown onSuccess",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "onSuccess": "done"
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'onSuccess' must be 'keep', 'reset' or 'close'"]
+      }
+    },
+    {
+      "name": "onSuccess: close on a form sharing its panel",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "f",
+                    "type": "form",
+                    "command": "cmd.amend",
+                    "config": {
+                      "onSuccess": "close"
+                    }
+                  }
+                },
+                {
+                  "view": {
+                    "id": "t",
+                    "type": "table",
+                    "table": "orders"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires the form to be its panel's only view"]
+      }
+    },
+    {
+      "name": "onSuccess: close on a one-leaf layout",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "f",
+                    "type": "form",
+                    "command": "cmd.amend",
+                    "config": {
+                      "onSuccess": "close"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      }
+    },
+    {
+      "name": "a row binding without load",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {}
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["declares 'table', 'params' and 'config.load' together"]
+      }
+    },
+    {
+      "name": "a row binding without params",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "qty": "qty",
+                  "limitPrice": "price",
+                  "side": "side"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["declares 'table', 'params' and 'config.load' together"]
+      }
+    },
+    {
+      "name": "load naming an unknown param",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "nope": "qty"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["does not declare: nope"]
+      }
+    },
+    {
+      "name": "load naming an unknown column",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "qty": "nope"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["does not declare: nope"]
+      }
+    },
+    {
+      "name": "load mapping a column to a param of another type",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "qty": "price"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["maps decimal column 'price' to int64 param 'qty'"]
+      }
+    },
+    {
+      "name": "load maps a string column to an enum param",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "side": "side"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      }
+    },
+    {
+      "name": "load maps an enum column to a string param",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "reason": "status"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["maps enum column 'status' to string param 'reason'"]
+      }
+    },
+    {
+      "name": "load maps one column to two params",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "reason": "orderId"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["maps column 'orderId' to two params"]
+      }
+    },
+    {
+      "name": "load leaves a key column unmapped",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "qty": "qty"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must map every key column of the table to a param; not mapped: orderId"]
+      },
+      "comment": "The key-loaded params are the command's identity of the row: every key column is bound, so a submission always names the row the form shows (ADR-0055 D7)."
+    },
+    {
+      "name": "a key-loaded param that is optional",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "qty": "qty",
+                  "limitPrice": "price",
+                  "side": "side"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is loaded from key column 'orderId', so it must be 'required: true'"]
+      }
+    },
+    {
+      "name": "a key-loaded param with a visibleWhen",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true,
+                "visibleWhen": "params.qty > 0"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "qty": "qty",
+                  "limitPrice": "price",
+                  "side": "side"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["with no 'visibleWhen' or 'requiredWhen'"]
+      }
+    },
+    {
+      "name": "a row-editing form consuming with filter",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "filter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "qty": "qty",
+                  "limitPrice": "price",
+                  "side": "side"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a form view may only consume with the 'parameter' reaction"]
+      }
+    },
+    {
+      "name": "a row-editing form whose params miss a key column",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "q": {
+                  "scopes": "qty"
+                }
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must scope every key column; 'orderId' is unscoped"]
+      }
+    },
+    {
+      "name": "params on a form below 1.34",
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {}
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["only a record or table view"]
+      }
+    },
+    {
+      "name": "load that is not an object",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": ["orderId"]
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a form's 'load' must be a non-empty object"]
+      }
+    },
+    {
+      "name": "load mapping a param to a non-string",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "qty": 5
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'load' maps param 'qty' to a column id"]
+      }
+    },
+    {
+      "name": "load into a list param",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              },
+              {
+                "id": "tags",
+                "type": "list",
+                "items": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "tags": "side"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a list param cannot be loaded from a column: tags"]
+      }
+    },
+    {
+      "name": "load on a virtual table skips the column checks",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          },
+          {
+            "id": "vorders",
+            "type": "virtual",
+            "key": ["orderId"],
+            "pipeline": [
+              {
+                "op": "filter",
+                "input": "orders",
+                "expr": "true"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "vorders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "anything",
+                  "qty": "whatever"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      }
+    },
+    {
+      "name": "a row binding on an unknown command reports only the command",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.nope",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "qty": "qty",
+                  "limitPrice": "price",
+                  "side": "side"
+                },
+                "layout": {
+                  "sections": [
+                    {
+                      "title": "Order",
+                      "columns": 2,
+                      "fields": ["orderId", "qty", "limitPrice"]
+                    },
+                    {
+                      "fields": ["side", "reason"]
+                    }
+                  ]
+                },
+                "onSuccess": "close"
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown command: cmd.nope"]
+      }
+    },
+    {
+      "name": "load with neither table nor params",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "qty": "qty",
+                  "limitPrice": "price",
+                  "side": "side"
+                },
+                "layout": {
+                  "sections": [
+                    {
+                      "title": "Order",
+                      "columns": 2,
+                      "fields": ["orderId", "qty", "limitPrice"]
+                    },
+                    {
+                      "fields": ["side", "reason"]
+                    }
+                  ]
+                },
+                "onSuccess": "close"
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["declares 'table', 'params' and 'config.load' together"]
+      }
+    },
+    {
+      "name": "params and load without a table",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "orderId": "orderId",
+                  "qty": "qty",
+                  "limitPrice": "price",
+                  "side": "side"
+                },
+                "layout": {
+                  "sections": [
+                    {
+                      "title": "Order",
+                      "columns": 2,
+                      "fields": ["orderId", "qty", "limitPrice"]
+                    },
+                    {
+                      "fields": ["side", "reason"]
+                    }
+                  ]
+                },
+                "onSuccess": "close"
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["declares 'table', 'params' and 'config.load' together"]
+      }
+    },
+    {
+      "name": "an empty load",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "orders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {}
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a form's 'load' must be a non-empty object"]
+      }
+    }
+  ]
+}

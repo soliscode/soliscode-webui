@@ -5362,6 +5362,656 @@
         "ok": false,
         "errorContains": "whose source 'src.far' has no adapter group"
       }
+    },
+    {
+      "name": "param rules publish and compile (1.34, ADR-0055)",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "orderType",
+                "type": "enum",
+                "values": ["MARKET", "LIMIT", "STOP"],
+                "required": true
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal",
+                "required": true,
+                "visibleWhen": "params.orderType == 'LIMIT'"
+              },
+              {
+                "id": "stopPrice",
+                "type": "decimal",
+                "requiredWhen": "params.orderType == 'STOP'",
+                "visibleWhen": "params.orderType != 'MARKET'"
+              },
+              {
+                "id": "tif",
+                "type": "enum",
+                "values": ["DAY", "GTC"],
+                "enabledWhen": "params.orderType != 'MARKET'"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true
+      }
+    },
+    {
+      "name": "a blank rule is absent",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "x",
+                "type": "string",
+                "visibleWhen": "   "
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true
+      }
+    },
+    {
+      "name": "a rule may read a param declared after it",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "x",
+                "type": "string",
+                "visibleWhen": "params.y == 'a'"
+              },
+              {
+                "id": "y",
+                "type": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true
+      }
+    },
+    {
+      "name": "a param rule below 1.34",
+      "metadata": {
+        "metadataVersion": "1.33",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "x",
+                "type": "string",
+                "visibleWhen": "params.x == 'a'"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires metadataVersion 1.34"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "requires metadataVersion 1.34"
+      }
+    },
+    {
+      "name": "a rule that is not a string",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "x",
+                "type": "string",
+                "requiredWhen": true
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'requiredWhen' must be a string"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "'requiredWhen' must be a string"
+      }
+    },
+    {
+      "name": "a rule that does not parse",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "x",
+                "type": "string",
+                "enabledWhen": "params.x =="
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["does not parse"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "does not parse"
+      }
+    },
+    {
+      "name": "a rule reading another root",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "x",
+                "type": "string",
+                "visibleWhen": "row.x == 'a'"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["may read only 'params'"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "may read only 'params'"
+      }
+    },
+    {
+      "name": "a rule reading params whole",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "x",
+                "type": "string",
+                "visibleWhen": "size(params) > 0"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must read params only as params.<id>"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "must read params only as params.<id>"
+      }
+    },
+    {
+      "name": "a rule indexing params",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "x",
+                "type": "string",
+                "visibleWhen": "params['x'] == 'a'"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must read params only as params.<id>"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "must read params only as params.<id>"
+      }
+    },
+    {
+      "name": "a rule reading an unknown param",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "x",
+                "type": "string",
+                "visibleWhen": "params.y == 'a'"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["reads unknown param 'y'"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "reads unknown param 'y'"
+      }
+    },
+    {
+      "name": "a rule reading params.constructor",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "constructor",
+                "type": "string"
+              },
+              {
+                "id": "x",
+                "type": "string",
+                "visibleWhen": "params.constructor == 'a'"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["may not read params.constructor"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "may not read params.constructor"
+      },
+      "note": "both evaluators read it as missing even as an own key, so publish refuses it"
+    },
+    {
+      "name": "required with requiredWhen",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "a",
+                "type": "string"
+              },
+              {
+                "id": "x",
+                "type": "string",
+                "required": true,
+                "requiredWhen": "params.a == 'b'"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["declares both 'required: true' and 'requiredWhen'"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "declares both 'required: true' and 'requiredWhen'"
+      }
+    },
+    {
+      "name": "a visibleWhen cycle",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "x",
+                "type": "string",
+                "visibleWhen": "params.y == 'a'"
+              },
+              {
+                "id": "y",
+                "type": "string",
+                "visibleWhen": "params.x == 'b'"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["cycle among its params"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "cycle among its params"
+      }
+    },
+    {
+      "name": "a visibleWhen that reads itself",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "x",
+                "type": "string",
+                "visibleWhen": "params.x == 'a'"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["cycle among its params"]
+      },
+      "compile": {
+        "ok": false,
+        "errorContains": "cycle among its params"
+      }
+    },
+    {
+      "name": "requiredWhen and enabledWhen may read each other (only visibleWhen is ordered)",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "src.oms",
+            "plugin": "p",
+            "adapterGroup": "monolith"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.order",
+            "title": "Order",
+            "source": "src.oms",
+            "timeoutMs": 5000,
+            "unknownOutcomeGuidance": "Check the blotter before retrying.",
+            "params": [
+              {
+                "id": "x",
+                "type": "string",
+                "requiredWhen": "params.y == 'a'"
+              },
+              {
+                "id": "y",
+                "type": "string",
+                "enabledWhen": "params.x == 'b'"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "compile": {
+        "ok": true
+      }
     }
   ]
 }

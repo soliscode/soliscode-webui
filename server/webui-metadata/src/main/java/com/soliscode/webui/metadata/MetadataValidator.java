@@ -88,7 +88,7 @@ public final class MetadataValidator {
             Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10",
                     "1.11", "1.12", "1.13", "1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20",
                     "1.21", "1.22", "1.23", "1.24", "1.25", "1.26", "1.27", "1.28", "1.29", "1.30", "1.31", "1.32",
-                    "1.33");
+                    "1.33", "1.34");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -232,6 +232,10 @@ public final class MetadataValidator {
         // Each command's params and which are required (ADR-0048 D2: a pack view's mapping binds every
         // required one). Built in the same first pass as commandParams.
         private final Map<String, CommandShape> commandShapes = new HashMap<>();
+        /** Each command's declaration, by id, first wins: a form's 1.34 rules read its params (ADR-0055). */
+        private final Map<String, JsonNode> commandNodes = new HashMap<>();
+        /** Whether the panel being validated has exactly one view: a form's {@code onSuccess: close} needs it. */
+        private boolean panelHasOneView;
         // The `list`-typed param ids per command (commandId → list params), so `bulk: "array"` can require
         // the action to bind at least one list param to collect the selection into (#67 slice 3).
         private final Map<String, Set<String>> commandListParams = new HashMap<>();
@@ -381,6 +385,7 @@ public final class MetadataValidator {
                 if (id.isEmpty()) {
                     continue;
                 }
+                commandNodes.putIfAbsent(id, command);
                 final Set<String> params = new HashSet<>();
                 final Set<String> listParams = new HashSet<>();
                 final Set<String> required = new HashSet<>();
@@ -667,6 +672,7 @@ public final class MetadataValidator {
                 final String panelId = node.path("id").asText("");
                 final int[] nextLeaf = {0};
                 final int[] nodeCount = {0}; // total layout nodes visited in this panel (depth + fanout cap)
+                panelHasOneView = node.has("view") || oneLeaf(node.path("layout"));
                 if (node.has("layout") && node.has("view")) {
                     err(base, "a panel declares exactly one of 'view' or 'layout', not both");
                 } else if (node.has("layout")) {
@@ -696,6 +702,22 @@ public final class MetadataValidator {
                     }
                 }
             });
+        }
+
+        /** Whether a layout tree has exactly one leaf; stops at the second, so a huge tree costs nothing here. */
+        private static boolean oneLeaf(final JsonNode layout) {
+            final java.util.ArrayDeque<JsonNode> todo = new java.util.ArrayDeque<>(List.of(layout));
+            int leaves = 0;
+            int visited = 0;
+            while (!todo.isEmpty() && leaves < 2 && visited++ < MAX_LAYOUT_NODES) {
+                final JsonNode node = todo.pop();
+                if (node.path("children").isArray()) {
+                    node.path("children").forEach(todo::push);
+                } else if (node.has("view")) {
+                    leaves += 1;
+                }
+            }
+            return leaves == 1;
         }
 
         /**
@@ -891,6 +913,10 @@ public final class MetadataValidator {
                 // A form with no command renders only a placeholder, so it must not publish (#287; the
                 // ADR-0045 D2 rule). Un-gated: no known document declares one.
                 err(base + "/command", "a form view requires a 'command'");
+            }
+            if ("form".equals(type)) { // 1.34: layout, onSuccess, editing a row (ADR-0055 D5-D7)
+                FormViews.check(view, base, root.path("metadataVersion").asText(""), panelHasOneView,
+                        commandNodes.get(command), tableColumns, tableKeys, this::err);
             }
             validateLinking(view, base);
             ViewBindings.checkView(view, base, root.path("metadataVersion").asText(""), given.viewTypes(), tableIds,
