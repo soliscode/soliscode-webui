@@ -123,14 +123,16 @@ declaration order. `requiredWhen` is then evaluated over the visible values. A r
 runtime is **false**, as an action guard is: a broken `visibleWhen` hides, a broken `requiredWhen` does
 not require.
 
-- **Client**: over the values the form would send, on every change (an invalid value is absent).
+- **Client**: over the values the form would send, on every change (an invalid value is absent). For
+  a field holding a loaded value (D7), that is the held `CommandValue`, which both the rules and the
+  field's own validation read.
 - **Server**, as the first step of param validation (after the unknown-command, rate-limit and role
   checks, `CommandRouter.submit`): evaluate over the received params; **remove every hidden param**
   from the frame; then run every visible declared param's `ParamValidator` with `required` replaced by
   its effective requiredness. From that step on, the stripped frame is the only frame: the validation
   reject's audit (`rejectImmediate`), the fingerprint, the duplicate and in-flight-limit rejects, the
-  submission audit and the handoff all take it. The three rejects before it audit the frame as received,
-  as today: they never evaluate a rule (the command is unknown, or the caller may not run it).
+  submission audit and the handoff all take it. The rejects before it audit as today: the unknown-command reject
+  audits no params, and the rate-limit and role rejects the (redacted) frame as received, since they never evaluate a rule (the command is unknown, or the caller may not run it).
   Stripping changes nothing a servicer receives today: no document below 1.34 declares a rule.
 - **What the guarantee covers.** Every **declared** param a servicer sees has passed its validator, so
   the SPI's "already schema-validated" holds for declared params whichever surface sent the command. An
