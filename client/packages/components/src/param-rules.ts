@@ -76,7 +76,7 @@ function compileRule(
  * rule-bearing param once every param it reads is decided, ties in declaration order. `undefined` when
  * the rules form a cycle (publish refuses one; the client then hides every param left in it).
  */
-export function visibilityOrder(params: readonly ParamRuleSources[]): string[] | undefined {
+function visibilityOrder(params: readonly ParamRuleSources[]): string[] | undefined {
   const order: string[] = [];
   const pending = new Map<string, ReadonlySet<string>>();
   for (const p of params) {

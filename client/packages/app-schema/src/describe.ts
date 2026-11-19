@@ -169,6 +169,28 @@ const viewConfig = obj(
   "A core view's configuration: table (`columns`, `defaultSort`, …), chart (`chartType`, `series`, …), form (`command`) or record. A PACK view's `config` holds its declared options instead.",
   {
     command: leaf('A form view: the command it submits.'),
+    layout: obj(
+      'A form view: its sections and columns (1.34, ADR-0055 D5). Every param is placed once.',
+      {
+        sections: arr(
+          'The sections, in order.',
+          obj('A section.', {
+            title: leaf('The section heading.'),
+            columns: leaf('How many columns its fields flow in, 1 to 4 (default 1).'),
+            fields: arr('The params it places, in order.', leaf('A param id.')),
+          })
+        ),
+      }
+    ),
+    onSuccess: leaf('A form view: what a successful result does (1.34, ADR-0055 D6).', [
+      'keep',
+      'reset',
+      'close',
+    ]),
+    load: map(
+      'A form that edits one row (1.34, ADR-0055 D7): command param id → the column of the view table it loads from. Every key column is loaded.',
+      leaf('A column id.')
+    ),
     columns: arr('A table view: its columns.', viewColumn),
     columnGroups: arr(
       'A table view: grouped column headers.',
@@ -511,6 +533,21 @@ const document: Described = obj(
             ),
             values: arr('An enum param: its values.', leaf('A value.')),
             items: leaf('An array param: its item type.'),
+            default: leaf("The field's initial value."),
+            placeholder: leaf("The field's placeholder text."),
+            help: leaf("The field's help text."),
+            visibleWhen: leaf(
+              "Hide the field while false: not shown, validated, sent or required (1.34, ADR-0055). An expression over `params.<id>` of this command's params.",
+              ["params.orderType == 'LIMIT'"]
+            ),
+            requiredWhen: leaf(
+              'Require the field while true; the server enforces it (1.34, ADR-0055).',
+              ["params.orderType == 'STOP'"]
+            ),
+            enabledWhen: leaf(
+              'Make the field read-only while false; it is still sent (1.34, ADR-0055).',
+              ["params.orderType != 'MARKET'"]
+            ),
           })
         ),
       })

@@ -550,7 +550,7 @@ export interface ViewModel {
 }
 
 /** A form view's sections, `onSuccess`, and the row it edits (1.34, ADR-0055 D5-D7). */
-export interface FormViewConfig {
+interface FormViewConfig {
   /** Sections and columns; absent when undeclared or malformed (the default layout, D10). */
   readonly layout?: FormLayout;
   /** `keep` (default) | `reset` | `close`; an unknown value, or `close` on a shared panel, is `keep`. */
