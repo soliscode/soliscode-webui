@@ -1103,6 +1103,16 @@
       "server": {
         "valid": false,
         "errorsContain": ["'columns' must be an integer from 1 to 4"]
+      },
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": 1,
+            "load": null,
+            "invalid": false
+          }
+        }
       }
     },
     {
@@ -1444,6 +1454,16 @@
       "server": {
         "valid": false,
         "errorsContain": ["must name a param of the form's command"]
+      },
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": 1,
+            "load": null,
+            "invalid": false
+          }
+        }
       }
     },
     {
@@ -1559,6 +1579,16 @@
       "server": {
         "valid": false,
         "errorsContain": ["places param 'qty' twice"]
+      },
+      "client": {
+        "forms": {
+          "f": {
+            "onSuccess": "keep",
+            "sections": 2,
+            "load": null,
+            "invalid": false
+          }
+        }
       }
     },
     {
@@ -4313,7 +4343,7 @@
               },
               "config": {
                 "load": {
-                  "orderId": "anything",
+                  "orderId": "orderId",
                   "qty": "whatever"
                 }
               }
@@ -4331,7 +4361,8 @@
       },
       "server": {
         "valid": true
-      }
+      },
+      "comment": "Only the column checks are skipped: the key column is still loaded, since the identity rule needs no column types."
     },
     {
       "name": "a row binding on an unknown command reports only the command",
@@ -5122,6 +5153,143 @@
         }
       },
       "comment": "A blank rule is absent and a non-string one is dropped; publish refuses the non-string."
+    },
+    {
+      "name": "load on a virtual table must still map every key column",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s1",
+            "key": ["orderId"],
+            "columns": [
+              {
+                "id": "orderId",
+                "type": "string"
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "price",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "string"
+              },
+              {
+                "id": "status",
+                "type": "enum"
+              }
+            ]
+          },
+          {
+            "id": "vorders",
+            "type": "virtual",
+            "key": ["orderId"],
+            "pipeline": [
+              {
+                "op": "filter",
+                "input": "orders",
+                "expr": "true"
+              }
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.amend",
+            "title": "Amend",
+            "source": "s1",
+            "timeoutMs": 5000,
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "qty",
+                "type": "int64"
+              },
+              {
+                "id": "limitPrice",
+                "type": "decimal"
+              },
+              {
+                "id": "side",
+                "type": "enum",
+                "values": ["BUY", "SELL"]
+              },
+              {
+                "id": "reason",
+                "type": "string"
+              }
+            ],
+            "unknownOutcomeGuidance": "Check the blotter."
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "P",
+            "view": {
+              "id": "f",
+              "type": "form",
+              "command": "cmd.amend",
+              "table": "vorders",
+              "params": {
+                "orderId": {
+                  "scopes": "orderId"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "org.example.order",
+                    "reaction": "parameter",
+                    "fields": {
+                      "orderId": "id.orderId"
+                    }
+                  }
+                ]
+              },
+              "config": {
+                "load": {
+                  "qty": "whatever"
+                }
+              }
+            }
+          }
+        ],
+        "contextTypes": [
+          {
+            "type": "org.example.order",
+            "fields": {
+              "orderId": "string"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must map every key column of the table to a param; not mapped: orderId"]
+      }
     }
   ]
 }

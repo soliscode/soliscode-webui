@@ -909,11 +909,15 @@ function mountPanel(
   let unregisterBadge: (() => void) | undefined;
   // Each mounted view's `stale` hook: a badged panel tells its views it runs an old definition (D9).
   const staleHooks = new Set<() => void>();
+  // `registerBadge` can show the badge at once (a removed panel remounted from its fallback definition),
+  // before any view has mounted and registered a hook: remembered, and replayed once the views are up.
+  const badgeState = { shown: false };
   if (liveAdopt) {
     const badge = createReloadBadge(panel.id, liveAdopt.onReload);
     container.appendChild(badge.element);
     unregisterBadge = liveAdopt.registerBadge(panel.id, {
       show: () => {
+        badgeState.shown = true;
         badge.control.show();
         for (const hook of staleHooks) {
           hook();
@@ -955,6 +959,11 @@ function mountPanel(
   const folded = foldable ? document.createElement('div') : undefined;
   const header = mountPanelHeader?.(panel, headerHost, folded);
   render(panel.layout, container, folded);
+  if (badgeState.shown) {
+    for (const hook of staleHooks) {
+      hook();
+    }
+  }
   return () => {
     unregisterBadge?.();
     for (const dispose of disposers) {

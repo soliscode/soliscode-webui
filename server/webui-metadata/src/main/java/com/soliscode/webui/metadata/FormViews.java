@@ -186,9 +186,9 @@ final class FormViews {
             loadEntry(entry.getKey(), entry.getValue(), base + "/config/load/" + entry.getKey(), params, columns,
                     loadedFrom, err);
         }
-        if (columns != null) {
-            identity(base + "/config/load", tableKeys.getOrDefault(tableId, List.of()), loadedFrom, params, err);
-        }
+        // The identity rule holds on a virtual table too: its key is declared metadata (only its columns are
+        // reconcile's to know), and a row-editing form without its whole identity could amend another row.
+        identity(base + "/config/load", tableKeys.getOrDefault(tableId, List.of()), loadedFrom, params, err);
     }
 
     private static void loadEntry(final String param, final JsonNode column, final String path,

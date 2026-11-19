@@ -148,6 +148,45 @@ describe('CommandForm param rules (ADR-0055 D1)', () => {
     expect(Object.keys(tracker.submits[0]?.params ?? {})).toEqual(['orderType']);
   });
 
+  it('reads a hidden field from the store, so a field depending on it comes back with it', async () => {
+    const chain: CommandDefinition = {
+      id: 'cmd.chain',
+      title: 'Go',
+      timeoutMs: 1000,
+      params: [
+        { id: 'a', type: 'enum', values: ['X', 'Y'], required: true, title: 'A', default: 'X' },
+        { id: 'b', type: 'string', title: 'B', default: 'bee', visibleWhen: "params.a == 'X'" },
+        { id: 'c', type: 'string', title: 'C', required: true, visibleWhen: 'has(params.b)' },
+      ],
+    };
+    mount(chain);
+    expect(screen.getByLabelText('C')).toBeInTheDocument();
+    pick('A', 'Y');
+    await waitFor(() => {
+      expect(screen.queryByLabelText('C')).toBeNull();
+    });
+    pick('A', 'X');
+    // b is back with its kept value, so has(params.b) holds and c is shown (and required) again
+    expect(await screen.findByLabelText('C')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Go' })).toBeDisabled();
+    });
+  });
+
+  it('shows an exhausted budget on a list field too', async () => {
+    const command: CommandDefinition = {
+      id: 'cmd.l',
+      title: 'Go',
+      timeoutMs: 1000,
+      params: [
+        { id: 'tags', type: 'list', items: 'string', title: 'Tags' },
+        { id: 'flag', type: 'bool', title: 'Flag', visibleWhen: 'size(params.tags) > 0' },
+      ],
+    };
+    mount(command, { held: { tags: { t: 'list', v: [{ t: 'string', v: 'a'.repeat(4097) }] } } });
+    expect(await screen.findByText('is too large to evaluate a rule')).toBeInTheDocument();
+  });
+
   it('makes a field read-only while its enabledWhen is false', async () => {
     mount(ORDER);
     expect(screen.getByLabelText('TIF')).toBeDisabled();

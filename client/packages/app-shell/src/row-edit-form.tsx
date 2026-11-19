@@ -28,7 +28,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
 import type { ViewModel } from './interpreter.js';
 import type { ParamSink } from './link-coordinator.js';
-import type { MountedView, PanelHost } from './panel-host.js';
+import type { MountedView, PanelHost, ViewAdoptResult } from './panel-host.js';
 import type { ParamControlsHost } from './param-controls.js';
 import type { MountPortal } from './portal-mount.js';
 import { mountRecordView, type RecordState } from './record-view.js';
@@ -219,7 +219,9 @@ export function RowEditSession({
   // reloads it while nothing has been edited. Decided during render, the derived-state pattern.
   if (frame.row !== seenRow) {
     setSeenRow(frame.row);
-    if (current !== undefined && (baseline === undefined || (follow && edits === 0))) {
+    // Never while a command is in flight: a remount would hand the command off and show a form that is
+    // not in flight, which could be submitted again.
+    if (current !== undefined && (baseline === undefined || (follow && edits === 0 && !inFlight))) {
       load(current, baseline?.unmapped ?? {});
     }
   }
@@ -234,8 +236,13 @@ export function RowEditSession({
     () =>
       held === undefined
         ? undefined
-        : Object.fromEntries(Object.entries(held).map(([p, v]) => [p, fromCommandValue(v)])),
-    [held]
+        : {
+            // A mapped param that could not be loaded is left EMPTY, never at its declared default: the
+            // "re-enter it" notice beside a default would read as a loaded value.
+            ...Object.fromEntries((baseline?.tooLarge ?? []).map((p) => [p, undefined])),
+            ...Object.fromEntries(Object.entries(held).map(([p, v]) => [p, fromCommandValue(v)])),
+          },
+    [held, baseline]
   );
   const readOnly = useMemo(() => new Set(Object.keys(identity)), [identity]);
 
@@ -273,12 +280,18 @@ export function RowEditSession({
       const [id, params, opts] = args;
       const handle = tracker.submit(id, params, opts);
       setInFlight(true);
-      const off = handle.onChange((state) => {
+      // onChange may fire a terminal at once, before the disposer is returned: hold it in an object.
+      const sub: { off?: () => void; done: boolean } = { done: false };
+      sub.off = handle.onChange((state) => {
         if (state.phase === 'result' || state.phase === 'reject' || state.phase === 'timeout') {
           setInFlight(false);
-          queueMicrotask(off);
+          sub.done = true;
+          sub.off?.();
         }
       });
+      if (sub.done) {
+        sub.off();
+      }
       return handle;
     },
   });
@@ -394,9 +407,11 @@ export function mountRowEditForm(
   let portal: ReturnType<MountPortal> | undefined;
   let stale = false;
   let last: RowFrame | undefined;
+  // The definition the form renders: replaced in place by an additive update (readopt, D9).
+  let current = view;
   const present = (frame: RowFrame): void => {
     last = frame;
-    const command = deps.getCommand(view.command ?? '');
+    const command = deps.getCommand(current.command ?? '');
     portal?.render(
       command === undefined ? (
         <RowMessage
@@ -406,7 +421,7 @@ export function mountRowEditForm(
         <RowEditSession
           key={frame.generation}
           frame={frame}
-          view={view}
+          view={current}
           command={command}
           tracker={deps.tracker}
           host={deps.host}
@@ -438,6 +453,18 @@ export function mountRowEditForm(
   );
   return {
     ...mounted,
+    // Additive re-adoption (D9): a layout, onSuccess, or command change re-renders in place on the same
+    // row; a change to which row the form edits is breaking, so it never reaches here.
+    readopt: (next: ViewModel): ViewAdoptResult => {
+      if (deps.getCommand(next.command ?? '') === undefined) {
+        return 'needs-reload';
+      }
+      current = next;
+      if (last !== undefined) {
+        present(last);
+      }
+      return 'adopted';
+    },
     stale: () => {
       stale = true;
       if (last !== undefined) {

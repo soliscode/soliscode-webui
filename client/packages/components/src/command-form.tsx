@@ -174,9 +174,12 @@ function control(declaration: FieldDeclaration, disabled: boolean): React.ReactN
 function ListField({
   declaration,
   disabled,
+  budget,
 }: {
   declaration: FieldDeclaration;
   disabled: boolean;
+  /** An exhausted rule budget on this list (ADR-0055 D3), shown as the field's error. */
+  budget?: string;
 }): React.ReactElement {
   const itemDeclaration: FieldDeclaration = {
     ...declaration,
@@ -193,6 +196,7 @@ function ListField({
       label={declaration.title ?? declaration.id}
       tooltip={declaration.help}
       required={declaration.required}
+      {...(budget === undefined ? {} : { validateStatus: 'error' as const, help: budget })}
     >
       <Form.List name={declaration.id}>
         {(entries, { add, remove }) => (
@@ -492,7 +496,12 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
     if (submitting.current) {
       return; // synchronous guard: ignore a second submit before the 'sent' state lands
     }
-    const wire = wireOf(values, edited);
+    // The whole store, not `values` (the fields mounted now): a hidden field's value stays in the store, and
+    // a rule reading it before it is hidden must see it, or a field that depends on it reads it as absent.
+    const wire = wireOf(
+      { ...values, ...(form.getFieldsValue(true) as Record<string, unknown>) },
+      edited
+    );
     const ruled = evaluate(wire);
     if (ruled.errors.size > 0) {
       return; // an exhausted budget rejects (ADR-0055 D3); the fields already say so
@@ -541,17 +550,29 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
       next.add(id);
     }
     setEdited(next);
-    const wire = wireOf(all, next);
+    // The whole store: `all` holds only the mounted fields, so a hidden field's kept value would read as
+    // absent and a field that depends on it would stay hidden when it reappears.
+    const wire = wireOf(
+      { ...all, ...(form.getFieldsValue(true) as Record<string, unknown>) },
+      next
+    );
     setDecided({ wire, outcome: evaluate(wire), rules, held });
   };
 
   const fieldItem = (declaration: FieldDeclaration): React.ReactNode => {
     const disabled =
       inFlight || !outcome.enabled.has(declaration.id) || readOnly?.has(declaration.id) === true;
-    if (declaration.type === 'list') {
-      return <ListField key={declaration.id} declaration={declaration} disabled={disabled} />;
-    }
     const budget = outcome.errors.get(declaration.id);
+    if (declaration.type === 'list') {
+      return (
+        <ListField
+          key={declaration.id}
+          declaration={declaration}
+          disabled={disabled}
+          {...(budget === undefined ? {} : { budget })}
+        />
+      );
+    }
     return (
       <Form.Item
         key={declaration.id}

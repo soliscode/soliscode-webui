@@ -402,9 +402,11 @@ A metadata update reaches a mounted form through `readopt` (fact 11):
 ### D10. What the client does with a document publish did not check
 
 The client's read is lenient, pinned by the `client` half of `metadata/vectors/view-params/form-views.json`:
-- a malformed `layout` (a bad shape, an unknown or repeated id) is ignored and the form uses the default
-  layout; a well-formed layout that leaves a param out gets it appended in an untitled trailing section,
-  so nothing is unreachable;
+- a `layout` whose shape is malformed (not `{ sections: [ … ] }`, or no sections) is ignored and the form
+  uses the default layout. Within a well-formed one the sections are kept: an unknown id is dropped, a
+  repeated id keeps its first placement, an out-of-range `columns` reads as 1, and a param left out is
+  appended in an untitled trailing section, so nothing is unreachable (amended in review: discarding the
+  whole layout for one bad id would undo every other section the author drew);
 - an unknown `onSuccess` is `keep`, and so is `close` on a form that is not its panel's only view;
 - a partial `table`/`params`/`load` set, or a malformed one, renders the view's problem state
   (*"This form's row binding is invalid"*), never an empty amend form;

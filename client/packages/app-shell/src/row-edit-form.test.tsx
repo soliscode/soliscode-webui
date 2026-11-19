@@ -174,6 +174,68 @@ describe('RowEditSession (D7)', () => {
     ).toBeInTheDocument();
   });
 
+  it('re-baselines to the row as of the result, not as of the submit', async () => {
+    const { show, tracker } = setup();
+    show(frame('found', row(5)));
+    fireEvent.change(qtyInput(), { target: { value: '6' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Amend' }));
+    await waitFor(() => {
+      expect(tracker.submits).toHaveLength(1);
+    });
+    show(frame('found', row(9))); // the delta lands while the command is in flight
+    act(() => {
+      tracker.emit({ phase: 'result', payload: {} });
+    });
+    await waitFor(() => {
+      expect(qtyInput().value).toBe('9');
+    });
+  });
+
+  it('keeps an unmapped value under keep, and returns it to its default under reset', async () => {
+    for (const onSuccess of ['keep', 'reset'] as const) {
+      const tracker = new FakeTracker();
+      const view = { ...VIEW, form: { ...VIEW.form, onSuccess } } as unknown as ViewModel;
+      const props = {
+        view,
+        command: COMMAND,
+        tracker: tracker as unknown as CommandTracker,
+        host: undefined,
+        stale: false,
+      };
+      const r = render(<RowEditSession frame={frame('found', row(5))} {...props} />);
+      fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'why' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Amend' }));
+      await waitFor(() => {
+        expect(tracker.submits).toHaveLength(1);
+      });
+      act(() => {
+        tracker.emit({ phase: 'result', payload: {} });
+      });
+      await waitFor(() => {
+        expect(screen.getByLabelText('Reason').value).toBe(onSuccess === 'keep' ? 'why' : '');
+      });
+      r.unmount();
+    }
+  });
+
+  it('does not reload during a resubmit in the follow window', async () => {
+    const { show, tracker } = setup();
+    show(frame('found', row(5)));
+    fireEvent.click(screen.getByRole('button', { name: 'Amend' }));
+    await waitFor(() => {
+      expect(tracker.submits).toHaveLength(1);
+    });
+    act(() => {
+      tracker.emit({ phase: 'result', payload: {} });
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Amend' }));
+    await waitFor(() => {
+      expect(tracker.submits).toHaveLength(2);
+    });
+    show(frame('found', row(8))); // in flight: no remount, so the form stays in flight
+    expect(screen.getByRole('button', { name: /Amend/ })).toBeDisabled();
+  });
+
   it('disables submit while the row is deleted', () => {
     const { show } = setup();
     show(frame('found', row(5)));
