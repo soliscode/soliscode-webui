@@ -474,7 +474,7 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
   });
   useEffect(() => {
     onWireRef.current?.(decided.wire, edited, form.getFieldsValue(true) as Record<string, unknown>);
-  }, [decided, edited]);
+  }, [decided, edited, form]);
 
   // Each field's contract with the requiredness the rules decided (a declared `required` means "while visible").
   const contracts = useMemo<Map<string, FieldContract>>(

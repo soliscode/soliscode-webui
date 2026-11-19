@@ -354,7 +354,7 @@ describe('RowEditSession (D7)', () => {
     render(
       <RowEditSession
         frame={{
-          ...frame('found', { key: '42', index: 0, fields: { orderId: 42, qty: 5 } } as PanelRow),
+          ...frame('found', { key: '42', index: 0, fields: { orderId: 42, qty: 5 } }),
           scope: { orderId: ' +42 ' },
         }}
         view={VIEW}
@@ -413,7 +413,7 @@ describe('RowEditSession (D7)', () => {
             key: '001',
             index: 0,
             fields: { orderId: '001', qty: 5 },
-          } as PanelRow),
+          }),
           scope: { orderId: '001' },
         }}
         view={VIEW}
