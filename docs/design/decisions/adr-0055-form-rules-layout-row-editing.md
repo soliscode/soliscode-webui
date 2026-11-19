@@ -1,16 +1,17 @@
 # ADR-0055 — Forms: rules on command params the server enforces, sections, `onSuccess`, editing a row
 
-**Status**: Proposed (#281), 2026-11-19.
+**Status**: Proposed (#281), 2026-11-19. Design gate: stand-in round 1 CHANGES REQUESTED (1 Blocker,
+5 Major), revised.
 **Issue**: [#281](https://gitlab.com/soliscode/soliscode-webui/-/issues/281) (doc 16 §Forms)
-**Feature spec**: [features/forms.md](../features/forms.md) (T6, T8, T12, T16)
+**Feature spec**: [features/forms.md](../features/forms.md) (T6, T8, T9, T12, T16)
 
 **Amends**
 - [features/forms.md](../features/forms.md) T6: cross-field rules move from the form **view's** config
-  to the command's **params**, and the server enforces the one that decides a value is required.
+  to the command's **params**, and the server enforces them.
 - [ADR-0019](adr-0019-actions-framework.md) B5b-2: the action-expression subset gains a **Java
-  evaluator**, so the server no longer only parse-checks it; `metadata/vectors/expr/` becomes two-sided.
-- [ADR-0033](adr-0033-view-parameters-and-record-views.md): view `params` become valid on a `form` view,
-  under the record view's one-row rules.
+  evaluator**, so evaluation is no longer client-side only; `metadata/vectors/expr/` becomes two-sided.
+- [ADR-0033](adr-0033-view-parameters-and-record-views.md): view `params` become valid on a `form`
+  view, under the record view's one-row rules.
 
 ## Context
 
@@ -24,34 +25,52 @@ form editing a row **loads once and shows a notice** when the row changes undern
 Each is the command or file that shows it.
 
 1. **CommandForm has three call sites**: the `form` view (`form-view.tsx:38`, `:51`) and the action
-   parameter dialog (`app-shell.tsx:278`, `onSuccess="close"`). Four other call sites submit without a
-   form (`grep -rn "tracker.submit" client/packages/app-shell/src`, non-test): `submit-invoke.ts:91`
-   (`mode: "submit"` actions, toggles, dropdowns via `choice-invoke.ts`, pack view `commands` via
-   `pack-commands.ts`), `bulk-invoke.ts:218` (`bulk: "per-row"`), and `table-view.ts:552` (a grid
-   inline edit, tables.md T14).
+   parameter dialog (`app-shell.tsx:278`, `onSuccess="close"`). Three other call sites submit without
+   a form (`grep -rn "tracker.submit" client/packages`, non-test, less the form's own
+   `command-form.tsx:256`): `submit-invoke.ts:91` (`mode: "submit"` actions, toggles, dropdowns via
+   `choice-invoke.ts`, pack view `commands` via `pack-commands.ts`), `bulk-invoke.ts:218`
+   (`bulk: "per-row"`), and `table-view.ts:552` (a grid inline edit, tables.md T14).
 2. **`onSuccess` is a CommandForm prop** (`command-form.tsx`, default `keep`), never read from metadata:
-   `mountFormView` passes neither it nor `onClose`.
+   `mountFormView` passes neither it nor `onClose`. `PanelHost` has no close (`panel-host.ts`; its one
+   lifecycle request is `requestReload`, :78).
 3. **The server validates each param alone** (`ParamValidator.validate`, called per declared param by
    `CommandRouter.validate`, `CommandRouter.java:392`), against the typed carriers `Long` (int64,
-   timestamp), `Double`, `BigDecimal`, `String` (string, enum), `Boolean` and `List`. A rejection is a
-   `COMMAND_REJECT` with `field_errors[]`, which the form already maps onto fields (T9).
+   timestamp), `Double`, `BigDecimal`, `String` (string, enum), `Boolean` and `List`. It is the only
+   check of a param's type, finiteness, enum and bounds, and the SPI tells a plugin its params are
+   "already schema-validated by the host" (`CommandRequest.java:17`). Validation runs before
+   `route()`, which fingerprints the frame, audits and hands off (`CommandRouter.java:188-216`).
 4. **The server has an action-expression parser and no evaluator.** `ExprParser` (webui-expr) checks,
-   trims and reports roots and members (`rootsOf`, `membersOf`); it builds no tree. Its source and
-   depth bounds (2000 characters, depth 256) match the TS parser's. `webui-command` depends on
-   `webui-metadata`, which depends on `webui-expr` (the poms).
-5. **The TS evaluator's value domain** (`@soliscode/expr` `evaluate.ts`) is JS numbers, strings,
-   booleans, null, lists and records. A missing own key reads as `undefined`, which is not `== null`.
-   A record indexed by a number converts the index with `String(n)`. Equality is `===`, so `0 == -0`.
-6. **`ExprParser.membersOf(src, root)` is empty-or-null** exactly when some use of `root` is not
-   `root.<ident>` (`metadata/vectors/expr-roots/roots.json`). ADR-0048's pack `commands` uses it to
-   admit only `intent.<declared param>`.
-7. **The client's wire values** (`CommandValue`, `connection/status.ts`) are `bigint` for int64 and
-   timestamp (epoch **microseconds**), a string for decimal, a number for float64.
-8. **A record view's one-row rules** (doc 07 §View parameters): the bound table has a non-empty key,
+   trims and reports roots and members (`rootsOf`, `membersOf`); it builds no tree. Its bounds (2000
+   characters, depth 256) match the TS parser's (`parse.ts:24-25`). `webui-command` depends on
+   `webui-metadata`, which depends on `webui-expr` (the poms). `ExprVectorTest`'s javadoc says the
+   vectors' value and bool expectations are client-only.
+5. **The TS evaluator** (`@soliscode/expr` `evaluate.ts`): JS numbers, strings, booleans, null, lists,
+   records. A missing own key reads as `undefined`, which is not `== null`. `__proto__`, `constructor`
+   and `prototype` read as missing **even as own keys** (`FORBIDDEN_KEYS`, :40-45); a param id may be
+   `constructor` (`MetadataValidator.ID`, :36). A record indexed by a number converts the index with
+   `String(n)`. Equality is `===` (`0 == -0`, `NaN != NaN`), and `in` on a list uses that equality.
+6. **`ExprParser.membersOf(src, root)` is `Optional.empty()`** exactly when some use of `root` is not
+   `root.<ident>` (`metadata/vectors/expr-roots/roots.json`); an empty set means `root` is not read.
+   ADR-0048's pack `commands` uses it to admit only `intent.<declared param>`.
+7. **The client's wire values** (`CommandValue`, `connection/status.ts:460`) are `bigint` for int64
+   and timestamp (epoch **microseconds**), a string for decimal, a number for float64. The decimal form
+   pattern admits `"-0"` (`field-contract.ts`, `DECIMAL_RE`). `fromCommandValue` (`field-contract.ts`)
+   is the one wire-to-form converter (timestamp micros → millis; an unsafe int64 → a digit string).
+8. **Row cells are not exact.** The worker decodes a row's `int64Value` and `timestampMicros` with
+   `Number(...)` (`worker-core.ts`, `decodeFieldValue`), so a cell past 2^53 is rounded; a decimal cell
+   is its string. A row's `key` is a string. This is what a record view reads.
+9. **A record view's one-row rules** (doc 07 §View parameters): the bound table has a non-empty key,
    every key column is scoped by exactly one param, a record view consumes only with `parameter`.
-   `mountRecordView` (`record-view.ts`) already implements unset, loading, found, not-found and refused,
-   the generation guard against a stale scope's rows, and the param controls.
-9. **The current metadata minor is 1.33** (`MetadataValidator.java:91`).
+   `mountRecordView` (`record-view.ts`) implements unset, loading, found, not-found and refused, the
+   generation guard, the param controls, persisted params in `viewState`, and `requestReload` on a
+   terminal stale reject (:440-442).
+10. **Only form-less senders notify.** Their failures reach `notificationRef.current?.center.raise`
+    (`app-shell.tsx:3138-3143`); `CommandForm` reports inline only and unsubscribes on unmount
+    (`command-form.tsx:204`), so forms.md T9's "rejects also log to the notification panel" is not
+    built for forms.
+11. **Re-adoption.** `readopt` re-renders the new command and ignores the rest of `nextView`
+    (`form-view.tsx:46-53`); `model-diff.ts:252` classifies any view-config change as `additive`.
+12. **The current metadata minor is 1.33** (`KNOWN_METADATA_VERSIONS`, `MetadataValidator.java:88-91`).
 
 ## Decision
 
@@ -70,70 +89,93 @@ Each entry of `commands[].params[]` may declare, from metadataVersion **1.34**:
 
 - An expression reads one root, `params`, and only as `params.<id>` of a param **of the same command**
   (fact 6). Indexing a list value (`params.legs[0]`) and the builtins are allowed.
-- **`visibleWhen`** false: the field is not shown, is not validated, is **not sent**, and is not
-  required. `required: true` therefore means *required while visible*.
+- **`visibleWhen`** false: the param is **hidden**. The form does not show, validate or send it; the
+  server does not require it and **strips** a value sent for it (D2). `required: true` therefore
+  means *required while visible*.
 - **`requiredWhen`** true: the param is required, exactly as `required: true` is. A param may not
-  declare both `required: true` and `requiredWhen`.
-- **`enabledWhen`** false: the field is read-only. Its value is still validated and sent (a value the
-  user cannot change is still the command's value). Presentation only; the server never reads it.
-- Every surface applies them: the form view and the action parameter dialog alike, since both render
-  the command (fact 1).
+  declare both.
+- **`enabledWhen`** false: the field is read-only. Its value is still validated and sent. Presentation
+  only; the server never reads it. A read-only field whose value is invalid or missing shows its error
+  and keeps submit disabled: the author's rules disagree, and the form says so rather than sending.
+- Every surface that renders the command applies them: the form view and the action dialog (fact 1).
+  The form-less senders are checked by the server only; publish does **not** require a `requiredWhen`
+  param to be bound at a toggle, dropdown or pack mapping (`ActionControls`, `ViewCommandMappings`),
+  since whether it is required depends on values those checks cannot see. Their existing rule that a
+  `required: true` param is bound is unchanged, whatever its `visibleWhen`.
 
 **Why on the command, not the view.** "A limit order needs a price" is a property of the command. On the
-view it would be advisory (the server could not see it), and the action dialog and every form-less
-sender would skip it.
+view it would be advisory, and the dialog and every form-less sender would skip it.
 
 ### D2. One evaluation, defined over the values that are sent
 
-A param's **effective value** is its wire value (the one sent, or received) as an expression value:
-int64 and timestamp as a number (timestamp in epoch microseconds), decimal as the number nearest its
-digits, float64, string, enum and bool as themselves, a list element by element. An absent param is an
-**absent key**, so presence is `has(params.x)`; `params.x == null` is false for an absent param, as in
-every other expression (fact 5). Numbers are doubles on both sides: `Number(text)` and
-`BigDecimal.doubleValue()` / `(double) long` both round to nearest, so they agree; past 2^53 a rule
-compares a rounded value, and the server's bound checks stay exact.
+A param's **rule value** is its wire value as an expression value: int64 and timestamp as a number
+(timestamp in epoch microseconds), decimal as the number nearest its digits, float64, string, enum and
+bool as themselves, a list element by element; **every zero is +0** (a `"-0"` decimal is −0 in JS and
++0 from `BigDecimal.doubleValue`). An absent param is an **absent key**, so presence is
+`has(params.x)`; `params.x == null` is false for an absent param, as in every other expression (fact
+5). `Number(text)` and `BigDecimal.doubleValue()` / `(double) long` both round to nearest (JDK 19+), so
+the two sides agree; past 2^53 a rule compares a rounded value, while the bound checks stay exact.
 
 Visibility is evaluated first, in **dependency order**: a param's `visibleWhen` sees only params
 already decided, and a **hidden param reads as absent** to every later rule. Publish refuses a cycle
-among `visibleWhen` dependencies (a self-reference included), so the order exists. `requiredWhen` and
-`enabledWhen` are then evaluated over the visible values. A rule that fails at runtime (a type error)
-is **false**, as an action guard is: a broken `visibleWhen` hides, a broken `requiredWhen` does not
-require.
+among `visibleWhen` dependencies (a self-reference included), so the order exists; ties go to
+declaration order. `requiredWhen` is then evaluated over the visible values. A rule that fails at
+runtime is **false**, as an action guard is: a broken `visibleWhen` hides, a broken `requiredWhen` does
+not require.
 
-The client evaluates this over the values the form **would send** on every change (an invalid value is
-absent). The server evaluates it over the params it **received**, before the per-param validators, and
-then applies `ParamValidator` with `required` replaced by the effective requiredness and a hidden param
-skipped. A value received for a hidden param is **neither refused nor stripped**: it reaches the
-servicer as before. Refusing it would break form-less senders (fact 1) that bind every param, and
-stripping it would change what a servicer receives today. A hidden param's value is only ever the
-sender's choice.
+- **Client**: over the values the form would send, on every change (an invalid value is absent).
+- **Server**, before the per-param validators: evaluate over the received params; **remove every hidden
+  param** from the frame; then run every visible param's `ParamValidator` with `required` replaced by
+  its effective requiredness. The stripped frame is what is fingerprinted, audited and handed to the
+  servicer, so the SPI's "already schema-validated" holds for every param a servicer sees, and a
+  servicer receives one shape whichever surface sent the command. Stripping changes nothing a servicer
+  receives today: no document below 1.34 declares a rule.
 
-### D3. A Java evaluator twin, pinned by the existing vectors
+Both sides accept the same frames: in an accepted frame every visible param is valid, so the client's
+"invalid is absent" and the server's "as received" read the same values. They can differ only in
+which field errors a rejection lists.
 
-`webui-expr` gains `Expr` (a parse to an immutable tree, `ExprParser`'s grammar) and `Expr.bool(ctx)`,
-porting `evaluate.ts` arm for arm: own-key reads, `has`, `size`, short-circuit `&&`/`||`, `==` as
-primitive double equality (so `0 == -0`, `NaN != NaN`), Java `%` and IEEE arithmetic (which equal JS's),
-string `<` by UTF-16 code unit (`compareTo`), `size` in UTF-16 units. `undefined` is a distinct sentinel
-from `null`.
+### D3. A Java evaluator twin, pinned by two shared vectors
 
-`metadata/vectors/expr/expressions.json`'s `value` and `bool` cases are run by a new Java test as well
-as by the TS one. The one narrower contract (CLAUDE.md): a record indexed by a non-string throws on the
-Java side, since `String(n)` would need JS number formatting; D1's members rule makes that unreachable
-from a command rule (`params` is the only record and is only read as `params.<id>`), and the vectors
-mark those cases client-only. Evaluation is bounded by the parser's depth (256) and is linear in a
-list param's length (`in`, `size`).
+`webui-expr` gains `Expr` (a parse to an immutable tree over `ExprParser`'s grammar and bounds) and
+`Expr.bool(ctx)`, porting `evaluate.ts` arm for arm:
+- reads are own-key, with `FORBIDDEN_KEYS` mirrored; `undefined` is a sentinel distinct from `null`;
+- `has`, `size` (UTF-16 units), short-circuit `&&`/`||`;
+- `==` is primitive double equality on numbers, and `in` on a list uses that same `equals`, never
+  `List.contains`/`Double.equals` (which split `-0`/`0` and join `NaN`/`NaN`);
+- IEEE arithmetic and Java `%` (equal to JS's), string `<` by UTF-16 code unit (`compareTo`).
+
+The one narrower contract (CLAUDE.md): a record indexed by a non-string throws on the Java side,
+since `String(n)` would need JS number formatting. D1's members rule makes that unreachable from a
+command rule (`params` is the only record and is only read as `params.<id>`); those vector cases are
+marked client-only. Publish also refuses a rule reading `params.__proto__`, `params.constructor` or
+`params.prototype` (D4), so a param so named cannot carry a rule that each side reads differently.
+Evaluation is bounded by the parse depth (256) and linear in a list param's length.
+
+**Vectors.**
+- `metadata/vectors/expr/expressions.json`: its `value` and `bool` cases run on both sides (a new Java
+  `ExprEvalVectorTest`; `ExprVectorTest`'s javadoc updated). New cases: an own `constructor` key in the
+  context, `-0 in [0]`, `(0/0) in [0/0]`.
+- `metadata/vectors/command-rules/rules.json` (new), pinning D2's algorithm. Each case: a command's
+  `params` declaration, typed **wire** params (`{ "t": "decimal", "v": "-0" }` as `CommandValue`
+  spells it), and the expected `visible`, `required`, `sent` (the stripped param ids) and
+  `enabled` (client-only). Runners: Java `CommandRulesVectorTest` (webui-command, through the compiled
+  catalog and `CommandRouter`'s validation) and TS `command-rules.vectors.test.ts` (components). A
+  second array, `refusals`, holds declarations publish refuses and its message, run by
+  `MetadataValidatorTest`'s vector runner.
 
 ### D4. Publish rules for D1
 
 From 1.34, `CommandRules` (the one copy publish and `CommandCatalog.compile` share) refuses:
 - a rule key below 1.34 (*"requires metadataVersion 1.34"*), or a value that is not a string;
 - a rule that does not parse, reads any root but `params`, reads `params` other than as
-  `params.<id>`, or names an id that is not a param of the command;
+  `params.<id>`, names an id that is not a param of the command, or names `__proto__`,
+  `constructor` or `prototype`;
 - `required: true` together with `requiredWhen`;
 - a cycle among `visibleWhen` dependencies.
 
 A blank rule is absent, as a blank action guard is. No static type check: the grammar has none, and a
-rule comparing an enum to a value outside its `values` is a follow-up issue, not this ADR.
+rule comparing an enum to a value outside its `values` is a follow-up issue.
 
 ### D5. Sections and columns
 
@@ -147,18 +189,20 @@ A form view's `config.layout` (1.34):
 ```
 
 `sections` is a non-empty array; each has an optional `title`, `columns` 1..4 (default 1), and a
-non-empty `fields`. Publish refuses an unknown key, an id that is not a param of the form's command, an
-id placed twice, and a param **left out**: hiding a field is `visibleWhen`'s job, and an unplaced
+non-empty `fields`. The command is the one the view names (`config.command`, then the top-level
+`command`, doc 07). Publish refuses an unknown key, an id that is not a param of that command, an id
+placed twice, and a param **left out**: hiding a field is `visibleWhen`'s job, and an unplaced
 required param would make the form unsubmittable. Fields flow left to right in the section's grid; a
-`list` param spans the row. Without `layout`, the form is one column in declaration order, as today.
-
-A layout is read against the command it names. A metadata update that adds a param to the command
-without placing it would fail publish, which is what makes the rule hold for a running form too.
+`list` param spans the row. Without `layout`, one column in declaration order, as today. A hidden
+field leaves no gap. The action dialog has no view, so it always uses the default.
 
 ### D6. `onSuccess` from the view
 
 A form view's `config.onSuccess` is `keep` (default), `reset` or `close` (1.34). `close` closes the
-panel. The action dialog keeps its fixed `close`. Publish refuses any other value.
+panel: `PanelHost` gains `requestClose()`, routed to the layout controller's `closePanel(id)`
+(`layout-controller.ts:61`), and the user reopens it as any panel is reopened (its `openPanel` action). Publish refuses `close` on a form
+that is not its panel's only view, since closing would take the other views with it. The action dialog
+keeps its fixed `close`. Publish refuses any other value.
 
 ### D7. A form that edits a row
 
@@ -172,49 +216,97 @@ A form view may declare a `table`, view `params` and `config.load` (1.34):
   "config": { "load": { "orderId": "orderId", "qty": "qty", "limitPrice": "price" } } }
 ```
 
-- **Publish** applies the record view's one-row rules to `table` and `params` (fact 8): non-empty key,
-  every key column scoped once, `parameter` the only reaction. `load` maps a **command param** to a
-  **column** of the table; each key is a param of the command, each value a column, the column's type
-  equals the param's (an `enum` param takes a `string` column; a `list` param takes none). `table`,
-  `params` and `load` are all or nothing.
-- **States** are the record view's (unset, loading, not-found, refused), then the form. The form
-  loads when the row first arrives for a scope: mapped params from the row, the rest from their
-  defaults. A param control renders in the view toolbar, as on a record view.
-- **The row changes while the form is open.** Values are never overwritten. A mapped param is in
-  **conflict** when the row's value differs from the one loaded **and** from the form's current value;
-  any conflict shows *"This row has changed since it was loaded"* with **Reload**, which reloads every
-  field from the current row. A row change the form already matches (the user's own edit landing, or
-  the same value typed) moves the loaded value silently, so a successful amend does not warn about
-  itself.
-- **The row is deleted**: *"This row no longer exists"*, and submit is disabled. If it returns, it is a
-  change (above).
-- **A re-scope** (a new link value or pick) remounts the form on the new row, discarding edits, as a
-  record view clears its row (ADR-0033). A command already in flight completes and is reported through
-  the notification panel (T9), not the remounted form.
-- **`onSuccess: reset`** on an edit form reloads from the current row.
+**Publish** applies the record view's one-row rules to `table` and `params` (fact 9): non-empty key,
+every key column scoped once, `parameter` the only reaction. `load` maps a **command param** to a
+**column**; each key is a param of the command and each value a column of the table, of the param's
+type (an `enum` param may take a `string` column; a `list` param takes none). The column checks are
+skipped on a virtual table, whose columns are reconcile's to know, as for view params (doc 07).
+`table`, `params` and `load` are all or nothing. Pinned by `metadata/vectors/view-params/`.
 
-The comparison is on the wire value of each mapped param (D2's conversion), so a form showing
-`"1.50"` and a row holding `1.5` as a decimal agree.
+**Loading.** States are the record view's (unset, loading, not-found, refused), then the form; params
+persist in `viewState` as a record view's do. The form loads when the row first arrives for a scope:
+each mapped param from the row, the rest from their defaults. A cell becomes a `CommandValue` of the
+param's type and then a form value through `fromCommandValue` (fact 7), the one converter:
+- a param loaded from a **key column** takes the view param's value (the exact scope string, never the
+  rounded cell, fact 8) and is **read-only**, so the form cannot amend a row other than the one it
+  tracks;
+- an int64 or timestamp cell that is not a safe integer is **not loaded**: the field is left empty with
+  *"too large to load exactly; re-enter it"*, since a rounded id or time is a wrong value that looks
+  right. Exact int64 cells are a follow-up;
+- a cell whose type does not convert to the param's (possible only on a virtual table) loads nothing
+  for that field and logs a warning; a string outside an enum's `values` loads and shows the enum error.
+
+**Comparison** is exact, in `CommandValue` space: bigint equality for int64 and timestamp, the decimal
+comparison the field contract already uses for bounds (so `"1.50"` equals `1.5`), `===` otherwise.
+"The form's value" is its `toWire` result (an invalid value never equals a row value).
+
+**The row changes while the form is open.** Values are never overwritten while the form is **dirty**
+(a field edited since the last load).
+- **Pristine** (nothing edited since the load or the last successful result): a row change reloads the
+  form silently. This is what keeps a successful amend from warning about itself, whenever its delta
+  arrives and whatever value the servicer normalised it to.
+- **Dirty**: a mapped param is in **conflict** when the row's value differs from the one loaded and
+  from the form's value. The notice *"This row has changed since it was loaded"* with **Reload** is
+  recomputed on each row change and each edit, so it goes away if the row reverts or the user matches
+  it. Reload reloads the whole form as a first load does (mapped params from the row, the rest to
+  defaults). While a command is in flight (sent or acked) the notice is held, since the form is
+  read-only.
+- **Deleted**: *"This row no longer exists"*, and submit is disabled. If it returns, it is a change.
+
+**A re-scope** (a new link value or pick) remounts the form on the new row, discarding edits, as a
+record view clears its row (ADR-0033). So does a terminal stale reject's `requestReload`. A command in
+flight then is reported through the notification panel (D8). **`onSuccess: reset`** on an edit form
+reloads from the current row.
+
+### D8. A form's outcome reaches the notification panel
+
+`mountFormView` gains a `notify` dependency, the same `center.raise` the form-less senders use (fact
+10). A form raises a notification for a reject and for a timeout (T9, T10), as well as showing them
+inline. On unmount with a command still in flight, the form does not unsubscribe: it hands the handle
+to `notify`, which reports its terminal reject or timeout, and then disposes. This is what makes a
+re-scope (D7) or a closed panel lose no outcome. Built for every form view, edit or not, since T9 asks
+for it.
+
+### D9. Re-adoption
+
+A metadata update reaches a mounted form through `readopt` (fact 11):
+- `layout` and `onSuccess` are presentation: `readopt` re-renders from `nextView`'s, in place;
+- a change to `table`, `params` or `load`, adding or removing them included, is **breaking**: it
+  changes which row the form edits, so `model-diff` classifies it so and the shell remounts the view;
+- rule changes ride the command, which `readopt` already re-renders.
+`model-diff.test.ts` gains a case for each.
+
+### D10. What the client does with a document publish did not check
+
+The client's read is lenient, pinned in `metadata/vectors/panels/` with the rest:
+- a malformed `layout` (a bad shape, an unknown or repeated id) is ignored, the form falls back to the
+  default layout, and a param left out is appended in a trailing section, so nothing is unreachable;
+- an unknown `onSuccess` is `keep`;
+- a partial `table`/`params`/`load` set, or a malformed one, renders the view's problem state
+  (*"This form's row binding is invalid"*), never an empty amend form;
+- a rule that does not parse is false (hidden, not required, read-only) and logs a warning. The server
+  would have refused its compile.
 
 ## Consequences
 
 - A rule is now authoritative: a form-less sender (fact 1: a `mode: "submit"` action, a toggle, a
-  dropdown, a per-row bulk, a pack command, a grid edit) that omits a param its rule
-  requires is rejected with a field error, where it was accepted before. No bundled document declares a
-  rule (they cannot below 1.34).
+  dropdown, a per-row bulk, a pack command, a grid edit) that omits a param its rule requires is
+  rejected with a field error, and a value it sends for a hidden param is dropped. No bundled document
+  declares a rule (they cannot below 1.34).
 - The expr vectors are now a cross-language contract; a grammar change must keep both evaluators in
-  step.
+  step. CLAUDE.md's example of a one-side-narrower fixture (expr value expectations) goes stale.
 - Out of scope, filed as follow-ups: a static check of enum literals in rules; per-field column spans;
-  `persistDraft` (T14).
+  exact int64 row cells; `persistDraft` (T14).
 
 ## Alternatives considered
 
 - **Rules on the view (forms.md T6 as written).** Rejected by the product owner: advisory only, and
   the dialog and form-less senders skip it.
-- **Refuse a value for a hidden param on the server.** Rejected: breaks every form-less sender that
-  binds all params (D2).
+- **Keep a hidden param's value on the server.** Rejected (round 1 Blocker): skipping its validator
+  would hand the servicer an unvalidated value under a declared id, and the form and the form-less
+  senders would deliver two shapes.
 - **Live-follow untouched fields while editing a row.** Rejected by the product owner in favour of the
-  notice: a field that changes under the user's eye is worse than a stated conflict.
+  notice. D7's pristine-form reload is narrower: it applies only when nothing has been edited.
 - **Server evaluation through the CEL library the virtual tables use** (`CelExpression`). Rejected: a
   different grammar from the client's subset, so the two sides would disagree on what an expression
   means.

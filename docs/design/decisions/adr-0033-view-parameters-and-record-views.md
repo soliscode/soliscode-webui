@@ -6,6 +6,8 @@
 [ADR-0029](adr-0029-action-controls-pinning-and-servicing.md) (a view-toolbar control that is not an
 action)
 **Date**: 2026-09-09
+**Amended by**: [ADR-0055](adr-0055-form-rules-layout-row-editing.md) D7 (1.34): view `params` are also
+valid on a `form` view that edits one row, under the same one-row rules
 **Issue**: #180
 
 ## Context

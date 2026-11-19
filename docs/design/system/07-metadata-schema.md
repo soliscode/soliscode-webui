@@ -483,13 +483,17 @@ type, and publish refused such an option's value as an unknown command.
 - `config.layout`: `{ "sections": [{ "title"?, "columns"? (1..4, default 1), "fields": [param ids] }] }`.
   Every param of the command is placed exactly once; an unknown key, an unknown or repeated id, or a
   param left out is refused. Absent: one column, declaration order.
-- `config.onSuccess`: `keep` (default) | `reset` | `close` (closes the panel).
+- `config.onSuccess`: `keep` (default) | `reset` | `close` (closes the panel; refused on a form that is
+  not its panel's only view).
 - **Editing a row**: `table`, view `params` and `config.load` together, or none of them. `table` and
   `params` follow the record view's one-row rules (§View parameters). `load` maps a param of the
   command to a column of the table of the same type (an `enum` param may take a `string` column; a
-  `list` param takes none). The form loads the row once per scope, shows a notice with Reload when a
-  mapped value it does not match changes, disables submit while the row is deleted, and remounts on
-  a re-scope. `metadata/vectors/panels/` pins the refusals.
+  `list` param takes none; not checked on a virtual table). A param loaded from a key column takes the
+  view param's exact value and is read-only. The form loads the row once per scope, reloads silently
+  while nothing is edited, shows a notice with Reload when a mapped value it does not match changes
+  under an edit, disables submit while the row is deleted, and remounts on a re-scope or a change to
+  `table`/`params`/`load`. `metadata/vectors/view-params/` pins the refusals; `metadata/vectors/panels/`
+  the client's lenient read (ADR-0055 D10).
 
 ### `defaultWorkspace` and `chrome.eventLog` (1.24, ADR-0049)
 
@@ -869,14 +873,17 @@ each an action expression that reads only `params.<id>` of the same command:
 { "id": "limitPrice", "type": "decimal", "required": true, "visibleWhen": "params.orderType == 'LIMIT'" }
 ```
 
-A hidden param is not shown, validated, sent or required (`required` means *required while visible*);
-`requiredWhen` true makes it required and the **server enforces it**; `enabledWhen` false makes it
+A hidden param is not shown, validated, sent or required (`required` means *required while visible*),
+and the server **strips** a value sent for it before validation, audit and handoff; `requiredWhen` true
+makes it required and the **server enforces it**; `enabledWhen` false makes it
 read-only and it is still sent. A rule reads each param's wire value (int64, timestamp in epoch
 microseconds and decimal as numbers); an absent param is an absent key (`has(params.x)`); a hidden one
 reads as absent; a runtime error is false. Publish refuses a rule below 1.34, a non-string or
 unparseable one, any read but `params.<a param of this command>`, `required: true` with `requiredWhen`,
-and a cycle among `visibleWhen` dependencies. A blank rule is absent. The server never refuses or
-strips a value sent for a hidden param. Pinned by `metadata/vectors/command-rules/`.
+and a cycle among `visibleWhen` dependencies. A blank rule is absent. Publish also refuses a rule naming `params.__proto__`,
+`params.constructor` or `params.prototype`. Publish does not require a `requiredWhen` param to be bound
+at a toggle, dropdown or pack mapping; the server's check at send is authoritative. Pinned by
+`metadata/vectors/command-rules/` and the two-sided `metadata/vectors/expr/`.
 
 **A bound's exact form (#320).** On an `int64` or `decimal` param (or a `list` of either), `minimum` and
 `maximum` may be a JSON number or a **string** holding the exact value: `"9007199254740993"`,

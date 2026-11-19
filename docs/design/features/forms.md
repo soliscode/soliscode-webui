@@ -46,8 +46,8 @@ commands: [../system/08-protocol.md](../system/08-protocol.md).
   rendered exactly like a local error on the named fields (covers rules the client cannot know).
 - T6. Cross-field rules beyond the param schema (e.g. limit price required when type=LIMIT) are
   declared on the **command param** (metadataVersion 1.34, ADR-0055 D1) as action expressions over
-  `params.<id>`: `visibleWhen` (hidden: not shown, validated, sent or required), `requiredWhen`
-  (required, enforced by the **server** too) and `enabledWhen` (read-only, still sent). Every surface
+  `params.<id>`: `visibleWhen` (hidden: not shown, validated, sent or required; the server strips a
+  value sent for it), `requiredWhen` (required, enforced by the **server** too) and `enabledWhen` (read-only, still sent). Every surface
   that renders the command applies them; publish checks that each reads only params of its command and
   that `visibleWhen` has no cycle (ADR-0055 D2–D4).
 
@@ -60,7 +60,8 @@ commands: [../system/08-protocol.md](../system/08-protocol.md).
   config (`onSuccess: reset | close | keep`, 1.34; `close` closes the panel, ADR-0055 D6).
 - T9. `COMMAND_REJECT` → **rejected**: `field_errors[]` map to inline field messages; the
   top-level reject message shows in the form's status area; fields re-enable for correction.
-  Rejects also log to the notification panel (never toast-only).
+  Rejects also log to the notification panel (never toast-only), as do timeouts, including for a
+  command still in flight when its form unmounts (ADR-0055 D8).
 - T10. `COMMAND_TIMEOUT` (per the command's `timeoutMs`) → **unknown outcome**: explicit warning
   with the command's metadata-supplied guidance string (`unknownOutcomeGuidance`,
   [../system/07-metadata-schema.md](../system/07-metadata-schema.md); risk R12 — no silent retry;
