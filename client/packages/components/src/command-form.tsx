@@ -576,11 +576,18 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
       locked: boolean,
       exhausted: string | undefined
     ): { validateStatus?: 'error'; help?: string } => {
-      const message =
-        exhausted ??
-        (locked
-          ? contracts.get(d.id)?.validate(valueFor(d, form.getFieldValue(d.id) as unknown))
-          : undefined);
+      if (exhausted !== undefined) {
+        return { validateStatus: 'error', help: exhausted };
+      }
+      if (!locked) {
+        return {};
+      }
+      // The store, falling back to the initial values: on the first render <Form> (a child) has not yet
+      // filled its store from them, so a store read alone would call a valid default "is required". A field
+      // the user cleared has its key, holding undefined, so it is still validated as cleared.
+      const store = form.getFieldsValue(true) as Record<string, unknown>;
+      const value = Object.hasOwn(store, d.id) ? store[d.id] : mergedInitialValues[d.id];
+      const message = contracts.get(d.id)?.validate(valueFor(d, value));
       return message === undefined ? {} : { validateStatus: 'error', help: message };
     };
     if (declaration.type === 'list') {

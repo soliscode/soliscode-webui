@@ -93,8 +93,9 @@ export function wireEquals(a: CommandValue | undefined, b: CommandValue | undefi
 
 /**
  * An identity param's value from the scope string, decoded with the rules the server's scope filter uses
- * (`RowFilters`: trimmed; an int64 may carry a sign; a bool is case-insensitive), so a scope that loaded the
- * row always yields its identity. Exact: the scope, never the rounded cell.
+ * (`RowFilters`: trimmed; an int64 may carry a sign; a bool is case-insensitive). Never a different row: a
+ * scope the client cannot decode (one only Java parses, such as `1e3` for a source-param int64, or `+1.5` for a
+ * decimal the field contract refuses) is underivable and blocks submit. Exact: the scope, never the cell.
  */
 function scopeToWire(type: string, raw: string): CommandValue | undefined {
   const text = raw.trim();
@@ -102,7 +103,8 @@ function scopeToWire(type: string, raw: string): CommandValue | undefined {
     return /^[+-]?\d+$/.test(text) ? { t: type, v: BigInt(text) } : undefined;
   }
   if (type === 'decimal') {
-    return text === '' ? undefined : { t: 'decimal', v: text };
+    // The field contract's own form: a scope it would refuse could only show an error the user cannot fix.
+    return DECIMAL_CELL.test(text) ? { t: 'decimal', v: text } : undefined;
   }
   if (type === 'bool') {
     const lower = text.toLowerCase();

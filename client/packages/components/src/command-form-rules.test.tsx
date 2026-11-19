@@ -209,6 +209,36 @@ describe('CommandForm param rules (ADR-0055 D1)', () => {
     expect(screen.getByRole('button', { name: 'Go' })).toBeDisabled();
   });
 
+  it('shows no error on a read-only field whose default is valid (the first render included)', () => {
+    const locked: CommandDefinition = {
+      id: 'cmd.k2',
+      title: 'Go',
+      timeoutMs: 1000,
+      params: [
+        {
+          id: 'mode',
+          type: 'enum',
+          values: ['A', 'B'],
+          required: true,
+          title: 'Mode',
+          default: 'A',
+        },
+        {
+          id: 'tif',
+          type: 'string',
+          required: true,
+          title: 'TIF',
+          default: 'DAY',
+          enabledWhen: "params.mode == 'B'",
+        },
+      ],
+    };
+    mount(locked);
+    expect(screen.getByLabelText('TIF')).toBeDisabled();
+    expect(screen.queryByText('is required')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Go' })).toBeEnabled();
+  });
+
   it('shows an exhausted rule budget on the oversized field and keeps submit disabled (D3)', async () => {
     const command: CommandDefinition = {
       id: 'cmd.c',
