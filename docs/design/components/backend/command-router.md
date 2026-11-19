@@ -46,7 +46,9 @@ the command as `Expr` trees (webui-expr's evaluator twin of `@soliscode/expr`). 
 evaluates visibility in the order publish proved acyclic, a hidden param reading as absent to later
 rules, then `requiredWhen` over the visible values; a runtime error is false, and an exhausted
 evaluation budget (ADR-0055 D3) rejects. This is the first step of param validation, after the
-unknown-command, rate-limit and role checks (which audit as before). Every hidden param is removed from
+unknown-command, rate-limit and role checks (which audit as before), and after a shape gate: every
+present declared param must have its declared carrier (a flat list for a `list` param), or the frame is
+rejected before any rule reads it. Every hidden param is removed from
 the frame, and each visible param's validator then runs with its effective requiredness. From there the
 stripped frame is the only frame: the validation reject's audit, the fingerprint, the duplicate and
 in-flight rejects, the submission audit and the handoff. Every **declared** param a servicer sees has

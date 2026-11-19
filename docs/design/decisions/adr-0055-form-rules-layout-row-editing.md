@@ -1,7 +1,7 @@
 # ADR-0055 — Forms: rules on command params the server enforces, sections, `onSuccess`, editing a row
 
 **Status**: Proposed (#281), 2026-11-19. Design gate: stand-in round 1 CHANGES REQUESTED (1 Blocker,
-5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised; stand-in round 5 ALL CLEAR.
+5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised; stand-in round 5 ALL CLEAR; Codex round 3 CHANGES REQUESTED (2 Major, 1 Minor), revised.
 **Issue**: [#281](https://gitlab.com/soliscode/soliscode-webui/-/issues/281) (doc 16 §Forms)
 **Feature spec**: [features/forms.md](../features/forms.md) (T6, T8, T9, T12, T16)
 
@@ -115,6 +115,17 @@ bool as themselves, a list element by element; **every zero is +0** (a `"-0"` de
 `has(params.x)`; `params.x == null` is false for an absent param, as in every other expression (fact
 5). `Number(text)` and `BigDecimal.doubleValue()` / `(double) long` both round to nearest (JDK 19+), so
 the two sides agree; past 2^53 a rule compares a rounded value, while the bound checks stay exact.
+
+**A shape gate comes first.** Before any rule reads a value, every present **declared** param must have
+its declared carrier: a scalar of the param's type, or, for a `list` param, a flat list whose elements
+are scalars of its `items` type (the wire allows nested lists, `types.proto:38`, and `FieldValues`
+decodes them recursively). A param that fails rejects the frame with the validator's own type message
+(*"must be of type …"*, *"must be a list"*), before rules and without a handoff, auditing the frame as
+received (redacted), like an exhaustion. This holds for a param that would be hidden too: the gate
+runs before visibility is known, and a hidden value of the wrong carrier is a malformed frame, not a
+value to strip. The form never sends one, so the client has no twin. With the gate, every value a rule
+reads is a scalar or a flat list of scalars, which is what D3's bound assumes; a regression case feeds a
+nested list into an equality rule and asserts the rejection and no handoff.
 
 Visibility is evaluated first, in **dependency order**: a param's `visibleWhen` sees only params
 already decided, and a **hidden param reads as absent** to every later rule. Publish refuses a cycle
@@ -285,6 +296,17 @@ nothing that forces the new identity param to be required, so in the window befo
 of the update an old form's frame could reach the servicer without it. A command that amends a row is
 therefore documented as one whose servicer refuses a frame with no identity, as any servicer must
 refuse a request naming no target.
+
+**Out of scope: a command whose meaning changes under a connected client.** A republish can keep a
+command id and a required identity param (`id: int64`) while rebinding the edit form's `load` to another
+column (`orderId` → `replacementOrderId`); a form on the old binding then sends a valid `id` that means
+another row, and nothing in a COMMAND frame says which document it was built from (`command.proto`).
+This is not specific to edit forms: an action whose `bind` changes meaning, or a toggle, has the same
+window, and the cure is the same for all of them, a metadata revision carried on COMMAND and checked by
+the router, which is a protocol change of its own (a follow-up issue). Today the window exists only in
+development: metadata activates at boot (`MetadataService`), and the hot-swap path is
+`DevMetadataController`, `@Profile("dev & !demo & !demo-system")` (doc 07 §Commands, rollout note). D9
+closes it on the client once the update arrives.
 Pinned by `metadata/vectors/view-params/`.
 
 **Loading.** States are the record view's (unset, loading, not-found, refused), then the form; params
