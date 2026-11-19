@@ -1,7 +1,7 @@
 # ADR-0055 — Forms: rules on command params the server enforces, sections, `onSuccess`, editing a row
 
 **Status**: Proposed (#281), 2026-11-19. Design gate: stand-in round 1 CHANGES REQUESTED (1 Blocker,
-5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised; stand-in round 5 ALL CLEAR; Codex round 3 CHANGES REQUESTED (2 Major, 1 Minor), revised; stand-in round 6 CHANGES REQUESTED (1 Major: the window is not dev-only), round 7 CHANGES REQUESTED (1 Major: the hold must be in the worker), revised.
+5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised; stand-in round 5 ALL CLEAR; Codex round 3 CHANGES REQUESTED (2 Major, 1 Minor), revised; stand-in round 6 CHANGES REQUESTED (1 Major: the window is not dev-only), round 7 and 8 CHANGES REQUESTED on a client-side hold (D11), which was then withdrawn in favour of #366 (product owner).
 **Issue**: [#281](https://gitlab.com/soliscode/soliscode-webui/-/issues/281) (doc 16 §Forms)
 **Feature spec**: [features/forms.md](../features/forms.md) (T6, T8, T9, T12, T16)
 
@@ -307,13 +307,19 @@ dev-only**: metadata activates at boot, so every deploy that changes the documen
 and every connected client reconnects with its old model still mounted. The worker is `ready` on
 WELCOME before any metadata is fetched (`worker-core.ts:970`, RESUMED :999), and the shell's
 reconnect `refresh()` is a `getMetadata()` round trip plus an interpret pass (`app-shell.tsx:6018-6080`),
-so for that long a click sends a frame built on the old document. D11 closes that window for every
-surface, client-side. What remains is the dev-only push path (`DevMetadataController`,
-`@Profile("dev & !demo & !demo-system")`), between the server's activation and the push reaching the
-client. The full cure for both, a metadata revision on COMMAND checked by the router as `ActionParamsGet`
+so for that long a click sends a frame built on the old document. The dev-only push path
+(`DevMetadataController`, `@Profile("dev & !demo & !demo-system")`) has the same window between the
+server's activation and the push reaching the client.
+
+**This ADR does not close that window; it is a pre-existing, accepted risk** (product owner,
+2026-11-19), tracked as [#366](https://gitlab.com/soliscode/soliscode-webui/-/issues/366) and proposed
+as a release blocker (doc 16). An edit form makes it likelier to matter, but does not create it: an
+action bound to `row.orderId` has the same window today. The cure for every surface and both paths is
+one server rule, a metadata revision carried on COMMAND and checked by the router, as `ActionParamsGet`
 already does (`metadata_version`/`metadata_etag`, `command.proto:66-70`, refused as
-`ACTION_PARAMS_STALE_METADATA`, `ActionParamsRules.java:167-176`), is an additive protocol change and a
-follow-up issue.
+`ACTION_PARAMS_STALE_METADATA`, `ActionParamsRules.java:167-176`). A client-side hold in the worker was
+designed and set aside (stand-in rounds 6-8): binding each lift to its arm needs per-port epochs and
+the worker driving the shell's refresh, and it would still leave the push path open.
 Pinned by `metadata/vectors/view-params/`.
 
 **Loading.** States are the record view's (unset, loading, not-found, refused), then the form; params
@@ -401,34 +407,6 @@ The client's read is lenient, pinned in `metadata/vectors/panels/` with the rest
   (*"This form's row binding is invalid"*), never an empty amend form;
 - a rule that does not parse is false (hidden, not required, read-only) and logs a warning. The server
   would have refused its compile.
-
-### D11. No command is sent on an old model after a reconnect
-
-The hold lives **in the worker**, per port, because only the worker knows when the socket becomes ready
-(`worker-core.ts:970`, :999), and a window-side hold armed on the `connected` status would start after
-the worker was already sending: a click task can run before the port message carrying that status.
-- **Armed** for every port in `teardown` (where `ready = false` is set, `worker-core.ts:1442-1448`), for
-  every port when the worker receives a metadata-update push, and for a port when it attaches (a new
-  window has adopted nothing yet).
-- **Lifted** for one port when that port posts `modelAdopted`, which the shell sends after its refresh
-  adopts a model (an unchanged document still adopts, so an ordinary network blip lifts the hold after
-  one round trip). Messages from one port are ordered, so every submit posted after `modelAdopted` is
-  allowed and every one before it refused, independent of main-thread timing.
-- **Refused, not queued.** A held port's `command` is answered at once with `commandReject` (code
-  `METADATA_REFRESHING`, *"The application is reloading its definition; try again."*) before any route
-  is registered, as `CLIENT_UNENCODABLE` is; no frame is sent. Queuing would send a submission built on
-  the old model on the new one (R12). Every surface submits through the one worker, so the hold covers
-  all of them (fact 1).
-- **A failed refresh keeps the hold**, failing closed, but heals where it can. A fetch that fails or
-  times out on a live socket, or a reply with no definition (today neither adopted nor failed,
-  `app-shell.tsx:6019`), is retried with bounded backoff (1, 2, 4, 8, 16 s). An interpret failure from
-  the icon-set chunk is retried once; a major-version refusal is not retried. When retries are
-  exhausted, a notification asks the user to reload. A dropped session needs no retry: the next
-  reconnect re-arms and refreshes. While held, every command is refused, a cancel included; that is the
-  cost of failing closed, and it lasts one round trip in the common case.
-- **Regression cases** (worker-core tests): a submit posted with the `connected` status queued but not
-  yet delivered sends no COMMAND frame; a submit after `modelAdopted` is sent; a second window's port
-  stays held until its own adoption; a reply with no definition retries.
 
 ## Consequences
 

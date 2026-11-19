@@ -175,12 +175,6 @@ or a list holding one) is never sent: the worker answers at once with a `command
 to wait out its deadline (#321). A correctly tagged value with a wrong payload is not caught here;
 the typed callers cannot build one.
 
-**The metadata hold (ADR-0055 D11).** Each port is held from `teardown`, from a metadata-update push,
-and from attach, until it posts `modelAdopted`. A held port's `command` is answered at once with a
-`commandReject` (code `METADATA_REFRESHING`) before any route is registered, so no COMMAND built on a
-model the window has not re-adopted reaches the server. Port messages are ordered, which is what makes
-the lift exact.
-
 **Follower liveness.** The SharedWorker path learns of window death from `portClosing`
 (`pagehide`) — a crash leaks only until the browser reaps the port. Synthetic bus ports have no
 such backstop, so followers send `FOLLOWER_PING` every 5 s; the leader detaches a synthetic port

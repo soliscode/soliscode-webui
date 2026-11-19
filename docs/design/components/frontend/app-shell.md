@@ -165,9 +165,7 @@ doc 05). The `editor` slot is
 reserved in MVP: until
 Phase 2 (doc 02, features/editors.md) metadata referencing it fails publish validation.
 
-**METADATA_UPDATE adoption.** On push, and on every reconnect, the shell fetches the new version and
-diffs the catalog. Adoption posts `modelAdopted` to the worker, which lifts its command hold; a failed
-fetch (or a reply with no definition) retries with backoff while the hold stays (ADR-0055 D11):
+**METADATA_UPDATE adoption.** On push, the shell fetches the new version and diffs the catalog:
 
 - **Additive** (minor — new panels/tables/commands, new optional config): adopted live; menus and
   catalog update in place, and **open panels on an affected view re-adopt the additive delta of
