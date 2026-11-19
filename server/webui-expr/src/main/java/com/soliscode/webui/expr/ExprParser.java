@@ -71,27 +71,33 @@ public final class ExprParser {
 
     /**
      * Parse-check an action-expression source. Returns normally when the source is well-formed; throws
-     * {@link ExprParseException} otherwise. Nothing is returned because the server never evaluates.
+     * {@link ExprParseException} otherwise. A caller that evaluates uses {@link Expr#compile}, which parses
+     * the same way.
      *
      * @param source the raw expression text, exactly as authored in the metadata
      * @throws ExprParseException if the source is not a well-formed action expression
      */
     public static void check(final String source) {
+        parse(source);
+    }
+
+    /**
+     * Parse {@code source} into the tree {@link Expr} evaluates (ADR-0055 D3), the Java twin of the TS
+     * {@code parse}.
+     *
+     * @param source the raw expression text
+     * @return the root node
+     * @throws ExprParseException if the source is not a well-formed action expression
+     */
+    static Node parse(final String source) {
         final ExprParser parser = new ExprParser(tokenize(source));
-        parser.expression(0);
+        final Node root = parser.expression(0);
         final Token tok = parser.peek();
         if (tok.type != TokenType.EOF) {
             throw new ExprParseException("unexpected \"" + tok.value + "\"", tok.pos);
         }
+        return root;
     }
-
-    /**
-     * The AST node kind each parse step WOULD produce. The TS parser builds a real tree and branches on
-     * {@code node.kind}; parse-checking needs no tree, but it needs that same discriminant — {@code has()}
-     * accepts only a member/index argument. Returning the kind keeps that check structurally identical
-     * instead of re-deriving it from the token span (which mis-handles e.g. {@code has(size(a).b)}).
-     */
-    private enum Kind { LITERAL, IDENT, MEMBER, INDEX, CALL, LIST, UNARY, BINARY }
 
     /**
      * Whether {@code source} parses. Convenience for callers that only branch on validity; prefer
@@ -422,8 +428,8 @@ public final class ExprParser {
         if (dots > 1) {
             throw new ExprParseException("invalid number \"" + value + "\"", start);
         }
-        // Validity only — the server never needs the numeric value, so no conversion is done
-        // (which also sidesteps any JS `Number` vs Java parsing divergence).
+        // Digits and at most one `.`: `Double.parseDouble` and JS `Number` both round such text to nearest,
+        // so the literal's value agrees across the two evaluators (ADR-0055 D3).
         out.add(new Token(TokenType.NUM, value, start));
         return i;
     }
@@ -510,7 +516,7 @@ public final class ExprParser {
      * so a trivial expression already costs one frame per level — and the decrement restores it for sibling
      * parses. Counted exactly as the TS parser does, so a borderline source lands the same way on both.
      */
-    private Kind expression(final int level) {
+    private Node expression(final int level) {
         depth += 1;
         if (depth > MAX_DEPTH) {
             throw new ExprParseException("expression is too deeply nested", peek().pos);
@@ -519,7 +525,7 @@ public final class ExprParser {
             if (level >= BINARY_LEVELS.size()) {
                 return unary();
             }
-            Kind kind = expression(level + 1);
+            Node left = expression(level + 1);
             final List<String> ops = BINARY_LEVELS.get(level);
             for (;;) {
                 String matched = null;
@@ -530,28 +536,26 @@ public final class ExprParser {
                     }
                 }
                 if (matched == null) {
-                    return kind;
+                    return left;
                 }
                 next();
-                expression(level + 1);
-                kind = Kind.BINARY;
+                left = new Node.Binary(matched, left, expression(level + 1));
             }
         } finally {
             depth -= 1;
         }
     }
 
-    private Kind unary() {
+    private Node unary() {
         if (isOp("!") || isOp("-")) {
-            next();
-            unary();
-            return Kind.UNARY;
+            final String op = next().value;
+            return new Node.Unary(op, unary());
         }
         return postfix();
     }
 
-    private Kind postfix() {
-        Kind kind = primary();
+    private Node postfix() {
+        Node node = primary();
         for (;;) {
             if (isOp(".")) {
                 next();
@@ -559,84 +563,90 @@ public final class ExprParser {
                 if (prop.type != TokenType.IDENT) {
                     throw new ExprParseException("expected a property name after \".\"", prop.pos);
                 }
-                kind = Kind.MEMBER;
+                node = new Node.Member(node, prop.value);
             } else if (isOp("[")) {
                 next();
-                expression(0);
+                final Node index = expression(0);
                 expect("]");
-                kind = Kind.INDEX;
+                node = new Node.Index(node, index);
             } else {
-                return kind;
+                return node;
             }
         }
     }
 
-    private Kind primary() {
+    private Node primary() {
         final Token tok = next();
-        if (tok.type == TokenType.NUM || tok.type == TokenType.STR) {
-            return Kind.LITERAL;
+        if (tok.type == TokenType.NUM) {
+            return new Node.Num(Double.parseDouble(tok.value));
+        }
+        if (tok.type == TokenType.STR) {
+            return new Node.Str(tok.value);
         }
         if (tok.type == TokenType.OP && "(".equals(tok.value)) {
             // A group produces no node of its own: the TS parser returns the INNER node, so `has((a.b))`
             // sees a member argument and is accepted. Propagate the inner kind to match.
-            final Kind inner = expression(0);
+            final Node inner = expression(0);
             expect(")");
             return inner;
         }
         if (tok.type == TokenType.OP && "[".equals(tok.value)) {
-            list();
-            return Kind.LIST;
+            return list();
         }
         if (tok.type == TokenType.IDENT) {
             if (isOp("(")) {
-                call(tok.value, tok.pos);
-                return Kind.CALL;
+                return call(tok.value, tok.pos);
             }
-            // `true`/`false`/`null` are keyword literals, any other ident is a context reference; both are
-            // terminal here, so nothing further to parse.
-            return "true".equals(tok.value) || "false".equals(tok.value) || "null".equals(tok.value)
-                    ? Kind.LITERAL
-                    : Kind.IDENT;
+            return keywordOrIdent(tok.value);
         }
         throw new ExprParseException(
                 "unexpected \"" + (tok.value.isEmpty() ? "end of input" : tok.value) + "\"", tok.pos);
     }
 
-    private void list() {
+    /** {@code true}/{@code false}/{@code null} are keyword literals; any other ident is a context reference. */
+    private static Node keywordOrIdent(final String name) {
+        return switch (name) {
+            case "true" -> new Node.Bool(true);
+            case "false" -> new Node.Bool(false);
+            case "null" -> new Node.Null();
+            default -> new Node.Ident(name);
+        };
+    }
+
+    private Node list() {
+        final List<Node> elements = new ArrayList<>();
         if (!isOp("]")) {
             do {
-                expression(0);
+                elements.add(expression(0));
             } while (consume(","));
         }
         expect("]");
+        return new Node.ListLit(elements);
     }
 
-    private void call(final String name, final int namePos) {
+    private Node call(final String name, final int namePos) {
         if (!FUNCTIONS.contains(name)) {
             throw new ExprParseException("unknown function \"" + name + "\"", namePos);
         }
         expect("(");
-        int args = 0;
-        Kind firstArg = null;
+        final List<Node> args = new ArrayList<>();
         if (!isOp(")")) {
             do {
-                final Kind kind = expression(0);
-                if (args == 0) {
-                    firstArg = kind;
-                }
-                args += 1;
+                args.add(expression(0));
             } while (consume(","));
         }
         expect(")");
-        if (args != 1) {
+        if (args.size() != 1) {
             throw new ExprParseException(name + "() takes exactly one argument", namePos);
         }
+        final Node firstArg = args.get(0);
         // `has(x)` tests member/index PRESENCE, so its argument must be a member/index expression — a
         // resolved value can't distinguish "missing" from "present but null".
-        if ("has".equals(name) && firstArg != Kind.MEMBER && firstArg != Kind.INDEX) {
+        if ("has".equals(name) && !(firstArg instanceof Node.Member) && !(firstArg instanceof Node.Index)) {
             throw new ExprParseException(
                     "has() requires a member or index expression, e.g. has(row.qty)", namePos);
         }
+        return new Node.Call(name, firstArg);
     }
 
     private boolean consume(final String op) {

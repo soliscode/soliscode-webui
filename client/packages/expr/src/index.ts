@@ -10,8 +10,11 @@ export type { Node } from './ast.js';
 export { parse, ExprParseError } from './parse.js';
 export { referencesRoot, memberPathsOf, rootsOf } from './roots.js';
 export {
+  BUDGET_LIMIT,
   compile,
+  ExprBudgetError,
   ExprRuntimeError,
+  type CompileOptions,
   type CompiledExpr,
   type ExprContext,
   type ExprValue,
