@@ -1,7 +1,7 @@
 # ADR-0055 — Forms: rules on command params the server enforces, sections, `onSuccess`, editing a row
 
 **Status**: Proposed (#281), 2026-11-19. Design gate: stand-in round 1 CHANGES REQUESTED (1 Blocker,
-5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR.
+5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), revised.
 **Issue**: [#281](https://gitlab.com/soliscode/soliscode-webui/-/issues/281) (doc 16 §Forms)
 **Feature spec**: [features/forms.md](../features/forms.md) (T6, T8, T9, T12, T16)
 
@@ -124,16 +124,26 @@ runtime is **false**, as an action guard is: a broken `visibleWhen` hides, a bro
 not require.
 
 - **Client**: over the values the form would send, on every change (an invalid value is absent).
-- **Server**, before the per-param validators: evaluate over the received params; **remove every hidden
-  param** from the frame; then run every visible param's `ParamValidator` with `required` replaced by
-  its effective requiredness. The stripped frame is what is fingerprinted, audited and handed to the
-  servicer, so the SPI's "already schema-validated" holds for every param a servicer sees, and a
-  servicer receives one shape whichever surface sent the command. Stripping changes nothing a servicer
-  receives today: no document below 1.34 declares a rule.
+- **Server**, as the first step of param validation (after the unknown-command, rate-limit and role
+  checks, `CommandRouter.submit`): evaluate over the received params; **remove every hidden param**
+  from the frame; then run every visible declared param's `ParamValidator` with `required` replaced by
+  its effective requiredness. From that step on, the stripped frame is the only frame: the validation
+  reject's audit (`rejectImmediate`), the fingerprint, the duplicate and in-flight-limit rejects, the
+  submission audit and the handoff all take it. The three rejects before it audit the frame as received,
+  as today: they never evaluate a rule (the command is unknown, or the caller may not run it).
+  Stripping changes nothing a servicer receives today: no document below 1.34 declares a rule.
+- **What the guarantee covers.** Every **declared** param a servicer sees has passed its validator, so
+  the SPI's "already schema-validated" holds for declared params whichever surface sent the command. An
+  **undeclared** id still passes through unvalidated, as it does today (`FieldValues.toFieldMap` decodes
+  the whole map, `SwpEndpoint.java:410`, and validation iterates declared params only); this ADR does
+  not change that, and a follow-up issue decides it for every command.
 
-Both sides accept the same frames: in an accepted frame every visible param is valid, so the client's
-"invalid is absent" and the server's "as received" read the same values. They can differ only in
-which field errors a rejection lists.
+**Rule parity, not acceptance parity.** The two sides evaluate every rule identically over the same
+wire values. Whether a frame is **accepted** can still differ, by the existing, documented asymmetry of
+the per-param checks: the client skips a bound it cannot read exactly (doc 07 §Commands, #320), so it
+may send a value the server refuses. The server is authoritative, and the rejection maps onto the field
+(T5). Rules add no new asymmetry: in a frame whose visible params all pass both sides' checks, the
+client's "invalid is absent" and the server's "as received" read the same values.
 
 ### D3. A Java evaluator twin, pinned by two shared vectors
 
@@ -150,7 +160,11 @@ since `String(n)` would need JS number formatting. D1's members rule makes that 
 command rule (`params` is the only record and is only read as `params.<id>`); those vector cases are
 marked client-only. Publish also refuses a rule reading `params.__proto__`, `params.constructor` or
 `params.prototype` (D4), so a param so named cannot carry a rule that each side reads differently.
-Evaluation is bounded by the parse depth (256) and linear in a list param's length.
+Recursion depth is bounded by the tree's depth, which is at most the source length (2000): the parser's
+depth counter bounds nested groups, lists and operator levels, but a unary chain (`!!!…`) recurses
+outside it. Both evaluators recurse on that depth; a 1999-deep `!` chain is a shared vector that both
+evaluate (JS's and the JVM's default stacks hold it with margin). Evaluation is linear in a list
+param's length.
 
 **Vectors.**
 - `metadata/vectors/expr/expressions.json`: its `value` and `bool` cases run on both sides (a new Java
@@ -158,8 +172,11 @@ Evaluation is bounded by the parse depth (256) and linear in a list param's leng
   context, `-0 in [0]`, `(0/0) in [0/0]`.
 - `metadata/vectors/command-rules/rules.json` (new), pinning D2's algorithm. Each case: a command's
   `params` declaration, typed **wire** params (`{ "t": "decimal", "v": "-0" }` as `CommandValue`
-  spells it), and the expected `visible`, `required`, `sent` (the stripped param ids) and
-  `enabled` (client-only). Runners: Java `CommandRulesVectorTest` (webui-command, through the compiled
+  spells it), and the expected `visible`, `required`, `sent` (the stripped param ids), `enabled`
+  (client-only), and the outcome: `accepted`, or the `fieldErrors` ids. The outcome runs on both
+  sides, except in a case marked `serverOnly` for the #320 skipped-bound asymmetry, which pins that
+  asymmetry rather than hiding it. A case pairs a hidden value with an invalid visible one, so the
+  validation reject's audit is checked to hold the stripped frame (Java). Runners: Java `CommandRulesVectorTest` (webui-command, through the compiled
   catalog and `CommandRouter`'s validation) and TS `command-rules.vectors.test.ts` (components). A
   second array, `refusals`, holds declarations publish refuses and its message, run by
   `MetadataValidatorTest`'s vector runner.
@@ -222,7 +239,13 @@ every key column scoped once, `parameter` the only reaction. `load` maps a **com
 **column**; each key is a param of the command and each value a column of the table, of the param's
 type (an `enum` param may take a `string` column; a `list` param takes none). The column checks are
 skipped on a virtual table, whose columns are reconcile's to know, as for view params (doc 07).
-`table`, `params` and `load` are all or nothing. Pinned by `metadata/vectors/view-params/`.
+`table`, `params` and `load` are all or nothing.
+
+**The target row's identity.** The command inputs that say which row is amended are the params `load`
+maps from **key columns**. Publish requires `load` to map **every** key column of the table, each to
+one param, so the whole identity is bound; and refuses a `visibleWhen` on such a param, so it is never
+stripped. Each is read-only and exact (below), so a submission always names the row the form shows.
+Pinned by `metadata/vectors/view-params/`.
 
 **Loading.** States are the record view's (unset, loading, not-found, refused), then the form; params
 persist in `viewState` as a record view's do. The form loads when the row first arrives for a scope:
@@ -231,6 +254,12 @@ param's type and then a form value through `fromCommandValue` (fact 7), the one 
 - a param loaded from a **key column** takes the view param's value (the exact scope string, never the
   rounded cell, fact 8) and is **read-only**, so the form cannot amend a row other than the one it
   tracks;
+- a **timestamp** keeps its loaded wire value exactly. Form controls work in milliseconds, so a value
+  with sub-millisecond digits (`1_000_001` µs) would otherwise display as `1000` ms and send
+  `1_000_000` µs. The form holds the loaded `CommandValue` beside the control; until the user changes
+  that field, submit sends the held value and comparison uses it. An edit replaces it with the
+  control's value. The same hold serves every mapped param, so an untouched field always sends exactly
+  what was loaded;
 - an int64 or timestamp cell that is not a safe integer is **not loaded**: the field is left empty with
   *"too large to load exactly; re-enter it"*, since a rounded id or time is a wrong value that looks
   right. Exact int64 cells are a follow-up;
