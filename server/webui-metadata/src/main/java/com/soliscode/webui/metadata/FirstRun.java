@@ -183,7 +183,10 @@ final class FirstRun {
             // A form view is never wired for linking (app-shell.tsx mountViewContent: tables, charts,
             // records and pack views are), so its declared rules carry nothing (Codex review of !491).
             // ...except, for its consumes, a form that edits a row: its `parameter` reaction writes the scope
-            // it loads (1.34, ADR-0055 D7), as a record view's does. It emits nothing.
+            // it loads (1.34, ADR-0055 D7), as a record view's does. It emits nothing. The structural test is
+            // enough because publish refuses every other shape (FormViews, ViewParams: below 1.34, a blank
+            // table, empty params or load), so on an accepted document it agrees with the client's
+            // `form.load && !invalidRowBinding`; relaxing one of those refusals means revisiting this.
             final boolean editsRow = "consumes".equals(kind) && view.path("params").isObject()
                     && view.path("config").path("load").isObject();
             if (UNWIRED_VIEW_TYPES.contains(view.path("type").asText("")) && !editsRow) {

@@ -294,7 +294,7 @@ describe('RowEditSession (D7)', () => {
       params: [...COMMAND.params, { id: 'lots', type: 'int64', title: 'Lots', default: 2 }],
     };
     const tracker = new FakeTracker();
-    render(
+    const r = render(
       <RowEditSession
         frame={frame('found', row(5))}
         view={VIEW}
@@ -315,6 +315,21 @@ describe('RowEditSession (D7)', () => {
     });
     await waitFor(() => {
       expect(screen.getByText('Done.')).toBeInTheDocument();
+    });
+    expect(screen.getByLabelText<HTMLInputElement>('Lots').value).toBe('');
+    // A row delta in the follow window reloads the form: the cleared field stays empty through it too.
+    r.rerender(
+      <RowEditSession
+        frame={frame('found', row(10))}
+        view={VIEW}
+        command={command}
+        tracker={tracker as unknown as CommandTracker}
+        host={undefined}
+        stale={false}
+      />
+    );
+    await waitFor(() => {
+      expect(qtyInput().value).toBe('10');
     });
     expect(screen.getByLabelText<HTMLInputElement>('Lots').value).toBe('');
   });

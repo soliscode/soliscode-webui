@@ -219,6 +219,8 @@ export function RowEditSession({
     wire: Record<string, CommandValue>;
     tooLarge: string[];
     cleared: string[];
+    /** Unmapped fields the user cleared before a success under keep: they stay empty across follow reloads. */
+    emptied: readonly string[];
     unmapped: Record<string, CommandValue>;
     key: number;
   }>();
@@ -242,7 +244,7 @@ export function RowEditSession({
   ): void => {
     setBaseline((prev) => ({
       ...from,
-      cleared: [...from.cleared, ...emptied],
+      emptied,
       unmapped,
       key: (prev?.key ?? 0) + 1,
     }));
@@ -257,7 +259,7 @@ export function RowEditSession({
     // Never while a command is in flight: a remount would hand the command off and show a form that is
     // not in flight, which could be submitted again.
     if (current !== undefined && (baseline === undefined || (follow && edits === 0 && !inFlight))) {
-      load(current, baseline?.unmapped ?? {});
+      load(current, baseline?.unmapped ?? {}, baseline?.emptied ?? []);
     }
   }
 
@@ -275,14 +277,17 @@ export function RowEditSession({
             // A mapped param that could not be loaded is left EMPTY, never at its declared default: the
             // "re-enter it" notice beside a default would read as a loaded value.
             ...Object.fromEntries(
-              [...(baseline?.tooLarge ?? []), ...(baseline?.cleared ?? [])].map((p) => [
-                p,
-                undefined,
-              ])
+              [
+                ...(baseline?.tooLarge ?? []),
+                ...(baseline?.cleared ?? []),
+                ...(baseline?.emptied ?? []),
+                // an underivable key shows empty, never a default that is not the row's id
+                ...identity.underivable,
+              ].map((p) => [p, undefined])
             ),
             ...Object.fromEntries(Object.entries(held).map(([p, v]) => [p, fromCommandValue(v)])),
           },
-    [held, baseline]
+    [held, baseline, identity]
   );
   const readOnly = identity.params;
 
