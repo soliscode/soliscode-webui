@@ -120,7 +120,7 @@ Visibility is evaluated first, in **dependency order**: a param's `visibleWhen` 
 already decided, and a **hidden param reads as absent** to every later rule. Publish refuses a cycle
 among `visibleWhen` dependencies (a self-reference included), so the order exists; ties go to
 declaration order. `requiredWhen` is then evaluated over the visible values. A rule that fails at
-runtime is **false**, as an action guard is: a broken `visibleWhen` hides, a broken `requiredWhen` does
+runtime is **false** (an exhausted budget is not a failure but a rejection, D3), as an action guard is: a broken `visibleWhen` hides, a broken `requiredWhen` does
 not require.
 
 - **Client**: over the values the form would send, on every change (an invalid value is absent). For
@@ -172,8 +172,8 @@ evaluate (JS's and the JVM's default stacks hold it with margin).
 concatenating `params.note` 200 times would build 100 MiB from a 512 KiB value, while `in` over two
 long strings is quadratic in Java's `String.contains`. Both evaluators therefore enforce one shared
 budget, and an exhausted budget is a distinct outcome, not a runtime error:
-- reading a string value longer than **4096** UTF-16 units, or a list longer than **4096** elements,
-  through `params.<id>` exhausts the budget, as does any `+` whose string result would exceed 4096;
+- reading a string value longer than **4096** UTF-16 units, or a list longer than **4096** elements or
+  holding such a string, through `params.<id>` exhausts the budget, as does any `+` whose string result would exceed 4096;
 - with every string and list at most 4096, each operator is at most O(4096²) (`in` on strings) and a
   tree has at most 2000 nodes, each evaluated at most once (no operator re-evaluates a subtree), so a
   rule's work is bounded by construction, with no step counter to keep in step;
