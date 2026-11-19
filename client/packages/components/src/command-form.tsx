@@ -496,6 +496,9 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
     if (submitting.current) {
       return; // synchronous guard: ignore a second submit before the 'sent' state lands
     }
+    if (blocked !== undefined) {
+      return; // a block that landed during async validation (a deleted row, a stale binding) still holds
+    }
     // The whole store, not `values` (the fields mounted now): a hidden field's value stays in the store, and
     // a rule reading it before it is hidden must see it, or a field that depends on it reads it as absent.
     const wire = wireOf(

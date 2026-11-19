@@ -212,7 +212,9 @@ describe('RowEditSession (D7)', () => {
         tracker.emit({ phase: 'result', payload: {} });
       });
       await waitFor(() => {
-        expect(screen.getByLabelText('Reason').value).toBe(onSuccess === 'keep' ? 'why' : '');
+        expect(screen.getByLabelText<HTMLInputElement>('Reason').value).toBe(
+          onSuccess === 'keep' ? 'why' : ''
+        );
       });
       r.unmount();
     }
@@ -234,6 +236,87 @@ describe('RowEditSession (D7)', () => {
     });
     show(frame('found', row(8))); // in flight: no remount, so the form stays in flight
     expect(screen.getByRole('button', { name: /Amend/ })).toBeDisabled();
+  });
+
+  it('keeps a key field read-only, and blocks submit, when the scope cannot give its value', () => {
+    const command: CommandDefinition = {
+      ...COMMAND,
+      params: [
+        { id: 'orderId', type: 'int64', required: true, title: 'Order' },
+        ...COMMAND.params.slice(1),
+      ],
+    };
+    const tracker = new FakeTracker();
+    render(
+      <RowEditSession
+        frame={{ ...frame('found', row(5)), scope: { orderId: 'not-a-number' } }}
+        view={VIEW}
+        command={command}
+        tracker={tracker as unknown as CommandTracker}
+        host={undefined}
+        stale={false}
+      />
+    );
+    expect(screen.getByLabelText('Order')).toBeDisabled();
+    expect(screen.getByText('This form cannot name its row (orderId).')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Amend' })).toBeDisabled();
+  });
+
+  it('leaves an unconvertible cell empty rather than at the param default', async () => {
+    const command: CommandDefinition = {
+      ...COMMAND,
+      params: COMMAND.params.map((p) => (p.id === 'qty' ? { ...p, default: 1 } : p)),
+    };
+    const tracker = new FakeTracker();
+    render(
+      <RowEditSession
+        frame={frame('found', row('oops'))}
+        view={VIEW}
+        command={command}
+        tracker={tracker as unknown as CommandTracker}
+        host={undefined}
+        stale={false}
+      />
+    );
+    expect(qtyInput().value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Amend' }));
+    await waitFor(() => {
+      expect(tracker.submits).toHaveLength(1);
+    });
+    expect(tracker.submits[0]?.['qty']).toBeUndefined();
+  });
+
+  it('keeps an unmapped field the user cleared empty after a success under keep', async () => {
+    // A number field: cleared, it is absent from the wire (a string field would send ''), so only the
+    // explicit empty override keeps it from coming back at its default.
+    const command: CommandDefinition = {
+      ...COMMAND,
+      params: [...COMMAND.params, { id: 'lots', type: 'int64', title: 'Lots', default: 2 }],
+    };
+    const tracker = new FakeTracker();
+    render(
+      <RowEditSession
+        frame={frame('found', row(5))}
+        view={VIEW}
+        command={command}
+        tracker={tracker as unknown as CommandTracker}
+        host={undefined}
+        stale={false}
+      />
+    );
+    expect(screen.getByLabelText<HTMLInputElement>('Lots').value).toBe('2');
+    fireEvent.change(screen.getByLabelText('Lots'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Amend' }));
+    await waitFor(() => {
+      expect(tracker.submits).toHaveLength(1);
+    });
+    act(() => {
+      tracker.emit({ phase: 'result', payload: {} });
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Done.')).toBeInTheDocument();
+    });
+    expect(screen.getByLabelText<HTMLInputElement>('Lots').value).toBe('');
   });
 
   it('disables submit while the row is deleted', () => {

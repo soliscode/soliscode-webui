@@ -90,7 +90,8 @@ public final class ParamRules {
                 err.accept(pbase + "/requiredWhen", where + " declares both 'required: true' and 'requiredWhen'");
             }
         }
-        if (rulesApply && visibilityOrder(params).isEmpty()) {
+        // An empty order means a cycle only when there were params to order: `"params": []` has none.
+        if (rulesApply && !params.isEmpty() && visibilityOrder(params).isEmpty()) {
             err.accept(base + "/params", "command '" + commandId + "' has a cycle among its params' visibleWhen rules");
         }
     }

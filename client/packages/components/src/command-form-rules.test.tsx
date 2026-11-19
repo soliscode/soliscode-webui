@@ -305,6 +305,17 @@ describe('CommandForm held values, read-only fields and a blocked submit (ADR-00
     expect(tracker.submits[0]?.params['at']).toEqual({ t: 'timestamp', v: 1_000_001n }); // not 1_000_000n
   });
 
+  it('never sends while blocked, even when the form is submitted directly', async () => {
+    const { tracker } = mount(AT, { blocked: 'stale', initialValues: { id: 'O-1' } });
+    const form = document.querySelector('form');
+    if (form === null) {
+      throw new Error('no form');
+    }
+    fireEvent.submit(form);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(tracker.submits).toHaveLength(0);
+  });
+
   it('makes a read-only field uneditable, and a blocked form unsubmittable', () => {
     mount(AT, {
       readOnly: new Set(['id']),

@@ -99,6 +99,13 @@ function scopeToWire(type: string, text: string): CommandValue | undefined {
   if (type === 'decimal') {
     return { t: 'decimal', v: text };
   }
+  if (type === 'bool') {
+    return text === 'true' || text === 'false' ? { t: 'bool', v: text === 'true' } : undefined;
+  }
+  if (type === 'float64') {
+    const n = Number(text);
+    return text.trim() !== '' && Number.isFinite(n) ? { t: 'float64', v: n } : undefined;
+  }
   return type === 'string' || type === 'enum' ? { t: type, v: text } : undefined;
 }
 
@@ -125,27 +132,43 @@ function rowWire(
   view: ViewModel,
   command: CommandDefinition,
   row: PanelRow,
-  identity: Wire
-): { wire: Record<string, CommandValue>; tooLarge: string[] } {
+  identity: Identity
+): { wire: Record<string, CommandValue>; tooLarge: string[]; cleared: string[] } {
   const types = new Map(command.params.map((p) => [p.id, p.type]));
-  const wire: Record<string, CommandValue> = { ...identity };
+  const wire: Record<string, CommandValue> = { ...identity.wire };
   const tooLarge: string[] = [];
+  const cleared: string[] = [];
   for (const [param, column] of Object.entries(view.form?.load ?? {})) {
-    if (identity[param] !== undefined) {
-      continue; // the identity comes from the scope (exact), never the cell
+    if (identity.params.has(param)) {
+      continue; // the identity comes from the scope (exact), never the cell, even when it cannot
     }
     const loaded = cellToWire(types.get(param) ?? '', row.fields[column]);
     if ('value' in loaded) {
       wire[param] = loaded.value;
     } else if ('tooLarge' in loaded) {
       tooLarge.push(param);
-    } else if (row.fields[column] !== undefined) {
-      console.warn(
-        `[forms] column '${column}' does not load as param '${param}'; leaving it empty`
-      );
+    } else {
+      // Not convertible (possible only on a virtual table): left EMPTY, never at the param's default,
+      // which an untouched form would otherwise send as if it came from the row.
+      cleared.push(param);
+      if (row.fields[column] !== undefined) {
+        console.warn(
+          `[forms] column '${column}' does not load as param '${param}'; leaving it empty`
+        );
+      }
     }
   }
-  return { wire, tooLarge };
+  return { wire, tooLarge, cleared };
+}
+
+/** The row's identity (D7): every param loaded from a key column, and their values from the scope. */
+interface Identity {
+  /** Every key-loaded param: read-only whether or not its value could be derived. */
+  readonly params: ReadonlySet<string>;
+  /** Their exact values, from the scope. */
+  readonly wire: Wire;
+  /** Key-loaded params whose value the scope does not give: the form cannot name its row. */
+  readonly underivable: readonly string[];
 }
 
 /** The identity params (D7): each loaded from a key column, valued from the scope, read-only. */
@@ -153,22 +176,27 @@ function identityOf(
   view: ViewModel,
   command: CommandDefinition,
   scope: Readonly<Record<string, string>>
-): Wire {
+): Identity {
   const keys = new Set(view.keyColumns ?? []);
   const types = new Map(command.params.map((p) => [p.id, p.type]));
-  const out: Record<string, CommandValue> = {};
+  const params = new Set<string>();
+  const wire: Record<string, CommandValue> = {};
+  const underivable: string[] = [];
   for (const [param, column] of Object.entries(view.form?.load ?? {})) {
     if (!keys.has(column)) {
       continue;
     }
+    params.add(param);
     const name = Object.entries(view.params ?? {}).find(([, p]) => p.scopes === column)?.[0];
     const text = name === undefined ? undefined : scope[name];
     const value = text === undefined ? undefined : scopeToWire(types.get(param) ?? '', text);
-    if (value !== undefined) {
-      out[param] = value;
+    if (value === undefined) {
+      underivable.push(param);
+    } else {
+      wire[param] = value;
     }
   }
-  return out;
+  return { params, wire, underivable };
 }
 
 /** One loaded scope's session: remounted per generation, so a re-scope discards edits (D7). */
@@ -190,6 +218,7 @@ export function RowEditSession({
   const [baseline, setBaseline] = useState<{
     wire: Record<string, CommandValue>;
     tooLarge: string[];
+    cleared: string[];
     unmapped: Record<string, CommandValue>;
     key: number;
   }>();
@@ -207,10 +236,16 @@ export function RowEditSession({
   });
 
   const load = (
-    from: { wire: Record<string, CommandValue>; tooLarge: string[] },
-    unmapped: Record<string, CommandValue>
+    from: { wire: Record<string, CommandValue>; tooLarge: string[]; cleared: string[] },
+    unmapped: Record<string, CommandValue>,
+    emptied: readonly string[] = []
   ): void => {
-    setBaseline((prev) => ({ ...from, unmapped, key: (prev?.key ?? 0) + 1 }));
+    setBaseline((prev) => ({
+      ...from,
+      cleared: [...from.cleared, ...emptied],
+      unmapped,
+      key: (prev?.key ?? 0) + 1,
+    }));
     setFormWire(from.wire);
     setEdits(0);
   };
@@ -239,12 +274,17 @@ export function RowEditSession({
         : {
             // A mapped param that could not be loaded is left EMPTY, never at its declared default: the
             // "re-enter it" notice beside a default would read as a loaded value.
-            ...Object.fromEntries((baseline?.tooLarge ?? []).map((p) => [p, undefined])),
+            ...Object.fromEntries(
+              [...(baseline?.tooLarge ?? []), ...(baseline?.cleared ?? [])].map((p) => [
+                p,
+                undefined,
+              ])
+            ),
             ...Object.fromEntries(Object.entries(held).map(([p, v]) => [p, fromCommandValue(v)])),
           },
     [held, baseline]
   );
-  const readOnly = useMemo(() => new Set(Object.keys(identity)), [identity]);
+  const readOnly = identity.params;
 
   if (baseline === undefined || held === undefined) {
     return <RowMessage frame={frame} />;
@@ -341,9 +381,20 @@ export function RowEditSession({
         setDone(true);
         setFollow(true);
         const asOfResult = latest.current;
+        const keep = onSuccess !== 'reset';
         load(
-          asOfResult.current ?? { wire: baseline.wire, tooLarge: baseline.tooLarge },
-          onSuccess === 'reset' ? {} : unmappedOf(asOfResult.formWire)
+          asOfResult.current ?? {
+            wire: baseline.wire,
+            tooLarge: baseline.tooLarge,
+            cleared: baseline.cleared,
+          },
+          keep ? unmappedOf(asOfResult.formWire) : {},
+          // Under keep, an unmapped field the user cleared stays empty, never back at its default.
+          keep
+            ? command.params
+                .map((p) => p.id)
+                .filter((p) => !mapped.includes(p) && asOfResult.formWire[p] === undefined)
+            : []
         );
       }}
       onWire={(wire, edited) => {
@@ -356,9 +407,11 @@ export function RowEditSession({
       }}
       {...(stale
         ? { blocked: 'This form changed; reload it to submit.' }
-        : deleted
-          ? { blocked: 'This row no longer exists.' }
-          : {})}
+        : identity.underivable.length > 0
+          ? { blocked: `This form cannot name its row (${identity.underivable.join(', ')}).` }
+          : deleted
+            ? { blocked: 'This row no longer exists.' }
+            : {})}
       banner={notices}
     />
   );

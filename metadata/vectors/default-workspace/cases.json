@@ -4528,6 +4528,274 @@
         "eventLog": false
       },
       "inertLinks": [["form", "src"]]
+    },
+    {
+      "name": "a first-run link into a form that edits a row is useful (ADR-0055 D7)",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "form",
+              "command": "cmd.edit",
+              "table": "t",
+              "params": {
+                "s": {
+                  "scopes": "sym"
+                }
+              },
+              "config": {
+                "load": {
+                  "sym": "sym"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "parameter",
+                    "fields": {
+                      "s": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "sink", "plain"],
+          "links": {
+            "sink": ["src"]
+          }
+        },
+        "commands": [
+          {
+            "id": "cmd.edit",
+            "source": "s1",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "check",
+            "params": [
+              {
+                "id": "sym",
+                "type": "string",
+                "required": true
+              }
+            ],
+            "title": "Edit"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "sink", "plain"],
+          "links": {
+            "sink": ["src"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": []
+    },
+    {
+      "name": "a first-run link into an ordinary form is inert",
+      "metadata": {
+        "metadataVersion": "1.34",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s1",
+            "key": ["sym"],
+            "columns": [
+              {
+                "id": "sym",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "src",
+            "title": "src",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              },
+              "linking": {
+                "emits": [
+                  {
+                    "trigger": "selection",
+                    "type": "fdc3.instrument",
+                    "fields": {
+                      "id.ticker": "sym"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sink",
+            "title": "sink",
+            "view": {
+              "type": "form",
+              "command": "cmd.edit",
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "filter",
+                    "fields": {
+                      "sym": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "plain",
+            "title": "plain",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "sym"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "defaultWorkspace": {
+          "panels": ["src", "sink", "plain"],
+          "links": {
+            "sink": ["src"]
+          }
+        },
+        "commands": [
+          {
+            "id": "cmd.edit",
+            "source": "s1",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "check",
+            "params": [
+              {
+                "id": "sym",
+                "type": "string",
+                "required": true
+              }
+            ],
+            "title": "Edit"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["emits nothing 'sink' consumes"]
+      },
+      "client": {
+        "defaultWorkspace": {
+          "panels": ["src", "sink", "plain"],
+          "links": {
+            "sink": ["src"]
+          }
+        },
+        "eventLog": false
+      },
+      "inertLinks": [["sink", "src"]]
     }
   ]
 }

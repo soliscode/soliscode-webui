@@ -182,7 +182,11 @@ final class FirstRun {
         views(panel, view -> {
             // A form view is never wired for linking (app-shell.tsx mountViewContent: tables, charts,
             // records and pack views are), so its declared rules carry nothing (Codex review of !491).
-            if (UNWIRED_VIEW_TYPES.contains(view.path("type").asText(""))) {
+            // ...except, for its consumes, a form that edits a row: its `parameter` reaction writes the scope
+            // it loads (1.34, ADR-0055 D7), as a record view's does. It emits nothing.
+            final boolean editsRow = "consumes".equals(kind) && view.path("params").isObject()
+                    && view.path("config").path("load").isObject();
+            if (UNWIRED_VIEW_TYPES.contains(view.path("type").asText("")) && !editsRow) {
                 return;
             }
             view.path("linking").path(kind).forEach(rule -> {
