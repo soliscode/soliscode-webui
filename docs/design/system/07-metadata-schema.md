@@ -478,6 +478,19 @@ other view type, so it is neither checked nor refused there, and a pack view typ
 named `command` (`metadata/vectors/packs/views.json`). Before #290 both sides read it on every view
 type, and publish refused such an option's value as an unknown command.
 
+**Form view config (1.34, ADR-0055 D5–D7).** Three keys, each refused below 1.34:
+
+- `config.layout`: `{ "sections": [{ "title"?, "columns"? (1..4, default 1), "fields": [param ids] }] }`.
+  Every param of the command is placed exactly once; an unknown key, an unknown or repeated id, or a
+  param left out is refused. Absent: one column, declaration order.
+- `config.onSuccess`: `keep` (default) | `reset` | `close` (closes the panel).
+- **Editing a row**: `table`, view `params` and `config.load` together, or none of them. `table` and
+  `params` follow the record view's one-row rules (§View parameters). `load` maps a param of the
+  command to a column of the table of the same type (an `enum` param may take a `string` column; a
+  `list` param takes none). The form loads the row once per scope, shows a notice with Reload when a
+  mapped value it does not match changes, disables submit while the row is deleted, and remounts on
+  a re-scope. `metadata/vectors/panels/` pins the refusals.
+
 ### `defaultWorkspace` and `chrome.eventLog` (1.24, ADR-0049)
 
 **`defaultWorkspace`** is what a user's FIRST RUN of the app opens: when their saved workspace for the
@@ -848,6 +861,22 @@ Publish refuses a command the server could not route or validate: its source nee
 `timeoutMs` a positive integer, `params` an array (not a non-empty object) of unique ids, and each param boolean
 `required`/`sensitive`, non-empty string `values` on an enum, and finite, ordered `minimum`/`maximum`
 on a numeric type only (component spec command-router.md §Validation, #313).
+
+**Param rules (1.34, ADR-0055).** A param may declare `visibleWhen`, `requiredWhen` and `enabledWhen`,
+each an action expression that reads only `params.<id>` of the same command:
+
+```json
+{ "id": "limitPrice", "type": "decimal", "required": true, "visibleWhen": "params.orderType == 'LIMIT'" }
+```
+
+A hidden param is not shown, validated, sent or required (`required` means *required while visible*);
+`requiredWhen` true makes it required and the **server enforces it**; `enabledWhen` false makes it
+read-only and it is still sent. A rule reads each param's wire value (int64, timestamp in epoch
+microseconds and decimal as numbers); an absent param is an absent key (`has(params.x)`); a hidden one
+reads as absent; a runtime error is false. Publish refuses a rule below 1.34, a non-string or
+unparseable one, any read but `params.<a param of this command>`, `required: true` with `requiredWhen`,
+and a cycle among `visibleWhen` dependencies. A blank rule is absent. The server never refuses or
+strips a value sent for a hidden param. Pinned by `metadata/vectors/command-rules/`.
 
 **A bound's exact form (#320).** On an `int64` or `decimal` param (or a `list` of either), `minimum` and
 `maximum` may be a JSON number or a **string** holding the exact value: `"9007199254740993"`,

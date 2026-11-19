@@ -41,6 +41,14 @@ rate-limit check (session limiter) → role intersection → param validation. F
 `COMMAND_REJECT{code, field_errors[]}` immediately without touching the transport; `field_errors`
 carry param ids for form mapping (doc 08).
 
+**Param rules (1.34, ADR-0055 D1–D3).** A param's `visibleWhen` and `requiredWhen` are compiled into
+the command as `Expr` trees (webui-expr's evaluator twin of `@soliscode/expr`). Param validation first
+evaluates visibility in the order publish proved acyclic, a hidden param reading as absent to later
+rules, then `requiredWhen` over the visible values; a runtime error is false. Each validator then runs
+with its effective requiredness, and a hidden param is skipped: never required, never refused, never
+stripped. `enabledWhen` is presentation and is not compiled. The shared `metadata/vectors/expr/` and
+`metadata/vectors/command-rules/` vectors pin both sides.
+
 **Publish refuses what the compile refuses (#313).** The declaration rules the compile needs (the
 target source has an `adapterGroup`, a positive integer `timeoutMs`, `params` an array of unique ids,
 boolean `required`/`sensitive`, string and non-empty enum `values`, and finite, ordered

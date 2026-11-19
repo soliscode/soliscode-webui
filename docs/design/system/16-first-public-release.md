@@ -99,10 +99,10 @@ release needs, against what exists today (`grep` of `client/packages/*/src`):
 | Feature (forms.md) | Status | Release |
 |---|---|---|
 | Field types T1, param-driven config T2, validation T4/T5, command lifecycle T7–T11 | built | keep |
-| `onSuccess: reset \| close \| keep` (T8) | in `CommandForm`, not read from metadata | wire it |
-| Sections and columns (T12) | not built | **in** |
-| Cross-field rules (T6) | `visibleWhen` / `enabledWhen` built for **actions** only (`interpreter.ts:697-699`); `requiredWhen` not built anywhere; none for form fields | **in** |
-| Edit an existing row: load a row's values into the form, then submit a command | not specified | **in**, specified in the forms issue; the row comes through the record view's params (ADR-0033) |
+| `onSuccess: reset \| close \| keep` (T8) | in `CommandForm`, not read from metadata | wire it (#281, ADR-0055 D6) |
+| Sections and columns (T12) | not built | **in** (#281, ADR-0055 D5) |
+| Cross-field rules (T6) | `visibleWhen` / `enabledWhen` built for **actions** only (`interpreter.ts:697-699`); `requiredWhen` not built anywhere; none for form fields | **in**: on command params, server-enforced (#281, ADR-0055 D1–D4) |
+| Edit an existing row: load a row's values into the form, then submit a command | specified in ADR-0055 D7 (#281) | **in**; the row comes through the record view's params (ADR-0033) |
 | `persistDraft` (T14) | not built | out |
 | Multi-step wizards, file upload | out of scope in forms.md | out |
 
