@@ -131,7 +131,9 @@ then drives the state machine `sent → acked → result | reject | timeout`. A 
 (command `timeoutMs` from metadata + RTT margin) covers a lost `COMMAND_TIMEOUT`; reconnect while
 in-flight ⇒ `timeout` with `detail.reason='disconnected'` (commands are never auto-retried —
 idempotency is the application's call). Handles are observable by React for inline status (L5)
-and feed the notification store on reject/timeout.
+and feed the notification store on reject/timeout. After a reconnect or a metadata push, until the
+window has adopted the refreshed model, a submit is refused at once with a local reject
+(`METADATA_REFRESHING`), never queued (ADR-0055 D11; the hold is the worker's, per port).
 
 **Series buffers.** Per chart series: a ring buffer of `(ts, value)` appended from deltas or
 queries, capped by history depth from view config. When `length > panelWidthBudget` (≈ 2× pixel

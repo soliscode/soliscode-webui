@@ -1,7 +1,7 @@
 # ADR-0055 — Forms: rules on command params the server enforces, sections, `onSuccess`, editing a row
 
 **Status**: Proposed (#281), 2026-11-19. Design gate: stand-in round 1 CHANGES REQUESTED (1 Blocker,
-5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised; stand-in round 5 ALL CLEAR; Codex round 3 CHANGES REQUESTED (2 Major, 1 Minor), revised; stand-in round 6 CHANGES REQUESTED (1 Major: the window is not dev-only), revised.
+5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised; stand-in round 5 ALL CLEAR; Codex round 3 CHANGES REQUESTED (2 Major, 1 Minor), revised; stand-in round 6 CHANGES REQUESTED (1 Major: the window is not dev-only), round 7 CHANGES REQUESTED (1 Major: the hold must be in the worker), revised.
 **Issue**: [#281](https://gitlab.com/soliscode/soliscode-webui/-/issues/281) (doc 16 §Forms)
 **Feature spec**: [features/forms.md](../features/forms.md) (T6, T8, T9, T12, T16)
 
@@ -404,16 +404,31 @@ The client's read is lenient, pinned in `metadata/vectors/panels/` with the rest
 
 ### D11. No command is sent on an old model after a reconnect
 
-From a `connected` status that follows a `disconnected` one, and from a metadata-update push, until
-that refresh's model is **adopted**, the shell holds every command submission: `CommandTracker`
-refuses `submit` with a local reject (code `METADATA_REFRESHING`, *"The application is reloading its
-definition; try again."*), which no frame carries. It refuses rather than queues, because a queued
-submission was built on the old model and would be sent on the new one (R12: commands never queue).
-The hold covers every surface, since they all submit through the one tracker (fact 1). It lifts only
-on adoption: a refresh superseded by a newer one leaves the hold to the newer one, and a refresh that
-fails keeps it, with a notification asking the user to reload, since a model that could not be
-re-adopted is exactly the one that may disagree with the server. A regression case reconnects, submits
-before the refresh resolves, and asserts that no COMMAND frame is sent and the caller sees the reject.
+The hold lives **in the worker**, per port, because only the worker knows when the socket becomes ready
+(`worker-core.ts:970`, :999), and a window-side hold armed on the `connected` status would start after
+the worker was already sending: a click task can run before the port message carrying that status.
+- **Armed** for every port in `teardown` (where `ready = false` is set, `worker-core.ts:1442-1448`), for
+  every port when the worker receives a metadata-update push, and for a port when it attaches (a new
+  window has adopted nothing yet).
+- **Lifted** for one port when that port posts `modelAdopted`, which the shell sends after its refresh
+  adopts a model (an unchanged document still adopts, so an ordinary network blip lifts the hold after
+  one round trip). Messages from one port are ordered, so every submit posted after `modelAdopted` is
+  allowed and every one before it refused, independent of main-thread timing.
+- **Refused, not queued.** A held port's `command` is answered at once with `commandReject` (code
+  `METADATA_REFRESHING`, *"The application is reloading its definition; try again."*) before any route
+  is registered, as `CLIENT_UNENCODABLE` is; no frame is sent. Queuing would send a submission built on
+  the old model on the new one (R12). Every surface submits through the one worker, so the hold covers
+  all of them (fact 1).
+- **A failed refresh keeps the hold**, failing closed, but heals where it can. A fetch that fails or
+  times out on a live socket, or a reply with no definition (today neither adopted nor failed,
+  `app-shell.tsx:6019`), is retried with bounded backoff (1, 2, 4, 8, 16 s). An interpret failure from
+  the icon-set chunk is retried once; a major-version refusal is not retried. When retries are
+  exhausted, a notification asks the user to reload. A dropped session needs no retry: the next
+  reconnect re-arms and refreshes. While held, every command is refused, a cancel included; that is the
+  cost of failing closed, and it lasts one round trip in the common case.
+- **Regression cases** (worker-core tests): a submit posted with the `connected` status queued but not
+  yet delivered sends no COMMAND frame; a submit after `modelAdopted` is sent; a second window's port
+  stays held until its own adoption; a reply with no definition retries.
 
 ## Consequences
 
