@@ -226,6 +226,24 @@ describe('CommandForm sections (ADR-0055 D5)', () => {
   });
 });
 
+describe('CommandForm lenient layout (ADR-0055 D10)', () => {
+  it('drops an unknown id, keeps the first placement of a repeat, and appends a param left out', () => {
+    mount(ORDER, {
+      layout: {
+        sections: [
+          { title: 'One', fields: ['orderType', 'nope', 'note'] },
+          { title: 'Two', fields: ['note', 'tif'] },
+        ],
+      },
+    });
+    const sections = [...document.querySelectorAll('[data-form-section]')].map((el) =>
+      [...el.querySelectorAll('label')].map((l) => l.textContent)
+    );
+    // limitPrice is placed nowhere and hidden (MARKET), so the trailing section has nothing to show
+    expect(sections).toEqual([['Type', 'Note'], ['TIF']]);
+  });
+});
+
 describe('CommandForm notifications (ADR-0055 D8)', () => {
   it('raises a reject and a timeout as well as showing them inline', async () => {
     const notices: FormNotice[] = [];
