@@ -14,7 +14,7 @@ Use the system `mvn`, not a wrapper. `mvn verify` runs every gate below, per mod
 
 ## The parent build (ADR-0051)
 
-The root POM inherits `com.soliscode:soliscode-parent:0.1.9` (`~/dev/soliscode-parent`, installed in
+The root POM inherits `com.soliscode:soliscode-parent:0.1.13` (`~/dev/soliscode-parent`, installed in
 `~/.m2`; its guide is `docs/design/reference/build-and-test.md` there). CI has no `~/.m2`:
 `tools/ci/install-soliscode-parent.sh` builds the named release from soliscode-parent's GitLab `main`, so
 before moving to a new release, push its `Release 0.1.N` commit there (#332). The parent sets Java 25 and
@@ -26,7 +26,18 @@ method's missed complexity at 3 (JaCoCo, at `verify`; a lambda counts as its own
 eight shared ArchUnit rules on main classes (`soliscode-architecture`, at `prepare-package`): among them
 no package cycles, and JUnit/AssertJ/Mockito only in a test package (`com.soliscode.webui.test..`, where
 the TCK lives). None of these can be suppressed. The fix is a smaller method, a test for the missed
-branches, or a package move. ArchUnit's version is the parent's; don't manage it here. Its **gate guard**
+branches, or a package move. ArchUnit's version is the parent's; don't manage it here. Since 0.1.13 (#371)
+every `.java` file, main and test, starts with the copyright header, then a blank line (Checkstyle
+`[CopyrightHeader]`; a new file copies it from any other):
+
+```java
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
+```
+
+The year is the project's first, inherited as `inceptionYear`, and never changes. Its **gate guard**
 (`soliscode-guard*`, at `validate`) fails the build when a child changes a gate, so:
 
 - Never set a gate plugin's version, its dependencies, or a property of the same name
