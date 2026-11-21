@@ -33,8 +33,11 @@ repo_local=${repo_local:-$HOME/.m2/repository}
 [[ "$repo_local" == /* ]] || repo_local="$PWD/$repo_local"
 pom="$repo_local/com/soliscode/soliscode-parent/$version/soliscode-parent-$version.pom"
 jar="$repo_local/com/soliscode/soliscode-build-tools/$version/soliscode-build-tools-$version.jar"
-# What the release consists of. 0.1.9 added the architecture gate's rules jar, a module of its own; a release
-# before it has no such module, so it is required from 0.1.9 on and only then.
+# What webui's build resolves of the release. 0.1.9 added the architecture gate's rules jar, a module of its own;
+# a release before it has no such module, so it is required from 0.1.9 on and only then. From 0.1.11 a release
+# also has the performance gate's API jar and plugin, which a module resolves only through the parent's
+# performance profile, active where it has a .performance file. webui has none, so neither is built (#371); a
+# module that adds one adds them here.
 modules=".,soliscode-build-tools"
 artifacts=("$pom" "$jar")
 if (( ${version##*.} >= 9 )); then
@@ -90,7 +93,7 @@ extra=$(grep -vFx -e 'RELEASES.md' -e '.claude-plugin/marketplace.json' -e 'clau
 
 git checkout --quiet --detach "$commit"
 echo "install-soliscode-parent.sh: building soliscode-parent $version from $short into $repo_local"
-# The release's artifacts only (the parent POM, build-tools and, from 0.1.9, architecture): the child projects
+# Those artifacts only (the parent POM, build-tools and, from 0.1.9, architecture): the child projects
 # in soliscode-parent-it are its own tests, and release.sh ran them, green, for this commit.
 for m in ${modules//,/ }; do
     [[ "$m" == . || -d "$m" ]] || die "soliscode-parent $version has no module $m at $short"

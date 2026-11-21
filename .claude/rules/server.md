@@ -27,8 +27,8 @@ eight shared ArchUnit rules on main classes (`soliscode-architecture`, at `prepa
 no package cycles, and JUnit/AssertJ/Mockito only in a test package (`com.soliscode.webui.test..`, where
 the TCK lives). None of these can be suppressed. The fix is a smaller method, a test for the missed
 branches, or a package move. ArchUnit's version is the parent's; don't manage it here. Since 0.1.13 (#371)
-every `.java` file, main and test, starts with the copyright header, then a blank line (Checkstyle
-`[CopyrightHeader]`; a new file copies it from any other):
+every `.java` file, main and test, starts with the copyright header (Checkstyle `[CopyrightHeader]`),
+followed by a blank line by convention; a new file copies both from any other:
 
 ```java
 /*
@@ -37,7 +37,7 @@ every `.java` file, main and test, starts with the copyright header, then a blan
  */
 ```
 
-The year is the project's first, inherited as `inceptionYear`, and never changes. Its **gate guard**
+The year is the project's first, inherited as `inceptionYear`, and never changes. The parent's **gate guard**
 (`soliscode-guard*`, at `validate`) fails the build when a child changes a gate, so:
 
 - Never set a gate plugin's version, its dependencies, or a property of the same name

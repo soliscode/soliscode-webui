@@ -1950,7 +1950,7 @@ final class ResumableSession {
         return tableRef == null ? null : backend.tableHandle(tableRef).orElse(null);
     }
 
-    /** Refuse {@code subId}'s SUBSCRIBE or SUBSCRIBE_UPDATE: {@link SubscribeRejects} says which code. */
+    /** Refuse {@code subId}'s SUBSCRIBE or SUBSCRIBE_UPDATE with the caller's reject, which names the code. */
     private void reject(final int subId, final SubscribeReject reject) {
         send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, reject);
     }
