@@ -36,8 +36,8 @@ Run these before opening or merging an MR; all must be green.
   module: Checkstyle (with per-method complexity and length limits, and a copyright header on every
   Java file), ErrorProne + NullAway (`.errorprone`), Javadoc, line coverage (`jacoco.minimum.coverage`)
   and per-method missed complexity ≤ 3, ArchUnit architecture rules, the enforcer and a licence check;
-  its guard fails `validate` if a POM changes one. webui adds its own Checkstyle rules, branch coverage, test-code ErrorProne, enforcer bans
-  and the test-count guard. License policy (webui's stricter allowlist): `mvn -P license-check verify`.
+  its guard fails `validate` if a POM changes one. webui adds its own Checkstyle rules, branch coverage,
+  test-code ErrorProne, enforcer bans and the test-count guard. License policy (webui's stricter allowlist): `mvn -P license-check verify`.
 - **Client**, from the repo root: `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm build` ·
   `pnpm format:check` · `pnpm arch` · `pnpm knip` · `pnpm lint:selftest` · `pnpm sast` ·
   `pnpm sast:test` · `pnpm csp:test`.
