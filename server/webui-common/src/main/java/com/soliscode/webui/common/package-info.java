@@ -1,3 +1,8 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * Foundation types shared by every module (docs/design/modules/server-core-modules.md):
  * the record model ({@code ..common.record}), the field model ({@code ..common.field}),
