@@ -13,7 +13,7 @@
   <parent>
     <groupId>com.soliscode</groupId>
     <artifactId>soliscode-parent</artifactId>
-    <version>0.1.9</version>
+    <version>0.1.13</version>
     <relativePath/>
   </parent>
 
@@ -77,6 +77,8 @@
     <spring-boot.version>4.1.0</spring-boot.version>
     <!-- Keep in lockstep with the pinned buf protocolbuffers/java plugin (buf.gen.yaml). -->
     <protobuf.version>4.35.1</protobuf.version>
+    <!-- Overrides soliscode-parent's jackson.version (2.23.0 since 0.1.11), deliberately for now: Boot's
+         jackson-2-bom gives core and annotations 2.21, so neither value lines databind up with them (#372). -->
     <jackson.version>2.19.0</jackson.version>
     <testcontainers.version>2.0.5</testcontainers.version>
     <jqwik.version>1.9.3</jqwik.version>

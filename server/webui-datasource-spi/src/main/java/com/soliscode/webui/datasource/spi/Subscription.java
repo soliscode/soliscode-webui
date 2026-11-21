@@ -1,3 +1,8 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 package com.soliscode.webui.datasource.spi;
 
 /** Handle for an active SUBSCRIBE stream; {@link #close()} stops delivery and releases resources. */

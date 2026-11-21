@@ -1,3 +1,8 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 package com.soliscode.webui.monolith;
 
 import java.io.IOException;
@@ -1133,12 +1138,12 @@ final class ResumableSession {
             // travels to the source. It is the consumer-side separation §3 requires.
             filter = SubscribeMapping.scopedFilter(sub.getFilter(), fieldTypes, scope, handle);
         } catch (final FilterCompileException e) {
-            rejectFilter(subId, SubscribeRejects.messageOf(e));
+            reject(subId, SubscribeRejects.filter(SubscribeRejects.messageOf(e)));
             return;
         }
         // Max concurrent subscriptions (C3 cap); a re-SUBSCRIBE of a live sub doesn't add one.
         if (!views.containsKey(subId) && views.size() >= limits.maxSubscriptions()) {
-            rejectLimit(subId, "subscription limit reached");
+            reject(subId, SubscribeRejects.limit("subscription limit reached"));
             return;
         }
         install(subId, sub, handle, parentKey, filter);
@@ -1182,7 +1187,7 @@ final class ResumableSession {
         final String tableRef = sub.getTableRef();
         final Optional<MarketDataBackend.TableHandle> lookup = read.handle();
         if (lookup.isEmpty()) {
-            send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+            reject(subId, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNKNOWN_TABLE)
                     .setMessage("unknown table: " + tableRef)
                     .build());
@@ -1195,7 +1200,7 @@ final class ResumableSession {
         // is the existence oracle `ScopeResolver.refusedBySource` collapses a refusal reason for. The
         // contract is the one READ WITH THIS GENERATION, not a fresh whole-contract read.
         if (!authorizer.canRead(roles, tableRef, read.contract())) {
-            send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+            reject(subId, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED)
                     .setMessage("not entitled to " + tableRef)
                     .build());
@@ -1206,7 +1211,7 @@ final class ResumableSession {
         // typo rejects without disturbing an existing subscription on this subId (doc 08 §Tree views).
         final String parentKey = SubscribeMapping.parentKeyOf(sub);
         if (parentKey != null && !ColumnSchemas.isColumn(handle.schema(), parentKey)) {
-            send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+            reject(subId, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_HIERARCHY)
                     .setMessage("unknown hierarchy parent_key column: " + parentKey)
                     .build());
@@ -1215,14 +1220,14 @@ final class ResumableSession {
         // Rate limit (doc 09) BEFORE the (more expensive) filter compile, so invalid-filter attempts
         // still consume a token and can't bypass the SUBSCRIBE limiter.
         if (!subscribeTokens.tryTake()) {
-            rejectLimit(subId, "subscribe rate exceeded");
+            reject(subId, SubscribeRejects.limit("subscribe rate exceeded"));
             return null;
         }
         // User filter (tables.md T8): a tree view can't filter (MVP), and the filter is compiled +
         // validated against the schema BEFORE any teardown so a bad filter rejects without disturbing
         // an existing subscription on this subId (cf. the hierarchy validation above).
         if (parentKey != null && !sub.getFilter().isBlank()) {
-            rejectFilter(subId, "filter is not supported with a hierarchy view");
+            reject(subId, SubscribeRejects.filter("filter is not supported with a hierarchy view"));
             return null;
         }
         // A TREE view cannot carry a scope, so a scoped table may not be subscribed as one.
@@ -1234,9 +1239,9 @@ final class ResumableSession {
         // cannot apply it. This sits beside the existing "filter is not supported with a hierarchy
         // view" rule because it is the same limitation seen from the other side.
         if (parentKey != null && !handle.params().isEmpty()) {
-            rejectParams(subId, "a table that declares params cannot be subscribed as a hierarchy"
+            reject(subId, SubscribeRejects.params("a table that declares params cannot be subscribed as a hierarchy"
                     + " view: a tree's membership is its parent/child closure, so the scope could not"
-                    + " be applied");
+                    + " be applied"));
             return null;
         }
         return handle;
@@ -1253,7 +1258,7 @@ final class ResumableSession {
         // has no sub id and nothing to reject with.
         final String widened = backend.scopeContract().refuse(tableRef, scope);
         if (widened != null) {
-            rejectParams(subId, widened);
+            reject(subId, SubscribeRejects.params(widened));
             return true;
         }
         // ...and now the SOURCE's own answer (ADR-0035 §6, slice 8) — see ScopeResolver.refusedBySource
@@ -1261,7 +1266,7 @@ final class ResumableSession {
         final String refused = ScopeResolver.refusedBySource(backend, tableRef, scope,
                 read.contract().reached(), table -> authorizer.canSubscribe(roles, table));
         if (refused != null) {
-            rejectParams(subId, refused);
+            reject(subId, SubscribeRejects.params(refused));
             return true;
         }
         return false;
@@ -1604,10 +1609,6 @@ final class ResumableSession {
         return view.locatePrefix(column, prefix.getPrefix(), prefix.getFromIndex(), prefix.getForward());
     }
 
-    private void rejectLimit(final int subId, final String message) {
-        send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeRejects.limit(message));
-    }
-
     /**
      * Re-read this subscription's scope from its source, now (ADR-0035 slice 4d) — and always answer.
      *
@@ -1735,7 +1736,7 @@ final class ResumableSession {
             return;
         }
         if (!view.filtersSupported() && !update.getFilter().isBlank()) {
-            rejectFilter(subId, "filter is not supported on this view");
+            reject(subId, SubscribeRejects.filter("filter is not supported on this view"));
             return;
         }
         // A bad filter rejects the UPDATE (INVALID_FILTER) and leaves the live view/filter untouched;
@@ -1774,7 +1775,7 @@ final class ResumableSession {
         try {
             filter = updatedFilter(subId, update, fieldTypes, held, liveRef, read, agreed);
         } catch (final FilterCompileException e) {
-            rejectFilter(subId, SubscribeRejects.messageOf(e));
+            reject(subId, SubscribeRejects.filter(SubscribeRejects.messageOf(e)));
             return;
         }
         if (filter == null) {
@@ -1803,8 +1804,8 @@ final class ResumableSession {
             // scope. There is no way to rebuild the predicate, and serving the update without one
             // would silently un-scope a LIVE subscription — so the update is refused and the
             // existing view, which is still correctly scoped, is left untouched.
-            rejectParams(subId, "this table is no longer available, so its scope cannot be"
-                    + " re-applied; re-subscribe");
+            reject(subId, SubscribeRejects.params("this table is no longer available, so its scope cannot be"
+                    + " re-applied; re-subscribe"));
             return null;
         }
         // NOT gated on a non-empty held scope: a literal-pinned table declares no params, so
@@ -1911,7 +1912,9 @@ final class ResumableSession {
                 scopesHeldByOthers(subId));
         final ActionParamsRules.Rejection rejection = result.rejection();
         if (rejection != null) {
-            rejectParams(subId, rejection.message(), result.sessionFault());
+            reject(subId, result.sessionFault()
+                    ? SubscribeRejects.bySession(rejection.message())
+                    : SubscribeRejects.params(rejection.message()));
             return Optional.empty();
         }
         return Optional.of(result);
@@ -1947,18 +1950,9 @@ final class ResumableSession {
         return tableRef == null ? null : backend.tableHandle(tableRef).orElse(null);
     }
 
-    private void rejectParams(final int subId, final String message) {
-        rejectParams(subId, message, false);
-    }
-
-    private void rejectParams(final int subId, final String message, final boolean bySession) {
-        send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT,
-                bySession ? SubscribeRejects.bySession(message) : SubscribeRejects.params(message));
-    }
-
-    /** Typed reject for an unparseable/invalid user filter (tables.md T8; doc 08 §SUBSCRIBE_REJECT). */
-    private void rejectFilter(final int subId, final String message) {
-        send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeRejects.filter(message));
+    /** Refuse {@code subId}'s SUBSCRIBE or SUBSCRIBE_UPDATE with the caller's reject, which names the code. */
+    private void reject(final int subId, final SubscribeReject reject) {
+        send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, reject);
     }
 
     /** Conflation flush callback (timer or explicit): encode and send one DELTA per subscription. */

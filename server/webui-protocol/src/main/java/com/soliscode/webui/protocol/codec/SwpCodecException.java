@@ -1,3 +1,8 @@
+/*
+ * Copyright 2025 Evan Bergstrom
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 package com.soliscode.webui.protocol.codec;
 
 /** Decode/encode failure; maps to {@code ERROR_CODE_MALFORMED}/{@code UNSUPPORTED_TYPE} (doc 08). */
