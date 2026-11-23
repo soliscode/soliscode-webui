@@ -25,7 +25,7 @@ To sign it, add your row to the Signatures table in [`CLA-SIGNATURES.md`](CLA-SI
 
 ## Security problems
 
-Don't describe a security problem in a public issue. See [Security response](docs/developer-guide/maintainers/security.md) for how to report one.
+Don't describe a security problem in a public issue. [Open a new issue](https://gitlab.com/soliscode/soliscode-webui/-/issues/new) and mark it confidential, so that only project members can see it, or write to evan.bergstrom@icloud.com. [Security response](docs/developer-guide/maintainers/security.md) says how a report is handled.
 
 ## See also
 

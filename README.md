@@ -58,12 +58,13 @@ The browser packages are `@soliscode/*`, one version with the Maven artifacts.
 From a clone of this repository, run the example market app: a trading desk built from one document and the finance pack, with simulated data.
 
 ```sh
+bash tools/ci/install-soliscode-parent.sh
 pnpm install
 pnpm build
 pnpm market
 ```
 
-`pnpm build` builds the browser packages the shell loads. `pnpm market` then builds the server and the finance pack, starts both halves, and prints:
+The first command builds the SolisCode parent POM that the server's build inherits, and installs it into your local Maven repository. You need it once for each parent version, since no SolisCode release is on a public Maven repository. `pnpm build` builds the browser packages the shell loads. `pnpm market` then builds the server and the finance pack, starts both halves, and prints:
 
 ```text
 Market app: http://localhost:4174/shell.html (server :8080, packs <a scratch directory>)
@@ -95,7 +96,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md). Every outside contribution needs 
 ## Getting help
 
 - **Questions, bug reports and feature requests:** [open an issue](https://gitlab.com/soliscode/soliscode-webui/-/issues). There is no forum or chat.
-- **Security problems:** don't describe them in a public issue. Open a [confidential issue](docs/developer-guide/maintainers/security.md) instead.
+- **Security problems:** don't describe them in a public issue. [Open a new issue](https://gitlab.com/soliscode/soliscode-webui/-/issues/new) and mark it confidential, so that only project members can see it, or write to evan.bergstrom@icloud.com.
 
 ## Licence
 
