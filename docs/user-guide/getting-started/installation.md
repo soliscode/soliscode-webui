@@ -193,10 +193,10 @@ and `npm view` lists the published versions, `0.1.3` among them:
 ## Uninstall
 
 ```sh
-rm -rf ~/.m2/repository/com/soliscode/webui/ ~/.m2/repository/com/soliscode/soliscode-parent/
+rm -rf ~/.m2/repository/com/soliscode/webui/
 ```
 
-That removes every version of webui, and of the parent, that Maven resolved. Remove the profile from `~/.m2/settings.xml`, the `@soliscode:registry` line from `~/.npmrc` and the `minimumReleaseAgeExclude` entry from `pnpm-workspace.yaml`, and delete the clone you built the shell from if you no longer need it.
+That removes every version of webui that Maven resolved. It leaves the parent, `~/.m2/repository/com/soliscode/soliscode-parent/`, which every SolisCode project and a webui checkout share; delete the version from step 1 too only if nothing else on this machine builds on it. Remove the profile from `~/.m2/settings.xml`, the `@soliscode:registry` line from `~/.npmrc` and the `minimumReleaseAgeExclude` entry from `pnpm-workspace.yaml`, and delete the clone you built the shell from if you no longer need it.
 
 ## See also
 
