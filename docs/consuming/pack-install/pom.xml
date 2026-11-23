@@ -28,7 +28,7 @@
   </properties>
 
   <repositories>
-    <!-- Its own id: a ~/.m2/settings.xml repository with the same id (docs/consuming's `webui-release`
+    <!-- Its own id: a ~/.m2/settings.xml repository with the same id (the user guide's Installation page's `webui-release`
          profile) would REPLACE this one, and -Dwebui.release.repo would then be silently ignored. -->
     <repository>
       <id>webui-pack-install</id>

@@ -3,6 +3,7 @@ paths:
   - "tools/release/**"
   - "RELEASES.md"
   - "docs/consuming/**"
+  - "docs/user-guide/getting-started/installation.md"
   - "server/webui-bom/**"
 ---
 

@@ -26,9 +26,9 @@ An excerpt of the [example market app](examples/market/README.md)'s document: on
 
 ## Installation
 
-**You need:** Java 25 and Maven 3.9 or later, for the server; Node 24 or later and pnpm (through corepack), for the browser client; and [buf](https://buf.build) on your `PATH`, which generates the protocol code at build time. On macOS or Linux.
+**You need:** Java 25 and Maven 3.9 or later, for the server; Node 24 or later and pnpm (through corepack, which Node 25 and later no longer ship: `npm install -g corepack`), for the browser client; and [buf](https://buf.build) on your `PATH`, which generates the protocol code at build time. On macOS or Linux.
 
-Releases are published to a Maven repository and an npm registry on the maintainer's machine for now, and no release is deployed to a public registry. [Using this framework from another project](docs/consuming/README.md#1-get-the-artifacts) says how to depend on a release, and how to build one from a checkout; the [Installation guide](docs/user-guide/getting-started/installation.md) will give the steps. Then import the BOM in your POM, and add the module you start with, such as the data-source interface:
+Releases are published to a Maven repository and an npm registry on the maintainer's machine for now, and no release is deployed to a public registry. The [Installation guide](docs/user-guide/getting-started/installation.md) says how to depend on a release, how to build the browser shell, and how to build from a checkout instead. Then import the BOM in your POM, and add the module you start with, such as the data-source interface:
 
 ```xml
 <dependencyManagement>
@@ -84,7 +84,7 @@ Next: work through the [First steps tutorial](docs/user-guide/getting-started/fi
 | Guide | For |
 |---|---|
 | [User guide](docs/user-guide/README.md) | Installing, using and configuring SolisCode WebUI |
-| [Using this framework from another project](docs/consuming/README.md) | Depending on a release, writing a plugin, describing your UI, deploying |
+| [Using this framework from another project](docs/consuming/README.md) | Writing a plugin, describing your UI, deploying, installing panel packs |
 | [Developer guide](docs/developer-guide/README.md) | Building from source, how the code is laid out, contributing |
 | [Design documents](docs/design/README.md) | The system specifications, component specifications and decisions (ADRs) |
 | [Releases](RELEASES.md) | What changed in each release |

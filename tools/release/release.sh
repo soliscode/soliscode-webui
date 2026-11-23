@@ -289,7 +289,7 @@ src_lib=(python3 -I "$DIR/src/tools/release/release_lib.py")
 # local install (`>=`), which Maven serves for any repository id, and the check would pass with the
 # parent missing from $url (ADR-0051 D6). And an EMPTY user settings file ($out/settings.xml), so no
 # settings repository or mirror applies: an active profile naming the release repository (the
-# docs/consuming recipe) is asked BEFORE the consumer pom's, and what it served would record its id.
+# Installation recipe in docs/user-guide) is asked BEFORE the consumer pom's, and what it served would record its id.
 # Then resolved-from proves every webui V artifact AND the parent came through the consumer pom's id, and
 # check-parent that $url's parent POM is byte-identical to REFERENCE's (~/.m2 before publishing; staging
 # after, so a parent re-installed since cannot fail a resume).
@@ -408,7 +408,7 @@ if ! done_step recorded; then
     echo "- Maven: \`com.soliscode.webui:<module>:$VERSION\` (BOM \`webui-bom:$VERSION\`); the UI server is"
     echo "  \`webui-monolith-app:$VERSION\`, a plugin bundle is \`<plugin>:$VERSION:jar:plugin\`."
     echo "- npm: \`@soliscode/<package>@$VERSION\` ($(wc -l <<<"$("${src_lib[@]}" npm-names "$DIR/npm")" | tr -d ' ') packages, lockstep)."
-    echo "- Shell source: \`git worktree add --detach <dir> v$VERSION\` (docs/consuming/README.md)."
+    echo "- Shell source: \`git worktree add --detach <dir> v$VERSION\` (docs/user-guide/getting-started/installation.md)."
     echo
     echo "### Caller-visible changes"
     echo
@@ -445,7 +445,7 @@ if ! done_step recorded; then
     [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] \
       || die "main has commits origin/main does not; they must go through an MR first, so the Release commit is the only one pushed"
     if [[ ! -f RELEASES.md ]]; then
-      printf '# Releases\n\nEach release is `0.1.N` for every Maven artifact and every `@soliscode/*` package, tagged `v0.1.N` on\nthe commit its gates passed on. How to depend on one: [docs/consuming/README.md](docs/consuming/README.md).\nHow one is made: [tools/release/README.md](tools/release/README.md) and ADR-0043.\n' > RELEASES.md
+      printf '# Releases\n\nEach release is `0.1.N` for every Maven artifact and every `@soliscode/*` package, tagged `v0.1.N` on\nthe commit its gates passed on. How to depend on one: [Installation](docs/user-guide/getting-started/installation.md).\nHow one is made: [tools/release/README.md](tools/release/README.md) and ADR-0043.\n' > RELEASES.md
     fi
     python3 -I - "$notes" <<'PY'
 import sys

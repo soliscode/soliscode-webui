@@ -1,7 +1,7 @@
 # Releases
 
 Each release is `0.1.N` for every Maven artifact and every `@soliscode/*` package, tagged `v0.1.N` on
-the commit its gates passed on. How to depend on one: [docs/consuming/README.md](docs/consuming/README.md).
+the commit its gates passed on. How to depend on one: [Installation](docs/user-guide/getting-started/installation.md).
 How one is made: [tools/release/README.md](tools/release/README.md) and ADR-0043.
 
 ## 0.1.2 — 2026-11-15
