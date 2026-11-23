@@ -14,7 +14,7 @@ Every Maven artifact and every `@soliscode/*` package of a release has the same 
 | Java | 25 | A JDK on the `PATH` |
 | Maven | 3.9 or later | |
 | Node | 24 or later | For the browser shell and the npm packages |
-| pnpm | the version the repository's `packageManager` names | Through corepack: `corepack enable` |
+| pnpm | the version the repository's `packageManager` names | Through corepack: `corepack enable`. Node 25 and later no longer ship corepack: run `npm install -g corepack` first |
 | buf | any recent version, on the `PATH` | [buf](https://buf.build) generates the protocol code when the shell builds |
 | Git | any recent version | To check out the release the shell is built from |
 | Operating system | macOS or Linux | |
@@ -32,7 +32,7 @@ When they move to GitLab, only the two addresses below change. Your POM and your
 
 ### 1. The SolisCode parent
 
-Every released webui POM names a parent POM, `com.soliscode:soliscode-parent`, at the version the release was built with: 0.1.3 was built with 0.1.9. The release repository carries that parent POM beside the webui artifacts, so a build that resolves from the release repository gets it with no step of its own. If you mirror or proxy the release repository, carry the parent too, or no module resolves. (The `junit-bom` the parent imports comes from Maven Central.)
+Every released webui POM names a parent POM, `com.soliscode:soliscode-parent`, at the version the release was built with: the `<parent>` of `webui-parent-0.1.N.pom` ([ADR-0051](../../design/decisions/adr-0051-server-build-on-soliscode-parent.md) D6). 0.1.3 was built with 0.1.9. The release repository carries that parent POM beside the webui artifacts, so a build that resolves from the release repository gets it with no step of its own. If you mirror or proxy the release repository, carry the parent too, or no module resolves. (The `junit-bom` the parent imports comes from Maven Central.)
 
 You install the parent yourself only to build webui from a checkout: see [From source](#from-source).
 
@@ -162,7 +162,9 @@ bash tools/ci/install-soliscode-parent.sh
 mvn -P consumer-artifacts install -DskipTests
 ```
 
-That installs `com.soliscode.webui:*:0.1.0-SNAPSHOT` into `~/.m2`, with the sources and Javadoc jars. `buf` must be on your `PATH`. A SNAPSHOT is whatever was installed last, possibly from another branch, and a project outside this repository that inherits `webui-parent` resolves a stale parent from `~/.m2` without a warning. Use it only to try changes that are not released yet. [Building](../../developer-guide/getting-started/building.md) in the developer guide has the rest.
+The first command builds the parent release the root POM names and installs it into `~/.m2`; once that version is installed, it does nothing. It clones soliscode-parent over SSH, so you need a GitLab SSH key with access to that project, or set `SOLISCODE_PARENT_REPO` to a clone address you can use.
+
+The second installs `com.soliscode.webui:*:0.1.0-SNAPSHOT` into `~/.m2`, with the sources and Javadoc jars. `buf` must be on your `PATH`. A SNAPSHOT is whatever was installed last, possibly from another branch, and a project outside this repository that inherits `webui-parent` resolves a stale parent from `~/.m2` without a warning. Use it only to try changes that are not released yet. [Building](../../developer-guide/getting-started/building.md) in the developer guide has the rest.
 
 ## Verify the installation
 
@@ -191,10 +193,10 @@ and `npm view` lists the published versions, `0.1.3` among them:
 ## Uninstall
 
 ```sh
-rm -rf ~/.m2/repository/com/soliscode/webui/
+rm -rf ~/.m2/repository/com/soliscode/webui/ ~/.m2/repository/com/soliscode/soliscode-parent/
 ```
 
-That removes every version Maven resolved. Remove the profile from `~/.m2/settings.xml` and the `@soliscode:registry` line from `~/.npmrc`, and delete the clone you built the shell from if you no longer need it.
+That removes every version of webui, and of the parent, that Maven resolved. Remove the profile from `~/.m2/settings.xml`, the `@soliscode:registry` line from `~/.npmrc` and the `minimumReleaseAgeExclude` entry from `pnpm-workspace.yaml`, and delete the clone you built the shell from if you no longer need it.
 
 ## See also
 

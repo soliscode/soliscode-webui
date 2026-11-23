@@ -7,7 +7,7 @@ In this tutorial you write a data-source plugin that reports the state of three 
 - describe a table and a panel in an application definition;
 - run the server with your plugin and your definition, and open the shell on it.
 
-**Before you begin:** [install SolisCode WebUI](installation.md): the Maven repository in `~/.m2/settings.xml` (step 2) and the browser shell built from `v0.1.3` in a directory called `webui-src` (step 5). Work in a new, empty directory, the one that holds `webui-src`.
+**Before you begin:** [install SolisCode WebUI](installation.md): the Maven repository in `~/.m2/settings.xml` (step 2) and the browser shell built from `v0.1.3` in a directory called `webui-src` (step 5). Work in the directory that holds `webui-src`.
 
 ## Step 1: Copy the plugin template
 

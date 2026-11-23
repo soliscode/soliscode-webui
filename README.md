@@ -26,7 +26,7 @@ An excerpt of the [example market app](examples/market/README.md)'s document: on
 
 ## Installation
 
-**You need:** Java 25 and Maven 3.9 or later, for the server; Node 24 or later and pnpm (through corepack), for the browser client; and [buf](https://buf.build) on your `PATH`, which generates the protocol code at build time. On macOS or Linux.
+**You need:** Java 25 and Maven 3.9 or later, for the server; Node 24 or later and pnpm (through corepack, which Node 25 and later no longer ship: `npm install -g corepack`), for the browser client; and [buf](https://buf.build) on your `PATH`, which generates the protocol code at build time. On macOS or Linux.
 
 Releases are published to a Maven repository and an npm registry on the maintainer's machine for now, and no release is deployed to a public registry. The [Installation guide](docs/user-guide/getting-started/installation.md) says how to depend on a release, how to build the browser shell, and how to build from a checkout instead. Then import the BOM in your POM, and add the module you start with, such as the data-source interface:
 
