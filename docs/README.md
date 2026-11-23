@@ -1,0 +1,33 @@
+# SolisCode WebUI documentation
+
+## I want to…
+
+| Goal | Go to |
+|---|---|
+| Try SolisCode WebUI for the first time | [Getting started](user-guide/getting-started/installation.md) |
+| Use it from my own project: depend on a release, write a plugin, describe my UI | [Using this framework from another project](consuming/README.md) |
+| Do a specific task | [How-to guides](user-guide/how-to/README.md) |
+| Look up a setting or an error | [Reference](user-guide/reference/configuration.md) |
+| Understand how it works and why | [Concepts](user-guide/concepts/README.md) |
+| Look up a Java class or a method | The Javadoc, built with `mvn -B site` into `target/site/en/apidocs/` (below) |
+| Move to a newer release | [Upgrading](user-guide/upgrading.md) |
+| Build from source or contribute | [Developer guide](developer-guide/README.md) |
+| Read why the framework is built the way it is | [Design documents](design/README.md) |
+
+## Guides
+
+- **[User guide](user-guide/README.md):** using and configuring SolisCode WebUI, on the server and in the browser
+- **[Developer guide](developer-guide/README.md):** building, the code layout, contributing and maintaining
+
+## Which version these pages describe
+
+These pages describe `main`, the next release.
+
+The Javadoc is not published. Each release's Javadoc jars carry it, and `mvn -B site` builds it from a checkout: each module's into its own `target/site/en/apidocs/`, and all of them together into the root's.
+
+The pages as they were at a release are in the repository at its tag, `v<version>`. What changed in each release is in [RELEASES.md](../RELEASES.md).
+
+## See also
+
+- [README](../README.md)
+- [Contributing](../CONTRIBUTING.md)
