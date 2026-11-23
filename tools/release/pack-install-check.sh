@@ -51,8 +51,8 @@ for d in "$root"/client/packs/*/; do [[ -f "$d/pack.json" ]] && ids+=("$(basenam
 [[ ${#ids[@]} -gt 0 ]] || fail "no packs under client/packs"
 
 # The command below must BE the documented one: its goal and every -D flag name must appear in the
-# README's command, and vice versa (values differ: paths, the version, the repository). Otherwise an edit
-# to the README would leave this check passing on a recipe nobody is told to run.
+# page's command, and vice versa (values differ: paths, the version, the repository). Otherwise an edit
+# to the page would leave this check passing on a recipe nobody is told to run.
 INSTALL_FLAGS="dependency:unpack-dependencies -Dwebui.version -DincludeTypes -DoutputDirectory -DoverWriteReleases"
 python3 -I - "$root/docs/user-guide/how-to/install-panel-packs.md" $INSTALL_FLAGS <<'PY' || fail "the documented install command is not the one this check runs"
 import re, sys

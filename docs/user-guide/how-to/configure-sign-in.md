@@ -27,14 +27,14 @@ The shell signs the user in with the authorization code flow and PKCE, keeps the
    export VITE_SWP_URL=ws://localhost:8080/swp
    export VITE_OIDC_AUTH_ENDPOINT=https://idp.example.com/realms/webui/protocol/openid-connect/auth
    export VITE_OIDC_TOKEN_ENDPOINT=https://idp.example.com/realms/webui/protocol/openid-connect/token
-   export VITE_OIDC_END_SESSION_ENDPOINT=https://idp.example.com/realms/webui/protocol/openid-connect/logout
    export VITE_OIDC_CLIENT_ID=webui-shell
    export VITE_OIDC_REDIRECT_URI=http://localhost:4174/shell.html
+   export VITE_OIDC_END_SESSION_ENDPOINT=https://idp.example.com/realms/webui/protocol/openid-connect/logout
    export VITE_OIDC_POST_LOGOUT_REDIRECT_URI=http://localhost:4174/shell.html
    SC_CLIENT_VERSION=0.1.3 pnpm build
    ```
 
-   The first four `VITE_OIDC_*` are required: if any is missing, the shell is built **without sign-in** and presents a fixed development token, which only a server in development mode accepts. The last two enable **Log out**. The shell asks for the scopes `openid profile`.
+   Four are required: `VITE_OIDC_AUTH_ENDPOINT`, `VITE_OIDC_TOKEN_ENDPOINT`, `VITE_OIDC_CLIENT_ID` and `VITE_OIDC_REDIRECT_URI`. If any is missing, the shell is built **without sign-in**, with no warning, and presents a fixed development token, which only a server in development mode accepts. The last two are optional: with them, **Log out** also ends the session at the provider and returns to the shell; without them, it only discards the shell's tokens. The shell asks for the scopes `openid profile`.
 
    > **Note:** the Content-Security-Policy's `connect-src` must allow the provider's origin, or the browser blocks the token request. `pnpm preview` computes its policy from the same variables, so serve it with them still set (`pnpm --filter demo preview`). Your own web server sends its own policy: add the provider's origin to `connect-src` beside the gateway's ([doc 11](../../design/system/11-deployment-and-operations.md), §Security headers).
 
@@ -71,7 +71,7 @@ Open the shell. Before you sign in, its status line says `connection: disconnect
 | The server logs `OIDC not configured (webui.oidc.issuer unset, dev-mode off) — denying all sessions (fail-closed).` | The issuer is not set. The server starts and passes its health check, but refuses every session. |
 | The status line goes to `auth: expired` straight after sign-in, and the server logs `SWP closing before handshake (4401): unauthenticated: "token rejected: JWT aud claim rejected"` | The access token does not carry `webui.oidc.audience`: add the audience mapper (step 2), or set the audience the token carries. The quoted reason says why any token was rejected. |
 | Sign-in returns to the shell, but it never reaches `authenticated` | The token request is blocked: `connect-src` does not allow the provider's origin (step 4's note). The token request runs in the shell's SharedWorker, so the violation is in that worker's console (`chrome://inspect/#workers`), not the page's. |
-| The shell shows no **Log in** button | One of the four required `VITE_OIDC_*` was missing at build time. Build again. |
+| The shell shows no **Log in** button | One of the four required `VITE_OIDC_*` (step 4) was missing at build time. Build again. |
 | Signed in, but every resource with `requiredRoles` is refused | The roles are not at `realm_access.roles` in the access token. Decode the token and look. |
 | The server refuses to start, naming `webui.oidc.dev-mode` | Development mode, which accepts every token, runs only under the `dev` profile and never under `prod`. Leave it to your own machine. |
 

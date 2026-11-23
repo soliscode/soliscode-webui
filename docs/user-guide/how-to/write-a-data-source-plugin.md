@@ -16,7 +16,7 @@
    cp -R webui-src/tools/plugin-template my-plugin
    ```
 
-   Rename the group and artifact in `pom.xml` and the `com.example.webuiplugin` package. Keep the shade configuration, the test-kit subclasses and `PluginPackagingIT`. The [template's README](../../../tools/plugin-template/README.md) says what each file is for.
+   Rename the group and artifact in `pom.xml` and the `com.example.webuiplugin` package, and the class names in `src/main/resources/META-INF/services/com.soliscode.webui.datasource.spi.DataSourcePlugin`, which an IDE's rename can leave behind. Keep the shade configuration, the test-kit subclasses and `PluginPackagingIT`. The [template's README](../../../tools/plugin-template/README.md) says what each file is for.
 
 2. Choose the shape of your source, and start from that example plugin:
 
@@ -63,7 +63,7 @@
 
    > **Note:** keep `<scope>test</scope>`. The kit is a plain jar, so without it Maven puts the kit and JUnit on your production classpath. If you pin a JUnit of your own, yours wins; 5.9 or later works.
 
-   Your subclass extends `AbstractDataSourcePluginTck`. If your source takes params, override `scopeParams()` with a scope it serves: the kit then subscribes and snapshots with that scope, the way the server does, and checks that every row it gets back belongs to it. If it is a pull source, also override `providesSnapshot()` to return `true`, or the kit runs none of its snapshot cases. [The test kit's rules](#the-test-kit-fails) below say what each failure means.
+   Your subclass extends `AbstractDataSourcePluginTck`. The kit pins what the server relies on and cannot check on each call: that starting and stopping twice is harmless, that updates for a key arrive in order, that a failure stays contained, and that delivery stops after `stop()` and does not resume (it lets an in-flight run finish first). If your source takes params, override `scopeParams()` with a scope it serves: the kit then subscribes and snapshots with that scope, the way the server does, and checks that every row it gets back belongs to it. If it is a pull source, also override `providesSnapshot()` to return `true`, or the kit runs none of its snapshot cases. [The test kit's rules](#the-test-kit-fails) below say what each failure means.
 
 7. Build it:
 
@@ -97,6 +97,7 @@ Then [deploy the plugin](deploy-a-plugin.md).
 |---|---|
 | A `...BelongToTheScopeAskedFor` case fails | Every row must carry every param column, with the value the scope asked for. The server drops a row that doesn't, so the panel would be empty. These cases also need at least one row: an empty scope fails rather than passing having checked nothing. |
 | A clear from a scoped subscription is dropped with a warning | `onClear()` is for unscoped tables only: it carries no scope, so it would reset every other scope's subscribers. Retract rows with `onDelete`, and delete only what your scope holds. |
+| `scopeParams() must name a scope this plugin accepts, not one it refuses` | Your `refuseScope` refuses the scope you gave `scopeParams()`. Give it a scope the plugin serves. |
 | A patch case fails | A patch for a key the server already holds for your scope may carry only what changed. A patch for a key nothing holds inserts a new row, so it must carry every param column, as an upsert does. Send the upsert before the patch. |
 | `Tests run: 0` with `BUILD SUCCESS` | No test ran in the module, so the kit never ran. The template sets Surefire's `failIfNoTests` to `true`, which makes that a failure; keep it. It fires only when nothing in the module ran: one other test class of yours keeps it quiet, so read the counts. |
 | The kit compiles but finds no tests | JUnit's engine is missing. Take it from the kit (the dependency above) or declare `junit-jupiter-engine` yourself. A subclass that inherits the whole suite names no JUnit type, so its compiling proves nothing. |

@@ -14,7 +14,7 @@
 
    ```sh
    mkdir -p /opt/webui/plugins
-   cp my-plugin/target/my-plugin-1.0.0-plugin.jar /opt/webui/plugins/
+   cp my-plugin/target/example-webui-plugin-1.0.0-SNAPSHOT-plugin.jar /opt/webui/plugins/
    ```
 
    The server loads every `*.jar` in the directory, not its subdirectories. The `-plugin` classifier is the build's convention, not a rule the server checks.
@@ -22,10 +22,10 @@
 2. In your application definition, declare a data source that names your plugin id and the monolith's adapter group:
 
    ```json
-   { "id": "my-source", "plugin": "my-plugin", "adapterGroup": "monolith", "config": { } }
+   { "id": "admin", "plugin": "example.admin", "adapterGroup": "monolith", "config": { } }
    ```
 
-   Loading a plugin does not run it. A source starts only when the definition names its plugin **and** its group is `monolith`, the only group the UI server runs. A source with another group, or none, publishes and never starts. Until both are true the plugin is registered and idle, which is also how you stage one safely.
+   `plugin` is the id your plugin's descriptor declares, not its jar's name. Loading a plugin does not run it. A source starts only when the definition names its plugin **and** its group is `monolith`, the only group the UI server runs. A source with another group, or none, publishes and never starts. Until both are true the plugin is registered and idle, which is also how you stage one safely.
 
 3. Start the server with the directory:
 
@@ -34,7 +34,7 @@
        --webui.metadata.bundled=file:/etc/myapp/app.json
    ```
 
-   or set `WEBUI_PLUGINS_DIR=/opt/webui/plugins`. The server reads the directory **once, when it starts**: to add, replace or remove a jar, restart it.
+   or set `WEBUI_PLUGINS_DIR=/opt/webui/plugins`. The server reads the directory **once, when it starts**: to add, replace or remove a jar, restart it. Blank or unset means no discovery, and the server runs with only its built-in plugins.
 
 ## Check that it worked
 
