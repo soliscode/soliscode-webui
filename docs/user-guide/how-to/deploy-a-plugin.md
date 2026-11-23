@@ -17,7 +17,7 @@
    cp my-plugin/target/example-webui-plugin-1.0.0-SNAPSHOT-plugin.jar /opt/webui/plugins/
    ```
 
-   The server loads every `*.jar` in the directory, not its subdirectories. The `-plugin` classifier is the build's convention, not a rule the server checks.
+   That is the template's jar; yours is `target/<artifactId>-<version>-plugin.jar`. The server loads every `*.jar` in the directory, not its subdirectories. The `-plugin` classifier is the build's convention, not a rule the server checks.
 
 2. In your application definition, declare a data source that names your plugin id and the monolith's adapter group:
 
