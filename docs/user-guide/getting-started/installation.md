@@ -26,7 +26,7 @@ Before 1.0.0, no release is on Maven Central or npmjs (#284, #285). Releases are
 - a Maven repository at `~/.soliscode/maven-repo`;
 - a Verdaccio npm registry on `http://127.0.0.1:4873/`, which `tools/release/registry.sh start` starts.
 
-Both serve only the machine they run on: on yours, `~/.soliscode/maven-repo` is your own home directory and `127.0.0.1` is your own machine. So to install a release you need a copy of the Maven repository at that path and an npm registry holding the `@soliscode/*` packages, on that machine or one you can reach (change the two addresses below to it). Without them, [build from source](#from-source) instead: that path needs no registry, and First steps says what changes on it.
+Both serve only the machine they run on: on yours, `~/.soliscode/maven-repo` is your own home directory and `127.0.0.1` is your own machine. So to install a release you need a copy of the Maven repository at that path and an npm registry holding the `@soliscode/*` packages, on that machine or one you can reach (change the two addresses below to it). Without them, [build from source](#from-source) instead: that path needs neither release registry, and First steps says what changes on it.
 
 When the registries move to GitLab, only the two addresses below change. Your POM and your `package.json` name a version, never a location.
 
@@ -157,7 +157,7 @@ Every release carries sources and Javadoc jars. The contracts of the data-source
 
 ### From source
 
-To use changes that are not released yet, or when you cannot reach the release registries, build from a checkout of `main`. It needs no registry. The server's build inherits the SolisCode parent, which no public repository serves, so install it first, once for each parent version. From a clone (`git clone https://gitlab.com/soliscode/soliscode-webui.git webui-src`, then `cd webui-src`):
+To use changes that are not released yet, or when you cannot reach the release registries, build from a checkout of `main`. It needs neither release registry. The server's build inherits the SolisCode parent, which no public repository serves, so install it first, once for each parent version. From a clone (`git clone https://gitlab.com/soliscode/soliscode-webui.git webui-src`, then `cd webui-src`):
 
 ```sh
 bash tools/ci/install-soliscode-parent.sh
@@ -168,7 +168,7 @@ VITE_SWP_URL=ws://localhost:8080/swp pnpm build
 
 The first command builds the parent release the root POM names and installs it into `~/.m2`; once that version is installed, it does nothing. It clones soliscode-parent over SSH, so you need a GitLab SSH key with access to that project, or set `SOLISCODE_PARENT_REPO` to a clone address you can use.
 
-The second installs `com.soliscode.webui:*:0.1.0-SNAPSHOT` into `~/.m2`, with the sources and Javadoc jars, and builds the UI server, `server/webui-monolith-app/target/webui-monolith-app-0.1.0-SNAPSHOT.jar`. `buf` must be on your `PATH`. Keep `-DskipITs` beside `-DskipTests`: without it the plugin modules still run their integration tests, which need Docker, and the coverage check then fails on the few tests that ran. The last two build the browser shell, as in [step 5](#5-the-browser-shell), which reports the version `0.1.0-SNAPSHOT`. A SNAPSHOT is whatever was installed last, possibly from another branch, and a project outside this repository that inherits `webui-parent` resolves a stale parent from `~/.m2` without a warning. Use it only to try changes that are not released yet. [Building](../../developer-guide/getting-started/building.md) in the developer guide has the rest.
+The second installs `com.soliscode.webui:*:0.1.0-SNAPSHOT` into `~/.m2`, with the sources and Javadoc jars, and builds the UI server, `server/webui-monolith-app/target/webui-monolith-app-0.1.0-SNAPSHOT.jar`. `buf` must be on your `PATH`. Keep `-DskipITs` beside `-DskipTests`: Failsafe 3.6 no longer reads `-DskipTests`, so without it the modules' integration tests still run; some need Docker, and the coverage check then fails on the few that ran. The last two build the browser shell, as in [step 5](#5-the-browser-shell), which reports the version `0.1.0-SNAPSHOT`. A SNAPSHOT is whatever was installed last, possibly from another branch, and a project outside this repository that inherits `webui-parent` resolves a stale parent from `~/.m2` without a warning. Prefer a release when you can reach one. [Building](../../developer-guide/getting-started/building.md) in the developer guide has the rest.
 
 ## Verify the installation
 
