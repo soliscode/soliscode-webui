@@ -10,8 +10,8 @@ mvn verify
 
 Prerequisite: the SPI, the TCK (`webui-datasource-tck`) and `webui-plugin-host` must resolve: from a
 release (`-Dwebui.version=0.1.N`, with the release repository set up as
-[Installation](../../docs/user-guide/getting-started/installation.md) says), or from
-`mvn -P consumer-artifacts install` in the framework repo. [First steps](../../docs/user-guide/getting-started/first-steps.md)
+[Installation](../../docs/user-guide/getting-started/installation.md) says), or from a build
+of the framework repo ([From source](../../docs/user-guide/getting-started/installation.md#from-source)). [First steps](../../docs/user-guide/getting-started/first-steps.md)
 builds this template against a release and runs it.
 
 ## What is in here

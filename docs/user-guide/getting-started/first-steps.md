@@ -9,6 +9,8 @@ In this tutorial you write a data-source plugin that reports the state of three 
 
 **Before you begin:** [install SolisCode WebUI](installation.md): the Maven repository in `~/.m2/settings.xml` (step 2) and the browser shell built from `v0.1.3` in a directory called `webui-src` (step 5). Work in the directory that holds `webui-src`.
 
+If you [installed from source](installation.md#from-source) instead, `webui-src` is your checkout of `main`, and three steps change: in step 3, leave out `-Dwebui.version=0.1.3`; in step 4, copy `webui-src/server/webui-monolith-app/target/webui-monolith-app-0.1.0-SNAPSHOT.jar` into `server` instead of running `mvn dependency:copy`; and in step 6, start that jar.
+
 ## Step 1: Copy the plugin template
 
 The release's source has a plugin template: a standalone Maven project that builds a plugin jar the server can load, with two example plugins and the test kit already set up. Copy it:
