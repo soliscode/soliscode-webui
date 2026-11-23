@@ -26,7 +26,7 @@ A pack adds view types. An application's view names the type, binds the type's s
 
    > **Note:** the template at a release tag can still name the release before it. Set the version even if it looks right.
 
-3. Choose the pack's id: lower case, letters, digits and `-`. Use it in `pack.json`, in `src/index.ts`, and as the prefix of every setting id you declare (`<id>.…`).
+3. Choose the pack's id: lower case, letters, digits and `-`. The template's is `example`. Replace it in `pack.json` (`"id"`), in `src/index.ts` (`id:`), in the test's lookup in `src/pack.test.tsx` (`viewTypeOf(declaration, 'example.list')` becomes `'<id>.list'`), and as the prefix of every setting id you declare (`<id>.…`). The test fails until its lookup names your id.
 
 4. Declare each view type in `pack.json`: its data feed, its slots (with the column types each accepts), its options and its settings. The server checks applications against this declaration, and the shell feeds panels from it.
 
@@ -51,13 +51,16 @@ A pack adds view types. An application's view names the type, binds the type's s
    pnpm schema
    ```
 
-8. Install `dist/` on the UI server, in a directory named by the pack's id, and restart the server:
+8. Install `dist/` on the UI server, in a directory named by the pack's id, and restart the server. Set `PACK_ID` to your id:
 
    ```sh
-   mkdir -p /opt/webui/packs/example
-   cp -R dist/. /opt/webui/packs/example/
+   PACK_ID=example
+   mkdir -p "/opt/webui/packs/$PACK_ID"
+   cp -R dist/. "/opt/webui/packs/$PACK_ID/"
    java -jar webui-monolith-app-0.1.3.jar --webui.packs.dir=/opt/webui/packs
    ```
+
+   The directory must be named by the id in `pack.json`: the server refuses to start otherwise (`an operator pack's directory must be named by its id`).
 
    [How to install panel packs](install-panel-packs.md) has the rest: the proxy route, and how an application that uses a pack is shipped.
 
@@ -70,9 +73,9 @@ A pack adds view types. An application's view names the type, binds the type's s
       Tests  2 passed (2)
 ```
 
-`pnpm build` writes `dist/pack.json`, `dist/pack-index.json` and one module, such as `dist/example-FUjc7FVA.js`. `pnpm schema` prints `soliscode-app-schema: wrote dist/app-definition.schema.json (the core view types and 1 pack(s))`.
+`pnpm build` writes `dist/pack.json`, `dist/pack-index.json` and one module named by the id, such as `dist/example-FUjc7FVA.js` for the template. `pnpm schema` prints `soliscode-app-schema: wrote dist/app-definition.schema.json (the core view types and 1 pack(s))`.
 
-With the server running, `curl -s http://localhost:8080/packs/index.json` lists your pack in `operator`, with its module as its `bundle` and a `problem` of `null`:
+With the server running, `curl -s http://localhost:8080/packs/index.json` lists your pack in `operator`, with its module as its `bundle` and a `problem` of `null`. For the template:
 
 ```text
 {"operator":[{"declaration":{"id":"example", ... },"bundle":"/packs/example/example-FUjc7FVA.js","problem":null}, ...

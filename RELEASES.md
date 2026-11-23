@@ -158,7 +158,8 @@ SWP is still 1.21, with no new frames. The wire behaviour changes:
 - When building the shell, pass `SC_CLIENT_VERSION=0.1.N` or build from a clean tagged commit.
   The build refuses a value that contradicts the tag (#251).
 - New §6, "Install panel packs" (#291):
-  1. Unpack the `webui-pack-<id>` zips with `docs/consuming/pack-install/pom.xml`, or copy
+  1. Unpack the `webui-pack-<id>` zips with `docs/consuming/pack-install/pom.xml` (since #377,
+     `docs/user-guide/how-to/pack-install/pom.xml`), or copy
      `@soliscode/pack-<id>/dist`, into `webui.packs.dir`.
   2. Route `/packs/` to the UI server.
   3. Use packs from the same release as the UI server.
