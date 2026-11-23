@@ -172,7 +172,7 @@ The second installs `com.soliscode.webui:*:0.1.0-SNAPSHOT` into `~/.m2`, with th
 
 ## Verify the installation
 
-Ask Maven for the BOM, and npm for the packages:
+For a release, ask Maven for the BOM, and npm for the packages:
 
 ```sh
 mvn -q dependency:get -Dartifact=com.soliscode.webui:webui-bom:0.1.3:pom
@@ -193,6 +193,15 @@ and `npm view` lists the published versions, `0.1.3` among them:
 ```text
 [ '0.1.2', '0.1.3' ]
 ```
+
+For a build from source, which reaches neither registry, look for what the build installed and built instead, from the checkout:
+
+```sh
+ls ~/.m2/repository/com/soliscode/webui/webui-bom/0.1.0-SNAPSHOT/
+ls server/webui-monolith-app/target/webui-monolith-app-0.1.0-SNAPSHOT.jar client/apps/demo/dist/shell.html
+```
+
+The first lists `webui-bom-0.1.0-SNAPSHOT.pom` among Maven's bookkeeping files; the second prints both paths, with no error.
 
 ## Uninstall
 

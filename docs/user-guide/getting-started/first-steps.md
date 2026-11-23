@@ -142,11 +142,11 @@ The data source `admin` runs your plugin, `example.admin`, in the server's own g
 ## Step 6: Start the server
 
 ```sh
-java -jar webui-monolith-app-0.1.3.jar --spring.profiles.active=dev \
+java -jar webui-monolith-app-0.1.3.jar --server.address=127.0.0.1 --spring.profiles.active=dev \
     --webui.plugins.dir=plugins --webui.metadata.bundled=file:app.json
 ```
 
-The `dev` profile accepts every sign-in, so you need no identity provider; never use it outside your own machine. Among the log lines, you should see your plugin discovered, your definition published and your source started:
+The `dev` profile accepts every sign-in, so you need no identity provider; never use it outside your own machine. `--server.address=127.0.0.1` keeps it there: the server listens only on your own machine, not on its network interfaces. Among the log lines, you should see your plugin discovered, your definition published and your source started:
 
 ```text
 INFO c.s.webui.monolith.MetadataService       : metadata published: app=my-admin version=1.0.0 etag=W/"716e35198e981736"
