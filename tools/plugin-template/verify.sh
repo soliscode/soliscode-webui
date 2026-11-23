@@ -41,7 +41,7 @@
 #   Afterwards every com.soliscode.webui:*:0.1.N in ~/.m2 must name the template's repository id
 #   (`webui-plugin-release`) in `_remote.repositories`. That is what proves <url> was asked: a
 #   ~/.m2/settings.xml repository with the SAME id replaces a POM's, and the documented one
-#   (docs/consuming, `webui-release`) did exactly that, so <url> was ignored (#292). Its own id is not
+#   (the user guide's Installation page, `webui-release`) did exactly that, so <url> was ignored (#292). Its own id is not
 #   the whole answer: measured, a settings repository is asked BEFORE the POM's, so one that already held
 #   0.1.N would supply it. A release cannot meet that (release.sh refuses a V the final repository has),
 #   and this check fails rather than passes if it ever does, or if a settings mirror takes the request.
