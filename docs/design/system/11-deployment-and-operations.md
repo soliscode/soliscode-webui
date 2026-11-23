@@ -210,7 +210,7 @@ Same-origin is the point: the CSP keeps `script-src 'self'` with no exception fo
   server. Each pack is a subdirectory named by its id, holding the build output of
   `@soliscode/panel-sdk/vite`: `pack.json`, `pack-index.json` and the bundle. A released pack is the
   zip `com.soliscode.webui:webui-pack-<id>:0.1.N:zip` (one folder named by its id), installed with
-  `docs/consuming/pack-install/pom.xml` as `docs/consuming` shows, or the npm package's `dist/`.
+  `docs/user-guide/how-to/pack-install/pom.xml` as [How to install panel packs](../../user-guide/how-to/install-panel-packs.md) shows, or the npm package's `dist/`.
   Install the pack from the same release as the UI server (ADR-0046 D4). The server reads the
   declarations at boot (publish validates against them), so installing or upgrading a pack is a
   restart. These fail the boot: a declaration that does not parse, and a directory not named by its id

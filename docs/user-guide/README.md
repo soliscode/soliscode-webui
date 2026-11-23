@@ -4,7 +4,7 @@ This guide is for **developers building an admin or trading UI on SolisCode WebU
 
 > It describes `main`. The newest release is 0.1.3; [Upgrading](upgrading.md) says what changed.
 
-> The guide is being written. Getting started is complete; the how-to guides, the reference, the concepts and the other pages land with #376 to #379, the developer guide with #380 to #383, and the pages they link to do not exist until then. Meanwhile, [Using this framework from another project](../consuming/README.md) covers writing a plugin, describing your UI and deploying, and [the design documents](../design/README.md) cover the rest.
+> The guide is being written. Getting started and the how-to guides are complete; the concepts, the reference and the other pages land with #376, #378 and #379, the developer guide with #380 to #383, and the pages they link to do not exist until then. Meanwhile, [the design documents](../design/README.md) cover the rest.
 
 ## How this guide is organised
 

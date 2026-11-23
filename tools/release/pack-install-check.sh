@@ -4,8 +4,8 @@
 #
 #   tools/release/pack-install-check.sh <version> <repository-url> <webui-monolith-app jar>
 #
-# 1. Installs every pack with docs/consuming/pack-install/pom.xml and EXACTLY the command
-#    docs/consuming/README.md shows, from <repository-url> (staging, during a release). The pom resolves
+# 1. Installs every pack with docs/user-guide/how-to/pack-install/pom.xml and EXACTLY the command
+#    docs/user-guide/how-to/install-panel-packs.md shows, from <repository-url> (staging, during a release). The pom resolves
 #    each pack through the BOM, so a BOM entry with the wrong type or version fails here. It runs TWICE,
 #    `rm -rf` first each time, as an upgrade would: the second run must reinstall despite the plugin's
 #    markers (`-DoverWriteReleases=true`), or an operator re-running it gets an empty directory.
@@ -45,7 +45,7 @@ cached="$(ls -d "$M2"/com/soliscode/webui/*/"$VERSION" 2>/dev/null | head -3 || 
 PACKS="$WORK/packs"
 mkdir -p "$PACKS"
 # A copy of the documented pom, so the plugin's markers land in the scratch directory, not the checkout.
-cp "$root/docs/consuming/pack-install/pom.xml" "$WORK/pom.xml"
+cp "$root/docs/user-guide/how-to/pack-install/pom.xml" "$WORK/pom.xml"
 ids=()
 for d in "$root"/client/packs/*/; do [[ -f "$d/pack.json" ]] && ids+=("$(basename "$d")"); done
 [[ ${#ids[@]} -gt 0 ]] || fail "no packs under client/packs"
@@ -54,13 +54,13 @@ for d in "$root"/client/packs/*/; do [[ -f "$d/pack.json" ]] && ids+=("$(basenam
 # README's command, and vice versa (values differ: paths, the version, the repository). Otherwise an edit
 # to the README would leave this check passing on a recipe nobody is told to run.
 INSTALL_FLAGS="dependency:unpack-dependencies -Dwebui.version -DincludeTypes -DoutputDirectory -DoverWriteReleases"
-python3 -I - "$root/docs/consuming/README.md" $INSTALL_FLAGS <<'PY' || fail "the documented install command is not the one this check runs"
+python3 -I - "$root/docs/user-guide/how-to/install-panel-packs.md" $INSTALL_FLAGS <<'PY' || fail "the documented install command is not the one this check runs"
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
 # A backslash-newline continues the command; tried FIRST, or `[^\n]` eats the backslash and stops there.
 m = re.search(r"mvn -f pack-install/pom\.xml((?:\\\n|[^\n])*)", text)
 if not m:
-    sys.exit("docs/consuming/README.md shows no `mvn -f pack-install/pom.xml` command")
+    sys.exit("install-panel-packs.md shows no `mvn -f pack-install/pom.xml` command")
 words = m.group(1).replace("\\\n", " ").split()
 documented = sorted(w.split("=")[0] for w in words if w.startswith("-D") or ":" in w)
 expected = sorted(sys.argv[2:])
@@ -70,7 +70,7 @@ PY
 
 install() {
   for id in "${ids[@]}"; do rm -rf "${PACKS:?}/$id"; done
-  # docs/consuming/README.md §6 (Install panel packs), verbatim but for the paths and -Dwebui.release.repo.
+  # docs/user-guide/how-to/install-panel-packs.md, verbatim but for the paths and -Dwebui.release.repo.
   mvn -B -q -f "$WORK/pom.xml" -Dwebui.version="$VERSION" -Dwebui.release.repo="$REPO" \
       dependency:unpack-dependencies -DincludeTypes=zip -DoutputDirectory="$PACKS" -DoverWriteReleases=true \
       > "$WORK/install-$1.log" 2>&1 || { tail -20 "$WORK/install-$1.log" >&2; fail "install run $1 failed"; }
