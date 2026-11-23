@@ -6,7 +6,6 @@
 |---|---|
 | Try SolisCode WebUI for the first time | [Getting started](user-guide/getting-started/installation.md) |
 | Depend on a release from my own project | [Installation](user-guide/getting-started/installation.md) |
-| Write a plugin, describe my UI, deploy | [Using this framework from another project](consuming/README.md) |
 | Do a specific task | [How-to guides](user-guide/how-to/README.md) |
 | Look up a setting or an error | [Reference](user-guide/reference/configuration.md) |
 | Understand how it works and why | [Concepts](user-guide/concepts/README.md) |

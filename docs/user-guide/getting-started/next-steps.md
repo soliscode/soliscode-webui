@@ -4,12 +4,14 @@ Now that you have finished [First steps](first-steps.md), here is where to go ne
 
 ## Common next tasks
 
-The [how-to guides](../how-to/README.md) give one task a page. Until they cover these, [Using this framework from another project](../../consuming/README.md) has them:
+The [how-to guides](../how-to/README.md) give one task a page:
 
-- [Write a plugin](../../consuming/README.md#3-write-a-plugin): a pull or a push source, its threading, its parameters, its packaging and the test kit
-- [Describe your UI](../../consuming/README.md#4-describe-your-ui): the application definition, its JSON Schema in your editor, and shipping it without rebuilding the server
-- [Deploy your plugin](../../consuming/README.md#5-deploy-your-plugin): the plugins directory, and when a source starts
-- [Install panel packs](../../consuming/README.md#6-install-panel-packs), such as the finance pack's candlestick chart and order book
+- [Write a data-source plugin](../how-to/write-a-data-source-plugin.md): a pull or a push source, its threading, its parameters, its packaging and the test kit
+- [Write an application definition](../how-to/write-an-application-definition.md): its JSON Schema in your editor, and shipping it without rebuilding the server
+- [Deploy a plugin](../how-to/deploy-a-plugin.md): the plugins directory, and when a source starts
+- [Add a command and its form](../how-to/add-a-command-and-its-form.md)
+- [Install panel packs](../how-to/install-panel-packs.md), such as the finance pack's candlestick chart and order book, or [write your own](../how-to/write-a-panel-pack.md)
+- [Configure sign-in](../how-to/configure-sign-in.md) with your OpenID Connect provider
 
 ## Understand the fundamentals
 

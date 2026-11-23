@@ -16,7 +16,7 @@
   <packaging>zip</packaging>
   <name>SolisCode WebUI — panel pack @ID@</name>
   <description>The @ID@ panel pack's install directory (pack.json, pack-index.json, its bundle): unzip it
-    into the UI server's webui.packs.dir and restart (docs/consuming/README.md, ADR-0046).</description>
+    into the UI server's webui.packs.dir and restart (docs/user-guide/how-to/install-panel-packs.md, ADR-0046).</description>
   <licenses>
     <license>
       <name>Apache License, Version 2.0</name>

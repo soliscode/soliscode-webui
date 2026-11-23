@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   Installs the SolisCode panel packs a deployment uses into webui.packs.dir (ADR-0046 D3).
-  docs/consuming/README.md §6 (Install panel packs) shows how to run it; the release runs it, as written there,
+  docs/user-guide/how-to/install-panel-packs.md shows how to run it; the release runs it, as written there,
   against every release before publishing (tools/release/pack-install-check.sh).
 
     rm -rf /opt/webui/packs/finance

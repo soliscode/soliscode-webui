@@ -2,7 +2,8 @@
 paths:
   - "tools/release/**"
   - "RELEASES.md"
-  - "docs/consuming/**"
+  - "docs/user-guide/how-to/install-panel-packs.md"
+  - "docs/user-guide/how-to/pack-install/**"
   - "docs/user-guide/getting-started/installation.md"
   - "server/webui-bom/**"
 ---

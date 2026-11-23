@@ -241,7 +241,8 @@ The kit test (#276) stays as it is.
 
 **Operator recipes** (`docs/consuming`):
 - **Maven: a checked-in install pom,** `docs/consuming/pack-install/pom.xml`, which `docs/consuming`
-  shows and links.
+  shows and links. (#377 moved both: the pom is `docs/user-guide/how-to/pack-install/pom.xml`, and
+  the page is [How to install panel packs](../../user-guide/how-to/install-panel-packs.md).)
   - **What it contains:**
     - it imports `webui-bom` at `${webui.version}`;
     - it depends on `webui-pack-finance` with `<type>zip</type>` and no version;
@@ -383,8 +384,8 @@ The kit test (#276) stays as it is.
 A new D7 check in `release.sh`, `pack-install`, runs against staging as a consumer would:
 1. **Clean-up first.** A `trap` that kills the JVM and removes the scratch directory is armed
    **before** the JVM starts: the latch-ordering rule.
-2. **Unpack by the documented recipe.** Run `docs/consuming/pack-install/pom.xml` with the exact
-   command `docs/consuming` shows, against staging and into a scratch `webui.packs.dir`.
+2. **Unpack by the documented recipe.** Run the install pom (`docs/user-guide/how-to/pack-install/pom.xml`
+   since #377) with the exact command its how-to page shows, against staging and into a scratch `webui.packs.dir`.
    - It resolves through the BOM, so a broken BOM entry fails here too.
    - It runs twice, so the reinstall case is covered: the second run must leave a complete
      directory.

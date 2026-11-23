@@ -63,7 +63,7 @@ Put the release repository in `~/.m2/settings.xml`, so that your committed POM n
 
 If your `settings.xml` already exists, add the profile and the active profile to it.
 
-**Keep repository ids distinct.** If your POM also declares a repository, give it an id of its own, never `webui-release`. A `settings.xml` repository with the same id replaces the POM's, so the POM's address is ignored without a warning (#292). Maven also asks a `settings.xml` repository before a POM's. That is why the [plugin template](../../../tools/plugin-template/README.md) and [`pack-install/pom.xml`](../../consuming/pack-install/pom.xml) each use an id of their own. The template's `webui-release` profile is the block above with the id `webui-plugin-release`, and takes its address from the `webui.release.repo` property. A release builds the template through that profile before it is published, so this recipe is tested at every release.
+**Keep repository ids distinct.** If your POM also declares a repository, give it an id of its own, never `webui-release`. A `settings.xml` repository with the same id replaces the POM's, so the POM's address is ignored without a warning (#292). Maven also asks a `settings.xml` repository before a POM's. That is why the [plugin template](../../../tools/plugin-template/README.md) and [`pack-install/pom.xml`](../how-to/pack-install/pom.xml) each use an id of their own. The template's `webui-release` profile is the block above with the id `webui-plugin-release`, and takes its address from the `webui.release.repo` property. A release builds the template through that profile before it is published, so this recipe is tested at every release.
 
 ### 3. Add it to your POM
 
