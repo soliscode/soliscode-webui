@@ -6,7 +6,7 @@
 #   pnpm market                     from the repo root
 #   SC_E2E_SWP_PORT=…   moves the server off 8080, as for pnpm demo
 #
-#   SC_MARKET_SKIP_BUILD=1 pnpm market   reuse the last jar and pack build (a fast restart)
+#   SC_MARKET_SKIP_BUILD=1 pnpm market   reuse the last jar and client build (a fast restart)
 #
 # Ctrl-C stops both halves and removes the scratch packs directory.
 set -euo pipefail
@@ -18,8 +18,9 @@ APP_JSON="$ROOT/examples/market/metadata/market.json"
 if [[ "${SC_MARKET_SKIP_BUILD:-}" != "1" ]]; then
   echo "Building the monolith jar…"
   mvn -q -pl server/webui-monolith-app -am clean package -DskipTests
-  echo "Building the finance pack…"
-  pnpm --silent turbo run build --filter=@soliscode/pack-finance
+  # The shell's packages too: the demo imports them from their dist/, and a fresh clone has none (#387).
+  echo "Building the finance pack and the shell's packages…"
+  pnpm --silent turbo run build --filter=@soliscode/pack-finance --filter='demo^...'
 fi
 JAR="$(tools/monolith-jar.sh)"
 [[ -f client/packs/finance/dist/pack-index.json ]] || {

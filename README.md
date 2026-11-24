@@ -60,11 +60,10 @@ From a clone of this repository, run the example market app: a trading desk buil
 ```sh
 bash tools/ci/install-soliscode-parent.sh
 pnpm install
-pnpm build
 pnpm market
 ```
 
-The first command builds the SolisCode parent POM that the server's build inherits, and installs it into your local Maven repository. You need it once for each parent version, since no SolisCode release is on a public Maven repository. `pnpm build` builds the browser packages the shell loads. `pnpm market` then builds the server and the finance pack, starts both halves, and prints:
+The first command builds the SolisCode parent POM that the server's build inherits, and installs it into your local Maven repository. You need it once for each parent version, since no SolisCode release is on a public Maven repository. `pnpm market` then builds the server, the finance pack and the browser packages the shell loads, starts both halves, and prints:
 
 ```text
 Market app: http://localhost:4174/shell.html (server :8080, packs <a scratch directory>)
