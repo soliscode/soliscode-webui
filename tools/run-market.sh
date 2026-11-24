@@ -27,6 +27,10 @@ JAR="$(tools/monolith-jar.sh)"
   echo "the finance pack did not build (no dist/pack-index.json)" >&2
   exit 1
 }
+[[ -f client/packages/app-shell/dist/index.js ]] || {
+  echo "the shell's packages are not built (no app-shell dist/); run without SC_MARKET_SKIP_BUILD" >&2
+  exit 1
+}
 
 # The operator's install: the pack's dist/ as <packs dir>/<pack id>/ (ADR-0046). A fresh directory each
 # run, so a stale bundle from an earlier build can never be served.
