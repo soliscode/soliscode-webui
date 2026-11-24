@@ -52,7 +52,7 @@ Or run the two halves yourself, as an operator would:
 
 ```sh
 # 1. build and install the finance pack: its dist/ IS the install directory
-pnpm turbo run build --filter=@soliscode/pack-finance
+pnpm build --filter=@soliscode/pack-finance
 mkdir -p /tmp/packs/finance && cp client/packs/finance/dist/* /tmp/packs/finance/
 
 # 2. the server: this document, those packs (`dev` = the accept-all dev login)
