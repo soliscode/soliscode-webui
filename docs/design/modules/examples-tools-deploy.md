@@ -21,8 +21,9 @@ The non-framework trees of the monorepo
     unlinked one keeps its instrument; `chrome.eventLog`. The simulator scenario is the source's `config`.
   - `README.md`: what it shows, `pnpm market`, and the two-halves operator route.
 - **How it runs**: never a classpath-bundled profile document (a bundled document may not name a pack
-  type, ADR-0046 D5). `tools/run-market.sh` (`pnpm market`) builds the jar and the pack, installs the
-  pack's `dist/` into a scratch `webui.packs.dir`, and starts the monolith with
+  type, ADR-0046 D5). `tools/run-market.sh` (`pnpm market`) builds the jar, the pack and the packages
+  the stock shell imports (`demo^...`, #387), installs the pack's `dist/` into a scratch
+  `webui.packs.dir`, and starts the monolith with
   `--webui.metadata.bundled=file:examples/market/metadata/market.json` and the stock shell.
 - **Testing**: `ExampleDocumentsTest` validates the document against the core types plus the checked-in
   pack declarations. `pnpm --filter demo e2e:market` (gate `e2e-market`) runs the functional suite

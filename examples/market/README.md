@@ -42,8 +42,9 @@ From the repo root:
 pnpm market
 ```
 
-That builds the monolith jar and the finance pack, installs the pack into a scratch packs directory,
-starts the monolith with this document, and starts the shell on <http://localhost:4174/shell.html>.
+That builds the monolith jar, the finance pack and the shell's packages, installs the pack into a
+scratch packs directory, starts the monolith with this document, and starts the shell on
+<http://localhost:4174/shell.html>.
 Ctrl-C stops both and removes the scratch packs directory. `SC_MARKET_SKIP_BUILD=1 pnpm market`
 reuses the last build for a fast restart.
 
@@ -51,7 +52,7 @@ Or run the two halves yourself, as an operator would:
 
 ```sh
 # 1. build and install the finance pack: its dist/ IS the install directory
-pnpm turbo run build --filter=@soliscode/pack-finance
+pnpm build --filter=@soliscode/pack-finance
 mkdir -p /tmp/packs/finance && cp client/packs/finance/dist/* /tmp/packs/finance/
 
 # 2. the server: this document, those packs (`dev` = the accept-all dev login)
@@ -60,7 +61,8 @@ java -jar "$(tools/monolith-jar.sh)" --spring.profiles.active=dev \
   --webui.metadata.bundled=file:examples/market/metadata/market.json \
   --webui.packs.dir=/tmp/packs
 
-# 3. the stock shell
+# 3. the stock shell, after building the packages it imports
+pnpm build --filter='demo^...'
 pnpm --filter demo dev
 ```
 

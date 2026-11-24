@@ -13,9 +13,10 @@ From the repo root:
 pnpm demo
 ```
 
-That builds the monolith jar (if needed), starts it with `--spring.profiles.active=dev,demo` (the
-`demo` profile sets `webui.metadata.bundled=/metadata/demo.json`; `dev` enables accept-all auth + the
-simulator data plane), and starts the demo client on <http://localhost:4174/>. Ctrl-C stops both.
+That builds the monolith jar and the packages the client imports, starts the jar with
+`--spring.profiles.active=dev,demo` (the `demo` profile sets
+`webui.metadata.bundled=/metadata/demo.json`; `dev` enables accept-all auth + the simulator data
+plane), and starts the demo client on <http://localhost:4174/>. Ctrl-C stops both.
 
 Or run the two halves yourself:
 
@@ -24,7 +25,8 @@ Or run the two halves yourself:
 mvn -pl server/webui-monolith-app -am clean package -DskipTests
 java -jar "$(tools/monolith-jar.sh)" --spring.profiles.active=dev,demo   # the runnable jar, by its manifest (#250)
 
-# 2. the client
+# 2. the client, after building the packages it imports
+pnpm build --filter='demo^...'
 pnpm --filter demo dev      # or: pnpm --filter demo build && pnpm --filter demo preview
 ```
 
