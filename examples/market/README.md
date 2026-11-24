@@ -62,7 +62,7 @@ java -jar "$(tools/monolith-jar.sh)" --spring.profiles.active=dev \
   --webui.packs.dir=/tmp/packs
 
 # 3. the stock shell, after building the packages it imports
-pnpm turbo run build --filter='demo^...'
+pnpm build --filter='demo^...'
 pnpm --filter demo dev
 ```
 

@@ -19,8 +19,9 @@ if [[ "${SC_MARKET_SKIP_BUILD:-}" != "1" ]]; then
   echo "Building the monolith jar…"
   mvn -q -pl server/webui-monolith-app -am clean package -DskipTests
   # The shell's packages too: the demo imports them from their dist/, and a fresh clone has none (#387).
+  # Through the root `build`, so tools/client-version stamps a release checkout's version (ADR-0043).
   echo "Building the finance pack and the shell's packages…"
-  pnpm --silent turbo run build --filter=@soliscode/pack-finance --filter='demo^...'
+  pnpm --silent build --filter=@soliscode/pack-finance --filter='demo^...'
 fi
 JAR="$(tools/monolith-jar.sh)"
 [[ -f client/packs/finance/dist/pack-index.json ]] || {
