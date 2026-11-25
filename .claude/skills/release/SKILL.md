@@ -22,13 +22,16 @@ Verdaccio registry, and nothing leaves the machine:
    failing or flaky gate is re-run alone with `tools/release/gates.sh <gate>`; `--status` lists what
    is missing.
 4. Write the caller-visible changes since the last release (removed exports, new refusals, install
-   steps) to a file and confirm them with the user. "None." is valid only when nothing a consumer
+   steps) to a file and confirm them with the user. Since T-0395 a task records them in its issue's
+   Outcome, so read the Outcome of each issue that
+   `python3 -I tools/release/release_lib.py issues <previous tag> HEAD` lists. A parent's Outcome carries
+   its child tasks' changes; to check, the squash commit's `Closes #M` lines name the children. "None." is valid only when nothing a consumer
    sees changed.
 5. `tools/release/release.sh --caller-visible <file>`, without `--push`. On failure, read the README's "When it fails": after the first published byte a
    release can only be resumed (`--resume 0.1.N`, again without `--push`).
 6. **Park the Release commit off `main`.** `release.sh` tags `v0.1.N` on the gated commit, which is
    already on `origin/main`, and then adds a `Release 0.1.N` commit (the RELEASES.md entry) on local
-   `main`. Left there, it breaks the MR workflow's `git pull --ff-only` and the next release's
+   `main`. Left there, it breaks `soliscode:commit-and-merge`'s `git pull --ff-only` and the next release's
    "HEAD is on origin/main" check. Run `.claude/skills/release/park.sh 0.1.N`: it keeps the commit on
    `release/0.1.N` and resets `main` to `origin/main`, exits before any reset unless that branch holds
    this release's commit, and is safe to re-run. If it refuses, stop and report. The tag stays local;

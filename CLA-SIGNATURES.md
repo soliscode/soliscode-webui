@@ -1,6 +1,6 @@
 # CLA signatures
 
-Who has signed the [SolisCode Individual Contributor License Agreement](CLA.md). [`CONTRIBUTING.md`](CONTRIBUTING.md) says how to sign. A maintainer checks this file by hand before merging an outside contribution: no script in this repository reads it yet. Keep the two tables' columns as they are: they follow soliscode-parent's format.
+Who has signed the [SolisCode Individual Contributor License Agreement](CLA.md). [`CONTRIBUTING.md`](CONTRIBUTING.md) says how to sign. The soliscode plugin's CLA check (`soliscode:commit-and-merge`) reads it before each merge to `main`. Keep the two tables' columns as they are: they follow soliscode-parent's format.
 
 ## Copyright holder
 

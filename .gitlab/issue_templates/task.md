@@ -8,7 +8,7 @@
 ## Acceptance criteria
 
 - [ ] <!-- AC from doc 14, as a checklist -->
-- [ ] SLO-relevant code lands with its measurement (metric + perf assertion) in the same MR
+- [ ] SLO-relevant code lands with its measurement (metric + perf assertion) in the same task
 - [ ] `webui-monolith-app` + dev-harness remain demonstrable (broken-main is not acceptable)
 
 ## References

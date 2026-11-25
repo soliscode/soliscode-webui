@@ -186,7 +186,7 @@ if [[ $mode == new ]]; then
   "${lib[@]}" revision-check >/dev/null
   git fetch -q origin main
   git merge-base --is-ancestor HEAD origin/main \
-    || die "HEAD is not on origin/main: a release is made only from a commit that has been through an MR and pushed"
+    || die "HEAD is not on origin/main: a release is made only from a commit that has been pushed to origin/main"
   bash tools/release/gates.sh --status >/dev/null || { bash tools/release/gates.sh --status || true; die "gates missing for this tree (above): tools/release/gates.sh"; }
   # An unpublished leftover (a crash before publishing; the lock says no run is live) is abandoned;
   # a published one blocks.
@@ -438,12 +438,12 @@ if ! done_step recorded; then
     say "the Release $VERSION commit already exists (an interrupted earlier run); not adding it twice"
   else
     git fetch -q origin main
-    # An MR merged during the gates leaves main BEHIND origin: fast-forward (clean tree, tag already on C).
+    # A change pushed to main during the gates leaves main BEHIND origin: fast-forward (clean tree, tag already on C).
     if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]] && git merge-base --is-ancestor HEAD origin/main; then
       git merge -q --ff-only origin/main
     fi
     [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] \
-      || die "main has commits origin/main does not; they must go through an MR first, so the Release commit is the only one pushed"
+      || die "main has commits origin/main does not; push them to origin/main first, so the Release commit is the only one pushed"
     if [[ ! -f RELEASES.md ]]; then
       printf '# Releases\n\nEach release is `0.1.N` for every Maven artifact and every `@soliscode/*` package, tagged `v0.1.N` on\nthe commit its gates passed on. How to depend on one: [Installation](docs/user-guide/getting-started/installation.md).\nHow one is made: [tools/release/README.md](tools/release/README.md) and ADR-0043.\n' > RELEASES.md
     fi
@@ -469,7 +469,7 @@ if $push; then
     git rebase -q origin/main
     ahead="$(git rev-list origin/main..HEAD)"
     [[ "$(wc -l <<<"$ahead" | tr -d ' ')" -eq 1 && "$(git log -1 --format=%s)" == "Release $VERSION" ]] \
-      || die "main has commits other than 'Release $VERSION' ahead of origin; they must go through an MR, not this push"
+      || die "main has commits other than 'Release $VERSION' ahead of origin; push them to origin/main first, not with this push"
     git push -q origin HEAD:main
     record pushed-commit
   fi

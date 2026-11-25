@@ -310,12 +310,13 @@ After publishing:
    - the per-gate evidence summary;
    - the Maven and npm coordinates;
    - the required `--caller-visible <file>` ("None." allowed);
-   - the issues merged in **`v0.1.(N-1)..C`**, taken as `#\2` from first-parent merge subjects matching
-     `feat/m(\d+)\.(\d+)-` and listed with their subjects. The range ends at **`C`**, not `HEAD`: on a
+   - the issues merged in **`v0.1.(N-1)..C`**, taken as `#\2` from first-parent merge subjects
+     starting `Merge branch 'feat/m(\d+)\.(\d+)-`, and since T-0395 as `#N` from the soliscode
+     plugin's squash subjects, `T-NNNN: … (squash of T-NNNN-<slug>)`, and listed with their slugs. The range ends at **`C`**, not `HEAD`: on a
      resume, `HEAD` can hold merges that are not in the release.
 3. Commit it as `Release 0.1.N` on `main`. **That commit goes to `main` directly**, as in market; it
-   touches `RELEASES.md` only. It is written down because every other change to `main` goes through
-   an MR. Its own preconditions apply on a resume too: on `main`, clean, and up to date with `origin`.
+   touches `RELEASES.md` only. It is written down because every other change to `main` is a task's
+   squash commit (since T-0395; an MR's merge before). Its own preconditions apply on a resume too: on `main`, clean, and up to date with `origin`.
 4. With `--push`, in this order, each recorded in `state` as its own step:
    1. rebase the `RELEASES.md` commit onto `origin/main` (it touches only that file);
    2. push it;

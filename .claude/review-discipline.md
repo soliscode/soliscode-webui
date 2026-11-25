@@ -1,8 +1,9 @@
 # Design and review discipline
 
 The full reasoning, with the incidents behind it, for the condensed rules in `CLAUDE.md` ("Before
-designing a change" and "Safety claims"). The `design-reviewer` and `code-reviewer` agents read this
-file; read it yourself before a design with more than one moving part.
+designing a change" and "Safety claims"). The `soliscode:design-reviewer` and `soliscode:code-reviewer`
+agents read this file (`.claude/soliscode-project.md`, "Review focus"); read it yourself before a
+design with more than one moving part.
 
 ## Before designing a change: reconnaissance
 
@@ -136,8 +137,8 @@ Two different units, and most of what gets called a slice is the second:
 
 | | means | costs when wrong |
 |---|---|---|
-| **slice** | independently shippable; its own issue, gate, MR | a false independence claim, found a round at a time |
-| **step** | a commit inside one MR | nothing — just a smaller diff to read |
+| **slice** | independently shippable; its own task, review and squash commit | a false independence claim, found a round at a time |
+| **step** | a review round's diff inside one task | nothing — just a smaller diff to read |
 
 The benefit wanted from fine-grained work is *reviewable increments*, and that comes from **steps**.
 The cost of fine-grained *slices* is false independence. #186 shipped as four commits in one MR and

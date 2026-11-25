@@ -27,8 +27,11 @@ client/packages/protocol/src/gen/
 .classpath
 .settings/
 
-# Claude Code: share agents + project config; keep only machine-local settings out
+# Claude Code: share the project config; keep machine-local settings and state out
 .claude/settings.local.json
+.claude/scheduled_tasks.lock
+.claude/worktrees/
+.mcp.json
 
 # jqwik persisted failure database (regenerated per run)
 .jqwik-database

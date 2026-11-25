@@ -24,7 +24,7 @@ so it can be selftested (`release_lib.py selftest`) instead of living in shell o
     resolved-from M2 V REPO_ID REPO_URL [G:A:V]  #292: every com.soliscode.webui:*:V in the local repo M2
                                   came from REPO_ID at REPO_URL (#347); and so did G:A:V, when given (the
                                   parent, ADR-0051 D6)
-    issues FROM TO                D8: the issues merged in FROM..TO, from first-parent merge subjects
+    issues FROM TO                D8: the issues merged in FROM..TO, from first-parent merge and squash subjects
     selftest
 """
 
@@ -871,16 +871,22 @@ def cmd_maven_publish(staging, repo_url, version):
 
 
 # ---------------------------------------------------------------------------------------------- D8
-MERGE_SUBJECT = re.compile(r"Merge branch 'feat/m(\d+)\.(\d+)-([^']*)'")
+MERGE_SUBJECT = re.compile(r"^Merge branch 'feat/m(\d+)\.(\d+)-([^']*)'")
+# soliscode:commit-and-merge's squash commit (T-0395): "T-0395: <summary> (squash of T-0395-<slug>)".
+SQUASH_SUBJECT = re.compile(r"^T-(\d+): .*\(squash of T-\d+-([^)]*)\)$")
 
 
 def issues(log):
     out, seen = [], set()
     for subject in log.splitlines():
-        m = MERGE_SUBJECT.search(subject)
-        if m and m.group(2) not in seen:
-            seen.add(m.group(2))
-            out.append(f"- #{m.group(2)} ({m.group(3)})")
+        m = MERGE_SUBJECT.match(subject)
+        number, slug = (m.group(2), m.group(3)) if m else (None, None)
+        s = SQUASH_SUBJECT.match(subject)
+        if s:
+            number, slug = str(int(s.group(1))), s.group(2)
+        if number and number not in seen:
+            seen.add(number)
+            out.append(f"- #{number} ({slug})")
     return out
 
 
@@ -947,11 +953,15 @@ def cmd_resolved_from(m2, version, repo_id, repo_url, gav=None):
     return 1 if problems else 0
 
 
-def cmd_issues(frm, to):
+def issue_subjects(frm, to, cwd=ROOT):
+    """The first-parent subjects in FROM..TO. No --merges: a squash commit is not a merge (T-0395)."""
     rng = f"{frm}..{to}" if frm else to
-    log = subprocess.run(["git", "log", "--first-parent", "--merges", "--format=%s", rng],
-                         cwd=ROOT, capture_output=True, text=True, check=True).stdout
-    print("\n".join(reversed(issues(log))) or "- (none)")
+    return subprocess.run(["git", "log", "--first-parent", "--format=%s", rng],
+                          cwd=cwd, capture_output=True, text=True, check=True).stdout
+
+
+def cmd_issues(frm, to):
+    print("\n".join(reversed(issues(issue_subjects(frm, to)))) or "- (none)")
     return 0
 
 
@@ -1335,6 +1345,28 @@ def selftest():
            "Merge branch 'feat/m5.247-sast-timeout' into 'main'\n")
     check("issues come from merge subjects", issues(log),
           ["- #249 (knip-redundant-entries)", "- #247 (sast-timeout)"])
+    log = ("T-0401: a later fix (squash of T-0401-later-fix)\nRelease 0.1.3\n"
+           "T-0395: Move webui onto the soliscode plugin (squash of T-0395-soliscode-plugin)\n"
+           "Merge branch 'feat/m8.394-parent-0.1.17' into 'main'\nT-0396: not squashed\n"
+           "Revert \"Merge branch 'feat/m8.300-reverted' into 'main'\"\n")
+    check("issues come from squash subjects too", issues(log),
+          ["- #401 (later-fix)", "- #395 (soliscode-plugin)", "- #394 (parent-0.1.17)"])
+    with tempfile.TemporaryDirectory() as repo:
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                            *args], cwd=repo, check=True, capture_output=True)
+        git("init", "-q", "-b", "main")
+        git("commit", "-q", "--allow-empty", "-m", "base")
+        git("tag", "v0.1.0")
+        git("checkout", "-q", "-b", "feat/m8.394-parent-0.1.17")
+        git("commit", "-q", "--allow-empty", "-m", "M8.394 (1/1): x")
+        git("checkout", "-q", "main")
+        git("merge", "-q", "--no-ff", "-m", "Merge branch 'feat/m8.394-parent-0.1.17' into 'main'",
+            "feat/m8.394-parent-0.1.17")
+        git("commit", "-q", "--allow-empty", "-m",
+            "T-0395: Move webui onto the soliscode plugin (squash of T-0395-soliscode-plugin)")
+        check("issues reads merge and squash commits from git", issues(issue_subjects("v0.1.0", "HEAD", repo)),
+              ["- #395 (soliscode-plugin)", "- #394 (parent-0.1.17)"])
 
     failed = 0
     for name, ok, got, want in cases:
