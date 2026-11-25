@@ -117,6 +117,42 @@ leftmost `X-Forwarded-For` value from anyone. A proxy that
 appends to a client-sent `X-Forwarded-For` is fine: the valve takes the rightmost address that is not a
 trusted proxy, which is the one the proxy appended.
 
+## Browser origins allowed to open the socket
+
+A page on any site can open a WebSocket to `/swp`; the `HELLO` token is what authenticates it (doc
+09). To refuse other sites' pages before the upgrade as well, list the origins the shell is served
+from (or `WEBUI_SWP_ALLOWEDORIGINS`, comma-separated):
+
+```yaml
+webui:
+  swp:
+    allowed-origins:
+      - https://app.example.com
+      - https://app.example.com:8443
+```
+
+An origin is a scheme, a host and a port, as the browser's address bar shows it, without a path: the
+shell at `https://app.example.com/shell.html` is the origin `https://app.example.com`. Empty, the
+default, admits every origin. A request from an origin not listed is answered `403` and counted in
+`swp.handshake.refused{reason=origin_not_allowed}`; a request with no `Origin` header (not a
+browser) is admitted. An entry that is not an `http` or `https` origin in the form a browser sends
+refuses start-up, naming it: a non-ASCII host must be given in its punycode form, a port without a
+leading zero, and no path. Boot logs `SWP Origin check: on, N origins`, or `off` when the list is
+empty.
+
+- **Behind a proxy**, list the origin the browser sees, not the gateway's own, and forward `Origin`
+  unchanged. A proxy that drops it turns the check off (a request without one is admitted). One that
+  rewrites it to a fixed value, such as the gateway's own origin, turns it off too if that value is
+  listed (as it would be when the shell and the gateway share an origin), since every browser then
+  arrives with it, and refuses every browser if it is not.
+- **A wrong list looks like an unreachable server.** The browser reports a refused upgrade only as a
+  failed connection (close `1006`, no reason), so the shell keeps retrying and shows
+  `connection: disconnected`. The server's log has the reason:
+  `SWP upgrade refused (403): origin not allowed: "<Origin>"`, on the pre-authentication log budget,
+  and every refusal is counted in `swp.handshake.refused{reason=origin_not_allowed}`.
+
+The rules are in doc 09 (§Browser-side considerations).
+
 ## Security headers (the reverse proxy's job)
 
 doc 09 §Server-side hardening requires the app shell to be served with a strict CSP. **In the

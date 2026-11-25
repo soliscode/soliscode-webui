@@ -1,7 +1,8 @@
 # ADR-0044: auth failures are counted per refusal and audited per window, not written per attempt
 
 **Status**: Accepted (design gate: 3 rounds, stand-in reviewer); amended by
-[ADR-0053](adr-0053-audit-source-address.md) (`auth.failure.window` gains `sources`, D6)
+[ADR-0053](adr-0053-audit-source-address.md) (`auth.failure.window` gains `sources`, D6) and
+by #389 (`swp.handshake.refused` gains `origin_not_allowed`, D2)
 **Issue**: [#266](https://gitlab.com/soliscode/soliscode-webui/-/issues/266)
 **Amends**: [repository-and-audit.md §Synchronous path](../components/backend/repository-and-audit.md),
 which lists "auth failures" among the events written through `writeSync` **one per event, durable
@@ -76,16 +77,21 @@ table. Where Nimbus disagrees, the tests win and the table is corrected.
 
 **D2. Two counters, never budgeted, owned by the ledger (D3) through an injected `MeterRegistry`.**
 Names go in `Metrics` and doc 10's catalogue.
-- `swp.handshake.refused{reason}` counts every refusal that goes through `SwpEndpoint.close` before
-  the handshake. `reason` is one of `service_unavailable`, `malformed_frame`, `expected_hello`,
-  `malformed_hello`, `unsupported_version` and `unauthenticated`. Every pre-handshake close goes through
-  `refuse(Refusal, detail)`, which counts and then calls the budgeted `close()` (#264), so the line and
-  the count come from one call. The string overloads of `close()` are post-handshake only (3 sites); a
-  new pre-handshake close must use `refuse()`. The call sites pass a `Refusal` enum instead of a bare string; it carries the code, the
-  **wire reason (byte-identical to today's strings, e.g. "unsupported protocol version")** and the
-  tag.
-  - The enum covers the six pre-handshake refusals only. The three post-handshake closes (`:395`,
-    `:402`, `:774`) keep the string overload, because they are not refusals of a stranger.
+- `swp.handshake.refused{reason}` counts every refusal before the handshake: the endpoint's through
+  `SwpEndpoint.close`, and (#389) the upgrade filter's `403` on a request to `/swp`, upgrade or not.
+  `reason` is one of `service_unavailable`, `malformed_frame`, `expected_hello`, `malformed_hello`,
+  `unsupported_version` and `unauthenticated`, and (#389) `origin_not_allowed`, which
+  `SwpOriginFilter` counts when it answers `403` to a request on `/swp`: no socket exists, so it
+  does not pass through `close()` (doc 09 §Browser-side considerations). Every pre-handshake close
+  goes through `refuse(Refusal, detail)`, which counts and then calls the budgeted `close()` (#264),
+  so the line and the count come from one call. The string overloads of `close()` are post-handshake
+  only (3 sites); a new pre-handshake close must use `refuse()`. The call sites pass a `Refusal`
+  enum instead of a bare string; it carries the code, the **wire reason (byte-identical to today's
+  strings, e.g. "unsupported protocol version")** and the tag.
+  - The enum covers the six pre-handshake closes only; `SwpOriginFilter` is the one caller that
+    passes a tag outside it, a named constant, since its refusal has no close code or wire reason.
+    The three post-handshake closes (`:395`, `:402`, `:774`) keep the string overload, because they
+    are not refusals of a stranger.
   - The endpoint reads `AuthFailureLedger.instance()` at the moment it records, null-checked, and
     never caches it in `onOpen`.
   - **Not counted:** the container's 1009 frame-cap close, and a socket the client drops (EOF to
@@ -97,7 +103,7 @@ Names go in `Metrics` and doc 10's catalogue.
   `hello` cell is never used): a validly signed refresh token for another subject
   (`SwpEndpoint:398-403`), which is a session-fixation attempt.
 
-Cardinality is bounded: 6 refusal values, and 2 phases × at most 10 reasons for auth failures.
+Cardinality is bounded: 7 refusal values, and 2 phases × at most 10 reasons for auth failures.
 
 **D3. HELLO failures are audited per WINDOW; refresh failures per event. The split follows who can
 cause each.**

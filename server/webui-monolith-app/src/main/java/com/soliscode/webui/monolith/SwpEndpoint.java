@@ -86,8 +86,11 @@ import com.soliscode.webui.protocol.generated.v1.WsResult;
  * from their {@code instance()} holders ({@link MarketDataBackend}, {@link AuthService},
  * {@link SessionManager}).
  */
-@ServerEndpoint(value = "/swp", configurator = SourceAddress.Handshake.class)
+@ServerEndpoint(value = SwpEndpoint.PATH, configurator = SourceAddress.Handshake.class)
 public final class SwpEndpoint {
+
+    /** The endpoint's path, which {@link SwpOriginFilter} is mapped to as well (#389). */
+    static final String PATH = "/swp";
 
     /**
      * Lines a connection can cause BEFORE it authenticates, JVM-wide (#264): 20 a minute, the rest
@@ -1009,9 +1012,9 @@ public final class SwpEndpoint {
      * One line that a connection can cause before it authenticates: INFO, through the JVM-wide
      * {@link #PRE_AUTH_LOG} budget, carrying the count of any lines the budget dropped. {@code line} must
      * be server-written or already escaped; {@code fault}, if given, is a server-side failure whose stack
-     * is worth its place in the budget (#264).
+     * is worth its place in the budget (#264). {@link SwpOriginFilter}'s refusals spend it too (#389).
      */
-    private static void preAuthLine(final String line, final @Nullable Throwable fault) {
+    static void preAuthLine(final String line, final @Nullable Throwable fault) {
         final long dropped = PRE_AUTH_LOG.admit();
         if (dropped == LogBudget.SUPPRESSED) {
             return;

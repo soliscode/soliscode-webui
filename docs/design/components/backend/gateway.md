@@ -7,7 +7,8 @@
 ## Responsibility
 
 Terminates the client WebSocket, negotiates SWP subprotocol/encoding and compression, performs
-handshake authentication (Origin check at upgrade, token validation on `HELLO`), decodes inbound
+handshake authentication (an opt-in Origin check at upgrade, `webui.swp.allowed-origins`, and
+token validation on `HELLO`), decodes inbound
 frames and dispatches them to the owning components, and owns the per-connection outbound writer
 with strict-priority lanes. It is the only component that touches raw sockets; everything above
 it deals in decoded `Frame`s ([08-protocol](../../system/08-protocol.md)).
@@ -37,12 +38,14 @@ enum Lane { COMMAND, CONTROL, SNAPSHOT, DATA }     // strict priority, this orde
 
 ## Internal design
 
-**Upgrade and negotiation.** The HTTP upgrade handler checks the `Origin` header against the
-configured allowlist (reject 403 pre-upgrade — defense in depth per doc 09; auth is token-based,
-not cookie-based). Subprotocol selection: server picks `swp.v1.proto` if offered, else
-`swp.v1.json`; the auxiliary socket variant `swp.v1.proto.data` (doc 08) is accepted only when
-the server policy enables it and the `HELLO` carries a valid existing session token. The selected
-subprotocol fixes the codec for the connection lifetime.
+**Upgrade and negotiation.** When `webui.swp.allowed-origins` is set, a servlet filter on `/swp`
+checks the `Origin` header against it before Tomcat's `WsFilter` sees the request (reject 403
+pre-upgrade; defense in depth per doc 09 §Browser-side considerations, where the rules are; auth is
+token-based, not cookie-based). Unset, the default, any origin may upgrade. Subprotocol selection:
+server picks `swp.v1.proto` if offered, else `swp.v1.json`; the auxiliary socket variant
+`swp.v1.proto.data` (doc 08) is accepted only when the server policy enables it and the `HELLO`
+carries a valid existing session token. The selected subprotocol fixes the codec for the connection
+lifetime.
 
 **Handshake auth.** The connection starts in `PENDING_HELLO` with a short deadline (default 5 s).
 Only `HELLO` is dispatched in this state; anything else closes `4400`. Token validation runs on a
@@ -103,8 +106,8 @@ cannot occupy the socket long enough to starve an ack (D1); the gateway asserts 
 
 Session Manager (auth completion, `WELCOME`, lifecycle, resume replay enqueues on CONTROL/DATA),
 Subscription Manager (subscribe/viewport dispatch), Command Router (COMMAND lane both ways),
-Conflation Scheduler (sole DATA-lane producer; reads `LaneStats`), `webui-security` (JWKS, Origin
-policy), `webui-observability` (lane counters).
+Conflation Scheduler (sole DATA-lane producer; reads `LaneStats`), `webui-security` (JWKS),
+`webui-monolith-app` (`SwpOriginFilter`, the Origin policy), `webui-observability` (lane counters).
 
 ## Failure modes
 

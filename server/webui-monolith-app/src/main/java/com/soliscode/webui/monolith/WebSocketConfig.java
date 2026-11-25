@@ -5,8 +5,10 @@
 
 package com.soliscode.webui.monolith;
 
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.web.socket.server.standard.ServerEndpointExporter;
 
 /**
@@ -32,5 +34,24 @@ public class WebSocketConfig {
         final ServerEndpointExporter exporter = new ServerEndpointExporter();
         exporter.setAnnotatedEndpointClasses(SwpEndpoint.class);
         return exporter;
+    }
+
+    /**
+     * The {@code Origin} check on the endpoint's path (#389): registered here, beside the exporter, so the
+     * two name one path. A filter the application registers runs before Tomcat's {@code WsFilter}, so a
+     * refused request is never upgraded (ADR-0053, Facts).
+     *
+     * @param environment where {@code webui.swp.allowed-origins} is read; a bad entry refuses boot
+     * @param ledger counts each refusal in {@code swp.handshake.refused}
+     * @return the filter, mapped to {@link SwpEndpoint#PATH}
+     */
+    @Bean
+    FilterRegistrationBean<SwpOriginFilter> swpOriginFilter(final Environment environment,
+            final AuthFailureLedger ledger) {
+        final FilterRegistrationBean<SwpOriginFilter> registration = new FilterRegistrationBean<>(
+                new SwpOriginFilter(AllowedOrigins.bind(environment),
+                        () -> ledger.refused(SwpOriginFilter.REFUSAL_TAG)));
+        registration.addUrlPatterns(SwpEndpoint.PATH);
+        return registration;
     }
 }

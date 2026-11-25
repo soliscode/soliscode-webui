@@ -43,7 +43,8 @@ threat. Future adopters will need row/field entitlements, but MVP must not pay f
   processing); OIDC is the current standard all target IdPs expose.
 - **Cookie-based session auth on the WebSocket.** Rejected: reintroduces ambient-credential CSRF
   surface the token-in-frame design eliminates, and couples session lifetime to cookie semantics
-  across multiple windows; `Origin` checking remains as defense in depth only.
+  across multiple windows; `Origin` checking remains as defense in depth only (opt-in,
+  `webui.swp.allowed-origins`, #389).
 - **Token in the WebSocket URL query string.** Rejected: tokens land in server/LB access logs and
   browser history — the precise leak `HELLO`-frame delivery avoids.
 - **Row-level entitlements in MVP.** Rejected: no MVP requirement demands it, and it taxes the

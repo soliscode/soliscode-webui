@@ -54,6 +54,14 @@ The shell signs the user in with the authorization code flow and PKCE, keeps the
 
    The server accepts only RS256-signed tokens. The user's name is `preferred_username`, or `sub` when that is absent.
 
+6. Optionally, from the release after 0.1.3, name the shell's origin, so that the server also refuses a socket opened by a page on any other site before the token is checked. Add to the command in step 5:
+
+   ```sh
+   --webui.swp.allowed-origins=http://localhost:4174
+   ```
+
+   or `WEBUI_SWP_ALLOWEDORIGINS`, comma-separated for more than one. The origin is the scheme, host and port the browser shows, without a path: `http://localhost:4174`, not `http://localhost:4174/shell.html`. Behind a proxy, it is the origin the browser sees, and the proxy must pass the `Origin` header on unchanged. A non-ASCII host is given in its punycode form. Unset, any origin may connect; the token is then the only check. An entry that is not an origin stops the server at start-up, naming it. [Doc 11](../../design/system/11-deployment-and-operations.md), §Browser origins allowed to open the socket, has the rules.
+
 ## Check that it worked
 
 The server logs, when it starts:
@@ -73,13 +81,15 @@ Open the shell. Before you sign in, its status line says `connection: disconnect
 | Sign-in returns to the shell, but it never reaches `authenticated` | The token request is blocked: `connect-src` does not allow the provider's origin (step 4's note). The token request runs in the shell's SharedWorker, so the violation is in that worker's console (`chrome://inspect/#workers`), not the page's. |
 | The shell shows no **Log in** button | One of the four required `VITE_OIDC_*` (step 4) was missing at build time. Build again. |
 | Signed in, but every resource with `requiredRoles` is refused | The roles are not at `realm_access.roles` in the access token. Decode the token and look. |
+| Signed in, but the status line stays at `connection: disconnected`, and the server logs `SWP upgrade refused (403): origin not allowed: "https://…"` | The shell's origin is not in `webui.swp.allowed-origins` (step 6), exactly as the log quotes it. The browser reports only a failed connection, so the server's log is where the reason is. |
+| The server refuses to start, naming `webui.swp.allowed-origins` | One entry is not an origin; the message says which and why. Write it as `https://host[:port]`, with no path. |
 | The server refuses to start, naming `webui.oidc.dev-mode` | Development mode, which accepts every token, runs only under the `dev` profile and never under `prod`. Leave it to your own machine. |
 
 ## Known gaps
 
 In 0.1.3, plan around these:
 
-- The server does not check the WebSocket handshake's `Origin` header; the token is the only check (#389).
+- The server does not check the WebSocket handshake's `Origin` header; the token is the only check. From the release after 0.1.3 the check is there, opt-in (step 6, #389).
 - The server does not end a session when its access token expires; it checks the token again when the shell refreshes it or resumes (#390).
 - The roles claim is fixed at `realm_access.roles` (#391).
 

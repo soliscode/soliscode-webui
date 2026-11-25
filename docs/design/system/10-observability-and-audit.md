@@ -26,7 +26,7 @@ SLO IDs reference doc 03. All timers publish p50/p95/p99 histograms.
 | `swp.subscriptions.active`, `swp.subscriptions.rows` | gauge | C3 |
 | `swp.session.row_updates` (per-session rate, summarized) | counter | C5 |
 | `swp.frames.out{lane=command\|control\|snapshot\|data}` | counter | D1 |
-| `swp.handshake.refused{reason}`: every refusal before the handshake, never rate-limited (ADR-0044) | counter | — |
+| `swp.handshake.refused{reason}`: every refusal before the handshake, never rate-limited (ADR-0044); `origin_not_allowed` is the `Origin` check on a request to `/swp`, upgrade or not, refused with `403` before a socket exists (doc 09) | counter | — |
 | `auth.failures{phase=hello\|refresh, reason}`: token failures by fixed reason; `validator_error` = the IdP unreachable when asked (ADR-0044) | counter | — |
 | `swp.writer.queue_depth{lane}` | gauge | D3 |
 | `swp.conflation.cadence_achieved` | histogram | L6 |

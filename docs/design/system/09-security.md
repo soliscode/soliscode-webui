@@ -137,8 +137,8 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   Violations get typed rejects; repeated violations close the session.
 - **Resource limits**: max frame size, max filter length, max viewport size, max query page size.
 - **Logs before authentication** (#264): anyone can open a socket, so what an unauthenticated client
-  can make **`SwpEndpoint`** log is bounded in content and volume. The container's and Spring's own
-  logging is outside this.
+  can make **`SwpEndpoint`** and **`SwpOriginFilter`** log is bounded in content and volume. The
+  container's and Spring's own logging is outside this.
   - **Content:** client-influenced text is escaped by Unicode category (`UntrustedText`): controls
     (so CR/LF and ANSI), format characters (bidi controls, zero-width characters, BOM), lone
     surrogates and line/paragraph separators become `\uXXXX`. Backslash and `"` are escaped too, and
@@ -207,7 +207,79 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   same-origin `GET`s, which carry no ambient credential. Size (64 KiB), element (16,384) and depth (32)
   caps bound the main-thread cost.
 - CSRF does not apply to the WebSocket-token design (no ambient cookie auth); the `Origin` header
-  is still checked on upgrade as defense in depth.
+  can still be checked on upgrade as defense in depth (#389). The check is **opt-in**: it runs when
+  `webui.swp.allowed-origins` lists the shell's origins (doc 11, §Browser origins allowed to open
+  the socket), and is off when the list is empty, the default, because the shell is normally served
+  from another origin than the gateway and no single default fits. Boot logs one INFO line saying
+  which: `SWP Origin check: off (webui.swp.allowed-origins is empty)` or `SWP Origin check: on, N
+  origins`. When it is on:
+  - **Where:** `SwpOriginFilter`, a servlet filter mapped to `/swp`, the path of the one
+    `@ServerEndpoint`. A test in a booted context takes every path `ServerEndpointExporter`
+    registers (the classes `WebSocketConfig` names, every `@ServerEndpoint` bean and every
+    `ServerEndpointConfig` bean) and asserts that they equal the filter's URL patterns and that none
+    is a template (`{`), so an endpoint added by any of those three routes, or a template on `/swp`,
+    turns it red (no endpoint is registered any other way: no `ServerContainer.addEndpoint` call). A
+    filter the application registers runs before Tomcat's `WsFilter` (ADR-0053, Facts), so a refused
+    request is answered `403`, with no body, and never upgraded. That order is the filter's own
+    registration's to keep, so a handshake test against the booted server pins it, sending raw
+    HTTP/1.1 over a socket so that no client normalises the path first: a foreign
+    `Origin` gets `403` and no endpoint opens, on `/swp` and on the paths the container maps to it
+    (`/swp;x=1`, `/sw%70`, `/./swp`), while an allowed `Origin` and a missing one get `101`. The
+    filter checks **every** request on `/swp`, whatever its `Upgrade` headers, so there is no second
+    upgrade test to drift from Tomcat's; a cross-origin non-upgrade request to `/swp` is refused and
+    counted too. The endpoint's configurator is not used: the container constructs it, so it could
+    read the setting only from a static holder set before the first upgrade, an ordering this design
+    would have to enforce.
+  - **Match:** the request's `Origin` value, lower-cased (`Locale.ROOT`), must equal one stored
+    entry. The value is compared, never parsed. Two or more `Origin` headers are refused. The
+    literal `null` (a sandboxed frame, a `file:` page) is never an entry, so it is refused.
+  - **No `Origin` header is admitted.** A browser always sends one on a WebSocket upgrade (Fetch,
+    `websocket` mode), so the cross-site page this check stops always carries one; a client that is
+    not a browser can send any `Origin` it likes, so refusing a missing one would stop nothing the
+    list stops. Such a client (a load generator, a script, the Electron/OpenFin main-process
+    `ConnectionHost`, §Electron/OpenFin) still has to pass the `HELLO` token, which remains the
+    authentication. A proxy that drops `Origin` therefore turns the check off (doc 11).
+  - **Each entry is checked at boot**, and a bad one refuses start-up, naming it. An entry is stored
+    in the form a browser sends, and only an entry with exactly one such form is accepted, so an
+    entry that passes boot can match:
+    - the scheme is `http` or `https`, in any case, followed by `://`;
+    - the host is ASCII letters, digits and `-` in labels of 1 to 63 joined by single dots, with no
+      trailing dot; or four decimal numbers 0 to 255 without leading zeros (`127.0.0.1`); or an IPv6
+      literal in brackets, in a browser's syntax (1 to 4 hex digits a group, a dotted tail without
+      leading zeros), parsed without a lookup and stored as the browser serialises it (the
+      WHATWG URL IPv6 serialiser: lower-case hex, no leading zeros in a group, the first longest run
+      of two or more zero groups as `::`, never a dotted tail), so `[0:0:0:0:0:0:0:1]` is stored as
+      `[::1]` and `[::ffff:192.0.2.1]` as `[::ffff:c000:201]`; a zone id (`%eth0`) is refused. A
+      non-ASCII host is refused with "use its punycode form" (the browser sends `xn--…`); a host
+      whose last label is all digits or starts `0x` in any case and is not a dotted quad (`127.1`,
+      `0x7f.1`) is refused, since the browser rewrites it. A host with `_`, which browsers accept,
+      is refused too: a narrowing, not a mismatch;
+    - the port, if any, is 1 to 65535 in decimal without a leading zero; the scheme's default port
+      (80, 443) is dropped; `:` with no port is refused;
+    - nothing follows but an optional lone `/`, which is dropped: a path, query, fragment or user
+      info is refused;
+    - an empty entry is refused, in either form the setting takes. The form is decided as Spring's
+      `Binder` decides it: the first property source, highest priority first, that holds the plain
+      key (a single value: the environment variable `WEBUI_SWP_ALLOWEDORIGINS`, a command-line
+      argument) or indexed children (a list: YAML, `allowed-origins[0]`) gives the setting, whole. A
+      single value is split on `,` by the server itself, keeping empty elements and trimming each (a
+      whitespace-only element is empty), so whether Spring's converter drops them does not matter: a
+      value that is blank as a whole is the empty list (the check off, as when unset), and an empty
+      element beside another (`https://a,`, `https://a,,https://b`) refuses boot. A list is bound as
+      a list, and a blank element in it refuses boot. Boot tests through the real binding pin both
+      forms, the blank value, and each form winning over the other when it has the higher priority.
+      So a blank value in a higher source (`WEBUI_SWP_ALLOWEDORIGINS=` in a compose file) turns the
+      check off over a list in a lower one, as the `Binder` would, and the boot line says `off`;
+    - the scheme and host are stored lower-case.
+
+    A table test maps each entry to its stored form or its refusal. Dropping a bad entry instead
+    could empty the list and turn the check off without a sign.
+  - **Counted** as `swp.handshake.refused{reason=origin_not_allowed}` (ADR-0044) and logged on the
+    pre-authentication budget (§Logs before authentication) at INFO, as `SWP upgrade refused (403):
+    origin not allowed: "<Origin>"` (for a non-upgrade request too), the value escaped by
+    `UntrustedText`. The browser sees a failed connection (close `1006`, no code), and the shell
+    retries with its backoff and shows `connection: disconnected`, as for an unreachable server (doc
+    11).
 - Multi-window trust: MessagePort/BroadcastChannel are same-origin by construction; the worker
   additionally tags windows with session-scoped ids.
 
