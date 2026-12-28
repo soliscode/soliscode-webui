@@ -40,6 +40,11 @@
       </dependency>
       <dependency>
         <groupId>com.soliscode.webui</groupId>
+        <artifactId>webui-transport-tck</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.soliscode.webui</groupId>
         <artifactId>webui-transport-inproc</artifactId>
         <version>${project.version}</version>
       </dependency>

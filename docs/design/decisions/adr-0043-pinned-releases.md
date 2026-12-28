@@ -4,7 +4,7 @@
 [ADR-0047](adr-0047-releases-published-locally-for-now.md): published locally only, for now; amended by
 [ADR-0051](adr-0051-server-build-on-soliscode-parent.md): a release also carries the parent POM its root
 names)
-**Issue**: [#248](https://gitlab.com/soliscode/soliscode-webui/-/issues/248)
+**Issue**: [#248](https://github.com/soliscode/soliscode-webui/issues/248)
 **Ported from**: `~/aidev/market` T-0263 (`scripts/release/{system-suite,release}.sh`, `RELEASES.md`)
 **Keeps**: [ADR-0015](adr-0015-versioning-and-compatibility.md): one lockstep version for every Maven
 artifact and `@soliscode/*` package; protocol and metadata versions independent of it.
@@ -415,3 +415,13 @@ only be shown by that first real publish.
 - **Tag the `Release` commit (as market does)**: the tag's tree would then be `C` plus `RELEASES.md`,
   not the tree the evidence and the build are for.
 - **A prebuilt shell per release**: ruled out by the build-time `VITE_SWP_URL` and OIDC settings.
+
+## Amendment 2026-12-28: GitHub, and no licence gate of webui's own (ADR-0056, #398)
+
+- **D10 is withdrawn.** The project is on GitHub, and releases do not go to GitLab's registries. A remote
+  release goes to Maven Central and npmjs, when #284 and #285 build that path. Until then `release.sh` still
+  refuses a Maven repository that is not `file://`.
+- **D4's table loses `mvn -P license-check clean verify`.** The parent's licence gate runs in
+  `mvn clean verify`, so `gates.list` has no `server-license`. The CVE audit is still not a gate; the
+  `release` skill now runs it before `release.sh`.
+- **`0.1.N` is also what makes a release an alpha** (ADR-0056 D7).

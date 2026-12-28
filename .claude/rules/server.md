@@ -5,7 +5,6 @@ paths:
   - "config/checkstyle/**"
   - "tools/plugin-template/**"
   - "tools/enforcer-selftest/**"
-  - "tools/license-check/**"
 ---
 
 # Server (Java 25, Maven)
@@ -14,10 +13,8 @@ Use the system `mvn`, not a wrapper. `mvn verify` runs every gate below, per mod
 
 ## The parent build (ADR-0051)
 
-The root POM inherits `com.soliscode:soliscode-parent:0.1.17` (`~/dev/soliscode-parent`, installed in
-`~/.m2`; its guide is `docs/design/reference/build-and-test.md` there). CI has no `~/.m2`:
-`tools/ci/install-soliscode-parent.sh` builds the named release from soliscode-parent's GitLab `main`, so
-before moving to a new release, push its `Release 0.1.N` commit there (#332). The parent sets Java 25 and
+The root POM inherits `com.soliscode:soliscode-parent:1.1.0`, from Maven Central (its guide is
+`docs/guide/` in `github.com/soliscode/soliscode-parent`). The parent sets Java 25 and
 every gate plugin's version, and runs the gates: Checkstyle `soliscode/checkstyle.xml` on main and test
 code, ErrorProne + NullAway on main code, Javadoc (doclint `all`, warnings fail), JaCoCo line coverage,
 the enforcer and a licence check. Since 0.1.9 (#354) it also limits every method, in main and test code,
@@ -47,7 +44,7 @@ The year is the project's first, inherited as `inceptionYear`, and never changes
   under `com.soliscode.webui.{protocol,bus}.generated.v1`.
 - What webui checks beyond the parent lives in executions whose ids don't start with `soliscode-`:
   `webui-checkstyle`, `webui-branch-coverage`, `webui-enforcer`, `ban-native-deps`,
-  `ban-test-frameworks-outside-test-scope`, `webui-license-allowlist`, and ErrorProne on test code in
+  `ban-test-frameworks-outside-test-scope`, and ErrorProne on test code in
   `default-testCompile`. Keep their configuration at execution level: plugin-level configuration merges
   into the parent's gate executions too.
 - `.errorprone` (an empty file in a module's root) is the parent's trigger for ErrorProne + NullAway on
@@ -85,8 +82,27 @@ The parent's `soliscode/checkstyle.xml` runs too (`soliscode-checkstyle`): among
 
 Dependency convergence (the parent's `soliscode-enforcer`) runs in `mvn verify`. The `ban-native-deps`
 execution keeps OSHI/JNA out of every scope but `test` (ADR-0024). After touching that rule, run
-`tools/enforcer-selftest/selftest.sh` (after one `mvn verify`; it resolves offline). The license policy
-is separate: `mvn -P license-check verify`.
+`tools/enforcer-selftest/selftest.sh` (after one `mvn verify`; it resolves offline).
+
+Since 0.1.19 the parent also refuses (ADR-0056 D3):
+- a version older than a dependency asks for (Rule 5): `slf4j-bom` and
+  `prometheus-metrics-bom` are imported before Spring Boot's BOM for it;
+- `commons-logging` (Rule 7), which Spring brings: every Spring dependency excludes it, and `jcl-over-slf4j`
+  stands in. A new Spring dependency needs the same exclusion;
+- JUnit 4, Log4j 1, Joda-Time and the old `javax.*` APIs (Rules 8 to 11), and version ranges (Rule 6).
+
+## Licences (ADR-0056 D4)
+
+The parent's gate is the policy, in every `mvn verify`: OSI-approved in every scope, and no strong copyleft at
+compile or runtime scope (`soliscode-license-shipped`). webui has no list of its own. A licence the gate
+refuses is a matter for soliscode-parent, by the user's decision.
+
+## Integration tests (ADR-0056 D2)
+
+The parent runs the `*IT` classes (`soliscode-integration-test`); never add a Failsafe execution, which would
+run them twice. It sets `failIfNoTests` to false, so a module with an `*IT` class turns it back on in that
+execution, as the seven that have one do. Integration tests do not count for coverage. `-DskipITs` skips them;
+`-DskipTests` alone does not.
 
 ## Plugin template gate: `tools/plugin-template/verify.sh`
 
@@ -107,6 +123,8 @@ template is in no reactor and has no parent by design (it is shaped like an out-
 
 ## Repository facts
 
+- A new module is added to `soliscode.javadoc.site.skippedModules` in the root POM unless it is public API;
+  otherwise its Javadoc is published (ADR-0056 D6).
 - Kafka tests use Testcontainers `apache/kafka:4.2.1`. Testcontainers is 2.x (#346; 1.x's Docker
   client is refused by Docker 29): modules are `testcontainers-kafka`, `testcontainers-postgresql`,
   `testcontainers-junit-jupiter`, and PostgreSQL is `org.testcontainers.postgresql.PostgreSQLContainer`.

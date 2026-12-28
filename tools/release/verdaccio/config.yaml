@@ -13,7 +13,7 @@ auth:
 
 # No uplinks at all. A consumer maps only the @soliscode scope here, so nothing else is ever asked of
 # this registry, and an unknown @soliscode/* name can never fall through to a public package of the same
-# name (dependency confusion). GitLab's npm forwarding defaults the other way (ADR-0043 D10).
+# name (dependency confusion).
 uplinks: {}
 
 packages:

@@ -1,7 +1,7 @@
 # ADR-0041: the UI font is a standard property, not a theme token
 
 **Status**: Accepted
-**Issue**: [#225](https://gitlab.com/soliscode/soliscode-webui/-/issues/225)
+**Issue**: [#225](https://github.com/soliscode/soliscode-webui/issues/225)
 **Relates to**: [ADR-0017](adr-0017-hierarchical-design-tokens-user-themes.md) (the two-axis partition),
 [ADR-0020](adr-0020-two-tier-editable-semantic-palette.md) (the token model)
 

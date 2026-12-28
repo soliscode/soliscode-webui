@@ -3,7 +3,7 @@
 **Status**: Accepted (design gate: 3 rounds, stand-in reviewer; Codex design review owed, #308).
 Amended 2026-11-16 for #352: a `session.resume` row, and one address field on the session (see the
 amendment at the end).
-**Issue**: [#268](https://gitlab.com/soliscode/soliscode-webui/-/issues/268)
+**Issue**: [#268](https://github.com/soliscode/soliscode-webui/issues/268)
 **Amends**: [ADR-0044](adr-0044-auth-failures-counted-and-audited-per-window.md) (D6 adds sources to
 `auth.failure.window` and a second structure to the ledger); doc 09 §Audit (which says, since ADR-0044,
 that source IP is not recorded yet);
@@ -139,7 +139,7 @@ inherited, so `count - error` is its guaranteed floor.
 - **A `session.resume` row.** `session.start` is written only on create, so a RESUME from a new address
   shows only as later rows carrying a different `source_ip`. A resume is authenticated, so a sync row
   would not be the attacker's to multiply, but it is a new event, not an address on an existing one:
-  [#352](https://gitlab.com/soliscode/soliscode-webui/-/issues/352). (Since added: see the amendment
+  [#352](https://github.com/soliscode/soliscode-webui/issues/352). (Since added: see the amendment
   below.)
 - **A full IP parse.** D3 bounds the value; it does not prove it routable.
 

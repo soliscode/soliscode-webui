@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.soliscode.webui</groupId>
+    <artifactId>webui-parent</artifactId>
+    <version>${revision}</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>webui-transport-tck</artifactId>
+
+  <name>SolisCode WebUI — Transport TCK</name>
+  <description>The behavioral contract suite every transport runs (transport-spi.md), as an ordinary jar that
+    brings JUnit with it, like webui-datasource-tck (ADR-0037). Add it at TEST scope. It was the test-jar of
+    webui-transport-spi until #398: the Javadoc publishing script cannot resolve a reactor test-jar.</description>
+
+  <properties>
+    <!-- With webui-datasource-tck, one of the two modules allowed compile-scope JUnit (ADR-0037): handing it to
+         the module that runs the kit is what they are for. -->
+    <ban-test-frameworks.skip>true</ban-test-frameworks.skip>
+    <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
+    <jacoco.minimum.coverage>0.80</jacoco.minimum.coverage>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-common</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-transport-spi</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+
+    <!-- COMPILE scope on purpose: the kit's classes are JUnit tests. -->
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+    </dependency>
+  </dependencies>
+</project>

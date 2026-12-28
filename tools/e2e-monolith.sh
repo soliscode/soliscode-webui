@@ -24,10 +24,9 @@
 # read the same variable and pass VITE_SWP_URL to the client BUILD — Vite substitutes it at bundle
 # time, so exporting it at preview time would be too late.
 #
-# CI skips it too, and not as an optimisation: `integration:monolith` consumes the jar from
-# `build:server`, which is a whole-reactor `mvn verify`, so nothing there can be stale in the way
-# this guards against — and that job's image is fed the buf gencode as an artifact rather than
-# having `buf` on PATH, so re-running the build inside it would fail on codegen.
+# It is skipped where CI is set too, for a job that is handed a jar a whole-reactor `mvn verify` just
+# built, which cannot be stale in the way this guards against. No such job exists today: the e2e suites
+# run locally only (ADR-0056 D5).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

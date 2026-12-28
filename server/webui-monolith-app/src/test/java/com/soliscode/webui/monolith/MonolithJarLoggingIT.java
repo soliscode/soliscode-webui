@@ -21,6 +21,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The PACKAGED monolith carries exactly one SLF4J provider (#261).
@@ -31,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * {@code SwpEndpoint}, {@code SessionManager}, {@code AuthService}, {@code OidcTokenValidator},
  * {@code SubscriptionRejects}' forced drops, and {@code AuditGateway}'s "audit dropped" error — the
  * one signal that an audit record was lost (the records themselves go to SQL, not to a log). Classes
- * on {@code System.Logger} were unaffected, and little else was: Spring itself (commons-logging) and
+ * on {@code System.Logger} were unaffected, and little else was: Spring itself (commons-logging then) and
  * anything on the Log4j API route to SLF4J as well. Started, the released 0.1.1 jar never logs even
  * Boot's "Started" line — only JUL output (the plugin host, Tomcat) survives. 0.1.1 shipped that way.
  *
@@ -65,6 +66,25 @@ class MonolithJarLoggingIT {
         assertEquals(1, providers.size(), "SLF4J providers in the packaged monolith: " + providers
                 + " — none means every SLF4J log line is discarded (#261); several means the binding"
                 + " depends on jar order");
+    }
+
+    /**
+     * Spring logs through the Commons Logging API, which jcl-over-slf4j supplies here in place of
+     * commons-logging (ADR-0056 D3). Without the bridge the server does not start; with both, which one a
+     * class gets depends on jar order.
+     */
+    @Test
+    void thePackagedJarCarriesTheCommonsLoggingBridgeAndNotCommonsLogging() throws IOException {
+        final List<String> suppliers;
+        try (JarFile boot = new JarFile(bootJar().toFile())) {
+            suppliers = boot.stream().map(JarEntry::getName)
+                    .map(name -> name.substring(name.lastIndexOf('/') + 1))
+                    .filter(name -> name.startsWith("commons-logging") || name.startsWith("jcl-over-slf4j"))
+                    .toList();
+        }
+        assertEquals(1, suppliers.size(), "suppliers of the Commons Logging API: " + suppliers);
+        assertTrue(suppliers.getFirst().startsWith("jcl-over-slf4j"),
+                "the bridge supplies the Commons Logging API: " + suppliers);
     }
 
     private static boolean declaresProvider(final JarFile boot, final JarEntry nested) throws IOException {

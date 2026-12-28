@@ -1,6 +1,6 @@
 # Releases (ADR-0043)
 
-A release is `0.1.N` for **every** Maven artifact and **every** `@soliscode/*` npm package, built once
+A release is an alpha, `0.1.N` (never 1.0 or later until the user decides it, ADR-0056 D7), for **every** Maven artifact and **every** `@soliscode/*` npm package, built once
 from the commit its gates passed on, proven as each consumer will use it **before** anything is
 published, then published, tagged `v0.1.N` on that commit, and recorded in [`RELEASES.md`](../../RELEASES.md).
 How to *depend* on a release is in [Installation](../../docs/user-guide/getting-started/installation.md); this
@@ -45,10 +45,10 @@ shows what is in the way.
 
 [`registries.env`](registries.env), overridable from the environment:
 
-| | local (now) | GitLab (ADR-0043 D10, not built) |
+| | local (now) | public (ADR-0056 D8, not built) |
 |---|---|---|
-| Maven | `file://~/.soliscode/maven-repo`, separate from the `~/.m2` cache | `…/projects/83231365/packages/maven` |
-| npm | Verdaccio on `127.0.0.1:4873`, pinned in [`verdaccio/`](verdaccio) with its lockfile | `…/projects/83231365/packages/npm/` |
+| Maven | `file://~/.soliscode/maven-repo`, separate from the `~/.m2` cache | Maven Central (#284) |
+| npm | Verdaccio on `127.0.0.1:4873`, pinned in [`verdaccio/`](verdaccio) with its lockfile | npmjs (#285) |
 
 `registry.sh selftest` proves, on a throwaway instance started from the same committed config, that a
 version cannot be republished or unpublished, and that nothing outside `@soliscode` can be published.

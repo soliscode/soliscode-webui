@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0"
+<project child.project.url.inherit.append.path="false" xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
@@ -13,7 +13,7 @@
   <parent>
     <groupId>com.soliscode</groupId>
     <artifactId>soliscode-parent</artifactId>
-    <version>0.1.17</version>
+    <version>1.1.0</version>
     <relativePath/>
   </parent>
 
@@ -24,6 +24,17 @@
 
   <name>SolisCode WebUI — Parent</name>
   <description>Real-time web UI framework (docs/design). Parent POM: versions, plugins, layering rules.</description>
+  <url>https://github.com/soliscode/soliscode-webui</url>
+
+  <!-- webui's own: without them every module inherits soliscode-parent's (1.1.0). No module path is appended,
+       since a module is a directory of this one repository, not a repository of its own. -->
+  <scm child.scm.connection.inherit.append.path="false" child.scm.developerConnection.inherit.append.path="false"
+      child.scm.url.inherit.append.path="false">
+    <connection>scm:git:https://github.com/soliscode/soliscode-webui.git</connection>
+    <developerConnection>scm:git:git@github.com:soliscode/soliscode-webui.git</developerConnection>
+    <tag>HEAD</tag>
+    <url>https://github.com/soliscode/soliscode-webui</url>
+  </scm>
 
   <!-- Project license; inherited by all modules so the license check resolves our own
        artifacts (otherwise reported as "Unknown license"). -->
@@ -41,6 +52,7 @@
     <module>server/webui-protocol</module>
     <module>server/webui-observability</module>
     <module>server/webui-transport-spi</module>
+    <module>server/webui-transport-tck</module>
     <module>server/webui-transport-inproc</module>
     <module>server/webui-transport-kafka</module>
     <module>server/webui-datasource-spi</module>
@@ -81,9 +93,11 @@
          jackson-2-bom gives core and annotations 2.21, so neither value lines databind up with them (#372). -->
     <jackson.version>2.19.0</jackson.version>
     <testcontainers.version>2.0.5</testcontainers.version>
+    <slf4j.version>2.0.19</slf4j.version>
+    <prometheus-client.version>1.7.0</prometheus-client.version>
     <jqwik.version>1.9.3</jqwik.version>
     <!-- TEST SCOPE ONLY (ADR-0034 §6): the reference implementation the shared number-pattern
-         vectors are rendered against. It never ships — the licence-check profile excludes test
+         vectors are rendered against. It never ships — the parent's shipped-licence gate excludes test
          and provided scope, and `FormatPattern` (main) is our own parse-only validator. -->
     <icu4j.version>77.1</icu4j.version>
     <!-- OIDC JWT validation (M2). Not managed by spring-boot-dependencies, so pinned here. -->
@@ -119,8 +133,8 @@
     <oshi.version>6.8.0</oshi.version>
     <!-- Modules that legitimately carry OSHI/JNA (ADR-0024) set this true to skip the ban. -->
     <ban-native-deps.skip>false</ban-native-deps.skip>
-    <!-- Only webui-datasource-tck sets this true (ADR-0037): it is the one module whose job is to hand
-         JUnit to its consumers, and having exactly one named place for that is the point of the rule. -->
+    <!-- Only webui-datasource-tck and webui-transport-tck set this true (ADR-0037): their job is to hand
+         JUnit to the modules that run them, and two named places for that is the point of the rule. -->
     <ban-test-frameworks.skip>false</ban-test-frameworks.skip>
 
     <!-- Coverage (Q2, doc 03). The LINE rule is the parent's soliscode-coverage-check, at the
@@ -129,6 +143,11 @@
          webui's own (webui-branch-coverage, below): 0.90 in the critical-path modules (protocol, conflation,
          expr, view-engine), which override this in their own <properties>. -->
     <jacoco.branch.min>0.00</jacoco.branch.min>
+
+    <!-- The published Javadoc is the public API alone: webui-common, webui-datasource-spi and
+         webui-datasource-tck (ADR-0056 D6). Every other module is named here, so a new one is published unless
+         it is added. The Javadoc gate still checks them all. -->
+    <soliscode.javadoc.site.skippedModules>webui-bom,webui-protocol,webui-observability,webui-transport-spi,webui-transport-tck,webui-transport-inproc,webui-transport-kafka,webui-datasource-simulator,webui-datasource-filesystem,webui-datasource-system,webui-plugin-sql,webui-plugin-rest,webui-plugin-kafka,webui-plugin-host,webui-view-engine,webui-conflation,webui-expr,webui-metadata,webui-command,webui-workspace,webui-repository-spi,webui-repository-sql,webui-audit,webui-monolith-app,webui-adapter-app</soliscode.javadoc.site.skippedModules>
   </properties>
 
   <dependencyManagement>
@@ -148,6 +167,26 @@
         <groupId>org.testcontainers</groupId>
         <artifactId>testcontainers-bom</artifactId>
         <version>${testcontainers.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <!-- Before Boot's BOM for the same reason: Boot 4.1.0 manages SLF4J 2.0.18, and the parent's
+           architecture rules (ArchUnit, test scope in every module with main code) ask for 2.0.19, which the
+           parent's enforcer Rule 5 (no version older than a dependency needs) holds us to. The BOM, so that
+           slf4j-simple and the bridges move with the API. Remove once Boot manages 2.0.19 or later. -->
+      <dependency>
+        <groupId>org.slf4j</groupId>
+        <artifactId>slf4j-bom</artifactId>
+        <version>${slf4j.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <!-- Before Boot's BOM, for Rule 5 again: Boot 4.1.0 manages the Prometheus client at 1.5.1, older than the
+           1.7.0 its own Micrometer 1.17.0 asks for. Remove once Boot manages what its Micrometer needs. -->
+      <dependency>
+        <groupId>io.prometheus</groupId>
+        <artifactId>prometheus-metrics-bom</artifactId>
+        <version>${prometheus-client.version}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -282,31 +321,14 @@
                grep -rln "extends Abstract" server tools | grep src/test     # 23 candidates
                  keep those whose base lives in a DIFFERENT module           # 11 classes
 
-             Nine of the eleven inherit from webui-datasource-tck, which carries junit-jupiter at
-             COMPILE scope (ADR-0037), so adding the kit puts the API on the consumer's classpath
-             and they are immune by construction. The other two are webui-transport-{inproc,kafka},
-             inheriting from webui-transport-spi, which publishes its contract suite as a test-jar
-             and keeps junit-jupiter at TEST scope — and a test-jar carries no test-scoped
-             dependencies, so it hands the consumer nothing. They run because each consumer declares
-             org.junit.jupiter:junit-jupiter itself.
-
-             #216 measured whether that is reachable here and closed as DECLINED: it is not. Removing
-             JUnit from either consumer is a COMPILE error, because sibling test classes there import
-             org.junit directly (3 of inproc's 5 test-tree files, 14 of kafka's 15). The case where
-             that compile error does not arise — the subclass being a module's ONLY test — is what
-             this flag catches, since the module's executed count is then zero. For TODAY'S two
-             consumers the pair is exhaustive, which is why #216's own closing line ("failIfNoTests
-             may be enough for an internal abstraction with two in-repo consumers") turned out to be
-             right. It is NOT a general partition: a consumer whose other tests used a different
-             engine (jqwik, say) would compile without Jupiter and keep the module's count nonzero,
-             so both guards would stay quiet while the inherited suite vanished. No such consumer
-             exists here — neither transport consumer has a jqwik import — and ADR-0037 records that
-             as the condition to revisit on. The structural shape remains, so if an out-of-reactor transport
-             implementor ever appears the audience changes and ADR-0037's pre-designed fix applies.
+             All eleven inherit from webui-datasource-tck or, since #398, webui-transport-tck, which carry
+             junit-jupiter at COMPILE scope (ADR-0037), so adding the kit puts the API on the consumer's
+             classpath and they are immune by construction. Until #398 the transport suite was a test-jar,
+             which hands its consumer no JUnit (#216).
 
              Out of scope, and deliberate: classes that run nothing for other reasons — an abstract
-             *Test base such as AbstractTransportContractTest, which matches surefire's `**/*Test.java`
-             include and discovers zero because it is abstract, or @Tag("spike") under
+             *Test base, which matches surefire's `**/*Test.java` include and discovers zero because it is
+             abstract, or @Tag("spike") under
              webui-monolith-app's excludedGroups. Both reference the framework; neither is a defect. -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
@@ -314,28 +336,6 @@
           <configuration>
             <failIfNoTests>${failIfNoTests}</failIfNoTests>
           </configuration>
-        </plugin>
-        <!-- Failsafe runs only where a module declares it, which is the six plugin/data-source
-             modules that package a shaded jar, and each has at least one *IT class; so the same
-             flag means the same thing here and fails nothing (#215). The plugin-level
-             <configuration> merges into the execution, so it covers integration-test and verify.
-             The parent manages Surefire, not Failsafe, so Failsafe runs at the parent's Surefire version,
-             its twin (as market does). -->
-        <plugin>
-          <groupId>org.apache.maven.plugins</groupId>
-          <artifactId>maven-failsafe-plugin</artifactId>
-          <version>${maven-surefire-plugin.version}</version>
-          <configuration>
-            <failIfNoTests>${failIfNoTests}</failIfNoTests>
-          </configuration>
-          <executions>
-            <execution>
-              <goals>
-                <goal>integration-test</goal>
-                <goal>verify</goal>
-              </goals>
-            </execution>
-          </executions>
         </plugin>
         <!-- Shared packaging for the data-source plugins (#46): a plugin module enables this by declaring
              the plugin (empty), then sets its own <solis.spi.version> (must equal the plugin's
@@ -548,13 +548,13 @@
                The scope fix is one word per module and nothing failed when it was wrong, which is why
                it was wrong in two places at once. This is the guard: the 5th pattern segment is the
                scope, and an <include> is an exception, so test scope is the only one allowed — EXCEPT
-               in the single module named by ban-test-frameworks.skip.
+               in a module that sets ban-test-frameworks.skip.
 
-               That exemption is webui-datasource-tck (ADR-0037, #214), and it is what lets the rule be
-               this strict everywhere else: the kit ships as an ordinary jar carrying compile-scope
+               Those are webui-datasource-tck and webui-transport-tck (ADR-0037, #214, #398), and they let
+               the rule be this strict everywhere else: a kit ships as an ordinary jar carrying compile-scope
                JUnit, so a consumer adding the kit gets a working engine with it, and nobody else needs
-               to raise JUnit anywhere. Note the skip is per-EXECUTION, so that module also loses the
-               junit-platform half — acceptable, it legitimately carries the whole stack.
+               to raise JUnit anywhere. Note the skip is per-EXECUTION, so those modules also lose the
+               junit-platform half — acceptable, they legitimately carry the whole stack.
 
                Same shape as ban-native-deps below, and tools/enforcer-selftest/selftest.sh covers it. -->
           <execution>
@@ -577,8 +577,8 @@
                   <message>JUnit belongs in TEST scope only. A module must not raise JUnit to compile
                     scope to hand it to a test-jar's consumers: it reaches every consumer of the MAIN
                     artifact too, and shades into their product (#213). Depend on
-                    webui-datasource-tck at TEST scope instead — it is the one module allowed to carry
-                    JUnit at compile scope (ADR-0037), so the kit brings its own engine. If you are
+                    webui-datasource-tck (or, for a transport, webui-transport-tck) at TEST scope instead —
+                    the kits alone carry JUnit at compile scope (ADR-0037), so each brings its own engine. If you are
                     seeing this on a plugin module, you probably left &lt;scope&gt;test&lt;/scope&gt;
                     off that dependency.</message>
                 </bannedDependencies>
@@ -610,7 +610,7 @@
                        EXACTLY test is exempted — not "compile/runtime are banned". `provided` and
                        `system` stay banned too, which is deliberate: `provided` can still land on a
                        classpath at runtime, so it is not a safe thing to wave through. (This is
-                       narrower than the license-check profile, which excludes test AND provided.)
+                       narrower than the parent's shipped-licence gate, which leaves out test AND provided.)
                        tools/enforcer-selftest/selftest.sh asserts each shipping scope separately. -->
                   <includes>
                     <include>net.java.dev.jna:*:*:*:test</include>
@@ -710,43 +710,8 @@
       </build>
     </profile>
 
-    <!-- CI quality stage: fail the build on licenses outside webui's allowlist (doc 12). ADR-0051 D2: the
-         parent's soliscode-license gate runs in every build and allows every OSI licence, GPL and AGPL
-         included; webui ships no strong copyleft (tools/license-check/README.md), so this list is stricter,
-         over the shipped scopes. force and a THIRD-PARTY file of its own are what make it check: without
-         them it finds the THIRD-PARTY.txt soliscode-license wrote at validate up to date, logs "All files
-         are up to date, skip goal execution" and checks nothing. -->
-    <profile>
-      <id>license-check</id>
-      <build>
-        <plugins>
-          <plugin>
-            <groupId>org.codehaus.mojo</groupId>
-            <artifactId>license-maven-plugin</artifactId>
-            <executions>
-              <execution>
-                <id>webui-license-allowlist</id>
-                <phase>verify</phase>
-                <goals>
-                  <goal>add-third-party</goal>
-                </goals>
-                <configuration>
-                  <force>true</force>
-                  <thirdPartyFilename>THIRD-PARTY-webui-allowlist.txt</thirdPartyFilename>
-                  <failOnBlacklist>true</failOnBlacklist>
-                  <includedLicenses>file:///${maven.multiModuleProjectDirectory}/tools/license-check/allowlist.txt</includedLicenses>
-                  <excludedScopes>test,provided</excludedScopes>
-                </configuration>
-              </execution>
-            </executions>
-          </plugin>
-        </plugins>
-      </build>
-    </profile>
-
-    <!-- CI quality stage: CVE audit over runtime dependencies (doc 12 "dependency audit").
-         Set NVD_API_KEY (gitlab CI variable / -DnvdApiKey=...) — without it the NVD
-         download is heavily throttled. -->
+    <!-- CVE audit over runtime dependencies. No CI job runs it: the release skill does, before a release
+         (ADR-0056 D5). Pass the NVD key (-DnvdApiKey=...); without it the NVD download is heavily throttled. -->
     <profile>
       <id>dependency-audit</id>
       <build>

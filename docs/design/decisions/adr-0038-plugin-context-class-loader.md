@@ -3,7 +3,7 @@
 **Status**: Accepted
 **Amends**: [ADR-0009](adr-0009-unified-datasource-plugin-spi.md) — adds a host obligation to the
 plugin contract; nothing in ADR-0009's decision list is reversed
-**Issue**: [#221](https://gitlab.com/soliscode/soliscode-webui/-/issues/221)
+**Issue**: [#221](https://github.com/soliscode/soliscode-webui/issues/221)
 
 ## Context
 

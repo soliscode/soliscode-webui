@@ -128,8 +128,10 @@ observability (`bus.consume.lag{topic}`, `bus.records.in/out`).
 
 ## Testing notes
 
-**Contract test suite** (in `webui-transport-spi`, run against both impls — the in-proc impl
-exists partly to prove this suite honest):
+The contract, and what tests it today. `webui-transport-tck` (`AbstractTransportTck`) runs against both impls
+and holds items 1, 3, the seq half of 2 and the union half of 5, with table-wide Clear and notification
+fan-out. A green kit is not proof of the rest: Kafka's gap and duplicate handling is in
+`KafkaTransportGapTest`, and the in-proc command replies in `InProcCommandTransportTest`.
 
 1. Per-key ordering under concurrent multi-key publish.
 2. Seq monotonicity, duplicate suppression, induced-gap reporting (drop a record in a test

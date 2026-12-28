@@ -10,12 +10,14 @@ paths:
 
 # Releases (ADR-0043, ADR-0046)
 
-- All Maven modules and npm packages release together as `0.1.N`. How to cut one is in
+- All Maven modules and npm packages release together as `0.1.N`: every release is an alpha, before 1.0,
+  until the user decides otherwise (ADR-0056 D7). How to cut one is in
   `tools/release/README.md`: start the local registries, run `gates.sh`, merge that same tree, then
-  `release.sh` (`--push` to publish the tag).
+  `release.sh` (`--push` to publish the tag). The CVE audit (`mvn -P dependency-audit verify`) is no gate of
+  `gates.list`, since it needs an NVD key; the `release` skill runs it before `release.sh`.
 - Releases go to a local `file://` Maven repository and a local Verdaccio registry today. For
-  consumers, moving to GitLab changes only the URLs; the release side needs ADR-0043 D10 first
-  (token support, two GitLab settings, and an HTTP publish path that keeps immutability).
+  consumers, moving to Maven Central and npmjs changes only the URLs; the release side is #284 and #285,
+  not built (ADR-0056 D8).
 - Checks that run inside `release.sh` must be tested in the release's ORDER, not just standalone. In
   #292 a new guard passed every standalone run and would have stopped every release, because the step
   before it fills `~/.m2`. Reproduce the preceding step in miniature before trusting a change.

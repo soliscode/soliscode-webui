@@ -11,11 +11,11 @@ import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.Tag;
 
-import com.soliscode.webui.transport.contract.AbstractTransportContractTest;
+import com.soliscode.webui.test.transport.AbstractTransportTck;
 import com.soliscode.webui.transport.spi.Transport;
 
 /**
- * Runs the shared {@link AbstractTransportContractTest} against a real Kafka broker (Testcontainers),
+ * Runs the shared {@link AbstractTransportTck} against a real Kafka broker (Testcontainers),
  * proving the Kafka transport has the same observable semantics as the in-proc one: per-key ordering,
  * per-(table, partition) seq stable under concurrency, table-wide Clear, demand union, and — over the wire
  * (issue #44 slice 3) — snapshot request/response routed through {@code swp.snap.req/resp} topics. Each case
@@ -23,7 +23,7 @@ import com.soliscode.webui.transport.spi.Transport;
  * no-provider case (which resolves as a timeout) fast.
  */
 @Tag("integration")
-class KafkaTransportContractTest extends AbstractTransportContractTest {
+class KafkaTransportContractTest extends AbstractTransportTck {
 
     @Override
     protected Transport newTransport() {

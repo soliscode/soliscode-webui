@@ -20,9 +20,9 @@ An excerpt of the [example market app](examples/market/README.md)'s document: on
 - **Flow control at every hop**: subscription filtering, viewport windowing and keyed conflation reduce a fast source to the 10 to 30 updates a second a panel can draw, and commands go ahead of data ([doc 01](docs/design/system/01-executive-summary.md)).
 - **Your data, through one plugin interface**: a data-source plugin is pull (a request/response API) or push (a feed), and a test kit (TCK) checks it against the contract ([How to write a data-source plugin](docs/user-guide/how-to/write-a-data-source-plugin.md)).
 - **Panels you can add**: a panel pack adds panel types without rebuilding the browser client. The finance pack (candles, order book, depth chart, depth ladder, time and sales) is built on the same public contract ([ADR-0046](docs/design/decisions/adr-0046-finance-pack-deployed-separately.md)).
-- **OSI-approved licences only**: the server's dependencies are checked by the licence gate, `mvn -P license-check verify` ([tools/license-check](tools/license-check/README.md)). The client's are not checked yet (#283).
+- **OSI-approved licences only**: every server build checks its dependencies' licences, and refuses strong copyleft in what ships ([ADR-0056](docs/design/decisions/adr-0056-github-and-parent-1-1-0.md)). The client's are not checked yet (#283).
 
-**Not a good fit if** you need it in production today: it is before 1.0.0, it runs as one server with your plugins in-process (there is no distributed UI tier yet, #205), and its releases are not on Maven Central or npmjs yet (#284, #285).
+**Not a good fit if** you need it in production today: every release is an alpha, before 1.0, it runs as one server with your plugins in-process (there is no distributed UI tier yet, #205), and its releases are not on Maven Central or npmjs yet (#284, #285).
 
 ## Installation
 
@@ -58,12 +58,11 @@ The browser packages are `@soliscode/*`, one version with the Maven artifacts.
 From a clone of this repository, run the example market app: a trading desk built from one document and the finance pack, with simulated data.
 
 ```sh
-bash tools/ci/install-soliscode-parent.sh
 pnpm install
 pnpm market
 ```
 
-The first command builds the SolisCode parent POM that the server's build inherits, and installs it into your local Maven repository. You need it once for each parent version, since no SolisCode release is on a public Maven repository. `pnpm market` then builds the server, the finance pack and the browser packages the shell loads, starts both halves, and prints:
+`pnpm market` builds the server, the finance pack and the browser packages the shell loads, starts both halves, and prints:
 
 ```text
 Market app: http://localhost:4174/shell.html (server :8080, packs <a scratch directory>)
@@ -93,8 +92,8 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md). Every outside contribution needs 
 
 ## Getting help
 
-- **Questions, bug reports and feature requests:** [open an issue](https://gitlab.com/soliscode/soliscode-webui/-/issues). There is no forum or chat.
-- **Security problems:** don't describe them in a public issue. [Open a new issue](https://gitlab.com/soliscode/soliscode-webui/-/issues/new) and mark it confidential, so that only project members can see it, or write to evan.bergstrom@icloud.com.
+- **Questions, bug reports and feature requests:** [open an issue](https://github.com/soliscode/soliscode-webui/issues). There is no forum or chat.
+- **Security problems:** don't describe them in a public issue. [Report them privately on GitHub](https://github.com/soliscode/soliscode-webui/security/advisories/new), or write to evan.bergstrom@icloud.com.
 
 ## Licence
 

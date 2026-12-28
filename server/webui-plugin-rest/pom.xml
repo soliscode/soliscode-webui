@@ -96,6 +96,16 @@
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>
+        <executions>
+          <!-- The parent's execution; it sets failIfNoTests to false, so a module that HAS integration tests
+               turns it back on: none executed is a failure here, not a pass (#215). -->
+          <execution>
+            <id>soliscode-integration-test</id>
+            <configuration>
+              <failIfNoTests>${failIfNoTests}</failIfNoTests>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>

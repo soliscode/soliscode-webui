@@ -141,9 +141,9 @@ Design documents kept in the docs/design folder, using the following structure:
 
 ## Versioning and Source Control
 The project will use semantic versioning.
-Source code control will use Gitlab (once the design is finalized)
-  - git@gitlab.com:soliscode/soliscode-webui.git
-Tasks will be recorded in gitlab issues (once the design is finalized).
+Source code control will use GitHub (once the design is finalized)
+  - git@github.com:soliscode/soliscode-webui.git
+Tasks will be recorded in GitHub issues (once the design is finalized).
 
 # Expected Output
 

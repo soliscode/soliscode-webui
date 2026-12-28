@@ -3,7 +3,7 @@
 **Status**: Accepted
 **Amends**: [ADR-0028](adr-0028-panel-settings-menu.md) — removes `grid.quickSearch`, the worked
 example of a view-consumed panel setting. ADR-0028's decision and its applicability rule stand.
-**Issue**: [#223](https://gitlab.com/soliscode/soliscode-webui/-/issues/223)
+**Issue**: [#223](https://github.com/soliscode/soliscode-webui/issues/223)
 
 ## Context
 

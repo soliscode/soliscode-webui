@@ -6,7 +6,7 @@ commands over a conflated WebSocket protocol (**SWP**), with a pluggable data-so
 - **Design docs** (authoritative): [`docs/design/`](docs/design/README.md) — `system/` (numbered specs),
   `components/`, `features/`, `modules/`, and `decisions/` (ADRs). Read the relevant spec before
   changing a subsystem, and keep code and spec aligned.
-- **Plan**: GitLab issues (`soliscode:gitlab-task`); the milestone overview is
+- **Plan**: GitHub issues (`soliscode:github-task`); the milestone overview is
   [`docs/design/system/14-implementation-plan.md`](docs/design/system/14-implementation-plan.md).
 - **Layout**: [`docs/design/system/12-monorepo-layout.md`](docs/design/system/12-monorepo-layout.md).
 - **Subsystem rules** load automatically from `.claude/rules/` when you work in that area: `server.md`
@@ -35,10 +35,10 @@ Run these before "commit and merge"; all must be green.
 - **Server**: `mvn verify`. The root POM inherits `soliscode-parent` (ADR-0051), whose gates run in every
   module: Checkstyle (with per-method complexity and length limits, and a copyright header on every
   Java file), ErrorProne + NullAway (`.errorprone`), Javadoc, line coverage (`jacoco.minimum.coverage`)
-  and per-method missed complexity ≤ 3, ArchUnit architecture rules, the enforcer and a licence check;
+  and per-method missed complexity ≤ 3, ArchUnit architecture rules, the enforcer, the `*IT`
+  integration tests and the licence gate (no strong copyleft in what ships, ADR-0056 D4);
   its guard fails `validate` if a POM changes one. webui adds its own Checkstyle rules, branch coverage,
-  test-code ErrorProne, enforcer bans and the test-count guard. License policy (webui's stricter
-  allowlist): `mvn -P license-check verify`.
+  test-code ErrorProne, enforcer bans and the test-count guard.
 - **Client**, from the repo root: `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm build` ·
   `pnpm format:check` · `pnpm arch` · `pnpm knip` · `pnpm lint:selftest` · `pnpm sast` ·
   `pnpm sast:test` · `pnpm csp:test`.
@@ -49,6 +49,9 @@ Run these before "commit and merge"; all must be green.
   - `webui-datasource-spi` / `webui-datasource-tck` main sources → `tools/plugin-template/verify.sh`
   - `@soliscode/panel-sdk` main sources → `tools/pack-template/verify.sh`
   - the native-deps enforcer rule → `tools/enforcer-selftest/selftest.sh`
+- **CI** (`.github/workflows/ci.yml`, ADR-0056 D5) runs only the fast checks: `mvn verify`, the client's
+  checks and Semgrep. The e2e suites and the template gates run locally, so a green CI run is not the gate.
+  Pin every action by commit SHA, and give a workflow only the permissions it needs.
 - **E2E**: `cd client/apps/dev-harness && pnpm e2e` (it builds both ends; kill 8080/4173/4174 first).
 
 ## Conventions
@@ -62,7 +65,9 @@ Run these before "commit and merge"; all must be green.
   fixture; don't fork the logic. A fixture may pin a narrower contract on one side (e.g.
   `metadata/vectors/expr/` value expectations are client-only, since the server only parse-checks).
 - **Versions and releases** (ADR-0043): every pom is `${revision}`; sibling dependencies are
-  `${project.version}`, never a literal version. Releases are cut with `tools/release/`.
+  `${project.version}`, never a literal version. Every release is an alpha:
+  the version stays `0.1.N`, before 1.0, until the user decides otherwise (ADR-0056 D7). Releases are cut
+  with `tools/release/`.
 
 ## Before designing a change
 
@@ -96,30 +101,30 @@ The reasoning and the incidents behind these two sections are in
 ## The soliscode plugin
 
 The task workflow, the reviewers and the shared rules come from the soliscode plugin,
-`soliscode@soliscode-0.1.17`, pinned to the parent's release in `.claude/settings.json` (T-0395). Its
+`soliscode@soliscode-1.1.0`, pinned to the parent's release in `.claude/settings.json` (T-0395). Its
 session hook adds the shared rules (`rules.md`: tasks, branches, reviews, context, commits, the Maven
-settings file), and the path and GitLab values of
+settings file), and the path and GitHub values of
 [`.claude/soliscode-project.md`](.claude/soliscode-project.md), to the context. **In a Claude Code
 session, if no `soliscode:` skill is available, or the shared rules are not in the context, stop and
 tell the user to install the plugin before doing anything else.** Codex and other agents outside
 Claude Code read the plugin's files at the paths `AGENTS.md` names instead.
 
 - **The plugin's**: the skills `soliscode:proceed` (a task from start to ready-to-merge),
-  `soliscode:commit-and-merge` (on the user's word), `soliscode:gitlab-task` (the task workflow in full),
+  `soliscode:commit-and-merge` (on the user's word), `soliscode:github-task` (the task workflow in full),
   `soliscode:codex-review` (the design and code reviews) and `soliscode:docs`; the reviewers
   `soliscode:design-reviewer` and `soliscode:code-reviewer`; and the hooks (generated code under
   `target/`, the Maven settings file, the approval hook, the session hook that checks the pin).
 - **This project's own**, in `.claude/`: the skills `gates` and `release`, the subsystem rules
   (`rules/`), `review-discipline.md`, the hook `hooks/protect-generated.py`, and `soliscode-project.md`
-  (the GitLab project, labels, decisions that are the user's, design, implement, review focus).
+  (the GitHub repository, labels, decisions that are the user's, design, implement, review focus).
 - **Moving the pin.** The parent's release is changed everywhere in one commit: the `<parent>` in
   `pom.xml`, the marketplace's name, its `ref` and the enabled plugin in `.claude/settings.json`, the
   marketplace paths and version in `AGENTS.md`, the plugin's name here, and `.claude/rules/server.md`
-  (`git grep -n 0.1.<old>` outside `RELEASES.md` and `docs/design/decisions/` finds
+  (`git grep -n <old version>` outside `RELEASES.md` and `docs/design/decisions/` finds
   them all; leave `docs/.doc-templates-version`, which `soliscode:docs` writes). Then each person runs, once, from
   the root, and restarts Claude Code:
-  `claude plugin marketplace add https://gitlab.com/soliscode/soliscode-parent.git#v0.1.N` and
-  `claude plugin install soliscode@soliscode-0.1.N --scope project`.
+  `claude plugin marketplace add https://github.com/soliscode/soliscode-parent.git#v1.1.N` and
+  `claude plugin install soliscode@soliscode-1.1.N --scope project`.
 
 Where this file departs from the plugin:
 

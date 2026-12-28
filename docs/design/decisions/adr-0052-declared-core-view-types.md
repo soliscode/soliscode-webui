@@ -2,7 +2,7 @@
 
 **Status**: Accepted (#278), 2026-11-15. Design gate: 3 rounds, the stand-in reviewer; Codex was at its
 usage limit, so a retroactive Codex design review is owed (#308)
-**Issue**: [#278](https://gitlab.com/soliscode/soliscode-webui/-/issues/278) (doc 16 G1/G4: the KPI tile)
+**Issue**: [#278](https://github.com/soliscode/soliscode-webui/issues/278) (doc 16 G1/G4: the KPI tile)
 **Feature spec**: [features/kpi-tile.md](../features/kpi-tile.md)
 
 **Amends**

@@ -47,3 +47,12 @@ on `origin/main`, and refuses to record while `main` has commits `origin/main` l
 - Released artifacts exist only on this machine; other projects on it consume them as before.
 - RELEASES.md on `origin/main` lags the local releases until they are published.
 - Revisit when releases move to GitLab (ADR-0043 D10); this ADR is then superseded.
+
+## Amendment 2026-12-28: publishing later is on GitHub (ADR-0056, #398)
+
+`origin` is now `github.com/soliscode/soliscode-webui`. The decision stands: a release is made locally and
+nothing is pushed. Decision 5's order gains two steps after the tag is pushed: a GitHub release for the tag,
+marked as a pre-release (`gh release create v0.1.N --verify-tag --prerelease`), and then its Javadoc
+(`scripts/publish-javadoc.sh 0.1.N`). The Javadoc step is only for releases whose tag contains ADR-0056:
+`v0.1.3` and earlier get the GitHub release alone. The last consequence, "when
+releases move to GitLab", now reads "when #284 and #285 publish to Maven Central and npmjs".

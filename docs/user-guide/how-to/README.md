@@ -32,7 +32,7 @@ Other gaps to plan around:
 
 ## Can't find your task?
 
-Check [Troubleshooting and FAQ](../troubleshooting.md), or ask in an [issue](https://gitlab.com/soliscode/soliscode-webui/-/issues).
+Check [Troubleshooting and FAQ](../troubleshooting.md), or ask in an [issue](https://github.com/soliscode/soliscode-webui/issues).
 
 ## See also
 

@@ -3,7 +3,7 @@
  * generation"). Implemented IN-HOUSE — no `culori`/`chroma.js` dependency: the ADR/engine spec name
  * those only as example libraries, and the actual decision is "generate concrete values at author/save
  * time", which a small OKLCH↔sRGB converter satisfies while avoiding the pnpm supply-chain age gate and
- * a license-check addition. Built-in themes ship hand-tuned concrete ramps, so generation is used only
+ * a licence review. Built-in themes ship hand-tuned concrete ramps, so generation is used only
  * for user themes (best-effort; the contrast check is a non-blocking warning).
  *
  * OKLCH↔sRGB uses Björn Ottosson's OKLab matrices. {@link oklchToHex} gamut-maps by reducing chroma

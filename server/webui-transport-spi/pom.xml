@@ -16,7 +16,7 @@
   <name>SolisCode WebUI — Transport SPI</name>
   <description>Internal-bus abstraction (ADR-0003): keyed record streams, snapshot request/response,
     demand signaling — identical semantics across implementations (transport-spi.md). Depends only
-    on webui-common (SPI rule, doc 12). Ships the behavioral contract suite as a test-jar.</description>
+    on webui-common (SPI rule, doc 12). The behavioral contract suite is webui-transport-tck (ADR-0037).</description>
 
   <properties>
     <!-- The line coverage soliscode-parent's soliscode-coverage-check holds this module to (ADR-0051 D1). -->
@@ -30,48 +30,12 @@
       <version>${project.version}</version>
     </dependency>
 
-    <!-- TEST scope (#213), stated in full rather than by reference: #214 rewrote the
-         webui-datasource-spi paragraph this used to point at, so "the reason webui-datasource-spi gives
-         at length" no longer existed there (#216 flagged the dangling pointer; this is it fixed).
-
-         src/main references no JUnit type, so test scope is what this always was semantically. It sat at
-         COMPILE scope to hand JUnit to this test-jar's consumers, which handed it to every consumer of
-         the MAIN artifact too. webui-datasource-spi had the identical leak and the identical comment —
-         this module was the precedent that one cited — and #214 resolved that side by moving its kit to
-         webui-datasource-tck, an ordinary jar that can carry JUnit without leaking it (ADR-0037).
-
-         This module keeps its test-jar, and a test-jar carries no test-scoped dependencies, so it hands
-         its consumers no JUnit at all. Both (webui-transport-inproc, webui-transport-kafka) declare it
-         themselves. #216 measured whether anything could make that silent and closed as DECLINED:
-         removing JUnit from either consumer is a COMPILE error, because sibling test classes there
-         import org.junit directly; declaring only junit-jupiter-api still runs the suite, because
-         surefire (3.5.4, default settings) resolves a matching engine itself; and the shape that
-         evades both — the contract subclass being a module's only test — is caught by failIfNoTests
-         (#215), since the module's executed count is then zero. That pair is exhaustive for today's
-         two consumers, NOT in general: a consumer whose other tests ran on a different engine would
-         compile without Jupiter and keep the count nonzero. ADR-0037 lists the three checkable
-         conditions to revisit on, and its treatment stays pre-designed here. -->
+    <!-- TEST scope: src/main names no JUnit type. The contract suite is webui-transport-tck's, which carries
+         JUnit so that this module does not have to (#213, ADR-0037). -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>
-
-  <build>
-    <plugins>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-jar-plugin</artifactId>
-        <executions>
-          <execution>
-            <id>contract-test-jar</id>
-            <goals>
-              <goal>test-jar</goal>
-            </goals>
-          </execution>
-        </executions>
-      </plugin>
-    </plugins>
-  </build>
 </project>

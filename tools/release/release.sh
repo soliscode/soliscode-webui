@@ -107,7 +107,7 @@ done
 if [[ $mode != new ]]; then valid_version "$arg_version"; VERSION="$arg_version"; fi
 
 [[ "$WEBUI_MAVEN_REPO" == file://* ]] \
-  || die "WEBUI_MAVEN_REPO=$WEBUI_MAVEN_REPO: only the local file:// repository is built (the GitLab path is ADR-0043 D10)"
+  || die "WEBUI_MAVEN_REPO=$WEBUI_MAVEN_REPO: only the local file:// repository is built (a public registry is ADR-0056 D8, #284)"
 
 # ---- one run at a time -------------------------------------------------------------------------------
 # mkdir is atomic. The pid is written into a temp file and renamed in, so a reader sees no pid only in

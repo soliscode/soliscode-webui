@@ -2,7 +2,7 @@
 
 **Status**: Accepted (#281), 2026-11-19; implemented on the same branch (see *Implementation notes*). Design gate: stand-in round 1 CHANGES REQUESTED (1 Blocker,
 5 Major), round 2 CHANGES REQUESTED (1 Major), round 3 ALL CLEAR; Codex round 1 CHANGES REQUESTED (5 Major, 2 Minor), round 2 CHANGES REQUESTED (2 Major, 2 Minor), revised; stand-in round 5 ALL CLEAR; Codex round 3 CHANGES REQUESTED (2 Major, 1 Minor), revised; stand-in round 6 CHANGES REQUESTED (1 Major: the window is not dev-only), round 7 and 8 CHANGES REQUESTED on a client-side hold (D11), which was then withdrawn in favour of #366 (product owner); round 9 ALL CLEAR; Codex round 4 CHANGES REQUESTED (1 Major on a test's ordering, 1 Minor on doc 07), fixed without a re-run (not substantive).
-**Issue**: [#281](https://gitlab.com/soliscode/soliscode-webui/-/issues/281) (doc 16 §Forms)
+**Issue**: [#281](https://github.com/soliscode/soliscode-webui/issues/281) (doc 16 §Forms)
 **Feature spec**: [features/forms.md](../features/forms.md) (T6, T8, T9, T12, T16)
 
 **Amends**
@@ -152,7 +152,7 @@ not require.
   the SPI's "already schema-validated" holds for declared params whichever surface sent the command. An
   **undeclared** id still passes through unvalidated, as it does today (`FieldValues.toFieldMap` decodes
   the whole map, `SwpEndpoint.java:410`, and validation iterates declared params only); this ADR does
-  not change that, and [#367](https://gitlab.com/soliscode/soliscode-webui/-/issues/367) decides it for every command.
+  not change that, and [#367](https://github.com/soliscode/soliscode-webui/issues/367) decides it for every command.
 
 **Rule parity, not acceptance parity.** The two sides evaluate every rule identically over the same
 wire values. Whether a frame is **accepted** can still differ, by the existing, documented asymmetry of
@@ -314,7 +314,7 @@ so for that long a click sends a frame built on the old document. The dev-only p
 server's activation and the push reaching the client.
 
 **This ADR does not close that window; it is a pre-existing, accepted risk** (product owner,
-2026-11-19), tracked as [#366](https://gitlab.com/soliscode/soliscode-webui/-/issues/366) and proposed
+2026-11-19), tracked as [#366](https://github.com/soliscode/soliscode-webui/issues/366) and proposed
 as a release blocker (doc 16). An edit form makes it likelier to matter, but does not create it: an
 action bound to `row.orderId` has the same window today. The cure for every surface and both paths is
 one server rule, a metadata revision carried on COMMAND and checked by the router, as `ActionParamsGet`
@@ -423,11 +423,11 @@ The client's read is lenient, pinned by the `client` half of `metadata/vectors/v
   step. CLAUDE.md's example of a one-side-narrower fixture (expr value expectations) goes stale.
 - `CommandRequest.params`' javadoc (webui-datasource-spi, a published surface: the plugin template gate
   runs) is scoped to "the declared parameters, validated by the host".
-- Out of scope, as follow-ups: [#366](https://gitlab.com/soliscode/soliscode-webui/-/issues/366) (a
-  metadata revision on COMMAND, D7); [#367](https://gitlab.com/soliscode/soliscode-webui/-/issues/367)
-  (undeclared ids pass through, D2); [#368](https://gitlab.com/soliscode/soliscode-webui/-/issues/368)
-  (a static check of enum literals in rules); [#370](https://gitlab.com/soliscode/soliscode-webui/-/issues/370)
-  (per-field column spans); [#369](https://gitlab.com/soliscode/soliscode-webui/-/issues/369) (exact int64 row
+- Out of scope, as follow-ups: [#366](https://github.com/soliscode/soliscode-webui/issues/366) (a
+  metadata revision on COMMAND, D7); [#367](https://github.com/soliscode/soliscode-webui/issues/367)
+  (undeclared ids pass through, D2); [#368](https://github.com/soliscode/soliscode-webui/issues/368)
+  (a static check of enum literals in rules); [#370](https://github.com/soliscode/soliscode-webui/issues/370)
+  (per-field column spans); [#369](https://github.com/soliscode/soliscode-webui/issues/369) (exact int64 row
   cells); `persistDraft` (T14).
 
 ## Implementation notes

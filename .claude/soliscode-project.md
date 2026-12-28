@@ -1,6 +1,5 @@
 ---
-gitlab-project: soliscode/soliscode-webui
-gitlab-project-id: 83231365
+github-repo: soliscode/soliscode-webui
 ---
 # soliscode-webui: the project file for the soliscode plugin
 
@@ -12,18 +11,18 @@ SolisCode WebUI, a metadata-driven framework for real-time financial web UIs: a 
 
 ## Labels
 
-- `workflow::planned`, `workflow::in-progress`, `workflow::blocked`: a task's status (`soliscode:gitlab-task`).
+- `workflow::planned`, `workflow::in-progress`, `workflow::blocked`: a task's status (`soliscode:github-task`).
 - This project's own: `server`, `client`, `protocol` (an SWP change), `security`, `ci`, `perf`, `bug`, `open-question` (an open design question), and the milestone label `M8`.
-- `fix` and `quality` are group labels this project may use.
-- The label picker shows every group label (`component:C-*`, `feature::F-*` and the rest belong to other projects). Never put one on an issue here unless it is listed above, and never delete or rename a group label: that changes it for every project in the group.
+- `fix` (a defect) and `quality` (the build, the gates, the tests).
+- GitHub's default labels (`bug` apart) and the migration's placeholder label are not used for tasks. Never put a label on an issue unless it is listed above.
 
 ## Other projects
 
-soliscode-parent is `soliscode/soliscode-parent` (`72688995`), soliscode-common `soliscode/soliscode-common` (`88563715`), soliscode-test `soliscode/soliscode-test` (`72689075`), soliscode-quant `soliscode/soliscode-quant` (`88456548`), soliscode-market `soliscode/soliscode-market` (`82409862`), soliscode-simulator `soliscode/soliscode-simulator` (`82914008`). A blocker there is written fully qualified (`**Blocked by:** soliscode/soliscode-parent#M`) and linked with that project's ID as `target_project_id`.
+`soliscode/soliscode-parent`, `soliscode/soliscode-common`, `soliscode/soliscode-test`, `soliscode/soliscode-quant`, `soliscode/soliscode-market` and `soliscode/soliscode-simulator`, each a GitHub repository. A blocker there is written fully qualified (`**Blocked by:** soliscode/soliscode-parent#M`) and its dependency added with that issue's `id`, read from its repository (`soliscode:github-task`, "Filing a task").
 
 ## Decisions that are the user's
 
-An SWP change that is not additive within a minor version; a change to a published surface (`webui-datasource-spi`, `webui-datasource-tck`, `@soliscode/panel-sdk`) that breaks an out-of-repo plugin or pack; a new dependency (Maven compile scope, or a client runtime dependency) or a licence the allowlist does not admit; a new start-up refusal, a setting or its default; a security model change (doc 09); anything `CLAUDE.md` or `.claude/rules/` says needs the user's approval (a skip switch, a narrowed gate, a suppression); how to handle a gate that fires on code the task did not touch; publishing a release (`release` skill); splitting or descoping a task's acceptance list.
+An SWP change that is not additive within a minor version; a change to a published surface (`webui-datasource-spi`, `webui-datasource-tck`, `@soliscode/panel-sdk`) that breaks an out-of-repo plugin or pack; a new dependency (Maven compile scope, or a client runtime dependency); a version of 1.0 or later (ADR-0056 D7); which checks run in CI (ADR-0056 D5); a new start-up refusal, a setting or its default; a security model change (doc 09); anything `CLAUDE.md` or `.claude/rules/` says needs the user's approval (a skip switch, a narrowed gate, a suppression); how to handle a gate that fires on code the task did not touch; publishing a release (`release` skill); splitting or descoping a task's acceptance list.
 
 ## Design
 
@@ -56,4 +55,4 @@ A task's design is written under `docs/design/`, with an ADR for a hard-to-rever
 - **Design reviews**: internal and cross-document consistency, a hard-to-reverse decision without an ADR (or contradicting one without superseding it), undefined failure modes, acceptance criteria that cannot be tested, and the risks: performance against `03-nfr-and-slos.md`, backward compatibility, migration and operations. `docs/design/` has no Built / Designed markers (`CLAUDE.md`), so don't ask for them.
 - **What a consumer sees**: recorded in the issue's Outcome, not under `## Unreleased` in `RELEASES.md` (`CLAUDE.md`).
 
-**Commands a reviewer may run** (read-only): `git diff`, `git log`, `grep`, `glab issue view`, a single targeted test (`mvn -B -pl server/<module> -Dtest=Class test`, or `pnpm --filter <package> test -- <file>`) to confirm a finding, only if no other build is running (`pgrep -f maven` and `pgrep -f turbo` show none). Probe only in a fresh scratchpad directory with its own `node_modules`; never modify the repository's files. No build in a design review, never `mvn install`, and never `tools/release/gates.sh` (it records evidence).
+**Commands a reviewer may run** (read-only): `git diff`, `git log`, `grep`, `gh issue view`, a single targeted test (`mvn -B -pl server/<module> -Dtest=Class test`, or `pnpm --filter <package> test -- <file>`) to confirm a finding, only if no other build is running (`pgrep -f maven` and `pgrep -f turbo` show none). Probe only in a fresh scratchpad directory with its own `node_modules`; never modify the repository's files. No build in a design review, never `mvn install`, and never `tools/release/gates.sh` (it records evidence).

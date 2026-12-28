@@ -152,9 +152,8 @@ OSHI (and its JNA native-code transitives) is a demo dependency, not a framework
   opt-in smoke test exercises the real OSHI sampler (`assumeTrue` non-empty; a skipped test
   contributes nothing to JaCoCo, so the ≥ 0.80 line gate is carried entirely by the
   fake-sampler tests); the packaging IT. **Build gates verified as part of the slice**:
-  `mvn -P license-check verify` (expect an allowlist addition for JNA's
-  `LGPL-2.1-or-later` spelling — JNA is dual-licensed LGPL-2.1/Apache-2.0, both
-  OSI-approved) and `dependencyConvergence` (OSHI brings `slf4j-api`; pin if it diverges
+  the licence gate (JNA is dual-licensed LGPL-2.1/Apache-2.0, both OSI-approved and
+  neither strong copyleft) and `dependencyConvergence` (OSHI brings `slf4j-api`; pin if it diverges
   from the Boot-managed version).
 
 ## Exposure (doc 09)

@@ -1,0 +1,78 @@
+# Copyright 2025 Evan Bergstrom
+# SPDX-License-Identifier: Apache-2.0
+#
+# The project's one workflow: it publishes the Javadoc that scripts/publish-javadoc.sh built on a developer's machine
+# and stored as an asset of each version's GitHub release, to GitHub Pages. It builds nothing and runs no gate; the
+# gates run locally (docs/design/reference/documentation.md, section 3). Only publish-javadoc.sh starts it
+# (gh workflow run): no push, pull request or schedule does. A child that publishes has a copy, and one of
+# scripts/pages-site.sh, which the job runs, both installed by soliscode:docs from the tag of its parent version.
+name: pages
+# The run's name carries the token publish-javadoc.sh made for this publish, so that it finds its own run.
+run-name: pages ${{ inputs.token }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: The stored Javadoc versions to publish, oldest first, separated by spaces; the last is latest/.
+        required: true
+        type: string
+      token:
+        description: The publish's own token, which names the run.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Two deployments never run at once, and none is cancelled for another, so an older list cannot replace a newer one.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  pages:
+    # GitHub's hosted runner, pinned to its image (docs/design/reference/dependency-management.md).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # The inputs reach the steps through env: alone, never as an expression inside a script, so that an input cannot
+    # inject shell before the check runs.
+    env:
+      VERSIONS: ${{ inputs.versions }}
+    steps:
+      # Each action is pinned by its commit, with its version in the comment (dependency-management.md).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Check the versions
+        shell: bash
+        run: |
+          # The pattern in a variable, so that its space is not read as a word break by any bash
+          pattern='^[0-9]+(\.[0-9]+)*( [0-9]+(\.[0-9]+)*)*$'
+          [[ "$VERSIONS" =~ $pattern ]] \
+            || { echo "pages: refused: the versions input ('$VERSIONS') is not a list of versions"; exit 1; }
+      - name: Download the stored versions
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/javadoc"
+          for version in $VERSIONS; do
+            gh release download "v$version" --repo "$GITHUB_REPOSITORY" --pattern "javadoc-$version.zip" \
+              --dir "$RUNNER_TEMP/javadoc"
+          done
+      # The site's layout, latest/'s stub pages and the size check: scripts/pages-site.sh, from this checkout.
+      - name: Lay out the site
+        shell: bash
+        run: sh scripts/pages-site.sh "$RUNNER_TEMP/javadoc" $VERSIONS
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: public
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

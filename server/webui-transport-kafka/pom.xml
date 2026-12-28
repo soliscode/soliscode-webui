@@ -58,9 +58,8 @@
     <!-- The shared behavioral contract suite (run against a Testcontainers Kafka broker). -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
-      <artifactId>webui-transport-spi</artifactId>
+      <artifactId>webui-transport-tck</artifactId>
       <version>${project.version}</version>
-      <type>test-jar</type>
       <scope>test</scope>
     </dependency>
     <dependency>

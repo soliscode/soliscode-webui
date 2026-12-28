@@ -675,7 +675,7 @@ def parent_repo_problems(repo, reference, gav):
 
 def file_repo(url):
     if not url.startswith("file://"):
-        die(f"{url} is not a file:// repository; the GitLab path (ADR-0043 D10) is not built")
+        die(f"{url} is not a file:// repository; publishing to a public registry (ADR-0056 D8) is not built")
     return url[len("file://"):]
 
 

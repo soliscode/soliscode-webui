@@ -3,7 +3,6 @@
 # Order matters where a gate reads what an earlier one built: enforcer-selftest resolves offline from the
 # ~/.m2 that server-verify populated.
 server-verify          mvn clean verify
-server-license         mvn -P license-check clean verify
 enforcer-selftest      bash tools/enforcer-selftest/selftest.sh
 plugin-template        bash tools/plugin-template/verify.sh
 pack-template          bash tools/pack-template/verify.sh
