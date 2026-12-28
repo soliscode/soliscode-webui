@@ -237,11 +237,13 @@ The ADR-0052 path needs no new mechanism; these lists name the declared core typ
   deeper than 32), the element cap and its notice, the reparse skip and the 250 ms trailing rebuild (fake
   timers); M7 a refused colour token; M10 hidden, shown,
   throw-once, dispose; M11 a rejecting loader gives the problem, and the next mount retries it.
-- **Hostile corpus**: every M6 case at 64 KiB **parses linearly**, asserted against itself: the
-  median of three parses at 64 KiB costs under 10× the same case at 16 KiB (linear is about 4×; the
-  measured worst under a loaded, coverage-instrumented pool is 4.9×; a quadratic parse is 16×, and a
-  mutation that makes the parse quadratic fails 18 of the cases). A fixed wall-clock budget is not
-  portable: the same pool ran a 25 ms parse in 734 ms. The **build** is asserted structurally, not timed:
+- **Hostile corpus**: every M6 case at 64 KiB **parses linearly**, asserted against itself: at 64 KiB
+  it costs under 10× the same case at 16 KiB, each the minimum of three parses taken in turn, in the
+  thread's **CPU time** (linear is about 4×; the measured worst on a machine at load averages up to 149 is 5.0×;
+  a quadratic parse is 16×, and a mutation that re-parses every 1 KiB prefix failed 18 or 19 of the 21).
+  Elapsed time is not used, as a ratio or as a budget: a thread waiting for a core is charged for the
+  wait, so under load the ratio of median elapsed times reached 27× on a linear parse (#400), and a
+  coverage-instrumented pool ran a 25 ms parse in 734 ms. The **build** is asserted structurally, not timed:
   at most 16,384 elements, depth ≤ 32 below the panel's root.
 - **Shared vectors**: `packs/views.json` (`markdown` at 1.21, 1.32 and 1.33, every refusal listed under
   *Publish*), `link-unlink/cases.json` (`keep` refused), `packs/declarations.json` (`markdown` is a

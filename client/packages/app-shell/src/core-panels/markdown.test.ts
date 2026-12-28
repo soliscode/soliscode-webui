@@ -1,6 +1,6 @@
 /**
  * The Markdown panel's mount and DOM builder (features/markdown-panel.md M2–M11; #279), against a fake
- * public `PanelContext`, in jsdom. Includes the hostile corpus: every case parses within budget and builds a
+ * public `PanelContext`, in jsdom. Includes the hostile corpus: every case parses linearly and builds a
  * DOM bounded by the element and depth caps (M6).
  */
 import { slotRow, type PanelContext, type PanelProblem, type SlotRow } from '@soliscode/panel-sdk';
@@ -521,32 +521,46 @@ const HOSTILE: Record<string, (n: number) => string> = {
   escapes: (n) => '\\*'.repeat(n / 2),
 };
 
-/** The median of three timed parses of `content`, in milliseconds. */
-function parseMs(content: string): number {
-  const times: number[] = [];
+/** The CPU time this thread spends on one parse of `content`, in milliseconds. */
+function parseCpuMs(content: string): number {
+  const before = process.threadCpuUsage();
+  parseMarkdown(content);
+  const spent = process.threadCpuUsage(before);
+  return (spent.user + spent.system) / 1000;
+}
+
+/**
+ * How many times the CPU time of parsing `small` it takes to parse `large`: the minimum of three parses
+ * of each, taken in turn, since what is left of the noise (a cold cache, a slower core) only adds time.
+ */
+function parseGrowth(large: string, small: string): number {
+  let largeMs = Infinity;
+  let smallMs = Infinity;
   for (let i = 0; i < 3; i++) {
-    const start = performance.now();
-    parseMarkdown(content);
-    times.push(performance.now() - start);
+    largeMs = Math.min(largeMs, parseCpuMs(large));
+    smallMs = Math.min(smallMs, parseCpuMs(small));
   }
-  return times.sort((a, b) => a - b)[1] ?? 0;
+  // The floor keeps a parse too short to measure from inflating the ratio. It can hide only a case whose
+  // 64 KiB parse is under 1 ms; with coverage, as `pnpm test` runs, the cheapest 16 KiB one is about 0.14 ms.
+  return largeMs / Math.max(smallMs, 0.1);
 }
 
 describe('M6: the hostile corpus at 64 KiB', () => {
   // A wall-clock budget is not portable (a loaded pool with coverage ran a 25 ms parse in 734 ms), so each
   // case's LINEARITY is asserted against itself: four times the input must cost well under 16 times the
   // time. A linear parser is about 4x; the rejected one was quadratic or worse in nesting (spec M6).
+  // The time is the thread's CPU time, not elapsed time: a thread that waits for a core is not charged for
+  // the wait, so another build on the machine moves the ratio little (#400: at most 5.0 at a load average up
+  // to 149). Re-parsing every 1 KiB prefix (a quadratic mutation of `parseMarkdown`) failed 18 or 19 of the
+  // 21 cases, measured; `listsDeep`, `tableWide` and most often `listsIndented` passed.
   it.each(Object.keys(HOSTILE))('%s parses linearly and builds a bounded DOM', (name) => {
     const make = HOSTILE[name] as (n: number) => string;
     const content = make(MAX_CONTENT);
     expect(content.length).toBeLessThanOrEqual(MAX_CONTENT);
     vi.useRealTimers();
     const quarter = make(MAX_CONTENT / 4);
-    parseMs(content); // warm the parser's code paths for this shape
-    // The 1 ms floor means a case whose 16 KiB parse is under 1 ms is not guarded by the ratio: that is
-    // why a quadratic mutation fails 18 of the 21 cases, not all of them.
-    const growth = parseMs(content) / Math.max(parseMs(quarter), 1);
-    expect(growth).toBeLessThan(10);
+    parseMarkdown(content); // warm the parser's code paths for this shape
+    expect(parseGrowth(content, quarter)).toBeLessThan(10);
     const holder = document.createElement('div');
     holder.append(buildTokens(document, parseMarkdown(content)).fragment);
     expect(holder.querySelectorAll('*').length).toBeLessThanOrEqual(MAX_ELEMENTS);
