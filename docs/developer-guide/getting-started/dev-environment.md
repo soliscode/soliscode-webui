@@ -7,7 +7,7 @@
 | Git | any recent version | Version control |
 | Java | 25, a JDK on the `PATH` | The server's compiler and runtime. The build refuses an older one |
 | Maven | 3.9 or later | The server's build, as `mvn`: there is no wrapper. The build refuses an older one |
-| Node | 24 | The client's build and tests. Use 24, not a newer one ([below](#node-24-not-a-newer-one)) |
+| Node | 24 or later. Node 26 works | The client's build and tests |
 | pnpm | the version `packageManager` names in [`package.json`](../../../package.json) | The client's package manager, through corepack ([below](#local-setup)) |
 | [buf](https://buf.build) | any recent version, on the `PATH` | Generates the protocol code. The server's build calls it from the `PATH` |
 | Docker | a running daemon that Testcontainers supports | The server tests that need Kafka or PostgreSQL start them in containers |
@@ -18,10 +18,6 @@
 | [Claude Code](https://claude.com/claude-code) | | Optional. The task workflow and the reviews use it, with the SolisCode plugin ([`CLAUDE.md`](../../../CLAUDE.md)) |
 
 To work on the server alone, you need Git, Java, Maven, buf and Docker. To work on the client alone, you need Git, Node and pnpm, and the rest only for the checks named beside them. The browser tests start the server too, so they need the server's tools.
-
-### Node 24, not a newer one
-
-`package.json` accepts Node 24 or later, and a newer one can build the client. The tests need 24. On Node 26, about 70 tests of `@soliscode/app-shell` fail with `Cannot read properties of undefined (reading 'clear')`, because that Node's own `localStorage` hides the one the test environment provides.
 
 ## Local setup
 
@@ -36,9 +32,10 @@ To work on the server alone, you need Git, Java, Maven, buf and Docker. To work 
 
    There are no git hooks to install. The checks are commands you run ([Running tests](running-tests.md)).
 
-3. Turn on pnpm. Corepack comes with Node 24, and gives you the version the repository names:
+3. Turn on pnpm, through corepack, which gives you the version the repository names. Node 25 and later no longer ship corepack, so install it first there:
 
    ```sh
+   npm install -g corepack   # Node 25 and later only
    corepack enable
    ```
 

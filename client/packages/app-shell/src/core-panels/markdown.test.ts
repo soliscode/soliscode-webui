@@ -173,7 +173,8 @@ function maxDepth(from: Element): number {
   for (let next = walk.pop(); next !== undefined; next = walk.pop()) {
     const [e, d] = next;
     deepest = Math.max(deepest, d);
-    for (const child of e.children) {
+    // By sibling, not `e.children`: jsdom's live collection took seconds on the hostile corpus's trees.
+    for (let child = e.firstElementChild; child !== null; child = child.nextElementSibling) {
       walk.push([child, d + 1]);
     }
   }

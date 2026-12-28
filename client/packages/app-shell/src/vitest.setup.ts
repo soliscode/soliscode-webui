@@ -64,3 +64,11 @@ globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     ? Promise.resolve(new Response('', { status: 404 }))
     : realFetch(input, init);
 };
+
+// Node 25 and later define their own `localStorage` (undefined unless Node is given a file for it), and
+// Vitest does not replace a global Node already has, so the tests would see Node's and not jsdom's.
+// Vitest's jsdom environment exposes the DOM it made as `jsdom`.
+const { jsdom } = globalThis as unknown as { jsdom: { window: Window } };
+for (const name of ['localStorage', 'sessionStorage'] as const) {
+  Object.defineProperty(globalThis, name, { configurable: true, value: jsdom.window[name] });
+}

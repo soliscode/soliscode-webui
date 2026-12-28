@@ -10,7 +10,7 @@ Run every command from the repository's root.
 |---|---|---|---|
 | Server, unit | `mvn -B -P soliscode-iterate verify` | `server/*/src/test/java`, classes named `*Test` | Docker, in the modules that test against Kafka or PostgreSQL |
 | Server, integration | `mvn -B verify`, which runs the unit tests and every gate too | `server/*/src/test/java`, classes named `*IT` | Docker |
-| Client, unit | `pnpm test` | `client/**/*.test.ts` and `*.test.tsx`, beside the code | Node 24, and `pnpm build` first |
+| Client, unit | `pnpm test` | `client/**/*.test.ts` and `*.test.tsx`, beside the code | Node 24 or later, 26 included, with pnpm ([setup](dev-environment.md#local-setup)), and `pnpm build` first |
 | Shared vectors | Part of both unit suites ([below](#the-shared-vectors)) | `protocol/swp/vectors/`, `metadata/vectors/` | |
 | End to end, dev-harness | `pnpm --filter dev-harness e2e` | `client/apps/dev-harness/e2e/` | Chromium, free ports ([below](#the-end-to-end-suites)) |
 | End to end, demo | `pnpm --filter demo e2e`, `e2e:system`, `e2e:market` | `client/apps/demo/e2e/`, `e2e-system/`, `e2e-market/` | The same |
