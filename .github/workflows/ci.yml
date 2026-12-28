@@ -22,8 +22,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # buf from the protocol package's pinned @bufbuild/buf, as in local development. The server job takes the Java it
-  # generates, so Maven needs no buf, and the Buf registry (rate-limited without a login) is asked once for it.
+  # buf from the protocol package's pinned @bufbuild/buf, as in local development. The Buf registry (rate-limited
+  # without a login) is asked once: the server job takes the generated Java, so Maven needs no buf, and the client job
+  # takes Turbo's cache, which holds the generated TypeScript, so its build replays codegen instead of running it.
   codegen:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -37,11 +38,18 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @soliscode/protocol run codegen
+      - run: pnpm codegen
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: protobuf-java
           path: server/webui-protocol/target/generated-sources/protobuf
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: turbo-codegen
+          path: .turbo/cache
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
 
@@ -75,6 +83,7 @@ jobs:
           retention-days: 7
 
   client:
+    needs: codegen
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -87,6 +96,14 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: turbo-codegen
+          path: .turbo/cache
+      # A miss would call the registry again and stay green, so it fails here instead.
+      - run: |
+          pnpm --silent exec turbo run codegen --filter=@soliscode/protocol --dry=json > "$RUNNER_TEMP/codegen.json"
+          jq -e '[.tasks[].cache.status] == ["HIT"]' "$RUNNER_TEMP/codegen.json"
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm lint

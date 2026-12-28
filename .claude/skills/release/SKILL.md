@@ -25,7 +25,7 @@ Verdaccio registry, and nothing leaves the machine:
    failing or flaky gate is re-run alone with `tools/release/gates.sh <gate>`; `--status` lists what
    is missing.
    Then the CVE audit of the server's dependencies, which no gate and no CI job runs (it needs the user's NVD
-   key in `NVD_API_KEY`): `mvn -B -P dependency-audit verify -DnvdApiKey=$NVD_API_KEY`. A finding of CVSS 7
+   key exported as `NVD_API_KEY`, which the profile reads; never pass the key as an argument): `mvn -B -P dependency-audit verify`. A finding of CVSS 7
    or more fails it. Read the log too: the profile tolerates scanner errors (`failOnError=false`, #41), so an
    NVD update or analysis error under BUILD SUCCESS means the audit did not run. Without a key, say so and ask the user whether to release without the audit.
 4. Write the caller-visible changes since the last release (removed exports, new refusals, install

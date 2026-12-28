@@ -67,7 +67,7 @@ merges:
 
 | Job | Runs | Was |
 |---|---|---|
-| `codegen` | `buf lint` and `buf generate`; its Java output is the `server` job's input | `codegen:buf` |
+| `codegen` | `buf lint` and `buf generate`; its Java output is the `server` job's input, and its Turbo cache (the TypeScript) the `client` job's | `codegen:buf` |
 | `server` | `mvn verify -Dbuf.generate.skip=true`, on the Java from `codegen` | `build:server` |
 | `client` | build, typecheck, lint, the lint's selftest, format, arch, test | `build:client` |
 | `client-quality` | knip, `pnpm audit:client` | `quality:client` |

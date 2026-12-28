@@ -130,7 +130,7 @@ push of a task branch (`T-*`), and by hand:
 
 | Job | Runs |
 |---|---|
-| `codegen` | `buf lint`, `buf generate`; hands the generated Java to `server` |
+| `codegen` | `buf lint`, `buf generate`; hands the generated Java to `server`, and the TypeScript to `client` as Turbo's cache |
 | `server` | `mvn verify -Dbuf.generate.skip=true`: every server gate (ADR-0051), the licence gate and the Testcontainers tests (Kafka, PostgreSQL) included. The hosted runner has Docker |
 | `client` | build, typecheck, lint and its selftest, format, architecture, tests with coverage |
 | `client-quality` | knip, `pnpm audit:client` |

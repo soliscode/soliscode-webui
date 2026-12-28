@@ -114,6 +114,8 @@ Claude Code read the plugin's files at the paths `AGENTS.md` names instead.
   `soliscode:codex-review` (the design and code reviews) and `soliscode:docs`; the reviewers
   `soliscode:design-reviewer` and `soliscode:code-reviewer`; and the hooks (generated code under
   `target/`, the Maven settings file, the approval hook, the session hook that checks the pin).
+- **For Codex**, `.agents/skills/` links to the skills in `.claude/skills/`, and `.codex/hooks.json` runs
+  `.claude/hooks/protect-generated.py`: change the files in `.claude/`, never a copy.
 - **This project's own**, in `.claude/`: the skills `gates` and `release`, the subsystem rules
   (`rules/`), `review-discipline.md`, the hook `hooks/protect-generated.py`, and `soliscode-project.md`
   (the GitHub repository, labels, decisions that are the user's, design, implement, review focus).
@@ -132,6 +134,9 @@ Where this file departs from the plugin:
   remove it). Webui's `.claude/hooks/protect-generated.py`, wired in `.claude/settings.json`, also
   refuses edits under `client/packages/protocol/src/gen/`, `dist/` and `node_modules/`, which the
   plugin's does not; both run on every edit.
+- **A task branch may be pushed** (the shared rules, "What is pushed"), on the user's word, to try a change
+  that only GitHub Actions can prove before it merges (ADR-0056 D5). Nothing else changes: the task still
+  lands on `main` as one squash commit.
 - **No git hooks** (`soliscode:commit-and-merge`, step 2): webui has no `scripts/install-git-hooks.sh`,
   so that paragraph does not apply. The gates below are the check, run before "commit and merge".
 - **Gates on uncommitted work** (`soliscode:proceed`, step 7): `tools/release/gates.sh` refuses a dirty

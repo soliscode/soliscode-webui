@@ -31,8 +31,9 @@ evidence.
    | `tools/release/**` | `release-selftest release-lock-selftest`; also `tools/release/registry.sh selftest` for `registry.sh` or `tools/release/verdaccio/**` (not in `gates.list`) |
    | `tools/e2e-monolith.sh`, `tools/monolith-jar*` | `monolith-jar-selftest` |
    | UI behaviour, server runtime, bundled metadata | `e2e-dev-harness`; `e2e-demo` / `e2e-demo-system` when those apps or their documents change |
+   | `.claude/hooks/**`, `.codex/**` | `python3 -I .claude/hooks/protect-generated.py --selftest` (not in `gates.list`) |
    | `.github/workflows/**` | `client-format`; push the task branch, on the user's word, and read its run (`gh run list --branch <branch>`) |
-   | markdown, `.claude/**` only | `client-format` |
+   | markdown, `.claude/**`, `.agents/**`, `.codex/**` only | `client-format` |
    | anything no row matches | say so, and run `server-verify` plus the `client-*` gates rather than nothing |
 
 3. **Run** them in the background with output to the scratchpad, and wait for the notification.
