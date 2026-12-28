@@ -1,5 +1,9 @@
 # Releases
 
+Every release so far is an alpha: SolisCode WebUI is before 1.0 (ADR-0056 D7). Since December 2026 the project is
+at [github.com/soliscode/soliscode-webui](https://github.com/soliscode/soliscode-webui), its issues with the
+numbers they had (#398).
+
 Each release is `0.1.N` for every Maven artifact and every `@soliscode/*` package, tagged `v0.1.N` on
 the commit its gates passed on. How to depend on one: [Installation](docs/user-guide/getting-started/installation.md).
 How one is made: [tools/release/README.md](tools/release/README.md) and ADR-0043.

@@ -1,3 +1,8 @@
+---
+name: Task
+about: A task of the implementation plan
+labels: workflow::planned
+---
 <!-- Implementation task mirroring docs/design/system/14-implementation-plan.md.
      Doc 14 is the source of truth for sequencing; this issue tracks execution. -->
 

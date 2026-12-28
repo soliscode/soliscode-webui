@@ -54,21 +54,6 @@ The non-framework trees of the monorepo
 - **Testing**: scenario-parser unit tests; self-check run against `webui-monolith-app` +
   simulator in CI.
 
-### tools/license-check
-
-- **Purpose**: enforce the OSI/permissive license allowlist across both ecosystems in every
-  pipeline (doc 13 §Security testing; doc 12 parent-POM enforcer).
-- **Key contents**: `allowlist.yaml` (SPDX ids: Apache-2.0, MIT, BSD-2/3-Clause, ISC,
-  EPL-2.0, …; per-dependency exceptions with justification + expiry), a checker script that
-  consumes `license-maven-plugin` aggregate output (Java) and `pnpm licenses list --json`
-  (npm), normalizes to SPDX, and fails on unknown or denied licenses.
-- **Mechanism**: Maven `quality`-stage execution wires the plugin to the allowlist; the pnpm
-  side runs in the same CI stage; both write a merged report artifact. Adding a dependency
-  with a new license requires an MR touching `allowlist.yaml` (reviewable event).
-- **Dependencies**: none on framework code.
-- **Testing**: fixture lockfiles/license reports with known violations must fail; allowlist
-  schema validated.
-
 ### deploy/
 
 - **Purpose**: reference deployments — patterns, not requirements (A3, doc

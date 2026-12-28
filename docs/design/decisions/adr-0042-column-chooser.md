@@ -5,7 +5,7 @@
 in the panel settings menu. It never did, and it must not: the gear renders *setting declarations*
 filtered by what the panel consumes, and a column layout is per-view state, not a setting. ADR-0028's
 decision and its applicability rule stand.
-**Issue**: [#230](https://gitlab.com/soliscode/soliscode-webui/-/issues/230)
+**Issue**: [#230](https://github.com/soliscode/soliscode-webui/issues/230)
 
 ## Context
 

@@ -30,7 +30,7 @@ The [concepts](../concepts/README.md) explain how SolisCode WebUI works and why.
 
 ## Get involved
 
-- Ask a question or report a problem: [open an issue](https://gitlab.com/soliscode/soliscode-webui/-/issues)
+- Ask a question or report a problem: [open an issue](https://github.com/soliscode/soliscode-webui/issues)
 - Contribute: [Developer guide](../../developer-guide/README.md)
 
 ## See also

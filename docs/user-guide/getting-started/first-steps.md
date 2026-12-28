@@ -187,7 +187,7 @@ You have written a data-source plugin, run the SolisCode WebUI server with it, a
 - describe a data source, a table and a panel in an application definition;
 - run the server with your plugin and your definition, and open the shell on it.
 
-The complete code for this tutorial is the plugin template at [`tools/plugin-template`](https://gitlab.com/soliscode/soliscode-webui/-/tree/v0.1.3/tools/plugin-template) at `v0.1.3`, with the field and the `snapshot` method of step 2, and the `app.json` of step 5.
+The complete code for this tutorial is the plugin template at [`tools/plugin-template`](../../../tools/plugin-template/README.md) at the tag `v0.1.3`, with the field and the `snapshot` method of step 2, and the `app.json` of step 5.
 
 ## See also
 

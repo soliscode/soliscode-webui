@@ -1,6 +1,6 @@
 # Releases (ADR-0043)
 
-A release is `0.1.N` for **every** Maven artifact and **every** `@soliscode/*` npm package, built once
+A release is an alpha, `0.1.N` (never 1.0 or later until the user decides it, ADR-0056 D7), for **every** Maven artifact and **every** `@soliscode/*` npm package, built once
 from the commit its gates passed on, proven as each consumer will use it **before** anything is
 published, then published, tagged `v0.1.N` on that commit, and recorded in [`RELEASES.md`](../../RELEASES.md).
 How to *depend* on a release is in [Installation](../../docs/user-guide/getting-started/installation.md); this
@@ -18,7 +18,7 @@ The release repository also carries **the parent POM** the root `pom.xml` names
 `webui-parent`, so no consumer resolves a module without it. Only the POM, not `soliscode-build-tools`
 (a plugin dependency, which consumers never resolve). Its coordinates are read from the root's
 `<parent>` (`release_lib.py parent-gav`), so a parent bump needs no tooling change. `release.sh` deploys
-it into staging from `~/.m2`, refusing when it is not installed (`parent-pom`), and `maven-publish`
+it into staging from `~/.m2`, refusing when it is not there (`parent-pom`), and `maven-publish`
 copies it first, its version directory renamed in whole: a later release on the same parent version
 accepts exactly the same files, byte-identical, and refuses different bytes or a different file set, before
 any module is copied. `maven-metadata.xml` is merged, and never moves `latest`/`release` back.
@@ -45,10 +45,10 @@ shows what is in the way.
 
 [`registries.env`](registries.env), overridable from the environment:
 
-| | local (now) | GitLab (ADR-0043 D10, not built) |
+| | local (now) | public (ADR-0056 D8, not built) |
 |---|---|---|
-| Maven | `file://~/.soliscode/maven-repo`, separate from the `~/.m2` cache | `…/projects/83231365/packages/maven` |
-| npm | Verdaccio on `127.0.0.1:4873`, pinned in [`verdaccio/`](verdaccio) with its lockfile | `…/projects/83231365/packages/npm/` |
+| Maven | `file://~/.soliscode/maven-repo`, separate from the `~/.m2` cache | Maven Central (#284) |
+| npm | Verdaccio on `127.0.0.1:4873`, pinned in [`verdaccio/`](verdaccio) with its lockfile | npmjs (#285) |
 
 `registry.sh selftest` proves, on a throwaway instance started from the same committed config, that a
 version cannot be republished or unpublished, and that nothing outside `@soliscode` can be published.
@@ -84,7 +84,7 @@ Without the explicit `unpublish` deny in [`verdaccio/config.yaml`](verdaccio/con
 
 | check | the consumer it stands for |
 |---|---|
-| every module resolves at `0.1.N` through the BOM (or pinned, for the 13 it does not manage), and every panel pack's zip (`webui-pack-<id>:zip`, ADR-0046) through the BOM with no version given, with no SNAPSHOT anywhere in the graph; `module-sets` refuses a BOM that misses a pack or manages anything that is neither a module nor a pack. It resolves into an EMPTY local repository of its own, because `~/.m2`'s parent is a local install that Maven serves for any repository id, and with an empty user settings file (`-s <settings/>`), because a settings repository (such as the `webui-release` profile the user guide's Installation page recommends) is asked before the POM's. Every webui artifact and the parent POM must then record the check's repository id (`resolved-from … <url> <parent G:A:V>`; on Maven 3.10, whose record is `<id>-<sha1(url)>`, the id and that URL, #347), and the repository's parent POM must be byte-identical to the installed one (`check-parent`). It runs against staging, and again against the release repository after publishing, where the parent is compared with staging's copy (ADR-0051 D6). Before publishing, `parent-publishable` refuses a release whose parent version is already in the release repository with other files or bytes, while the release can still be abandoned | every Maven consumer |
+| every module resolves at `0.1.N` through the BOM (or pinned, for the 13 it does not manage), and every panel pack's zip (`webui-pack-<id>:zip`, ADR-0046) through the BOM with no version given, with no SNAPSHOT anywhere in the graph; `module-sets` refuses a BOM that misses a pack or manages anything that is neither a module nor a pack. It resolves into an EMPTY local repository of its own, because `~/.m2`'s copy of the parent would hide one missing from the release, and with an empty user settings file (`-s <settings/>`), because a settings repository (such as the `webui-release` profile the user guide's Installation page recommends) is asked before the POM's. Every webui artifact and the parent POM must then record the check's repository id (`resolved-from … <url> <parent G:A:V>`, which also refuses a parent that Maven Central served; on Maven 3.10, whose record is `<id>-<sha1(url)>`, the id and that URL, #347), and the repository's parent POM must be byte-identical to the one the build used (`check-parent`). It runs against staging, and again against the release repository after publishing, where the parent is compared with staging's copy (ADR-0051 D6). Before publishing, `parent-publishable` refuses a release whose parent version is already in the release repository with other files or bytes, while the release can still be abandoned | every Maven consumer |
 | `webui-plugin-kafka:jar:plugin` declares its SPI version; every `webui-*` jar inside `webui-monolith-app` is `0.1.N` | market, which runs both |
 | `tools/plugin-template/verify.sh --released`, through the `webui-release` profile consumers copy; every `com.soliscode.webui` artifact it resolved must record that profile's repository id in `_remote.repositories` (`release_lib.py resolved-from`), so a `~/.m2/settings.xml` repository or mirror cannot stand in for staging (#292) | an out-of-repo plugin (simulator's shape) |
 | `tools/pack-template/verify.sh --tarballs <staged npm>`: the template installs the staged packages outside the repo, typechecks, passes the pack kit (and the kit's own selftest) and builds through the preset (#276) | an out-of-repo panel pack |

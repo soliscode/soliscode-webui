@@ -46,9 +46,8 @@
     <!-- The shared behavioral contract suite. -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
-      <artifactId>webui-transport-spi</artifactId>
+      <artifactId>webui-transport-tck</artifactId>
       <version>${project.version}</version>
-      <type>test-jar</type>
       <scope>test</scope>
     </dependency>
   </dependencies>

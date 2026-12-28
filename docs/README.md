@@ -23,7 +23,7 @@
 
 These pages describe `main`, the next release.
 
-The Javadoc is not published. Each release's Javadoc jars carry it, and `mvn -B site` builds it from a checkout: each module's into its own `target/site/en/apidocs/`, and all of them together into the root's.
+The Javadoc of the public API will be at [soliscode.github.io/soliscode-webui](https://soliscode.github.io/soliscode-webui/), from the first release after 0.1.3 whose Javadoc is published. Until then, each release's Javadoc jars carry it, and `mvn -B site` builds it from a checkout: each module's into its own `target/site/en/apidocs/`, and those of the public API (`webui-common`, `webui-datasource-spi`, `webui-datasource-tck`) together into the root's.
 
 The pages as they were at a release are in the repository at its tag, `v<version>`. What changed in each release is in [RELEASES.md](../RELEASES.md).
 

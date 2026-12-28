@@ -45,13 +45,13 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0034](adr-0034-value-formatting.md) | Value formatting: ICU patterns, LDML dates, an `intl` escape hatch | Accepted |
 | [ADR-0035](adr-0035-parameterised-subscriptions.md) | Parameterised subscriptions and pull-based data sources (§2's `repoint` claim amended by ADR-0039) | Accepted |
 | [ADR-0036](adr-0036-plugin-threading-and-embedded-libraries.md) | Plugin threading and embedded libraries (amends ADR-0009) | Proposed |
-| [ADR-0037](adr-0037-tck-ships-as-its-own-artifact.md) | The plugin TCK ships as its own artifact (amends ADR-0009) | Accepted |
+| [ADR-0037](adr-0037-tck-ships-as-its-own-artifact.md) | The plugin TCK ships as its own artifact, and since #398 the transport suite too (amends ADR-0009) | Accepted |
 | [ADR-0038](adr-0038-plugin-context-class-loader.md) | The host installs a plugin's own class loader while plugin code runs (amends ADR-0009) | Accepted |
 | [ADR-0039](adr-0039-repoint-is-not-host-driven.md) | `Subscription.repoint` is not host-driven, and the host has nowhere to drive it from (amends ADR-0035) | Accepted |
 | [ADR-0040](adr-0040-search-action-replaces-loaded-rows-find.md) | A Search action replaces the loaded-rows find (amends ADR-0028) | Accepted |
 | [ADR-0041](adr-0041-ui-font-is-a-standard-property.md) | The UI font is a standard property, not a theme token | Accepted |
 | [ADR-0042](adr-0042-column-chooser.md) | The column chooser lists declared columns, and a column may be declared off (amends ADR-0028) | Accepted |
-| [ADR-0043](adr-0043-pinned-releases.md) | Pinned releases (0.1.N) to a local registry, with a tested path to GitLab | Accepted |
+| [ADR-0043](adr-0043-pinned-releases.md) | Pinned releases (0.1.N) to a local registry, with a tested path to GitLab (D10 withdrawn by ADR-0056) | Accepted |
 | [ADR-0044](adr-0044-auth-failures-counted-and-audited-per-window.md) | Auth failures counted per refusal and audited per window, not written per attempt | Accepted |
 | [ADR-0045](adr-0045-panel-packs-and-metadata-only-panels.md) | Panel packs, and every panel usable from metadata alone (amends ADR-0015, ADR-0021, ADR-0028) | Accepted |
 | [ADR-0046](adr-0046-finance-pack-deployed-separately.md) | The finance pack is deployed separately, like any operator pack (amends ADR-0045) | Accepted |
@@ -64,6 +64,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0053](adr-0053-audit-source-address.md) | Audit rows record the socket's source address, as the container's forwarded-header policy resolves it; the policy ships off (amends ADR-0044) | Accepted |
 | [ADR-0054](adr-0054-markdown-rendering.md) | Markdown from data: markdown-it's token stream built into DOM by an allowlist, no HTML sink; the asset-ref rule moves to the leaf `@soliscode/theme/asset-ref`; a declared core mount may load lazily (amends ADR-0026 §6, ADR-0052 D4) | Accepted |
 | [ADR-0055](adr-0055-form-rules-layout-row-editing.md) | Forms: `visibleWhen`/`requiredWhen`/`enabledWhen` on command params, the first two enforced by the server through a Java twin of the action-expression evaluator (`enabledWhen` is presentation); form sections, `onSuccess`, and a form that edits one row (amends forms.md T6, ADR-0019 B5b-2, ADR-0033) | Accepted |
+| [ADR-0056](adr-0056-github-and-parent-1-1-0.md) | webui on GitHub and soliscode-parent 1.1.0: the fast checks in GitHub Actions, the parent's licence gate in place of webui's allowlist, the Javadoc on GitHub Pages, releases stay alphas (amends ADR-0037, ADR-0043, ADR-0047, ADR-0051) | Accepted |
 
 ## Format
 

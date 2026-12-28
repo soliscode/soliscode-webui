@@ -22,8 +22,8 @@ contract, and the SLOs are regression-tested by machines, not by review.
   and server implementations fails CI. Cross-version matrix: current client vs previous-minor
   server and vice versa (Q3, O1).
 - **Transport SPI contract**: one behavioral suite run against in-proc and Kafka
-  (Testcontainers) — ordering per key, snapshot-then-delta consistency, demand signaling,
-  command round-trip.
+  (Testcontainers) — ordering per key, snapshot-then-delta consistency, demand union,
+  notification fan-out (`webui-transport-tck`).
 - **Plugin TCK**: every plugin runs the SPI conformance kit (lifecycle, health transitions,
   listener error containment, capability semantics) plus its own source-specific tests
   (Testcontainers: PostgreSQL for SQL plugin, WireMock for REST, Kafka for consumer plugin).
@@ -36,7 +36,8 @@ contract, and the SLOs are regression-tested by machines, not by review.
 
 ## Browser tests (Playwright)
 
-Run against the example app on the monolith (CI) and two-tier (nightly):
+Run against the example app on the monolith (locally, and before each release: ADR-0056 D5) and
+two-tier (planned, nightly):
 
 - Functional: login, menus, open views, grid interactions (sort/filter/search/edit/expand,
   column drag/resize/groups), charts render and stream, forms validate and submit, notifications
@@ -65,8 +66,9 @@ Run against the example app on the monolith (CI) and two-tier (nightly):
 
 ## Security testing
 
-- Static: dependency audit (OWASP dependency-check / `pnpm audit`) and license allowlist in
-  every pipeline (Q1); secret scanning (gitleaks).
+- Static: the licence gate in every `mvn verify` (Q1); `pnpm audit` in every CI run; the OWASP
+  dependency-check audit of the server before each release (ADR-0056 D5); secret scanning (gitleaks,
+  not built: #397).
 - Dynamic: OWASP ZAP baseline scan against the example app (CSP/headers/cookies), authenticated
   scan Phase 2.
 - Protocol fuzzing: malformed/oversized/out-of-order frames against the gateway (no crash, typed
@@ -79,6 +81,8 @@ Run against the example app on the monolith (CI) and two-tier (nightly):
 - The **simulator plugin** is the universal data source for tests: deterministic seeds,
   configurable rates/cardinalities, scripted scenarios (burst, gap, source-down) — the same
   scenarios drive integration, browser, and load tests.
-- CI tiers: MR (unit + contract + monolith E2E + Playwright Chromium, < 15 min), nightly (full
-  browser matrix, two-tier integration, load model, fuzzing), release (all + soak + cross-version
-  matrix).
+- CI tiers. Built: every push to `main` and pull request (unit + contract + Testcontainers + static
+  checks, ADR-0056 D5), and before a release, locally, `tools/release/gates.list` (all of that but
+  `pnpm audit:client`, which only CI runs; the Playwright Chromium suites on the monolith, and the template gates). Planned: nightly (full browser
+  matrix, two-tier integration, load model, fuzzing), and soak and the cross-version matrix at a
+  release.

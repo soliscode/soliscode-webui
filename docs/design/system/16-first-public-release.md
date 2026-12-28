@@ -1,8 +1,10 @@
 # 16 — First public release
 
-**Issue**: [#270](https://gitlab.com/soliscode/soliscode-webui/-/issues/270) · **Milestone**: M8
+**Issue**: [#270](https://github.com/soliscode/soliscode-webui/issues/270) · **Milestone**: M8
 ([14-implementation-plan.md](14-implementation-plan.md)) · **Panel packs**:
 [ADR-0045](../decisions/adr-0045-panel-packs-and-metadata-only-panels.md)
+
+The release this document plans is an alpha, `0.1.N`: 1.0 is a later decision, the user's (ADR-0056 D7).
 
 ## Decisions taken (2026-10-22)
 
@@ -113,8 +115,8 @@ Established by reconnaissance on 2026-10-22. What exists and what is missing:
 | Item | Today | Needed |
 |---|---|---|
 | License | No LICENSE file anywhere. The root `pom.xml` declares Apache-2.0, `webui-bom` declares none, and no `package.json` has a `license` field. | A LICENSE file (Apache-2.0, as the POM already declares; confirm before release), and the license declared in every published artifact. |
-| Client dependency license check | None: "pnpm-side enforcement … is added when the first runtime dependency lands" (`tools/license-check/README.md`, "Client") | One, since React, antd and ECharts are runtime dependencies of published packages. |
-| Maven Central | Sources and javadoc jars exist (`consumer-artifacts` profile). No signing, no `<url>`/`<developers>`/`<scm>`, no publishing plugin, no verified namespace. | All of those. The `com.soliscode` namespace needs verifying on Central. |
+| Client dependency license check | None: "pnpm-side enforcement … is added when the first runtime dependency lands" (the former `tools/license-check/README.md`) | One, since React, antd and ECharts are runtime dependencies of published packages. |
+| Maven Central | Sources and javadoc jars exist (`consumer-artifacts` profile). The root POM has `<url>` and `<scm>`, and inherits `<developers>` (#398). No signing, no publishing plugin, no verified namespace. | Those three. The `com.soliscode` namespace needs verifying on Central. |
 | npmjs | Nine `@soliscode/*` packages, not private, published only to the local Verdaccio (ADR-0043). No `repository`/`homepage`/`license`. The ADR-0043 registry design assumes a closed scope. | Claim the `@soliscode` org on npmjs; package metadata; revisit ADR-0043's closed-scope assumption for a public registry (a new ADR that amends it). |
 | Release tooling | `tools/release/` publishes to `file://` Maven and Verdaccio only (`release.sh:107`). | A public publishing path, run from the same gates. |
 | Outside-user docs | `README.md` (27 lines); `docs/consuming/README.md` is written against the local registries and lists "no JSON schema for the application definition" as a known gap. | Getting-started guide; application-author guide (plan task 29); the application-definition JSON Schema doc 07 already claims exists; CONTRIBUTING, SECURITY. |
@@ -129,7 +131,7 @@ Open issues proposed as release blockers (to be confirmed). Each stays its own i
 - **#194**: a hung plugin snapshot is unbounded, while the table reports LIVE.
 - **#366**: a COMMAND built on an old metadata model (after a deploy's reconnect) is checked against the new catalog, so a command whose meaning changed can act on the wrong row (ADR-0055 D7).
 - ~~**#200**: the REST plugin takes a decimal's scale straight from remote JSON.~~ Measured: it cannot. A number with an exponent or a fraction reads as a float64; a decimal comes only from an integer too big for a long, built at scale 0, and a response's numbers are bounded at 1000 digits (`RestPlugin.MAX_NUMBER_TEXT`).
-- ~~**#253**: the license allowlist admits a non-OSI BSD variant.~~ Removed: `BSD License`, `The BSD License` and `GNU Lesser General Public License` named no variant (`tools/license-check/README.md`).
+- ~~**#253**: the license allowlist admits a non-OSI BSD variant.~~ Removed: `BSD License`, `The BSD License` and `GNU Lesser General Public License` named no variant. The allowlist itself is gone since: the parent's gate checks SPDX ids (ADR-0056 D4).
 
 The MVP acceptance gate (doc 02 §MVP acceptance gate) and the M8 hardening task (plan task 28) still
 apply as written.

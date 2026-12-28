@@ -3,7 +3,7 @@
 **Status**: Accepted (design gate: 3 rounds, stand-in reviewer); amended by
 [ADR-0053](adr-0053-audit-source-address.md) (`auth.failure.window` gains `sources`, D6) and
 by #389 (`swp.handshake.refused` gains `origin_not_allowed`, D2)
-**Issue**: [#266](https://gitlab.com/soliscode/soliscode-webui/-/issues/266)
+**Issue**: [#266](https://github.com/soliscode/soliscode-webui/issues/266)
 **Amends**: [repository-and-audit.md §Synchronous path](../components/backend/repository-and-audit.md),
 which lists "auth failures" among the events written through `writeSync` **one per event, durable
 before the caller proceeds**. For a failure caused before authentication that rule is withdrawn; see
@@ -45,7 +45,7 @@ In metric tags and audit detail it is rendered lowercase snake_case, like the ex
 | `missing` | `AuthService:177` | null or blank token | anyone |
 | `malformed` | validator | `ParseException`, **or** a `BadJWTException` caused by one: Nimbus wraps a payload that is not JSON (`DefaultJWTProcessor:266-274`), before the signature is checked | anyone |
 | `header_rejected` | validator | any other `BadJOSEException`: plain/`alg:none`, a disallowed algorithm, a disallowed `typ` | anyone |
-| `key_not_found` | validator | the key selector found no key for the token's `kid`, **or** the JWKS refetch that a miss forces was rate-limited (`RateLimitReachedException`) | anyone, by forging a `kid`; an IdP that rotated keys this server has not fetched; a JWKS key whose `use`/`alg` does not match; **and a valid token signed with a key the IdP has only just rotated in**, while forged `kid`s keep Nimbus's refetch budget (2 per 30 s) spent: it waits up to one 30 s window for the refetch that finds the new key. A forged-`kid` flood does **not** refuse tokens under a key already cached: the budget is spent only on fetches, every fetch that succeeds re-caches the JWKS with a fresh 5 min lifetime, so while the IdP answers, the flood keeps the cache fresh and it never expires starved. Measured on the shipped chain with time scaled by 1/150: no valid token was refused over 2.5 cache lifetimes, and on an idle machine a rotated key waited 50–200 ms of a 200 ms window (`OidcTokenValidatorTest` pins the first and bounds the second at five windows). An IdP that publishes a key at least one rate-limit window (30 s) before signing with it never opens the window ([#269](https://gitlab.com/soliscode/soliscode-webui/-/issues/269)) |
+| `key_not_found` | validator | the key selector found no key for the token's `kid`, **or** the JWKS refetch that a miss forces was rate-limited (`RateLimitReachedException`) | anyone, by forging a `kid`; an IdP that rotated keys this server has not fetched; a JWKS key whose `use`/`alg` does not match; **and a valid token signed with a key the IdP has only just rotated in**, while forged `kid`s keep Nimbus's refetch budget (2 per 30 s) spent: it waits up to one 30 s window for the refetch that finds the new key. A forged-`kid` flood does **not** refuse tokens under a key already cached: the budget is spent only on fetches, every fetch that succeeds re-caches the JWKS with a fresh 5 min lifetime, so while the IdP answers, the flood keeps the cache fresh and it never expires starved. Measured on the shipped chain with time scaled by 1/150: no valid token was refused over 2.5 cache lifetimes, and on an idle machine a rotated key waited 50–200 ms of a 200 ms window (`OidcTokenValidatorTest` pins the first and bounds the second at five windows). An IdP that publishes a key at least one rate-limit window (30 s) before signing with it never opens the window ([#269](https://github.com/soliscode/soliscode-webui/issues/269)) |
 | `signature_rejected` | validator | `BadJWSException` (`DefaultJWTProcessor:415`, "Invalid signature") | anyone |
 | `expired` | validator | `ExpiredJWTException` | a holder of a **genuinely signed** token |
 | `claims_rejected` | validator | any other `BadJWTException` from the claims verifier: issuer, audience, required claims | a holder of a **genuinely signed** token |
@@ -209,12 +209,12 @@ before") changes to match.
 - **Source IP.** Doc 09 §Audit says audit events carry "source IP". No event written today does, and
   adding it means the container's remote address, a forwarded-header policy, a new `AuditEvent` column
   and a migration. That is
-  [#268](https://gitlab.com/soliscode/soliscode-webui/-/issues/268), decided in
+  [#268](https://github.com/soliscode/soliscode-webui/issues/268), decided in
   [ADR-0053](adr-0053-audit-source-address.md).
 - **The post-handshake lines listed in #266.** These are the WS_PUT id at DEBUG, `ResumableSession`'s
   `tableRef` at INFO, and a malformed frame after the handshake reaching `onError`'s WARN. They are
   another blast radius, so they go in their own issue:
-  [#267](https://gitlab.com/soliscode/soliscode-webui/-/issues/267).
+  [#267](https://github.com/soliscode/soliscode-webui/issues/267).
 
 ## Consequences
 

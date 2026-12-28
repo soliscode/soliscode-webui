@@ -100,11 +100,11 @@ monolith path < 50 ms p95 at 50k/sec simulator rate (leaves budget for bus + sca
 
 > Tasks 31–32 are M6 additions (2026-06-14) for the panel-linking and hierarchical/user-owned
 > theming features (ADR-0016/0017); task 23 above is expanded accordingly. Numbered past 30 so the
-> original 1–30 ↔ GitLab issue numbering stays stable.
+> original 1–30 ↔ issue numbering stays stable.
 
 ### Dynamic loadability (ADR-0021, added 2026-07-11)
 
-Sequenced smallest-delta first, each its own MR; hot-code slices (35–37) are the Phase-2/3 pull-forward
+Sequenced smallest-delta first, each its own change; hot-code slices (35–37) are the Phase-2/3 pull-forward
 per [doc 02](02-scope-and-phases.md) and are **gated on OQ11** (the provenance/verification contract —
 doc 15); the config-tier slices (33–34) are not. MVP keeps startup-load + rolling restart as the
 fallback these supersede.
@@ -143,15 +143,16 @@ fallback these supersede.
 27. Rolling-upgrade drill: scripted drain/upgrade under load. **AC**: O1 demonstrated; cross-
     version protocol matrix green.
 
-## M8 — Release 1.0
+## M8 — First public release
 
+The first public release is an **alpha**, `0.1.N`; 1.0 is a later decision, the user's (ADR-0056 D7).
 The scope of the first public release (goals, panel catalog, panel packs, publishing, blockers)
-is [16-first-public-release.md](16-first-public-release.md) and ADR-0045; its slices are GitLab
+is [16-first-public-release.md](16-first-public-release.md) and ADR-0045; its slices are the
 issues under #270.
 
 28. Hardening: fuzzing pass, ZAP baseline, dependency/license audit clean, soak run.
 29. Docs: operator guide, plugin-author guide, application-author (metadata) guide.
-30. Release pipeline: images, charts, artifacts, tagged v1.0.0. **AC**: MVP acceptance gate
+30. Release pipeline: images, charts, artifacts, tagged `v0.1.N`. **AC**: MVP acceptance gate
     (doc 02) signed off.
 
 ## Cross-cutting working rules
@@ -163,7 +164,7 @@ issues under #270.
 
 ## Phase 2/3 backlog
 
-Tracked in GitLab issues after v1.0 (doc 02): Monaco editors, more plugins and chart types,
+Tracked in GitHub issues, after the first public release (doc 02): Monaco editors, more plugins and chart types,
 admin UI, ClickHouse audit sink, Electron/OpenFin containers, entitlements, and the ADR-0021
 dynamic-loadability code-tier slices (tasks 34–37: runtime source reconciliation, hot plugin
 lifecycle, `TRANSFORM` operators, client view-plugin loader).

@@ -30,8 +30,8 @@
   </description>
 
   <properties>
-    <!-- The one module in the repo allowed compile-scope JUnit, which is the whole point of it existing:
-         one named, justified place instead of two SPIs that handed it to everybody (#213). -->
+    <!-- With webui-transport-tck, one of the two modules allowed compile-scope JUnit, which is the whole
+         point of them: named, justified places instead of two SPIs that handed it to everybody (#213). -->
     <ban-test-frameworks.skip>true</ban-test-frameworks.skip>
 
     <!-- No jacoco.skip. An earlier draft skipped the gate on the theory that a conformance kit's ratio
@@ -62,7 +62,7 @@
       <version>${project.version}</version>
     </dependency>
 
-    <!-- COMPILE scope, and this module is the only place in the repo where that is correct. The kit's
+    <!-- COMPILE scope, and only here and in webui-transport-tck is that correct. The kit's
          classes reference JUnit in their signatures, and a consumer adding the kit must get a usable API
          AND engine with it — that is the whole reason this module exists. -->
     <dependency>

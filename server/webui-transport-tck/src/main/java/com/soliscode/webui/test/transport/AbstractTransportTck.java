@@ -3,13 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package com.soliscode.webui.transport.contract;
+package com.soliscode.webui.test.transport;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
@@ -53,7 +54,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * concurrency), table-wide Clear, and demand union. Induced-gap / duplicate-suppression are added
  * with the Kafka impl (M4), where loss is possible — in-proc is lossless by construction.
  */
-public abstract class AbstractTransportContractTest {
+public abstract class AbstractTransportTck {
 
     private static final String TABLE = "table.quotes";
     private static final String GROUP = "group.test";
@@ -69,17 +70,31 @@ public abstract class AbstractTransportContractTest {
     private static final long DRAIN_QUIESCENCE_NANOS = 30L * 1_000_000_000L;
     private static final long DRAIN_TOTAL_NANOS = 180L * 1_000_000_000L;
 
+    /** Creates the suite; a subclass supplies the transport through {@link #newTransport()}. */
+    public AbstractTransportTck() {
+        // Each case opens and closes a transport of its own.
+    }
+
+    /**
+     * A fresh transport, sharing no state with any other the suite has opened.
+     *
+     * @return a new transport, which the case that asked for it closes
+     */
     protected abstract Transport newTransport();
 
     private static Upsert upsert(final String key, final long ordinal) {
         return new Upsert(RecordKey.of(key), FieldMap.builder().int64("n", ordinal).build());
     }
 
+    private static long ordinalOf(final FieldMap fields) {
+        return Objects.requireNonNull(fields.getLong("n"), "the delivered delta has lost its field n");
+    }
+
     private record Delivery(int partition, long seq, RecordDelta delta) {
         long ordinal() {
             return switch (delta) {
-                case Upsert u -> u.fields().getLong("n");
-                case Patch p -> p.changed().getLong("n");
+                case Upsert u -> ordinalOf(u.fields());
+                case Patch p -> ordinalOf(p.changed());
                 default -> -1L;
             };
         }
@@ -376,6 +391,8 @@ public abstract class AbstractTransportContractTest {
      * synchronously that no provider is registered and fails fast with {@link IllegalStateException}; a wire
      * transport (Kafka) cannot distinguish "no provider" from "a provider that never answers", so it fails
      * closed with a {@link java.util.concurrent.TimeoutException}. Subclasses override to match.
+     *
+     * @return the expected cause of the failed request
      */
     protected Class<? extends Throwable> noProviderCause() {
         return IllegalStateException.class;

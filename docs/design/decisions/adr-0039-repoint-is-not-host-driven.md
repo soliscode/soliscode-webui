@@ -4,7 +4,7 @@
 **Amends**: [ADR-0035](adr-0035-parameterised-subscriptions.md) §2 — corrects both places it says the
 host drives `repoint`: the interface comment (`:151`) and the prose below it (`:192`). ADR-0035's
 decision stands; only this claim about host behaviour is reversed.
-**Issue**: [#222](https://gitlab.com/soliscode/soliscode-webui/-/issues/222)
+**Issue**: [#222](https://github.com/soliscode/soliscode-webui/issues/222)
 
 ## Context
 

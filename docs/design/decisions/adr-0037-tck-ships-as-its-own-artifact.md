@@ -1,10 +1,11 @@
 # ADR-0037: the plugin TCK ships as its own artifact
 
 **Status**: Accepted. **Amended 2026-11-17** (#355): the package becomes `com.soliscode.webui.test.datasource`
-(see the amendment).
+(see the amendment). **Amended 2026-12-28** (#398): the transport suite gets the same treatment, as
+`webui-transport-tck`.
 **Amends**: [ADR-0009](adr-0009-unified-datasource-plugin-spi.md) — strikes "a plugin TCK ships inside
 `webui-datasource-spi`" from its decision list
-**Issue**: [#214](https://gitlab.com/soliscode/soliscode-webui/-/issues/214)
+**Issue**: [#214](https://github.com/soliscode/soliscode-webui/issues/214)
 
 ## Context
 
@@ -37,6 +38,7 @@ carries no test framework. The trade-off #213 had to document simply stops exist
 Three consequences are part of the decision, not side effects:
 
 - **`webui-datasource-tck` is the one module exempt from `ban-test-frameworks-outside-test-scope`**
+  (two since #398: see the last amendment)
   (`ban-test-frameworks.skip`, default false). Having exactly one named, justified place that carries a
   test framework is what lets the rule be absolute everywhere else. Before this there were two, and they
   handed it to everybody.
@@ -155,3 +157,22 @@ soliscode-simulator#135 with the action SPI change (ADR-0029's last amendment).
 
 **Rejected: a name under `…datasource.spi`.** The gate's test-package shape is fixed by the parent, and
 `com.soliscode.webui.datasource.spi.test.tck` is not a test package (its second part is `datasource`).
+
+## Amendment (2026-12-28, #398): the transport suite ships as `webui-transport-tck`
+
+"Give `webui-transport-spi` the same treatment now" was declined (#216) because nothing was bought by a second
+artifact. None of its three conditions to revisit has come true; a fourth reason has.
+`scripts/publish-javadoc.sh` (ADR-0056 D6) builds the site with `package site`, and the aggregate Javadoc there
+resolves every module's test dependencies from the repositories. The transports' dependency on
+`webui-transport-spi:jar:tests` is in none of them, so the build fails, whether or not the transport modules are left out of the
+site (measured on parent 1.1.0). With no test-jar in the reactor it succeeds.
+
+- `webui-transport-tck` holds the suite in `src/main`, as `com.soliscode.webui.test.transport.AbstractTransportTck`
+  (it was `com.soliscode.webui.transport.contract.AbstractTransportContractTest`), with `junit-jupiter` at
+  compile scope. `webui-transport-spi` publishes no test-jar.
+- **Two modules are now exempt** from `ban-test-frameworks-outside-test-scope`, and from the suppression that
+  lets main code call `Thread.sleep`. Both are test kits, each named.
+- The kit tests itself against a small `ReferenceTransport` in its own test tree, since `webui-transport-inproc`
+  depends on the kit. `TransportTckDetectsFaultsTest` breaks that transport six ways and checks that the kit
+  fails each.
+- The BOM manages it. It has no user outside the reactor today, so the change breaks nobody known.

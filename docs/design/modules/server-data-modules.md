@@ -12,9 +12,17 @@ Transport, plugin SPI, view engine, metadata, repository, audit, plugin host. La
   `Producer`, `SnapshotClient`/`Server`, `CommandChannel` with correlation, `DemandSignal`).
 - **Public API vs internal**: all interfaces + value types are API; no implementation code.
 - **Dependencies**: `webui-common` only (SPI rule).
-- **Testing**: ships the **behavioral contract suite** (test-jar): per-key ordering,
-  snapshot-then-delta consistency, demand signaling, command round-trip — run by every
-  implementation (doc 13).
+- **Testing**: its own unit tests; the behavioral contract suite is `webui-transport-tck`.
+
+### webui-transport-tck
+
+- **Purpose**: the **behavioral contract suite** every transport runs (doc 13): per-key ordering, table-wide
+  clear, snapshot-then-delta consistency, demand union, notification fan-out. An ordinary jar since #398 (it was
+  `webui-transport-spi`'s test-jar; ADR-0037's amendment).
+- **Key packages**: `com.soliscode.webui.test.transport` (`AbstractTransportTck`).
+- **Dependencies**: `webui-transport-spi`, `webui-common`, and `junit-jupiter` at COMPILE scope. Add it at
+  **test** scope.
+- **Testing**: a `ReferenceTransport` that passes it, and six broken ones that it must fail.
 
 ### webui-transport-inproc
 
@@ -70,8 +78,8 @@ Transport, plugin SPI, view engine, metadata, repository, audit, plugin host. La
   `AbstractActionPluginTck`, and the listener/callback doubles they drive. It was
   `com.soliscode.webui.datasource.spi.tck` until #355, which moved it into a test package for soliscode-parent
   0.1.9's architecture gate (ADR-0037's amendment).
-- **Dependencies**: `webui-datasource-spi`, `webui-common`, and **`junit-jupiter` at COMPILE scope** — the
-  one module in the repo allowed that, and the reason the `ban-test-frameworks-outside-test-scope`
+- **Dependencies**: `webui-datasource-spi`, `webui-common`, and **`junit-jupiter` at COMPILE scope** —
+  allowed only here and in `webui-transport-tck`, and the reason the `ban-test-frameworks-outside-test-scope`
   enforcer rule can stay absolute everywhere else. Add it at **test** scope; a plain jar defaults to
   compile, and in-repo the enforcer fails the build if you forget.
 - **Testing**: four self-tests against conformant reference plugins — `FakeSubscribePlugin`,
@@ -120,7 +128,7 @@ Transport, plugin SPI, view engine, metadata, repository, audit, plugin host. La
   `MetadataRepository`; owner-scoped access by subject id).
 - **Public API vs internal**: interfaces + value types only.
 - **Dependencies**: `webui-common` only (SPI rule).
-- **Testing**: ships the repository contract suite (test-jar) that implementations run.
+- **Testing**: the contract tests (`Abstract*Contract`) are in `webui-repository-sql`'s test tree.
 
 ### webui-repository-sql
 

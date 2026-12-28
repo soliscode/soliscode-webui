@@ -41,7 +41,7 @@ Manager or Notification Service; they live where their state lives).
 | Data-Source Plugin SPI | `webui-datasource-spi` |
 | Data-Source Plugin TCK | `webui-datasource-tck` (ADR-0037) |
 | Plugin Host | `webui-plugin-host` (adapter role; bundled plugins under `server/plugins/`) |
-| Transport SPI | `webui-transport-spi`, impls `webui-transport-kafka`, `webui-transport-inproc` |
+| Transport SPI | `webui-transport-spi`, contract suite `webui-transport-tck` (ADR-0037), impls `webui-transport-kafka`, `webui-transport-inproc` |
 | Metadata Service | `webui-metadata` |
 | Repositories | `webui-repository-spi`, `webui-repository-sql` |
 | Audit | `webui-audit` |

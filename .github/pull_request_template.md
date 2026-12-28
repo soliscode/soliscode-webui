@@ -8,11 +8,11 @@ Closes #<!-- issue number -->
 
 - [ ] Acceptance criteria on the linked issue are satisfied
 - [ ] Outside contributors: your signature row for the
-      [CLA](https://gitlab.com/soliscode/soliscode-webui/-/blob/main/CLA.md) is in
+      [CLA](https://github.com/soliscode/soliscode-webui/blob/main/CLA.md) is in
       `CLA-SIGNATURES.md`
-      ([CONTRIBUTING.md](https://gitlab.com/soliscode/soliscode-webui/-/blob/main/CONTRIBUTING.md#legal))
+      ([CONTRIBUTING.md](https://github.com/soliscode/soliscode-webui/blob/main/CONTRIBUTING.md#legal))
 - [ ] Tests/measurements land with the change (doc 14 working rule)
-- [ ] `mvn verify` and `pnpm build && pnpm test && pnpm lint && pnpm typecheck` green
+- [ ] The CI checks are green, and so are the local gates the change needs (`tools/release/gates.list`)
 - [ ] **Review** (`soliscode:codex-review`): the `soliscode:code-reviewer` stand-in until it
       approves, then **Codex** once on that head; both reviewers' findings are **posted on the
       linked issue**; valid findings addressed, invalid ones triaged below

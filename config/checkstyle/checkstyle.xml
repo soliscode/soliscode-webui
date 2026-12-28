@@ -59,7 +59,8 @@
         <property name="message" value="Thread.sleep is not allowed in test classes."/>
     </module>
 
-    <!-- Suppress NoThreadSleepInTests for main (non-test) source files — EXCEPT the plugin TCK.
+    <!-- Suppress NoThreadSleepInTests for main (non-test) source files — EXCEPT the two TCKs
+         (webui-datasource-tck, and webui-transport-tck since #398).
 
          The kit lived in src/test until #214 moved it to webui-datasource-tck/src/main, where a blanket
          main-source suppression would have quietly stopped covering it. It is a test kit whichever
@@ -76,11 +77,11 @@
          while adding this very comment, which is the point: every near-miss here looks exactly like a
          working guard, so change it only with the canary below.
 
-         Verify by mutation, both ways: a `Thread.sleep` planted in webui-datasource-tck/src/main must
+         Verify by mutation, both ways: a `Thread.sleep` planted in either TCK's src/main must
          FAIL checkstyle, and one planted in any other src/main must still be suppressed. -->
     <module name="SuppressionSingleFilter">
         <property name="id" value="NoThreadSleepInTests"/>
-        <property name="files" value="^(?!.*[\\/]webui-datasource-tck[\\/]).*[\\/]src[\\/]main[\\/]"/>
+        <property name="files" value="^(?!.*[\\/]webui-(?:datasource|transport)-tck[\\/]).*[\\/]src[\\/]main[\\/]"/>
     </module>
 
     <!-- Suppress NoSpringAnnotationsOutsideApp for the Spring Boot assemblies (the only

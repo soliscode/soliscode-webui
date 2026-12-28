@@ -239,3 +239,18 @@ The switch MR removes the prep executions the parent supersedes.
   with `ci_quota_exceeded`; it was run in the jobs' image (`maven:3.9-eclipse-temurin-25`), and its 0.1.9
   architecture build (#354) was run locally only.
 - Java code that imports the generated protobuf classes changes its imports (D4).
+
+## Amendment 2026-12-28: parent 1.1.0, from Maven Central (ADR-0056, #398)
+
+- **D1:** the parent is `com.soliscode:soliscode-parent:1.1.0`, which Maven downloads from Maven Central.
+- **D2:** `webui-license-allowlist` and `tools/license-check/` are deleted: since 0.1.19 the parent refuses
+  strong copyleft in the shipped scopes itself. "Drop webui's stricter licence list", rejected above, was
+  rejected because it would let a strong-copyleft dependency ship; it no longer does.
+- **D2:** Failsafe is no longer webui's. The parent runs the `*IT` classes, and webui only turns
+  `failIfNoTests` back on in the modules that have them.
+- **D3:** webui also manages SLF4J and the Prometheus client, ahead of Spring Boot's BOM, and replaces
+  `commons-logging` with `jcl-over-slf4j` (ADR-0056 D3).
+- **D6 stays:** a release still carries the parent POM, so its repository is complete by itself and
+  `check-parent` still compares the bytes. It is no longer the only place a consumer could get the parent.
+- **Consequences:** `tools/ci/install-soliscode-parent.sh` and the GitLab jobs that ran it are deleted. CI is
+  GitHub Actions, and resolves the parent like any other dependency.

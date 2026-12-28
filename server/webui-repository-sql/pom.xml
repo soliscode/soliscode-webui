@@ -56,6 +56,19 @@
     <dependency>
       <groupId>org.springframework</groupId>
       <artifactId>spring-jdbc</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>commons-logging</groupId>
+          <artifactId>commons-logging</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <!-- Spring logs through the Commons Logging API. The parent's enforcer bans commons-logging (Rule 7), so each
+         Spring dependency here excludes it and this bridge supplies the API on SLF4J (ADR-0056 D3). A new Spring
+         dependency needs the same exclusion; the enforcer names it if it is missing. -->
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>jcl-over-slf4j</artifactId>
     </dependency>
 
     <dependency>

@@ -125,16 +125,34 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-web</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>commons-logging</groupId>
+          <artifactId>commons-logging</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-websocket</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>commons-logging</groupId>
+          <artifactId>commons-logging</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <!-- Audit persistence: DataSource auto-config + Flyway (assembly-only). The audit_event schema
          migrates at startup; H2 in dev (runtime), PostgreSQL in prod (runtime). -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-jdbc</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>commons-logging</groupId>
+          <artifactId>commons-logging</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <!-- Spring Boot 4 split auto-config into per-tech modules; this one registers
          FlywayAutoConfiguration so the audit_event schema migrates at startup (flyway-core alone,
@@ -142,6 +160,12 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-flyway</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>commons-logging</groupId>
+          <artifactId>commons-logging</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <dependency>
       <groupId>com.h2database</groupId>
@@ -158,6 +182,19 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>commons-logging</groupId>
+          <artifactId>commons-logging</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <!-- Spring logs through the Commons Logging API. The parent's enforcer bans commons-logging (Rule 7), so each
+         Spring dependency here excludes it and this bridge supplies the API on SLF4J (ADR-0056 D3). A new Spring
+         dependency needs the same exclusion; the enforcer names it if it is missing. -->
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>jcl-over-slf4j</artifactId>
     </dependency>
     <dependency>
       <groupId>io.micrometer</groupId>
@@ -187,6 +224,12 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>commons-logging</groupId>
+          <artifactId>commons-logging</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
@@ -246,6 +289,16 @@
                gets one (this module does not inherit that parent). -->
           <classesDirectory>${project.build.outputDirectory}</classesDirectory>
         </configuration>
+        <executions>
+          <!-- The parent's execution; it sets failIfNoTests to false, so a module that HAS integration tests
+               turns it back on: none executed is a failure here, not a pass (#215). -->
+          <execution>
+            <id>soliscode-integration-test</id>
+            <configuration>
+              <failIfNoTests>${failIfNoTests}</failIfNoTests>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>

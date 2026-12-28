@@ -57,7 +57,7 @@ Numbered for reference from other documents (A1, A2, …).
 
 1. **A1 — Naming.** Working product name "SolisCode WebUI". Maven groupId `com.soliscode.webui`,
    Java packages `com.soliscode.webui.*`, npm scope `@soliscode/*`. Repository
-   `gitlab.com/soliscode/soliscode-webui`.
+   `github.com/soliscode/soliscode-webui`.
 2. **A2 — License.** The framework itself is licensed Apache-2.0. All dependencies must carry
    OSI-approved licenses; copyleft (GPL/AGPL) dependencies are excluded from shipped artifacts but
    permitted in test/dev tooling that is not redistributed.
@@ -82,8 +82,8 @@ Numbered for reference from other documents (A1, A2, …).
     vertical slices for one person driving AI-assisted implementation, with heavy test automation
     substituting for review capacity. No calendar commitments; ordering and acceptance criteria
     only.
-11. **A11 — GitLab.** Source control and issue tracking move to GitLab
-    (`git@gitlab.com:soliscode/soliscode-webui.git`) once this design is accepted; CI is GitLab CI.
+11. **A11 — GitHub.** Source control and issue tracking are on GitHub
+    (`git@github.com:soliscode/soliscode-webui.git`); CI is GitHub Actions (ADR-0056).
 12. **A12 — Time.** All servers run NTP-disciplined clocks; freshness SLOs are measured with
     one-way timestamps assuming ≤ 5 ms clock skew within a deployment, plus round-trip-based
     measurement from the client where skew cannot be assumed.

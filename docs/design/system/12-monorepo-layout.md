@@ -1,9 +1,9 @@
 # 12 — Monorepo and Module Layout
 
-One repository (`gitlab.com/soliscode/soliscode-webui`) containing protocol, server, client,
+One repository (`github.com/soliscode/soliscode-webui`) containing protocol, server, client,
 examples, deployment, and docs. Java builds with Maven (multi-module); TypeScript builds with
 pnpm workspaces + Vite + Turborepo task caching. The two build systems meet at the protocol
-codegen and at CI (GitLab CI; A11).
+codegen and at CI (GitHub Actions; A11).
 
 ## Tree
 
@@ -13,7 +13,7 @@ soliscode-webui/
 ├── pnpm-workspace.yaml
 ├── turbo.json
 ├── buf.yaml / buf.gen.yaml          # protocol codegen (Java + TS)
-├── .gitlab-ci.yml
+├── .github/workflows/               # CI (ci.yml) and the Javadoc site (pages.yml)
 ├── docs/
 │   └── design/                      # this documentation tree
 ├── protocol/
@@ -23,6 +23,7 @@ soliscode-webui/
 │   ├── webui-common/                # record model, ids, errors, util
 │   ├── webui-protocol/              # generated Java + codec + framing
 │   ├── webui-transport-spi/         # bus abstraction
+│   ├── webui-transport-tck/         # transport contract suite (ADR-0037)
 │   ├── webui-transport-inproc/
 │   ├── webui-transport-kafka/
 │   ├── webui-datasource-spi/        # plugin SPI
@@ -72,8 +73,7 @@ soliscode-webui/
 │       ├── web/                     # thin app entry using app-shell
 │       └── server/                  # simulator configs, demo plugin extensions
 ├── tools/
-│   ├── loadgen/                     # headless SWP client load generator (Java)
-│   └── license-check/               # OSI allowlist enforcement
+│   └── loadgen/                     # headless SWP client load generator (Java)
 └── deploy/
     ├── compose/  ├── k8s/  ├── systemd/
     └── observability/               # dashboards, alert rules
@@ -87,17 +87,18 @@ soliscode-webui/
   (`soliscode/checkstyle.xml`, main and test code), ErrorProne + NullAway on main code (modules
   with an empty `.errorprone`, which is every module with main code), Javadoc (doclint `all`,
   every module), JaCoCo line coverage at each module's `jacoco.minimum.coverage`, the enforcer
-  (convergence, duplicate classes, no `system` scope) and a licence check over every scope. Its
+  (convergence, upper bounds, banned artifacts, duplicate classes, no `system` scope), the `*IT`
+  integration tests, and two licence checks: OSI-approved in every scope, and no strong copyleft in
+  the shipped ones (`soliscode-license-shipped`), which is webui's licence policy (ADR-0056 D4). Its
   gate guard (`soliscode-guard*`) fails `validate` if a child changes a gate.
 - What `webui-parent` adds, in executions whose ids don't start with `soliscode-`:
   `webui-checkstyle` (`config/checkstyle/checkstyle.xml`), `webui-branch-coverage` (branch ≥
   `jacoco.branch.min`: 0.90 in protocol, conflation, expr and view-engine), ErrorProne on test
   code (`default-testCompile`), `webui-enforcer` (`requireSameVersions` on Testcontainers,
-  `banDuplicatePomDependencyVersions`), `ban-native-deps`, `ban-test-frameworks-outside-test-scope`,
-  and `webui-license-allowlist` (the `license-check` profile: `tools/license-check/allowlist.txt`,
-  stricter than the parent's OSI list). It keeps its own `dependencyManagement` (the
-  `testcontainers-bom` import before Spring Boot 4's BOM, #144), Surefire's `failIfNoTests`, and
-  Failsafe and shade. `webui-bom` and `tools/plugin-template` have no parent.
+  `banDuplicatePomDependencyVersions`), `ban-native-deps` and `ban-test-frameworks-outside-test-scope`.
+  It keeps its own `dependencyManagement` (the
+  `testcontainers-bom`, `slf4j-bom` and `prometheus-metrics-bom` imports before Spring Boot 4's BOM, #144 and ADR-0056 D3),
+  `failIfNoTests` for Surefire and for the modules with integration tests, and shade. `webui-bom` and `tools/plugin-template` have no parent.
 - Module dependency rule (enforced by ArchUnit + Maven): `*-spi` modules depend only on
   `webui-common`; assemblies (`*-app`) are the only modules that depend on Spring Boot
   starters — library modules use plain Spring/`jakarta` APIs so they stay framework-light.
@@ -106,8 +107,8 @@ soliscode-webui/
   respectively, both invoked from CI before compile; generated code is not committed.
 - Plugins build as shaded plugin jars with a manifest declaring SPI version; the plugin TCK
   (**`webui-datasource-tck`**, its own artifact since ADR-0037) is a reusable test kit every plugin
-  module runs, added at test scope. It carries JUnit at compile scope so the kit brings its own engine —
-  the one module in the repo allowed to do that, and the reason the `*-spi` rule below can stay absolute.
+  module runs, added at test scope. It carries JUnit at compile scope so the kit brings its own engine,
+  which only it and `webui-transport-tck` (the transports' kit) may do, and is the reason the `*-spi` rule below can stay absolute.
 
 ## Client build
 
@@ -122,26 +123,35 @@ soliscode-webui/
   `frontend-maven-plugin` so `mvn verify` can build everything for release; day-to-day dev uses
   the native toolchains directly.
 
-## CI pipeline (GitLab)
+## CI pipeline (GitHub Actions)
 
-Stages: `codegen` (buf) → `build` (maven verify | turbo build+test, parallel) → `integration`
-(Testcontainers: Kafka, PostgreSQL, Keycloak; monolith E2E; Playwright browser suite) →
-`quality` (license check, coverage gates Q2, dependency audit) → `perf` (nightly/main: load-model
-run against staging compose, SLO assertions) → `package` (images, charts) → `publish`.
+`.github/workflows/ci.yml` (ADR-0056 D5) runs the fast checks on a push to `main`, on a pull request, on a
+push of a task branch (`T-*`), and by hand:
 
-Merge requests must pass build+integration+quality; perf runs nightly and on release branches
-(doc 13).
+| Job | Runs |
+|---|---|
+| `codegen` | `buf lint`, `buf generate`; hands the generated Java to `server`, and the TypeScript to `client` as Turbo's cache |
+| `server` | `mvn verify -Dbuf.generate.skip=true`: every server gate (ADR-0051), the licence gate and the Testcontainers tests (Kafka, PostgreSQL) included. The hosted runner has Docker |
+| `client` | build, typecheck, lint and its selftest, format, architecture, tests with coverage |
+| `client-quality` | knip, `pnpm audit:client` |
+| `sast` | Semgrep: the rules' own tests, the selftest, the scan |
 
-The Maven jobs can start from an empty `maven.repo.local` (a cache miss, or `integration:monolith`,
-which caches none), and the server's parent, `com.soliscode:soliscode-parent` (ADR-0051), is released
-locally only until 1.0.0. So each one first runs `tools/ci/install-soliscode-parent.sh`, which builds
-the parent release the root POM names, with its `soliscode-build-tools` jar and, from 0.1.9, its
-`soliscode-architecture` jar (#354), from soliscode-parent's repository (#332).
+`.github/workflows/pages.yml` publishes stored Javadoc and is meant to be started only by `scripts/publish-javadoc.sh`
+(ADR-0056 D6).
+
+Not in CI, and run locally: every other gate in `tools/release/gates.list`, which a release requires (the
+e2e suites, the template gates, the CSP and client-version tests, the self-tests), and the dependency CVE
+audit (`mvn -P dependency-audit verify`, with `NVD_API_KEY`), which the `release` skill runs. Not built yet: the performance run with SLO assertions (doc 13; plan task 26), and the
+images and charts (plan task 30).
+
+The server's parent is on Maven Central, so a job that starts with an empty local repository needs no step of
+its own for it.
 
 ## Versioning and releases
 
 - Single release version for the repo (server + client + protocol artifacts), semantic
   versioning. The **protocol version** and **metadata schema version** evolve independently and
   more slowly; compatibility rules in ADR-0015.
-- Release branches `release/x.y`; tags `vX.Y.Z` trigger the publish pipeline (images +
-  Maven/npm artifacts to the GitLab registry).
+- Every release is an alpha, `0.1.N`, tagged `v0.1.N`, until the user decides on 1.0 (ADR-0056 D7).
+  `tools/release/release.sh` makes it on the maintainer's machine and publishes it to local
+  registries (ADR-0043, ADR-0047). Maven Central and npmjs are #284 and #285.

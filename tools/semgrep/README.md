@@ -157,7 +157,7 @@ nothing, silently.
 - Semgrep OSS engine: **LGPL-2.1**. CI pins `semgrep/semgrep:1.173.0`; bump it deliberately, the way
   `buf.gen.yaml` plugin versions are pinned (doc 12).
 - Rules in `rules/` are ours, under the repo's licence — no third-party rule text is vendored, so
-  there is nothing here for `tools/license-check` to arbitrate.
+  there is no third-party licence here to check.
 - The registry packs are fetched at scan time and cached under `~/.semgrep`. **First run needs
   network**, like `pnpm audit`. The registry also serves Semgrep Pro rules, which the OSS engine
   skips — the counts above are the OSS-available subset.

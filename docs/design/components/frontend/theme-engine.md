@@ -160,7 +160,7 @@ space (**OKLCH**) with contrast-aware step spacing. **Implemented in-house** (`o
 OKLCH↔sRGB converter with chroma-reduction gamut mapping) rather than via `culori`/`chroma.js` —
 those were named only as example libraries (M6.31): the decision is "generate concrete values at
 author/save time", which the in-house converter satisfies while avoiding a new npm dependency (the
-pnpm `minimumReleaseAge` supply-chain gate + a license-check entry). Generation runs at **author/save
+pnpm `minimumReleaseAge` supply-chain gate + a licence review). Generation runs at **author/save
 time** in the editor and at build time for built-ins, emitting concrete values — so there is **no
 runtime `oklch()` dependency** and built-in themes may hand-tune any generated step. The categorical
 data-viz palette (`--sc-ref-series-*`) is curated, not generated.

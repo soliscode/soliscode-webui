@@ -17,5 +17,5 @@ The copyright holder's commit emails. The holder signs nothing.
 
 One row per contributor, added in a commit of its own whose message says `I have read and agree to the SolisCode Individual CLA, version 1.0.` A signature received by email is marked `by email` in the last column.
 
-| Name | Email | GitLab username | CLA version | Date | Merge request |
-|------|-------|-----------------|-------------|------|---------------|
+| Name | Email | GitHub username | CLA version | Date | Pull request |
+|------|-------|-----------------|-------------|------|--------------|

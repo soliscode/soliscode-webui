@@ -2300,7 +2300,7 @@ to re-read.
    declared types is refused, and a `literal` must be of the target param's type and is coerced to
    its carrier at compile time, not at runtime — the carrier is what a scope compares on, and it is
    decided by the TARGET's declared type, which is only visible once the pipeline is compiled. That
-   last one surfaced [#186](https://gitlab.com/soliscode/soliscode-webui/-/issues/186): a `decimal`
+   last one surfaced [#186](https://github.com/soliscode/soliscode-webui/issues/186): a `decimal`
    scope is compared with `BigDecimal.equals`, which is scale-sensitive, so `1.50` and `1.5` are two
    scopes and neither matches a row carrying the other. Pre-existing, fail-closed, and not 5a's to
    fix. 5a refuses the literal kinds that walk into it: a `decimal` literal takes ONLY the string
@@ -2646,7 +2646,7 @@ to re-read.
    subscription permanently deaf, because a stamped generation is never re-stamped and every
    activation moves the counter. The same misreading is already live in `SUBSCRIBE_UPDATE`, where it
    terminally drops a scoped subscription after any republish — filed as
-   [#191](https://gitlab.com/soliscode/soliscode-webui/-/issues/191) and fixed there, not here. **A
+   [#191](https://github.com/soliscode/soliscode-webui/issues/191) and fixed there, not here. **A
    counter that moved is not a contract that changed**; where a fence is owed, the contract
    comparison already sends one.
 
@@ -2713,7 +2713,7 @@ to re-read.
    a source that gains or loses `params` leaves the UI server composing scopes from declarations the
    adapter no longer uses — which mis-keys demand and the cross-boundary refusal as well, not only
    this signal. The re-assert re-reads a contract that is itself stale, so it does not help. Tracked
-   as [#190](https://gitlab.com/soliscode/soliscode-webui/-/issues/190).
+   as [#190](https://github.com/soliscode/soliscode-webui/issues/190).
 
    Unchanged in BEHAVIOUR, re-pointed in code: 4c's five delivery rules — the greeting, the resume
    re-assert, read-at-send-time, the per-sub suppression and never-retained-for-replay — apply to a
@@ -2725,7 +2725,7 @@ to re-read.
    unconditional for one pass.)
 
 6. **Distributed scoped demand — DEFERRED, and the deferral is made safe rather than quiet.**
-   Filed as [#205](https://gitlab.com/soliscode/soliscode-webui/-/issues/205). What ships in its place
+   Filed as [#205](https://github.com/soliscode/soliscode-webui/issues/205). What ships in its place
    is one refusal, described at the end.
 
    **Why it is deferred, and it is not the size.** Parameterised subscriptions target sources that do
@@ -2946,7 +2946,7 @@ to re-read.
    goes in now, with `authorizer.canSubscribe` already in hand at the call site, and the alternative is
    "an input table".
 
-   No bundled app declares a virtual table over a scoped source ([#189](https://gitlab.com/soliscode/soliscode-webui/-/issues/189)),
+   No bundled app declares a virtual table over a scoped source ([#189](https://github.com/soliscode/soliscode-webui/issues/189)),
    so this half is pinned at three altitudes rather than left to one: the translation in
    `VirtualScopeContractTest`, the host ask in the plugin-host module, and — the branch this slice
    actually writes — in `SwpScopedSubscriptionTest`, the existing session-level harness, which is where
@@ -3128,7 +3128,7 @@ to re-read.
      (slice 7's own reason for confining on *every* read), a reconfigured root, a directory removed —
      each reverts to today's spinner. Containment is unaffected; the message is what is missing, and
      only for a scope that was legitimate when it was opened.
-     [#201](https://gitlab.com/soliscode/soliscode-webui/-/issues/201) closes on this slice, whose
+     [#201](https://github.com/soliscode/soliscode-webui/issues/201) closes on this slice, whose
      subject is the subscribe-time message; this residual is recorded here rather than left implied.
    - **An old client**, which cannot be rejected for a param it never sent — unchanged by this slice.
 

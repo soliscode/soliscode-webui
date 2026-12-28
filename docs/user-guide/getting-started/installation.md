@@ -5,7 +5,7 @@ SolisCode WebUI has two ends, and you install both:
 - **the server end**, Maven artifacts under the group `com.soliscode.webui`: the UI server (`webui-monolith-app`), the data-source interface your plugins implement (`webui-datasource-spi`), its test kit (`webui-datasource-tck`), the plugins that come with it, the panel packs, and a BOM;
 - **the browser end**, the `@soliscode/*` npm packages and the browser shell, which you build from the release's source.
 
-Every Maven artifact and every `@soliscode/*` package of a release has the same version, `0.1.N`. [RELEASES.md](../../../RELEASES.md) lists the releases, newest first, and each is tagged `v0.1.N` on the commit its gates passed on. A release never changes once it is published. These pages use the newest release, 0.1.3. (Its entry is missing from `RELEASES.md` for now, #385; the tag's annotation, `git tag -n99 v0.1.3`, carries its notes.)
+Every release is an alpha: SolisCode WebUI is before 1.0, and a release may change what an earlier one offered. Every Maven artifact and every `@soliscode/*` package of a release has the same version, `0.1.N`. [RELEASES.md](../../../RELEASES.md) lists the releases, newest first, and each is tagged `v0.1.N` on the commit its gates passed on. A release never changes once it is published. These pages use the newest release, 0.1.3. (Its entry is missing from `RELEASES.md` for now, #385; the tag's annotation, `git tag -n99 v0.1.3`, carries its notes.)
 
 ## Requirements
 
@@ -21,14 +21,14 @@ Every Maven artifact and every `@soliscode/*` package of a release has the same 
 
 ## Where the releases are
 
-Before 1.0.0, no release is on Maven Central or npmjs (#284, #285). Releases are published to two registries on the maintainer's machine:
+No release is on Maven Central or npmjs yet (#284, #285). Releases are published to two registries on the maintainer's machine:
 
 - a Maven repository at `~/.soliscode/maven-repo`;
 - a Verdaccio npm registry on `http://127.0.0.1:4873/`, which `tools/release/registry.sh start` starts.
 
 Both serve only the machine they run on: on yours, `~/.soliscode/maven-repo` is your own home directory and `127.0.0.1` is your own machine. So to install a release you need a copy of the Maven repository at that path and an npm registry holding the `@soliscode/*` packages, on that machine or one you can reach (change the two addresses below to it). Without them, [build from source](#from-source) instead: that path needs neither release registry, and First steps says what changes on it.
 
-When the registries move to GitLab, only the two addresses below change. Your POM and your `package.json` name a version, never a location.
+When releases move to public registries, only the two addresses below change. Your POM and your `package.json` name a version, never a location.
 
 ## Install
 
@@ -36,7 +36,7 @@ When the registries move to GitLab, only the two addresses below change. Your PO
 
 Every released webui POM names a parent POM, `com.soliscode:soliscode-parent`, at the version the release was built with: the `<parent>` of `webui-parent-0.1.N.pom` ([ADR-0051](../../design/decisions/adr-0051-server-build-on-soliscode-parent.md) D6). 0.1.3 was built with 0.1.9. The release repository carries that parent POM beside the webui artifacts, so a build that resolves from the release repository gets it with no step of its own. If you mirror or proxy the release repository, carry the parent too, or no module resolves. (The `junit-bom` the parent imports comes from Maven Central.)
 
-You install the parent yourself only to build webui from a checkout: see [From source](#from-source).
+From 1.1.0 on, the parent is on Maven Central too, so a release built with it needs nothing here.
 
 ### 2. The Maven repository
 
@@ -94,7 +94,7 @@ Import the BOM, and add the modules you use:
 </dependencies>
 ```
 
-**Do not inherit `webui-parent`**: import the BOM instead. The BOM manages 13 of the server's modules: `webui-common`, `-protocol`, `-transport-spi`, `-transport-inproc`, `-datasource-spi`, `-datasource-tck`, `-datasource-simulator`, `-view-engine`, `-conflation`, `-observability`, `-repository-spi`, `-repository-sql` and `-audit`, and every panel pack. Give any other module, such as `webui-plugin-host`, `webui-metadata`, `webui-expr` or `webui-command`, the version `${webui.version}` yourself.
+**Do not inherit `webui-parent`**: import the BOM instead. The BOM manages 13 of the server's modules: `webui-common`, `-protocol`, `-transport-spi`, `-transport-inproc`, `-datasource-spi`, `-datasource-tck`, `-datasource-simulator`, `-view-engine`, `-conflation`, `-observability`, `-repository-spi`, `-repository-sql` and `-audit`, and every panel pack. From the release after 0.1.3 it also manages `-transport-tck`. Give any other module, such as `webui-plugin-host`, `webui-metadata`, `webui-expr` or `webui-command`, the version `${webui.version}` yourself.
 
 The modules you are most likely to use:
 
@@ -130,14 +130,14 @@ The packages you are most likely to use are `@soliscode/panel-sdk`, for writing 
 The browser shell is not a release artifact. Its gateway address and its sign-in (OIDC) settings are fixed when it is built, so you build it with your own. Build it from the release's source, not from whatever a checkout has on it:
 
 ```sh
-git clone https://gitlab.com/soliscode/soliscode-webui.git webui-src
+git clone https://github.com/soliscode/soliscode-webui.git webui-src
 cd webui-src
 git checkout v0.1.3
 pnpm install --frozen-lockfile
 SC_CLIENT_VERSION=0.1.3 VITE_SWP_URL=ws://localhost:8080/swp pnpm build
 ```
 
-If you already have a clone, `git worktree add --detach ~/.soliscode/webui-src/0.1.3 v0.1.3` gives you the release's source beside it. If the project is private, you need to be a member of it; clone it over SSH instead, with your GitLab key: `git clone git@gitlab.com:soliscode/soliscode-webui.git webui-src`.
+If you already have a clone, `git worktree add --detach ~/.soliscode/webui-src/0.1.3 v0.1.3` gives you the release's source beside it.
 
 `SC_CLIENT_VERSION` is the version the browser reports when it connects. Without it, the build takes the release tag on the checked-out commit, and it refuses a value that contradicts that tag. The shell is `client/apps/demo`, and `pnpm --filter demo preview` serves the built shell at `http://localhost:4174/shell.html`.
 
@@ -155,20 +155,19 @@ A blocked socket shows as `connection: connecting` and `disconnected` in turn, r
 
 Every release carries sources and Javadoc jars. The contracts of the data-source interface are in the Javadoc, not in prose documents: what `stop()` promises about callbacks in flight, why `ScheduledHandle.cancel()` does not interrupt, what a refusal message may say. With the Javadoc jar attached, your IDE shows them on hover.
 
+The Javadoc of the public API (`webui-common`, `webui-datasource-spi` and `webui-datasource-tck`) will also be at [soliscode.github.io/soliscode-webui](https://soliscode.github.io/soliscode-webui/), from the first release after 0.1.3 whose Javadoc is published.
+
 ### From source
 
-To use changes that are not released yet, or when you cannot reach the release registries, build from a checkout of `main`. It needs neither release registry. The server's build inherits the SolisCode parent, which no public repository serves, so install it first, once for each parent version. From a clone (`git clone https://gitlab.com/soliscode/soliscode-webui.git webui-src`, then `cd webui-src`):
+To use changes that are not released yet, or when you cannot reach the release registries, build from a checkout of `main`. It needs neither release registry. The server's build inherits the SolisCode parent, which Maven downloads from Maven Central. From a clone (`git clone https://github.com/soliscode/soliscode-webui.git webui-src`, then `cd webui-src`):
 
 ```sh
-bash tools/ci/install-soliscode-parent.sh
 mvn -P consumer-artifacts install -DskipTests -DskipITs
 pnpm install --frozen-lockfile
 VITE_SWP_URL=ws://localhost:8080/swp pnpm build
 ```
 
-The first command builds the parent release the root POM names and installs it into `~/.m2`; once that version is installed, it does nothing. It clones soliscode-parent over SSH, so you need a GitLab SSH key with access to that project, or set `SOLISCODE_PARENT_REPO` to a clone address you can use.
-
-The second installs `com.soliscode.webui:*:0.1.0-SNAPSHOT` into `~/.m2`, with the sources and Javadoc jars, and builds the UI server, `server/webui-monolith-app/target/webui-monolith-app-0.1.0-SNAPSHOT.jar`. `buf` must be on your `PATH`. Keep `-DskipITs` beside `-DskipTests`: Failsafe 3.6 no longer reads `-DskipTests`, so without it the modules' integration tests still run; some need Docker, and the coverage check then fails on the few that ran. The last two build the browser shell, as in [step 5](#5-the-browser-shell), which reports the version `0.1.0-SNAPSHOT`. A SNAPSHOT is whatever was installed last, possibly from another branch, and a project outside this repository that inherits `webui-parent` resolves a stale parent from `~/.m2` without a warning. Prefer a release when you can reach one. [Building](../../developer-guide/getting-started/building.md) in the developer guide has the rest.
+The first command installs `com.soliscode.webui:*:0.1.0-SNAPSHOT` into `~/.m2`, with the sources and Javadoc jars, and builds the UI server, `server/webui-monolith-app/target/webui-monolith-app-0.1.0-SNAPSHOT.jar`. `buf` must be on your `PATH`. Keep `-DskipITs` beside `-DskipTests`: Failsafe 3.6 no longer reads `-DskipTests`, so without it the modules' integration tests still run, and some need Docker. The last two build the browser shell, as in [step 5](#5-the-browser-shell), which reports the version `0.1.0-SNAPSHOT`. A SNAPSHOT is whatever was installed last, possibly from another branch, and a project outside this repository that inherits `webui-parent` resolves a stale parent from `~/.m2` without a warning. Prefer a release when you can reach one. [Building](../../developer-guide/getting-started/building.md) in the developer guide has the rest.
 
 ## Verify the installation
 

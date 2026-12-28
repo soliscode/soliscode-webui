@@ -285,7 +285,7 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
 
 ### Client static analysis (the gate behind the claims above)
 
-The XSS bullet above is enforced, not merely asserted. `pnpm lint` (CI `build:client`) carries:
+The XSS bullet above is enforced, not merely asserted. `pnpm lint` (CI job `client`) carries:
 
 | Rule set | Covers |
 |---|---|
@@ -326,7 +326,7 @@ impossible.
 
 ### Client dataflow analysis
 
-`pnpm sast` (CI `quality:sast`, Semgrep OSS pinned at 1.173.0) covers what a lint rule keyed on a
+`pnpm sast` (CI job `sast`, Semgrep OSS pinned at 1.173.0) covers what a lint rule keyed on a
 *property name* structurally cannot see, plus the doc-09 invariants stated on this page that nothing
 previously enforced:
 

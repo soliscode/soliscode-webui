@@ -6,7 +6,7 @@ later only (D4's N±1 does not hold across that boundary).
 
 **Status**: Accepted (design gate: 2 rounds, stand-in reviewer; round 1: 4 Majors, round 2: all clear,
 its Minors folded in; Codex review owed)
-**Issue**: [#291](https://gitlab.com/soliscode/soliscode-webui/-/issues/291)
+**Issue**: [#291](https://github.com/soliscode/soliscode-webui/issues/291)
 **Release scope**: [16-first-public-release.md](../system/16-first-public-release.md)
 
 **Amends** [ADR-0045](adr-0045-panel-packs-and-metadata-only-panels.md):
