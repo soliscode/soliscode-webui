@@ -654,8 +654,8 @@ def parent_pom_in(repo, gav, what="parent-pom"):
     """The parent POM's path in the repository directory REPO (~/.m2, or staging); refuses if missing."""
     path = os.path.join(parent_dir(repo, gav), f"{gav[1]}-{gav[2]}.pom")
     if not os.path.isfile(path):
-        die(f"{what}: {':'.join(gav)} is not in {repo} ({path} is missing); for ~/.m2, install the parent "
-            f"(its own release) before releasing webui")
+        die(f"{what}: {':'.join(gav)} is not in {repo} ({path} is missing); for ~/.m2, run a build "
+            f"first, which downloads it from Maven Central")
     return path
 
 
@@ -1270,6 +1270,9 @@ def selftest():
         open(os.path.join(pd, "_remote.repositories"), "w").write("soliscode-parent-0.1.7.pom>=\n")
         check("a locally INSTALLED parent (served for any id) fails",
               resolved_from_problems(m2, "0.1.3", "r", url, [parent])[1], ["soliscode-parent-0.1.7.pom>="])
+        open(os.path.join(pd, "_remote.repositories"), "w").write("soliscode-parent-0.1.7.pom>central=\n")
+        check("a parent Maven Central served, since the repository has none, fails",
+              resolved_from_problems(m2, "0.1.3", "r", url, [parent])[1], ["soliscode-parent-0.1.7.pom>central="])
         open(os.path.join(pd, "_remote.repositories"), "w").write("soliscode-parent-0.1.7.pom>r=\n")
         check("a parent resolved from the repository passes", resolved_from_problems(m2, "0.1.3", "r", url, [parent]), (2, []))
         # The CLI path: the G:A:V argument reaches the check (an installed `>=` parent fails), and a

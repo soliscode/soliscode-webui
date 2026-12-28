@@ -36,9 +36,9 @@ STALE=""      # the stale lock this run moved aside, until it is removed
 M2="${MAVEN_REPO_LOCAL:-$HOME/.m2/repository}"
 # Guarded HERE as well as at parse time: this runs from the EXIT trap, so it must never see a string
 # that failed validation (`--resume ../../x` would otherwise reach outside ~/.m2).
-# Only webui's own V: the parent POM (ADR-0051 D6) is NOT purged. Its ~/.m2 copy is the installed file
+# Only webui's own V: the parent POM (ADR-0051 D6) is NOT purged. Its ~/.m2 copy, from Maven Central, is the file
 # the build used and staging is deployed from; no check resolves it into ~/.m2 (the consumer check uses
-# its own empty local repository), and removing it would break every later build.
+# its own empty local repository), and the parent is a release of its own, not this one's to remove.
 purge_m2() { [[ "$VERSION" =~ ^0\.1\.[1-9][0-9]*$ ]] && rm -rf "$M2"/com/soliscode/webui/*/"$VERSION" || true; }
 published() { [[ -n "$DIR" && -f "$DIR/state" ]] && grep -qx 'step=publishing' "$DIR/state"; }
 on_exit() {
@@ -285,9 +285,9 @@ STAGING_URL="file://$DIR/maven"
 src_lib=(python3 -I "$DIR/src/tools/release/release_lib.py")
 
 # ---- D7: prove it from staging, as each consumer will see it -----------------------------------------
-# An EMPTY local repository of its own ($out/m2), so nothing comes from ~/.m2: there the parent POM is a
-# local install (`>=`), which Maven serves for any repository id, and the check would pass with the
-# parent missing from $url (ADR-0051 D6). And an EMPTY user settings file ($out/settings.xml), so no
+# An EMPTY local repository of its own ($out/m2), so nothing comes from ~/.m2, whose copy of the parent
+# would hide one missing from $url (ADR-0051 D6). The empty repository alone does not prove the parent is in
+# $url: Maven Central has it too (ADR-0056 D1) and serves it when $url does not. The two checks below do. And an EMPTY user settings file ($out/settings.xml), so no
 # settings repository or mirror applies: an active profile naming the release repository (the
 # Installation recipe in docs/user-guide) is asked BEFORE the consumer pom's, and what it served would record its id.
 # Then resolved-from proves every webui V artifact AND the parent came through the consumer pom's id, and
@@ -325,7 +325,7 @@ if ! done_step checked; then
   # Purged FIRST: pack-install-check refuses a ~/.m2 holding V and asserts every V artifact came through
   # its own id (#292). The consumer check above resolves into its own local repository now, so this is
   # belt and braces. The jar it runs was already copied to $mc/files. pack-install-check and the plugin
-  # template's verify.sh --released resolve the parent POM from ~/.m2's local install, so they do not prove
+  # template's verify.sh --released resolve the parent POM from ~/.m2 or Maven Central, so they do not prove
   # the release carries it; the consumer check does (ADR-0051 D6).
   purge_m2
   bash "$DIR/src/tools/release/pack-install-check.sh" "$VERSION" "$STAGING_URL" \

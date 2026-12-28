@@ -301,7 +301,7 @@
              (`No tests were executed!`, e.g. `-Dgroups=<unmatched>`). `-DskipTests` and
              `-Dmaven.test.skip` short-circuit before it and stay green.
 
-             No module in the reactor can trip it today — all 26 jar modules carry 1..67 test
+             No module in the reactor can trip it today — every jar module carries test
              classes, and webui-bom is the only zero and is packaging=pom, where surefire never
              binds — so this is a REGRESSION GUARD, not a fix for anything now in the tree.
 
@@ -316,12 +316,12 @@
              records the measurement. So the criterion is the shape, never which annotations a file
              happens to name today. Enumerating it takes a grep plus that filter, because the grep
              alone also matches same-module bases (webui-audit, webui-repository-sql) and
-             webui-datasource-tck's own self-tests:
+             the two kits' own self-tests:
 
-               grep -rln "extends Abstract" server tools | grep src/test     # 23 candidates
-                 keep those whose base lives in a DIFFERENT module           # 11 classes
+               grep -rln "extends Abstract" server tools | grep src/test
+                 keep those whose base lives in a DIFFERENT module
 
-             All eleven inherit from webui-datasource-tck or, since #398, webui-transport-tck, which carry
+             All of those inherit from webui-datasource-tck or, since #398, webui-transport-tck, which carry
              junit-jupiter at COMPILE scope (ADR-0037), so adding the kit puts the API on the consumer's
              classpath and they are immune by construction. Until #398 the transport suite was a test-jar,
              which hands its consumer no JUnit (#216).
