@@ -77,13 +77,13 @@ access is structurally impossible, not just checked (doc 09 tenancy).
 **Flyway expand/contract discipline** (doc 11 compatibility contract): every schema change ships
 as *expand* (add nullable column/table/index; old code runs unmodified) in release N, code
 migrates in N, *contract* (drop/rename/constrain) no earlier than N+1. Migrations are
-forward-only, numbered, and reviewed against the rule by a CI check (a migration touching an
-existing column in its own release fails review tooling). Rolling upgrades therefore never need
+forward-only, numbered, and reviewed against the rule by hand (planned: a check that fails a
+migration touching an existing column in its own release). Rolling upgrades therefore never need
 schema downgrade.
 
 **H2-and-PostgreSQL dual-run guarantee**: the entire repository test suite (every SPI method,
-plus concurrency tests for optimistic paths) runs against H2 (in-memory, dev/CI fast path) and
-PostgreSQL (Testcontainers) in CI; a query that works on only one fails the build. This is the
+plus concurrency tests for optimistic paths) runs against H2 (in-memory, the fast path) and
+PostgreSQL (Testcontainers) in `mvn verify`; a query that works on only one fails the build. This is the
 enforcement mechanism for "standard SQL", not a style guideline.
 
 ### Audit pipeline (`webui-audit`)

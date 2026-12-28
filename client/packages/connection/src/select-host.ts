@@ -3,7 +3,7 @@
  * `SharedWorker` present → the primary path; otherwise the leader fallback — which itself runs
  * solo (a degenerate leader, no bus) when `navigator.locks`/`BroadcastChannel` are missing.
  * `forceFallback` exercises the fallback on browsers that HAVE SharedWorker (the multi-tab e2e,
- * manual testing) — the fallback is a first-class, CI-tested path, not an afterthought (ADR-0005).
+ * manual testing) — the fallback is a first-class, e2e-tested path, not an afterthought (ADR-0005).
  *
  * The app supplies `createWorker` (the Vite-bundled per-app SharedWorker entry stays app-owned)
  * and the SAME build-time `workerOptions` its worker entry uses — in fallback mode the host runs

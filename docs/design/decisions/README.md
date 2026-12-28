@@ -64,7 +64,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0053](adr-0053-audit-source-address.md) | Audit rows record the socket's source address, as the container's forwarded-header policy resolves it; the policy ships off (amends ADR-0044) | Accepted |
 | [ADR-0054](adr-0054-markdown-rendering.md) | Markdown from data: markdown-it's token stream built into DOM by an allowlist, no HTML sink; the asset-ref rule moves to the leaf `@soliscode/theme/asset-ref`; a declared core mount may load lazily (amends ADR-0026 §6, ADR-0052 D4) | Accepted |
 | [ADR-0055](adr-0055-form-rules-layout-row-editing.md) | Forms: `visibleWhen`/`requiredWhen`/`enabledWhen` on command params, the first two enforced by the server through a Java twin of the action-expression evaluator (`enabledWhen` is presentation); form sections, `onSuccess`, and a form that edits one row (amends forms.md T6, ADR-0019 B5b-2, ADR-0033) | Accepted |
-| [ADR-0056](adr-0056-github-and-parent-1-1-0.md) | webui on GitHub and soliscode-parent 1.1.0: the fast checks in GitHub Actions, the parent's licence gate in place of webui's allowlist, the Javadoc on GitHub Pages, releases stay alphas (amends ADR-0037, ADR-0043, ADR-0047, ADR-0051) | Accepted |
+| [ADR-0056](adr-0056-github-and-parent-1-1-0.md) | webui on GitHub and soliscode-parent 1.1.0: every gate runs locally, with no CI workflow (D5, amended), the parent's licence gate in place of webui's allowlist, the Javadoc on GitHub Pages, releases stay alphas (amends ADR-0037, ADR-0043, ADR-0047, ADR-0051) | Accepted |
 
 ## Format
 

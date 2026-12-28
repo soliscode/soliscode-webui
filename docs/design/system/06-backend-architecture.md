@@ -173,7 +173,7 @@ public interface AuditSink           { void write(List<AuditEvent> batch); }
 ```
 
 - Default implementation: Spring JDBC over **standard SQL** (no vendor extensions; verified by
-  running the full repository test suite against both H2 and PostgreSQL in CI). Schema managed
+  running the full repository test suite against both H2 and PostgreSQL in `mvn verify`). Schema managed
   by Flyway.
 - `AuditSink` is a separate SPI (may be SQL, may be Kafka→columnar store in Phase 2); writes are
   batched and async with a bounded buffer and an overflow counter (Q4: loss observable, never

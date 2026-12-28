@@ -4,7 +4,7 @@ import { expect, test } from './fixtures';
 // tabs in ONE browser context elect a leader over navigator.locks, share a single leader-owned
 // session over BroadcastChannel('swp-bus'), and survive killing the leader tab — the follower
 // promotes, resumes the session (takeover handoff), and its data keeps flowing. This is the
-// ADR's "first-class, CI-tested path" obligation on a real server + real browser primitives.
+// ADR's obligation to test the fallback as a first-class path, on a real server + real browser primitives.
 
 interface SwpHostDiag {
   mode: string;

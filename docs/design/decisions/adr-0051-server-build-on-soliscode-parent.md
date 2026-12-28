@@ -252,5 +252,5 @@ The switch MR removes the prep executions the parent supersedes.
   `commons-logging` with `jcl-over-slf4j` (ADR-0056 D3).
 - **D6 stays:** a release still carries the parent POM, so its repository is complete by itself and
   `check-parent` still compares the bytes. It is no longer the only place a consumer could get the parent.
-- **Consequences:** `tools/ci/install-soliscode-parent.sh` and the GitLab jobs that ran it are deleted. CI is
-  GitHub Actions, and resolves the parent like any other dependency.
+- **Consequences:** `tools/ci/install-soliscode-parent.sh` and the GitLab jobs that ran it are deleted.
+  There is no CI (ADR-0056 D5, amended), and every build resolves the parent like any other dependency.

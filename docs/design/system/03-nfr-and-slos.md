@@ -103,8 +103,8 @@ implementing slices (doc 14 tasks 33–37), per the general measurement contract
 
 | ID | Requirement |
 |----|-------------|
-| Q1 | All libraries OSI-approved (A2); enforced for the Maven dependencies by the parent's licence gate in every `mvn verify`, CI included (ADR-0056 D4). Nothing checks the client's npm dependencies yet (#283). |
+| Q1 | All libraries OSI-approved (A2); enforced for the Maven dependencies by the parent's licence gate in every `mvn verify` (ADR-0056 D4). Nothing checks the client's npm dependencies yet (#283). |
 | Q2 | Server code coverage ≥ 80% line / critical paths (view engine, conflation, protocol) ≥ 90% branch; client critical paths similarly. |
-| Q3 | Protocol and metadata schema are versioned with documented compatibility rules (ADR-0015); cross-version client/server tests in CI. |
+| Q3 | Protocol and metadata schema are versioned with documented compatibility rules (ADR-0015); cross-version client/server tests (planned, doc 13). |
 | Q4 | All user actions auditable (doc 10); audit loss is bounded and observable, never silent. |
 | Q5 | Accessibility: keyboard navigation across panels/menus/forms; WCAG 2.1 AA color contrast in all built-in themes. Full screen-reader support for the grid is best-effort, not MVP-gating. |

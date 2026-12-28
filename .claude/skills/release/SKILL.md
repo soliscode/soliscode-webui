@@ -24,10 +24,12 @@ Verdaccio registry, and nothing leaves the machine:
 3. `tools/release/gates.sh` in the background. It is slow (the whole gate set, three e2e suites). A
    failing or flaky gate is re-run alone with `tools/release/gates.sh <gate>`; `--status` lists what
    is missing.
-   Then the CVE audit of the server's dependencies, which no gate and no CI job runs (it needs the user's NVD
+   Then the CVE audit of the server's dependencies, which no gate runs (it needs the user's NVD
    key exported as `NVD_API_KEY`, which the profile reads; never pass the key as an argument): `mvn -B -P dependency-audit verify`. A finding of CVSS 7
    or more fails it. Read the log too: the profile tolerates scanner errors (`failOnError=false`, #41), so an
    NVD update or analysis error under BUILD SUCCESS means the audit did not run. Without a key, say so and ask the user whether to release without the audit.
+   Then the client's: `pnpm audit:client`, which needs the npm registry and which no gate runs either. An advisory of
+   high severity or more fails it: report it and ask the user; don't release past it on your own.
 4. Write the caller-visible changes since the last release (removed exports, new refusals, install
    steps) to a file and confirm them with the user. Since T-0395 a task records them in its issue's
    Outcome, so read the Outcome of each issue that

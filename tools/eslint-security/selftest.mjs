@@ -14,7 +14,7 @@
 //
 // Rule of thumb: anything doc 09 §Browser-side claims is blocked belongs in CANARY below.
 //
-// Run: `pnpm lint:selftest` (CI: the client job).
+// Run: `pnpm lint:selftest` (the gate `security-lint-selftest`).
 import { ESLint } from 'eslint';
 import fs from 'node:fs';
 import path from 'node:path';

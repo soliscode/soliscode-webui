@@ -13,7 +13,7 @@ framework-light: plain Spring/`jakarta` APIs, no Boot starters.
 - **Key contents**: `dependencyManagement` only; no code.
 - **Public API**: the managed version set — additions are minor, removals major.
 - **Dependencies**: none.
-- **Testing**: CI job resolves a sample consumer POM against the BOM (convergence check).
+- **Testing**: `release.sh` resolves a sample consumer POM against the BOM before it publishes.
 
 ### webui-common
 

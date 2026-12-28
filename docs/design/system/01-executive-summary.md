@@ -83,7 +83,7 @@ Numbered for reference from other documents (A1, A2, …).
     substituting for review capacity. No calendar commitments; ordering and acceptance criteria
     only.
 11. **A11 — GitHub.** Source control and issue tracking are on GitHub
-    (`git@github.com:soliscode/soliscode-webui.git`); CI is GitHub Actions (ADR-0056).
+    (`git@github.com:soliscode/soliscode-webui.git`); every gate runs locally, with no CI (ADR-0056 D5).
 12. **A12 — Time.** All servers run NTP-disciplined clocks; freshness SLOs are measured with
     one-way timestamps assuming ≤ 5 ms clock skew within a deployment, plus round-trip-based
     measurement from the client where skew cannot be assumed.

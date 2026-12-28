@@ -3,7 +3,7 @@
 One repository (`github.com/soliscode/soliscode-webui`) containing protocol, server, client,
 examples, deployment, and docs. Java builds with Maven (multi-module); TypeScript builds with
 pnpm workspaces + Vite + Turborepo task caching. The two build systems meet at the protocol
-codegen and at CI (GitHub Actions; A11).
+codegen and at the gates (`tools/release/gates.list`).
 
 ## Tree
 
@@ -13,7 +13,7 @@ soliscode-webui/
 ├── pnpm-workspace.yaml
 ├── turbo.json
 ├── buf.yaml / buf.gen.yaml          # protocol codegen (Java + TS)
-├── .github/workflows/               # CI (ci.yml) and the Javadoc site (pages.yml)
+├── .github/workflows/               # the Javadoc site (pages.yml); no CI
 ├── docs/
 │   └── design/                      # this documentation tree
 ├── protocol/
@@ -104,7 +104,7 @@ soliscode-webui/
   starters — library modules use plain Spring/`jakarta` APIs so they stay framework-light.
 - Protocol generation: `buf generate` produces Java into `webui-protocol/target/generated` and
   TS into `client/packages/protocol/src/gen` — run via Maven plugin and pnpm script
-  respectively, both invoked from CI before compile; generated code is not committed.
+  respectively, each before its build compiles; generated code is not committed.
 - Plugins build as shaded plugin jars with a manifest declaring SPI version; the plugin TCK
   (**`webui-datasource-tck`**, its own artifact since ADR-0037) is a reusable test kit every plugin
   module runs, added at test scope. It carries JUnit at compile scope so the kit brings its own engine,
@@ -123,29 +123,21 @@ soliscode-webui/
   `frontend-maven-plugin` so `mvn verify` can build everything for release; day-to-day dev uses
   the native toolchains directly.
 
-## CI pipeline (GitHub Actions)
+## Where the checks run
 
-`.github/workflows/ci.yml` (ADR-0056 D5) runs the fast checks on a push to `main`, on a pull request, on a
-push of a task branch (`T-*`), and by hand:
+**Locally, all of them** (ADR-0056 D5, amended): there is no CI workflow, as in soliscode-parent and the sibling
+libraries. Nothing checks a push or a pull request by itself.
 
-| Job | Runs |
+| When | What |
 |---|---|
-| `codegen` | `buf lint`, `buf generate`; hands the generated Java to `server`, and the TypeScript to `client` as Turbo's cache |
-| `server` | `mvn verify -Dbuf.generate.skip=true`: every server gate (ADR-0051), the licence gate and the Testcontainers tests (Kafka, PostgreSQL) included. The hosted runner has Docker |
-| `client` | build, typecheck, lint and its selftest, format, architecture, tests with coverage |
-| `client-quality` | knip, `pnpm audit:client` |
-| `sast` | Semgrep: the rules' own tests, the selftest, the scan |
+| Before "commit and merge" | The gates the change needs, chosen by the `gates` skill from `tools/release/gates.list`, after a lockfile check and with Turbo's cache off |
+| Before a release | Every gate in `gates.list`, recorded for the tree by `tools/release/gates.sh` (ADR-0043 D4), and two audits that advisories drive, not the tree, run by the `release` skill: the server's CVE audit (`mvn -P dependency-audit verify`, with `NVD_API_KEY`) and the client's (`pnpm audit:client`) |
 
-`.github/workflows/pages.yml` publishes stored Javadoc and is meant to be started only by `scripts/publish-javadoc.sh`
-(ADR-0056 D6).
+`.github/workflows/pages.yml` is the one workflow. It publishes stored Javadoc, builds nothing, and is meant to be
+started only by `scripts/publish-javadoc.sh` (ADR-0056 D6).
 
-Not in CI, and run locally: every other gate in `tools/release/gates.list`, which a release requires (the
-e2e suites, the template gates, the CSP and client-version tests, the self-tests), and the dependency CVE
-audit (`mvn -P dependency-audit verify`, with `NVD_API_KEY`), which the `release` skill runs. Not built yet: the performance run with SLO assertions (doc 13; plan task 26), and the
-images and charts (plan task 30).
-
-The server's parent is on Maven Central, so a job that starts with an empty local repository needs no step of
-its own for it.
+Not built yet: the performance run with SLO assertions (doc 13; plan task 26), and the images and charts (plan
+task 30).
 
 ## Versioning and releases
 

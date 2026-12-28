@@ -703,7 +703,7 @@
       </build>
     </profile>
 
-    <!-- CVE audit over runtime dependencies. No CI job runs it: the release skill does, before a release
+    <!-- CVE audit over runtime dependencies. No gate runs it: the release skill does, before a release
          (ADR-0056 D5). The NVD key is read from the environment variable NVD_API_KEY, never passed as
          -DnvdApiKey, which any local process can read; without it the NVD download is heavily throttled. -->
     <profile>
@@ -738,7 +738,7 @@
                   <!-- NVD (with NVD_API_KEY) is the authoritative source. The online
                        Sonatype OSS Index analyzer needs an account/token and otherwise
                        fails ("Failed to request component-reports"), which aborts the
-                       run on analyzer error — disable it to keep CI deterministic. -->
+                       run on analyzer error — disable it to keep the audit deterministic. -->
                   <ossindexAnalyzerEnabled>false</ossindexAnalyzerEnabled>
                   <suppressionFiles>
                     <suppressionFile>${maven.multiModuleProjectDirectory}/tools/dependency-check/suppressions.xml</suppressionFile>

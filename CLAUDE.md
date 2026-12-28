@@ -49,9 +49,10 @@ Run these before "commit and merge"; all must be green.
   - `webui-datasource-spi` / `webui-datasource-tck` main sources → `tools/plugin-template/verify.sh`
   - `@soliscode/panel-sdk` main sources → `tools/pack-template/verify.sh`
   - the native-deps enforcer rule → `tools/enforcer-selftest/selftest.sh`
-- **CI** (`.github/workflows/ci.yml`, ADR-0056 D5) runs only the fast checks: `mvn verify`, the client's
-  checks and Semgrep. The e2e suites and the template gates run locally, so a green CI run is not the gate.
-  Pin every action by commit SHA, and give a workflow only the permissions it needs.
+- **There is no CI** (ADR-0056 D5, amended): every gate runs locally, and nothing checks a push or a pull
+  request by itself. The one workflow, `.github/workflows/pages.yml`, publishes stored Javadoc; it is
+  soliscode-parent's file, so change it there. Pin every action by commit SHA, and give a workflow only the
+  permissions it needs.
 - **E2E**: `cd client/apps/dev-harness && pnpm e2e` (it builds both ends; kill 8080/4173/4174 first).
 
 ## Conventions
@@ -134,9 +135,6 @@ Where this file departs from the plugin:
   remove it). Webui's `.claude/hooks/protect-generated.py`, wired in `.claude/settings.json`, also
   refuses edits under `client/packages/protocol/src/gen/`, `dist/` and `node_modules/`, which the
   plugin's does not; both run on every edit.
-- **A task branch may be pushed** (the shared rules, "What is pushed"), on the user's word, to try a change
-  that only GitHub Actions can prove before it merges (ADR-0056 D5). Nothing else changes: the task still
-  lands on `main` as one squash commit.
 - **No git hooks** (`soliscode:commit-and-merge`, step 2): webui has no `scripts/install-git-hooks.sh`,
   so that paragraph does not apply. The gates below are the check, run before "commit and merge".
 - **Gates on uncommitted work** (`soliscode:proceed`, step 7): `tools/release/gates.sh` refuses a dirty

@@ -1,6 +1,7 @@
-# ADR-0056: webui on GitHub, on soliscode-parent 1.1.0, with the fast checks in GitHub Actions
+# ADR-0056: webui on GitHub, on soliscode-parent 1.1.0, with every gate run locally
 
-**Status**: Accepted (the user's decisions, 2026-12-28)
+**Status**: Accepted (the user's decisions, 2026-12-28). D5 is replaced by its amendment of the same day: there is
+no CI workflow, and every gate runs locally ([#399](https://github.com/soliscode/soliscode-webui/issues/399))
 **Issue**: [#398](https://github.com/soliscode/soliscode-webui/issues/398), closing
 [#340](https://github.com/soliscode/soliscode-webui/issues/340),
 [#338](https://github.com/soliscode/soliscode-webui/issues/338),
@@ -84,6 +85,32 @@ Every action is pinned by commit SHA, and the Semgrep image by digest, with the 
 `ci.yml` the token has `contents: read` alone, no job reads a secret, and checkouts do not persist the token,
 so a pull request from a fork runs with nothing to take.
 
+**D5, amended (2026-12-28, the user's decision, [#399](https://github.com/soliscode/soliscode-webui/issues/399)): no CI. Every gate runs locally**, as in
+soliscode-parent and the sibling libraries. `ci.yml` is removed, and the text above is history. The one workflow
+left is `pages.yml` (D6), which builds nothing and runs no gate.
+
+- **Every command `ci.yml` ran still runs before a release.** `tools/release/gates.list` already held all of them
+  but two: `server-verify` (the Testcontainers tests included), the `client-*` gates (`client-build` runs
+  `buf lint` before it generates), `security-lint-selftest`, `security-sast` and `security-sast-test`.
+  `pnpm install --frozen-lockfile` is `gates.sh`'s own first step. `pnpm audit:client` stays out of `gates.list`
+  for ADR-0043 D4's reason (advisories drive it, not the tree), and the `release` skill runs it beside the CVE
+  audit.
+- **Before a merge, only the gates the change needs run**, chosen by the `gates` skill. CI ran its whole set, with
+  no Turbo cache and a frozen lockfile, on every push, and that covered for gaps in the skill, closed with
+  this change where they were found. The skill now forces Turbo to run each task (a cached lint does not see a
+  type changed in another package), checks the lockfile first, and selects the gates of every build that reads a
+  changed file from outside its own tree (the bundled metadata and theme, the packs' `pack.json`, the examples,
+  `tools/csp`, `tools/client-version`).
+- **What it gives up.**
+  - Nothing checks a pull request or a push to `main` by itself: whoever merges runs the gates. A gate the
+    skill's table does not select is first run at the next release.
+  - Nothing builds the tree on a clean Linux machine, so a dependency on the developer's own machine shows only
+    when someone else builds it.
+  - The versions of Semgrep, Node and the JDK that CI fixed are now those on the developer's machine.
+    `pnpm sast:test` shows one of our own rules that a Semgrep version breaks; nothing tests the registry packs.
+  - An advisory on a client dependency is seen at the next release, not at the next push.
+- **A task branch is not pushed.** The exception was for trying a workflow change.
+
 **D6. The Javadoc is published to GitHub Pages**, by the parent's `scripts/publish-javadoc.sh`,
 `scripts/pages-site.sh` and `.github/workflows/pages.yml`, copied unchanged. It is meant to be
 started only by that script, for a version whose tag is on GitHub. So it follows ADR-0047's "publishing later"
@@ -123,8 +150,8 @@ Maven repository that is not `file://`.
 ## Consequences
 
 - A clone builds with nothing installed first: `mvn verify` and `pnpm install`.
-- A push to `main` is checked, though not blocked: branch protection is #40.
-- `mvn verify` in CI checks the licence policy on every run.
+- Nothing on GitHub checks a push to `main` or a pull request (D5, amended); branch protection is #40.
+- Every `mvn verify` checks the licence policy.
 - Pages is on (source: GitHub Actions), and so is private vulnerability reporting (the user's decision,
   2026-12-28).
 - The ADRs keep the sentences that record what was decided for GitLab, with amendments pointing here. Their

@@ -14,7 +14,8 @@ paths:
   until the user decides otherwise (ADR-0056 D7). How to cut one is in
   `tools/release/README.md`: start the local registries, run `gates.sh`, merge that same tree, then
   `release.sh` (`--push` to publish the tag). The CVE audit (`mvn -P dependency-audit verify`) is no gate of
-  `gates.list`, since it needs an NVD key; the `release` skill runs it before `release.sh`.
+  `gates.list`, since it needs an NVD key, and neither is `pnpm audit:client`, since advisories drive it and not
+  the tree; the `release` skill runs both before `release.sh`.
 - Releases go to a local `file://` Maven repository and a local Verdaccio registry today. For
   consumers, moving to Maven Central and npmjs changes only the URLs; the release side is #284 and #285,
   not built (ADR-0056 D8).

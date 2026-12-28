@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  OWASP dependency-check false-positive suppressions (CI quality stage, doc 12).
+  OWASP dependency-check false-positive suppressions (the release skill's CVE audit, doc 12).
   Every entry MUST carry a justification and a source. Suppress only verified
   CPE false-positives or not-applicable findings — never a real vulnerability.
 -->

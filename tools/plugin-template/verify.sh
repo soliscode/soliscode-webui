@@ -4,7 +4,7 @@
 #
 # Why this exists: nothing else builds the template. It is in no reactor (`grep plugin-template
 # pom.xml` finds nothing), it has no `<parent>` by design — "for a project outside this repo, which
-# inherits nothing" — and no CI job names it. So a change to the PUBLISHED `webui-datasource-spi` or
+# inherits nothing" — and no other gate names it. So a change to the PUBLISHED `webui-datasource-spi` or
 # `webui-datasource-tck` can break the one consumer shaped like an external author's project while
 # `mvn verify` at the root stays green. Three MRs in a row (#210, #239, #241) changed those jars and
 # needed a hand-run build that no gate would have performed.

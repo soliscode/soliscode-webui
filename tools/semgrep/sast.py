@@ -7,7 +7,7 @@ as an `errors` entry of level "warn" -- and still exits 0 with "Findings: 0" (#2
 times out is still skipped silently. No flag turns that into a failure, so this script reads the
 JSON copy of the results and does.
 
-Stdlib only, so it runs unchanged in the pinned `semgrep/semgrep` CI image (whose CLI is Python).
+Stdlib only, so it needs nothing installed but Semgrep.
 
     python3 tools/semgrep/sast.py              # the gate
     python3 tools/semgrep/sast.py --selftest   # prove the check rejects what it must (sast:test)

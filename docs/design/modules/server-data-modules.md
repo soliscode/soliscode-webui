@@ -140,7 +140,7 @@ Transport, plugin SPI, view engine, metadata, repository, audit, plugin host. La
 - **Dependencies**: `webui-common`, `webui-repository-spi`, `webui-observability`;
   `spring-jdbc` (plain), Flyway.
 - **Testing**: full repository contract suite against **both H2 and PostgreSQL**
-  (Testcontainers) in CI — the standard-SQL guarantee (doc 13).
+  (Testcontainers) in `mvn verify` — the standard-SQL guarantee (doc 13).
 
 ### webui-audit
 

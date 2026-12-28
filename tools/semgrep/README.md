@@ -17,7 +17,7 @@ ways: a per-rule timeout (default 5s, which the slowest pair here, `express-ssrf
 1 MB) are skipped silently, so the gate passes `--max-target-bytes 0` rather than trying to detect it. `--timeout-threshold 0` does not help on its own: it only stops semgrep
 *abandoning* a file after three timeouts, and a single timeout still exits 0.
 
-So the gate is [`sast.py`](sast.py), the one definition `pnpm sast` and CI both run. It passes a 60s
+So the gate is [`sast.py`](sast.py), which `pnpm sast` runs. It passes a 60s
 per-rule budget (headroom, not the guard) and then reads semgrep's JSON `errors`: **any** error
 fails the run, except a partial parse listed in `KNOWN_PARTIAL_PARSES` with its reason. Those are
 real coverage holes — code no rule sees — printed on every run rather than silenced, and an entry
@@ -53,7 +53,7 @@ pointed at the design decision rather than at a rule id.
 match, `ok:` lines MUST NOT. Every rule finds **nothing** on the tree once the four documented
 suppressions are in place — which is the point, since they encode invariants that hold — and a rule
 that matches nothing is indistinguishable from a rule that is silently broken. The fixture is the only thing that tells
-those two apart. `pnpm sast:test` runs it; CI runs it before the scan.
+those two apart. `pnpm sast:test` runs it.
 
 Two structural gotchas encoded there, both of which cost a debugging round:
 
@@ -154,8 +154,9 @@ nothing, silently.
 
 ## Versions and licensing
 
-- Semgrep OSS engine: **LGPL-2.1**. CI pins `semgrep/semgrep:1.173.0`; bump it deliberately, the way
-  `buf.gen.yaml` plugin versions are pinned (doc 12).
+- Semgrep OSS engine: **LGPL-2.1**. Nothing pins its version: the gate runs the `semgrep` on
+  `PATH` (ADR-0056 D5, amended). After an upgrade, run `pnpm sast:test`: it fails on one of our rules that the new version breaks.
+  Nothing tests the registry packs, so a version that silences one looks like a clean scan.
 - Rules in `rules/` are ours, under the repo's licence — no third-party rule text is vendored, so
   there is no third-party licence here to check.
 - The registry packs are fetched at scan time and cached under `~/.semgrep`. **First run needs

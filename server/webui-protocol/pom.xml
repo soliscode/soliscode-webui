@@ -25,8 +25,8 @@
          generated (com.soliscode.webui.{protocol,bus}.generated.v1, ADR-0051 D4), which both coverage
          rules leave out, so the floors are the hand-written codec's. -->
     <jacoco.branch.min>0.90</jacoco.branch.min>
-    <!-- CI runs buf in the codegen stage and passes artifacts (doc 12 §CI);
-         set -Dbuf.generate.skip=true there. Local builds need buf on PATH. -->
+    <!-- The build needs buf on PATH. -Dbuf.generate.skip=true reuses what is already generated under target/,
+         so not with `clean`. -->
     <buf.generate.skip>false</buf.generate.skip>
   </properties>
 

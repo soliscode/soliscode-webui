@@ -47,8 +47,8 @@ workflow below for that one change.
   - `protoc-gen-java` → `server/webui-protocol/target/generated-sources/protobuf`
   - `protoc-gen-es` (Protobuf-ES, ESM) → `client/packages/protocol/src/gen`
 - Invocation: Maven `exec`/buf plugin bound to `generate-sources` in `webui-protocol`; pnpm
-  script `codegen` in `@soliscode/protocol`. CI runs the `codegen` stage before either build
-  (doc 12 §CI). Both outputs are `.gitignore`d.
+  script `codegen` in `@soliscode/protocol`. Each build generates before it compiles.
+  Both outputs are `.gitignore`d.
 
 ## Shared test-vector suite
 
@@ -75,7 +75,7 @@ vectors/
 1. **Propose** — an MR touching `protocol/swp/**` must update `frame.proto`'s
    `ProtocolVersion` constants and link a design note (system doc 08 section or ADR) describing
    the change and its compatibility class.
-2. **Compatibility check** — CI runs `buf breaking --against` the last release tag:
+2. **Compatibility check** — run `buf breaking --against` the last release tag (by hand: no gate runs it):
    - clean pass + new optional fields/messages ⇒ **minor** bump;
    - breaking report ⇒ requires **major** bump, a `v2` package, and dual-version support
      (server speaks current and previous major through one release cycle, doc 08).

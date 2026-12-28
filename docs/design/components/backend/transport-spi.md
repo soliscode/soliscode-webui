@@ -98,8 +98,8 @@ fan-out path), pause/resume used for engine backpressure (view-engine.md, D3).
 Bounded MPSC queues (same bounds discipline, D3) connecting publisher and subscriber registries
 in one process; partitioning simulated with the same hash so per-key ordering and seq semantics
 are bit-identical; snapshot and command paths are direct virtual-thread calls behind the same
-async interfaces. No serialization by default; an optional "serialize anyway" mode runs the
-Protobuf codec round-trip in CI to catch encoding bugs the monolith would otherwise hide.
+async interfaces. No serialization by default; an optional "serialize anyway" mode (planned, not built) runs the
+Protobuf codec round-trip in tests to catch encoding bugs the monolith would otherwise hide.
 
 ## Interactions
 

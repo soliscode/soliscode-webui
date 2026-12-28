@@ -36,6 +36,10 @@ tools/release/release.sh --caller-visible /tmp/visible.md [--push]
 fails (or flakes, #224/#235) is re-run alone with `tools/release/gates.sh <gate>`, and everything
 already recorded for this tree stands. `gates.sh --status` lists what is missing.
 
+Two audits are no gates, since advisories drive them and not the tree. Run both before `release.sh`:
+`mvn -B -P dependency-audit verify`, with the NVD key exported as `NVD_API_KEY`, and `pnpm audit:client`. The
+`release` skill says how to read them.
+
 It records nothing unless the working copy is **clean**, in the sense `release_lib.py clean` defines:
 nothing modified or untracked, and nothing ignored except build output and IDE metadata, since an
 ignored `.env` would be read by a gate and absent from the release build. `gates.sh --check-clean`

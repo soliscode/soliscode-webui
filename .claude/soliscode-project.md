@@ -22,7 +22,7 @@ SolisCode WebUI, a metadata-driven framework for real-time financial web UIs: a 
 
 ## Decisions that are the user's
 
-An SWP change that is not additive within a minor version; a change to a published surface (`webui-datasource-spi`, `webui-datasource-tck`, `@soliscode/panel-sdk`) that breaks an out-of-repo plugin or pack; a new dependency (Maven compile scope, or a client runtime dependency); a version of 1.0 or later (ADR-0056 D7); which checks run in CI (ADR-0056 D5); a new start-up refusal, a setting or its default; a security model change (doc 09); anything `CLAUDE.md` or `.claude/rules/` says needs the user's approval (a skip switch, a narrowed gate, a suppression); how to handle a gate that fires on code the task did not touch; publishing a release (`release` skill); splitting or descoping a task's acceptance list.
+An SWP change that is not additive within a minor version; a change to a published surface (`webui-datasource-spi`, `webui-datasource-tck`, `@soliscode/panel-sdk`) that breaks an out-of-repo plugin or pack; a new dependency (Maven compile scope, or a client runtime dependency); a version of 1.0 or later (ADR-0056 D7); running any check in CI (there is none: ADR-0056 D5, amended); a new start-up refusal, a setting or its default; a security model change (doc 09); anything `CLAUDE.md` or `.claude/rules/` says needs the user's approval (a skip switch, a narrowed gate, a suppression); how to handle a gate that fires on code the task did not touch; publishing a release (`release` skill); splitting or descoping a task's acceptance list.
 
 ## Design
 

@@ -1,6 +1,6 @@
 # Codegen for both builds (docs/design/modules/protocol.md): Java into webui-protocol's
 # generated-sources, TypeScript (Protobuf-ES) into @soliscode/protocol src/gen.
-# Both outputs are .gitignore'd; CI runs codegen before compile (doc 12 §CI).
+# Both outputs are .gitignore'd; each build generates before it compiles.
 #
 # Plugin versions are PINNED for reproducible gencode (an unpinned plugin floats to
 # latest and drifts the gencode/runtime versions apart — caught when java v35.1

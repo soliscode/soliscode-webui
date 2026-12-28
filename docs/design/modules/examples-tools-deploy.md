@@ -48,11 +48,11 @@ The non-framework trees of the monorepo
   assertions.
 - **Metrics output**: Micrometer → Prometheus scrape endpoint during the run (joined by the
   staging Prometheus) plus an end-of-run JSON summary (latency histograms, gap/resume counts,
-  per-SLO pass/fail) — non-zero exit on SLO violation, making the perf stage a CI gate.
+  per-SLO pass/fail) — non-zero exit on SLO violation, so that the planned performance run can be a gate.
 - **Dependencies**: `webui-protocol`, `webui-common`, `webui-observability` (metric names);
   never the server modules — it must remain an independent protocol implementation exerciser.
 - **Testing**: scenario-parser unit tests; self-check run against `webui-monolith-app` +
-  simulator in CI.
+  simulator (planned, not built).
 
 ### deploy/
 
@@ -73,7 +73,7 @@ The non-framework trees of the monorepo
 - **`observability/`**: the five Grafana dashboards from doc 10 (SLO overview, session
   drill-down, data path, commands, client fleet) as JSON, plus Prometheus alert rules (SLO
   burn rates, queue saturation, plugin health, bus lag, `audit.dropped` overflow). Dashboards
-  reference only `webui-observability` canonical metric names; a CI lint cross-checks
-  dashboard/alert queries against the metric-name constants.
-- **Testing**: compose topologies smoke-booted in nightly CI; `helm lint` + `helm template`
+  reference only `webui-observability` canonical metric names; a lint that cross-checks
+  dashboard/alert queries against the metric-name constants is planned, not built.
+- **Testing**: planned, not built: compose topologies smoke-booted nightly; `helm lint` + `helm template`
   golden tests; alert-rule syntax check (`promtool`).

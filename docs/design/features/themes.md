@@ -101,7 +101,7 @@ metadata: [../system/07-metadata-schema.md](../system/07-metadata-schema.md).
   `prefers-color-scheme`, choosing the app's designated default light/dark theme; manual selection
   turns sync off.
 - T15. **Contrast (Q5)**: built-in themes meet WCAG 2.1 AA, validated at the **semantic tier**
-  (text/background and status pairs); CI runs automated contrast checks. App- and user-authored
+  (text/background and status pairs); automated contrast checks of them are planned, not built. App- and user-authored
   themes get a publish/save-time contrast lint (warning, not rejection).
 - T16. Flash/up/down and severity colors are tokens, so **colorblind-friendly** variants are a
   theme: swapping the success/error (up/down) anchor colors (e.g. blue/orange for green/red) restyles all up/down

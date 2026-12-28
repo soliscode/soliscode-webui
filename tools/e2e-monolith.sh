@@ -25,8 +25,8 @@
 # time, so exporting it at preview time would be too late.
 #
 # It is skipped where CI is set too, for a job that is handed a jar a whole-reactor `mvn verify` just
-# built, which cannot be stale in the way this guards against. No such job exists today: the e2e suites
-# run locally only (ADR-0056 D5).
+# built, which cannot be stale in the way this guards against. No such job exists: webui has no CI
+# (ADR-0056 D5, amended).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -90,7 +90,7 @@ fi
 # would otherwise race this one): Playwright starts web servers one at a time, each awaited.
 # Installed into a FRESH temporary directory, so a pack from an earlier run cannot linger.
 # SC_E2E_SKIP_BUILD / CI use the probe's existing dist, the same stated trade as the jar above, and
-# refuse to start without one. (When CI returns, its integration job needs both dists as artifacts.)
+# refuse to start without one. (A CI job would need both dists as artifacts.)
 PACKS_ARGS=()
 if [ "${PROFILES}" = "dev" ]; then
   PROBE=client/fixtures/packs/probe
