@@ -64,7 +64,7 @@ Run these before "commit and merge"; all must be green.
   that both languages run.
 - **Cross-language behaviour** is pinned by one shared JSON fixture both sides run. Extend the
   fixture; don't fork the logic. A fixture may pin a narrower contract on one side (e.g.
-  `metadata/vectors/expr/` value expectations are client-only, since the server only parse-checks).
+  a `metadata/vectors/expr/` case marked `clientOnly`, which the Java evaluator does not run).
 - **Versions and releases** (ADR-0043): every pom is `${revision}`; sibling dependencies are
   `${project.version}`, never a literal version. Every release is an alpha:
   the version stays `0.1.N`, before 1.0, until the user decides otherwise (ADR-0056 D7). Releases are cut
