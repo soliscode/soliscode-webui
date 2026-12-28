@@ -11,6 +11,7 @@ The copyright holder's commit emails. The holder signs nothing.
 | Evan Bergstrom | evan.bergstrom@icloud.com |
 | Evan Bergstrom | evan.bergstrom@gmail.com |
 | Evan Bergstrom | evan@Bergstroms-MacBook-Pro.local |
+| Evan Bergstrom | evan@soliscode.com |
 
 ## Signatures
 
