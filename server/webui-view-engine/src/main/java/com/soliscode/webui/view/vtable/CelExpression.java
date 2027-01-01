@@ -243,8 +243,9 @@ public final class CelExpression {
         // carrier, so they return null: compile() leaves them undeclared (they stay in the row/schema but
         // can't be referenced) rather than rejecting every expression that merely shares a schema with one.
         return switch (type) {
-            case INT64 -> new Binding(column, Decls.Int, value -> value == null ? 0L : (Long) value);
-            case FLOAT64 -> new Binding(column, Decls.Double, value -> value == null ? 0.0 : (Double) value);
+            case INT64 -> new Binding(column, Decls.Int, value -> value == null ? Long.valueOf(0L) : (Long) value);
+            case FLOAT64 -> new Binding(column, Decls.Double,
+                    value -> value == null ? Double.valueOf(0.0) : (Double) value);
             case DECIMAL -> new Binding(column, Decls.Double,
                     value -> value == null ? 0.0 : toFiniteDouble((BigDecimal) value));
             case STRING -> new Binding(column, Decls.String, value -> value == null ? "" : (String) value);

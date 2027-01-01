@@ -69,7 +69,7 @@ public final class InProcTransport implements Transport {
 
     private final Map<String, CopyOnWriteArrayList<RecordHandler>> subscribers =
             new ConcurrentHashMap<>();
-    private final Map<String, AtomicLong[]> seqByTable = new ConcurrentHashMap<>();
+    private final Map<String, PartitionSeq[]> seqByTable = new ConcurrentHashMap<>();
     private final Map<String, Set<TableScope>> demandByServer = new ConcurrentHashMap<>();
     // Best-effort demand-change hints (#45): fired after demandByServer mutates so a DemandView.onChange
     // listener (the plugin host's demand router) can re-poll promptly instead of waiting a poll cycle.
@@ -116,11 +116,16 @@ public final class InProcTransport implements Transport {
         };
     }
 
-    private AtomicLong[] seqArray(final String tableId) {
+    /** One partition's seq counter, and the monitor that orders seq assignment with delivery. */
+    private static final class PartitionSeq {
+        private final AtomicLong value = new AtomicLong();
+    }
+
+    private PartitionSeq[] seqArray(final String tableId) {
         return seqByTable.computeIfAbsent(tableId, t -> {
-            final AtomicLong[] arr = new AtomicLong[PARTITIONS];
+            final PartitionSeq[] arr = new PartitionSeq[PARTITIONS];
             for (int i = 0; i < PARTITIONS; i++) {
-                arr[i] = new AtomicLong(0);
+                arr[i] = new PartitionSeq();
             }
             return arr;
         });
@@ -132,7 +137,7 @@ public final class InProcTransport implements Transport {
 
     @Override
     public RecordPublisher recordPublisher(final String tableId) {
-        final AtomicLong[] seqs = seqArray(tableId);
+        final PartitionSeq[] seqs = seqArray(tableId);
         final CopyOnWriteArrayList<RecordHandler> targets = handlers(tableId);
         return new RecordPublisher() {
             @Override
@@ -148,7 +153,7 @@ public final class InProcTransport implements Transport {
                 // Serialize seq assignment + fan-out per (table, partition) so concurrent
                 // same-key publishes are delivered in a single, monotonic order.
                 synchronized (seqs[partition]) {
-                    final long seq = seqs[partition].incrementAndGet();
+                    final long seq = seqs[partition].value.incrementAndGet();
                     for (final RecordHandler handler : targets) {
                         handler.onDelta(partition, seq, srcTimestampMicros, delta);
                     }
@@ -232,11 +237,11 @@ public final class InProcTransport implements Transport {
      * partition at a time, never nested, so this can't deadlock against publish.)
      */
     private Map<Integer, Long> watermarkOf(final String tableId) {
-        final AtomicLong[] seqs = seqArray(tableId);
+        final PartitionSeq[] seqs = seqArray(tableId);
         final Map<Integer, Long> watermark = new HashMap<>(PARTITIONS);
         for (int p = 0; p < PARTITIONS; p++) {
             synchronized (seqs[p]) {
-                watermark.put(p, seqs[p].get());
+                watermark.put(p, seqs[p].value.get());
             }
         }
         return watermark;

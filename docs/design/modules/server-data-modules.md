@@ -127,7 +127,7 @@ Transport, plugin SPI, view engine, metadata, repository, audit, plugin host. La
   `SettingsRepository`, `ThemeRepository` (user-owned color themes, ADR-0017),
   `MetadataRepository`; owner-scoped access by subject id).
 - **Public API vs internal**: interfaces + value types only.
-- **Dependencies**: `webui-common` only (SPI rule).
+- **Dependencies**: none.
 - **Testing**: the contract tests (`Abstract*Contract`) are in `webui-repository-sql`'s test tree.
 
 ### webui-repository-sql
@@ -137,8 +137,7 @@ Transport, plugin SPI, view engine, metadata, repository, audit, plugin host. La
 - **Key packages**: `com.soliscode.webui.repository.sql` (one class per repository),
   `..repository.sql.migration` (Flyway scripts, expand/contract discipline per doc 11).
 - **Public API vs internal**: factory + datasource config record; SQL and mappers internal.
-- **Dependencies**: `webui-common`, `webui-repository-spi`, `webui-observability`;
-  `spring-jdbc` (plain), Flyway.
+- **Dependencies**: `webui-repository-spi`; `spring-jdbc` and `spring-tx` (plain), HikariCP, Flyway.
 - **Testing**: full repository contract suite against **both H2 and PostgreSQL**
   (Testcontainers) in `mvn verify` — the standard-SQL guarantee (doc 13).
 
@@ -152,7 +151,8 @@ Transport, plugin SPI, view engine, metadata, repository, audit, plugin host. La
   `..audit.sql` (append-only `audit_event` table, time-partitioned on PostgreSQL, retention).
 - **Public API vs internal**: `AuditSink`, `AuditRecorder`, event model are API (sink SPI is
   implementable by Phase-2 Kafka sink); buffer and SQL internals internal.
-- **Dependencies**: `webui-common`, `webui-observability`; `spring-jdbc` for the SQL sink.
+- **Dependencies**: `webui-repository-spi`, `webui-repository-sql`, `webui-observability`; `spring-jdbc`
+  for the SQL sink.
 - **Testing**: overflow observability tests (loss bounded, counted, alerting metric); SQL sink
   against H2 + PostgreSQL; redaction unit tests.
 

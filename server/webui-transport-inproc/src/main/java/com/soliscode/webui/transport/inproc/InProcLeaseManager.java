@@ -33,6 +33,8 @@ public final class InProcLeaseManager implements LeaseManager {
         }
     }
 
+    /** Guards every change to {@link #holdings} and {@link #lastEpoch}. */
+    private final Object lock = new Object();
     private final Map<String, Holding> holdings = new ConcurrentHashMap<>();
     // Highest epoch ever issued per source — never removed, so the fencing token keeps advancing across a
     // clean close()/re-acquire (otherwise the next holder could reuse a departed holder's epoch).
@@ -76,7 +78,7 @@ public final class InProcLeaseManager implements LeaseManager {
 
         @Override
         public boolean tryAcquireOrRenew() {
-            synchronized (InProcLeaseManager.this) {
+            synchronized (lock) {
                 final long now = clock.millis();
                 final Holding current = holdings.get(source);
                 final Holding live = current == null || current.expired(now) ? null : current;
@@ -108,7 +110,7 @@ public final class InProcLeaseManager implements LeaseManager {
 
         @Override
         public void close() {
-            synchronized (InProcLeaseManager.this) {
+            synchronized (lock) {
                 final Holding current = holdings.get(source);
                 if (current != null && current.holder().equals(member)) {
                     holdings.remove(source);

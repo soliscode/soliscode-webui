@@ -38,7 +38,8 @@ public final class MetadataValidator {
 
     // Package-private (so it precedes the private fields) so AssetRef can hold a sounds event class to
     // the SAME grammar rather than restating it: an event class becomes a setting id (ADR-0027).
-    static final Pattern ID = Pattern.compile("^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$");
+    // Possessive, so that a long id is not matched by recursion, which overflows the stack (#402).
+    static final Pattern ID = Pattern.compile("^[A-Za-z][A-Za-z0-9]*+(?:[._-][A-Za-z0-9]++)*+$");
     static final Set<String> COLUMN_TYPES =
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "bytes", "enum");
     private static final ObjectMapper MAPPER = new ObjectMapper();

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -83,7 +84,7 @@ final class VirtualTableService implements MetadataChangeListener {
      * EVEN value and still sees it at commit knows no mutation intervened, because any would have
      * left it at least two higher.
      */
-    private volatile long generation;
+    private final AtomicLong generation = new AtomicLong();
     private final Set<String> baseDemand;
     /** The served tables that declare params (ADR-0035) — never demanded unscoped. */
     private final Set<String> parameterised;
@@ -397,11 +398,10 @@ final class VirtualTableService implements MetadataChangeListener {
     /**
      * One edge of the seqlock window. ONE WRITER by construction: its only caller is {@link #reconcile},
      * whose only caller is the {@code synchronized} {@link #onActivated}, so two increments never race.
-     * Volatile is for the READERS ({@link #generation()} on session threads), which only load it.
+     * Atomic for the READERS ({@link #generation()} on session threads), which only load it.
      */
-    @SuppressWarnings("NonAtomicVolatileUpdate") // single writer under this object's monitor, see above
     private void bumpGeneration() {
-        generation++;
+        generation.incrementAndGet();
     }
 
     /**
@@ -469,7 +469,7 @@ final class VirtualTableService implements MetadataChangeListener {
 
     /** Changes whenever any served table's scope contract does; captured and re-checked at commit. */
     long generation() {
-        return generation;
+        return generation.get();
     }
 
     /**

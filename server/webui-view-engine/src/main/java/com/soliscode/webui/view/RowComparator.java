@@ -27,7 +27,7 @@ final class RowComparator implements Comparator<Row> {
         for (final SortKey key : keys) {
             int c = FieldValues.compare(a.fields().get(key.column()), b.fields().get(key.column()));
             if (key.direction() == SortKey.Direction.DESC) {
-                c = -c;
+                c = Integer.compare(0, c);   // not -c, which leaves Integer.MIN_VALUE negative
             }
             if (c != 0) {
                 return c;

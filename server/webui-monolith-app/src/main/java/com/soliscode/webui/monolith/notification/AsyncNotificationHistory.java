@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -283,10 +284,13 @@ public final class AsyncNotificationHistory implements NotificationHistory, Auto
                     Audience.all(), restored, row.serverTsMicros(), row.appId());
         }
 
-        private static Severity parseSeverity(final String name) {
+        private static Severity parseSeverity(final @Nullable String name) {
+            if (name == null) {
+                return Severity.INFO; // a row with no severity
+            }
             try {
                 return Severity.valueOf(name);
-            } catch (final IllegalArgumentException | NullPointerException unknown) {
+            } catch (final IllegalArgumentException unknown) {
                 return Severity.INFO; // a newer producer's severity degrades, matching the client rule
             }
         }

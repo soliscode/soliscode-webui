@@ -45,6 +45,10 @@
       <groupId>com.fasterxml.jackson.core</groupId>
       <artifactId>jackson-databind</artifactId>
     </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-core</artifactId>
+    </dependency>
 
     <dependency>
       <groupId>org.junit.jupiter</groupId>
@@ -79,6 +83,12 @@
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-plugin-host</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-transport-spi</artifactId>
       <version>${project.version}</version>
       <scope>test</scope>
     </dependency>

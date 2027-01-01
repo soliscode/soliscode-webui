@@ -5,7 +5,15 @@
 
 package com.soliscode.webui.plugin.sql;
 
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.Driver;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -91,6 +99,54 @@ class SqlPluginUnitTest {
                     TableSchema.of(TableSchema.column("k", FieldType.STRING)), Map.of());
             assertThrows(IllegalStateException.class, () -> plugin.subscribe(table, new NoopListener()));
         }
+    }
+
+    /**
+     * A driver may fail with an unchecked exception; the statement and connection must be closed then too, or
+     * each such query leaks a connection (#402).
+     */
+    @Test
+    void queryClosesItsConnectionWhenTheDriverThrowsUnchecked() throws SQLException {
+        final List<String> closed = new ArrayList<>();
+        final PreparedStatement statement = proxy(PreparedStatement.class, (self, method, args) -> {
+            switch (method.getName()) {
+                case "executeQuery" -> throw new UnsupportedOperationException("driver fault");
+                case "close" -> closed.add("statement");
+                default -> { }
+            }
+            return null;
+        });
+        final Connection connection = proxy(Connection.class, (self, method, args) -> switch (method.getName()) {
+            case "prepareStatement" -> statement;
+            case "close" -> {
+                closed.add("connection");
+                yield null;
+            }
+            default -> null;
+        });
+        final Driver driver = proxy(Driver.class, (self, method, args) -> switch (method.getName()) {
+            case "connect" -> "jdbc:faulty".equals(args[0]) ? connection : null;
+            case "acceptsURL" -> "jdbc:faulty".equals(args[0]);
+            case "equals" -> self == args[0];
+            case "hashCode" -> System.identityHashCode(self);
+            default -> null;
+        });
+        DriverManager.registerDriver(driver);
+        try (VirtualThreadScheduler scheduler = new VirtualThreadScheduler()) {
+            final SqlPlugin plugin = new SqlPlugin();
+            plugin.init(new SimplePluginContext("s", Map.of("jdbcUrl", "jdbc:faulty", "query.q", "SELECT 1"),
+                    scheduler));
+            assertThrows(UnsupportedOperationException.class,
+                    () -> plugin.query(new QuerySpec("q", FieldMap.empty(), 10)));
+            assertEquals(List.of("statement", "connection"), closed);
+        } finally {
+            DriverManager.deregisterDriver(driver);
+        }
+    }
+
+    private static <T> T proxy(final Class<T> type, final InvocationHandler handler) {
+        return type.cast(Proxy.newProxyInstance(SqlPluginUnitTest.class.getClassLoader(), new Class<?>[] {type},
+                handler));
     }
 
     private static SqlPlugin started(final VirtualThreadScheduler scheduler) {

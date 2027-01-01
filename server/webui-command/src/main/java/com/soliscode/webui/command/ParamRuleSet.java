@@ -146,15 +146,17 @@ public final class ParamRuleSet {
         final Set<String> hidden = new LinkedHashSet<>();
         final Map<String, CommandEvent.FieldError> errors = new LinkedHashMap<>();
         for (final Rule rule : order) {
-            if (rule.visibleWhen() != null && !holds(rule.visibleWhen(), ctx, values, errors)) {
+            final CompiledRule visibleWhen = rule.visibleWhen();
+            if (visibleWhen != null && !holds(visibleWhen, ctx, values, errors)) {
                 hidden.add(rule.paramId());
                 values.remove(rule.paramId()); // a hidden param reads as absent to every later rule
             }
         }
         final Set<String> required = new LinkedHashSet<>();
         for (final Rule rule : order) {
-            if (!hidden.contains(rule.paramId()) && rule.requiredWhen() != null
-                    && holds(rule.requiredWhen(), ctx, values, errors)) {
+            final CompiledRule requiredWhen = rule.requiredWhen();
+            if (!hidden.contains(rule.paramId()) && requiredWhen != null
+                    && holds(requiredWhen, ctx, values, errors)) {
                 required.add(rule.paramId());
             }
         }

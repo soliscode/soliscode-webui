@@ -199,7 +199,7 @@ final class CommandRefreshTest {
             // Only now: start, activate and demand take this monitor themselves, so a holder taken any
             // earlier makes the setup wait for it and the refresh below never contends.
             holder = Thread.ofPlatform().start(() -> {
-                synchronized (runtime) {
+                synchronized (runtime.monitor) {
                     held.countDown();
                     try {
                         release.await(30, TimeUnit.SECONDS);

@@ -208,6 +208,11 @@
         <version>${jqwik.version}</version>
       </dependency>
       <dependency>
+        <groupId>net.jqwik</groupId>
+        <artifactId>jqwik-api</artifactId>
+        <version>${jqwik.version}</version>
+      </dependency>
+      <dependency>
         <groupId>com.github.oshi</groupId>
         <artifactId>oshi-core</artifactId>
         <version>${oshi.version}</version>
@@ -220,6 +225,16 @@
       <dependency>
         <groupId>org.projectnessie.cel</groupId>
         <artifactId>cel-tools</artifactId>
+        <version>${cel.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.projectnessie.cel</groupId>
+        <artifactId>cel-core</artifactId>
+        <version>${cel.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.projectnessie.cel</groupId>
+        <artifactId>cel-generated-pb</artifactId>
         <version>${cel.version}</version>
       </dependency>
       <dependency>

@@ -336,8 +336,9 @@ public final class CommandRouter implements AutoCloseable {
 
     /** Cancel, emit, then audit the outcome: the audit runs even when an emit throws, so it is never lost. */
     private void sideEffects(final CommandState state, final Action action) {
-        if (action.cancelDeadline() != null) {
-            action.cancelDeadline().cancel();   // best-effort
+        final var deadline = action.cancelDeadline();
+        if (deadline != null) {
+            deadline.cancel();   // best-effort
         }
         try {
             for (final CommandEvent event : action.events()) {

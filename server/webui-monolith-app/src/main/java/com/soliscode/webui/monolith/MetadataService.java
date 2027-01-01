@@ -65,6 +65,8 @@ public final class MetadataService {
     private static volatile @Nullable MetadataService instance;
 
     private final MetadataRepository repository = new MetadataRepository();
+    /** Serializes publishes and subscribes, so the listeners see activations in one order. */
+    private final Object publishLock = new Object();
     /**
      * Injected, NOT reached through a static accessor (ADR-0035 §7).
      *
@@ -96,19 +98,21 @@ public final class MetadataService {
     }
 
     @PostConstruct
-    synchronized void publishBundled() {
-        final String json = read(bundledPath);
-        final ValidationInputs inputs = validateVirtualTables(json, viewTypes); // fail-fast on a broken vtable
-        validateSourceParams(json);  // ...and on a principal param the session cannot supply
-        final AppDefinition published = repository.publish(json, inputs);
-        // Set the active app id BEFORE publishing `instance`: audit and theme scoping now derive their
-        // app id from activeAppId(), and a caller that saw a non-null instance with a still-blank id would
-        // silently fall back to an untrusted/blank scope. Publish the fully-initialized object or nothing.
-        this.activeAppId = published.appId();
-        instance = this;
-        activateCommands(published);
-        LOG.info("metadata published: app={} version={} etag={}",
-                published.appId(), published.version(), published.etag());
+    void publishBundled() {
+        synchronized (publishLock) {
+            final String json = read(bundledPath);
+            final ValidationInputs inputs = validateVirtualTables(json, viewTypes); // fail-fast on a broken vtable
+            validateSourceParams(json);  // ...and on a principal param the session cannot supply
+            final AppDefinition published = repository.publish(json, inputs);
+            // Set the active app id BEFORE publishing `instance`: audit and theme scoping now derive their
+            // app id from activeAppId(), and a caller that saw a non-null instance with a still-blank id would
+            // silently fall back to an untrusted/blank scope. Publish the fully-initialized object or nothing.
+            this.activeAppId = published.appId();
+            activateCommands(published);
+            LOG.info("metadata published: app={} version={} etag={}",
+                    published.appId(), published.version(), published.etag());
+        }
+        instance = this;   // last, and outside the lock, which guards this object and not a static
     }
 
     /**
@@ -128,9 +132,11 @@ public final class MetadataService {
      * @param listener the listener; a RuntimeException it throws is logged and does not stop the other
      *     listeners or the publish
      */
-    public synchronized void subscribe(final MetadataChangeListener listener) {
-        listeners.add(listener);
-        repository.active(activeAppId).ifPresent(active -> notify(listener, active));
+    public void subscribe(final MetadataChangeListener listener) {
+        synchronized (publishLock) {
+            listeners.add(listener);
+            repository.active(activeAppId).ifPresent(active -> notify(listener, active));
+        }
     }
 
     private void notifyListeners(final AppDefinition definition) {
@@ -197,35 +203,37 @@ public final class MetadataService {
      * @throws MetadataValidationException if the definition is invalid, or its version is already
      *     published with different content; the previously active version stays in force
      */
-    public synchronized AppDefinition publishAndNotify(final String json) {
-        // synchronized (with subscribe/publishBundled) so concurrent republishes activate + notify listeners
-        // in a single serialized order — the host never reconciles to an older definition after a newer one.
-        // Semantic-check the virtual tables BEFORE repository.publish activates the version, so a type-broken
-        // pipeline is rejected and the previously active version stays in force (repository.publish is the
-        // atomic activation point — never reached on a bad definition).
-        final ValidationInputs inputs = validateVirtualTables(json, viewTypes);
-        validateSourceParams(json);
-        final AppDefinition published = repository.publish(json, inputs);
-        // Keep the active id in step with what was just published. Audit rows and per-app theme/settings
-        // scoping are derived from activeAppId(), so a republish under a different app id would otherwise
-        // leave every subsequent write attributed to the PREVIOUS app. Set before notifying, so a listener
-        // (or a command routed off the back of the notification) already sees the new id.
-        this.activeAppId = published.appId();
-        // Reconcile data sources BEFORE recompiling commands and telling clients, so a command routed after
-        // the update doesn't briefly target a not-yet-started source (O7).
-        notifyListeners(published);
-        activateCommands(published);
-        final SessionManager sessions = SessionManager.instance();
-        if (sessions != null) {
-            sessions.broadcast(MsgType.MSG_TYPE_METADATA_UPDATE, MetadataUpdate.newBuilder()
-                    .setAppId(published.appId())
-                    .setVersion(published.version())
-                    .setEtag(published.etag())
-                    .build());
+    public AppDefinition publishAndNotify(final String json) {
+        synchronized (publishLock) {
+            // Locked (with subscribe/publishBundled) so concurrent republishes activate + notify listeners
+            // in a single serialized order — the host never reconciles to an older definition after a newer one.
+            // Semantic-check the virtual tables BEFORE repository.publish activates the version, so a type-broken
+            // pipeline is rejected and the previously active version stays in force (repository.publish is the
+            // atomic activation point — never reached on a bad definition).
+            final ValidationInputs inputs = validateVirtualTables(json, viewTypes);
+            validateSourceParams(json);
+            final AppDefinition published = repository.publish(json, inputs);
+            // Keep the active id in step with what was just published. Audit rows and per-app theme/settings
+            // scoping are derived from activeAppId(), so a republish under a different app id would otherwise
+            // leave every subsequent write attributed to the PREVIOUS app. Set before notifying, so a listener
+            // (or a command routed off the back of the notification) already sees the new id.
+            this.activeAppId = published.appId();
+            // Reconcile data sources BEFORE recompiling commands and telling clients, so a command routed after
+            // the update doesn't briefly target a not-yet-started source (O7).
+            notifyListeners(published);
+            activateCommands(published);
+            final SessionManager sessions = SessionManager.instance();
+            if (sessions != null) {
+                sessions.broadcast(MsgType.MSG_TYPE_METADATA_UPDATE, MetadataUpdate.newBuilder()
+                        .setAppId(published.appId())
+                        .setVersion(published.version())
+                        .setEtag(published.etag())
+                        .build());
+            }
+            LOG.info("metadata updated (pushed METADATA_UPDATE): app={} version={} etag={}",
+                    published.appId(), published.version(), published.etag());
+            return published;
         }
-        LOG.info("metadata updated (pushed METADATA_UPDATE): app={} version={} etag={}",
-                published.appId(), published.version(), published.etag());
-        return published;
     }
 
     /**

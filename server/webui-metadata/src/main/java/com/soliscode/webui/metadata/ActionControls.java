@@ -51,14 +51,6 @@ public final class ActionControls {
     private static final String FRAMEWORK_NAME_PREFIX = "chrome.";
 
     /**
-     * The namespaced-identifier rule, for an action name that has to survive being spelled as a
-     * scope-qualified wire id. The same pattern {@code MetadataValidator.ID} applies to panel and
-     * view ids, and the one {@code ActionId} enforces on both sides.
-     */
-    private static final Pattern ACTION_NAME_ID =
-            Pattern.compile("^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$");
-
-    /**
      * The three chrome containers that are TOOLBARS and therefore pinnable (ADR-0029 §6). Deliberately
      * NOT {@code MetadataValidator.CHROME_CONTAINERS}, which also holds {@code menubar} and {@code row}:
      * those take a label style like the rest but neither is a toolbar and neither can hold a pin.
@@ -236,7 +228,7 @@ public final class ActionControls {
             err.accept(base + "/optionsFromServer", "'optionsFromServer' is only valid on a dropdown");
         }
         if (!site.schema19() && optionsFromServer
-                && !ACTION_NAME_ID.matcher(action.path("name").asText("")).matches()) {
+                && !MetadataValidator.ID.matcher(action.path("name").asText("")).matches()) {
             // The TRANSITIONAL half of ADR-0029 §7's identifier rule. An action asking the server for
             // its options has to be NAMEABLE on the wire, and the scope-qualified id refuses a name
             // carrying `:`, `/` or `#` — so without this the document publishes, the id cannot be
@@ -864,7 +856,7 @@ public final class ActionControls {
                 break;
             }
         }
-        if (defaultsFromServer && !ACTION_NAME_ID.matcher(action.path("name").asText("")).matches()) {
+        if (defaultsFromServer && !MetadataValidator.ID.matcher(action.path("name").asText("")).matches()) {
             err.accept(base + "/name", "an action targeting a 'defaultsFromServer' command requires a "
                     + "namespaced identifier name (it must be addressable on the wire): "
                     + action.path("name").asText(""));
@@ -898,7 +890,7 @@ public final class ActionControls {
         // The GENERAL identifier rule. A pin entry is `action:` + the §7 wire id, so a name carrying
         // `:`, `/` or `#` cannot be spelled — and an unspellable name silently drops out of the pin
         // list, the server action index and the §7 frames alike, with no diagnostic anywhere.
-        if (!name.isEmpty() && !ACTION_NAME_ID.matcher(name).matches()) {
+        if (!name.isEmpty() && !MetadataValidator.ID.matcher(name).matches()) {
             err.accept(base + "/name", "an action name must be a namespaced identifier from "
                     + "metadataVersion 1.9 (it is spelled as a scope-qualified wire id): " + name);
         }

@@ -9,6 +9,7 @@ import java.util.AbstractMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
@@ -63,8 +64,8 @@ public final class RecordingListener implements SubscriptionListener {
     private final Object monitor = new Object();
 
     private volatile boolean throwOnNext;
-    private volatile int clears;
-    private volatile int total;
+    private final AtomicInteger clears = new AtomicInteger();
+    private final AtomicInteger total = new AtomicInteger();
 
     /** Creates a listener that records every callback and never throws. */
     public RecordingListener() {
@@ -110,9 +111,7 @@ public final class RecordingListener implements SubscriptionListener {
     @Override
     public void onClear() {
         ordered.add(new Delivery(Kind.CLEAR, RecordKey.of(""), FieldMap.empty()));
-        synchronized (monitor) {
-            clears++;
-        }
+        clears.incrementAndGet();
     }
 
     private void delivered() {
@@ -121,7 +120,7 @@ public final class RecordingListener implements SubscriptionListener {
             throw new IllegalStateException("induced listener failure (containment test)");
         }
         synchronized (monitor) {
-            total++;
+            total.incrementAndGet();
             monitor.notifyAll();
         }
     }
@@ -139,7 +138,7 @@ public final class RecordingListener implements SubscriptionListener {
     public boolean awaitTotal(final int min, final long timeoutMillis) throws InterruptedException {
         final long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
         synchronized (monitor) {
-            while (total < min) {
+            while (total.get() < min) {
                 final long remaining = (deadline - System.nanoTime()) / 1_000_000L;
                 if (remaining <= 0) {
                     return false;
@@ -156,7 +155,7 @@ public final class RecordingListener implements SubscriptionListener {
      * @return the record/patch/delete callbacks that completed, excluding clears and the induced failure
      */
     public int totalDeliveries() {
-        return total;
+        return total.get();
     }
 
     /**
@@ -165,7 +164,7 @@ public final class RecordingListener implements SubscriptionListener {
      * @return how many times the plugin cleared the stream
      */
     public int clears() {
-        return clears;
+        return clears.get();
     }
 
     /**

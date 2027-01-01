@@ -11,6 +11,7 @@ import java.net.InetAddress;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 
 import org.springframework.boot.context.properties.bind.BindResult;
@@ -66,7 +67,8 @@ final class AllowedOrigins {
             final Binder binder = new Binder(List.of(source), placeholders);
             final ConfigurationProperty single = source.getConfigurationProperty(name);
             if (single != null && single.getValue() instanceof CharSequence) {
-                return stored(split(binder.bind(name, Bindable.of(String.class)).orElse("")));
+                return stored(split(Objects.requireNonNullElse(
+                        binder.bind(name, Bindable.of(String.class)).orElse(""), "")));
             }
             // A value that is not text (a collection set in code) is a list: flattened to a string, a lone
             // blank element would read as a blank value and turn the check off.

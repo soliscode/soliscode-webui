@@ -2,7 +2,7 @@
 
 ## Module
 
-`webui-repository-spi` (interfaces; depends only on `webui-common`), `webui-repository-sql`
+`webui-repository-spi` (interfaces; no dependencies), `webui-repository-sql`
 (standard-SQL implementation + Flyway), `webui-audit` (audit model, `AuditSink` SPI, SQL sink).
 
 ## Responsibility

@@ -332,7 +332,7 @@ public final class FilesystemPlugin implements DataSourcePlugin {
             // whole snapshot for one racing file would make an ordinary directory unusable.
             return;
         }
-        final String name = entry.getFileName().toString();
+        final String name = Objects.requireNonNull(entry.getFileName(), "a listed entry has a name").toString();
         rows.put(RecordKey.of(requested + "/" + name), FieldMap.builder()
                 .string(COL_NAME, name)
                 .string(COL_DIR, requested)

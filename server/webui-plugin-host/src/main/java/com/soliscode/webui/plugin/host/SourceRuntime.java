@@ -70,7 +70,7 @@ import com.soliscode.webui.transport.spi.Transport;
  * publish stale records over its replacement.
  *
  * <p>All subscription state — the demanded set, the active instance, and the open streams — is guarded
- * by {@code this}, so demand changes (from the UI-server tier, off any thread) and instance activations
+ * by {@link #monitor}, so demand changes (from the UI-server tier, off any thread) and instance activations
  * (under the supervisor's monitor) reconcile against one consistent view. {@link #reconcile} is the one
  * place that touches the plugin's {@code subscribe}/{@code close}; those plugin-SPI calls are contained
  * ({@code Throwable}) so a faulty plugin can never wedge demand handling or the supervisor's transition.
@@ -116,6 +116,11 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         }
     };
 
+    /**
+     * The runtime monitor the class javadoc describes. Its own object and not {@code this}, so that no holder
+     * of a runtime can take it; package-private for the one test that must hold it.
+     */
+    final Object monitor = new Object();
     private final String sourceId;
     private final boolean subscribeCapable;
     // Whether the plugin CLASS overrides scopeReleased, decided once at start (ADR-0035 slice 9).
@@ -348,7 +353,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     }
 
     /** Start unfenced (epoch 0) — a non-singleton source or a test fixture. */
-    synchronized void start() {
+    void start() {
         start(0L);
     }
 
@@ -357,17 +362,19 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * with the tenure's lease epoch ({@code 0} for a non-singleton source) — stamped on every record so a
      * subscriber fences a superseded holder after a failover (issue #44).
      */
-    synchronized void start(final long tenureLeaseEpoch) {
-        if (closed) {
-            throw new IllegalStateException("source runtime already closed: " + sourceId);
-        }
-        if (started) {
-            throw new IllegalStateException("source runtime already started: " + sourceId);
-        }
-        this.leaseEpoch = tenureLeaseEpoch;
-        started = true;
-        for (final Table table : tables.values()) {
-            table.registerSnapshotProvider(tenureLeaseEpoch);
+    void start(final long tenureLeaseEpoch) {
+        synchronized (monitor) {
+            if (closed) {
+                throw new IllegalStateException("source runtime already closed: " + sourceId);
+            }
+            if (started) {
+                throw new IllegalStateException("source runtime already started: " + sourceId);
+            }
+            this.leaseEpoch = tenureLeaseEpoch;
+            started = true;
+            for (final Table table : tables.values()) {
+                table.registerSnapshotProvider(tenureLeaseEpoch);
+            }
         }
     }
 
@@ -378,9 +385,11 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * expected epoch has moved on then gets no reply from this superseded holder and re-routes to the new
      * owner. Idempotent; called only on the lease-loss path (never on a same-tenure restart/deactivate).
      */
-    synchronized void deregisterSnapshotProviders() {
-        for (final Table table : tables.values()) {
-            table.deregisterSnapshotProvider();
+    void deregisterSnapshotProviders() {
+        synchronized (monitor) {
+            for (final Table table : tables.values()) {
+                table.deregisterSnapshotProvider();
+            }
         }
     }
 
@@ -393,16 +402,18 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * @param tableIds every table id demanded right now, each taken unscoped; a parameterised table is
      *                 skipped with a warning, since a scope cannot be invented for it. A no-op once closed.
      */
-    public synchronized void demand(final Set<String> tableIds) {
-        if (closed) {
-            return;
+    public void demand(final Set<String> tableIds) {
+        synchronized (monitor) {
+            if (closed) {
+                return;
+            }
+            final Set<TableScope> scopes = new LinkedHashSet<>();
+            for (final String tableId : tableIds) {
+                scopes.add(TableScope.unscoped(tableId));
+            }
+            applyDemanded(scopes);
+            reconcile();
         }
-        final Set<TableScope> scopes = new LinkedHashSet<>();
-        for (final String tableId : tableIds) {
-            scopes.add(TableScope.unscoped(tableId));
-        }
-        applyDemanded(scopes);
-        reconcile();
     }
 
     /**
@@ -411,12 +422,14 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * @param scopes every scope demanded right now; those on tables this source does not serve are ignored.
      *               A no-op once closed.
      */
-    public synchronized void demandScopes(final Set<TableScope> scopes) {
-        if (closed) {
-            return;
+    public void demandScopes(final Set<TableScope> scopes) {
+        synchronized (monitor) {
+            if (closed) {
+                return;
+            }
+            applyDemanded(scopes);
+            reconcile();
         }
-        applyDemanded(scopes);
-        reconcile();
     }
 
     /**
@@ -427,12 +440,14 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      * scheduler ordered the tasks (plugin-host.md §Source instantiation; demand is full-set/idempotent).
      */
     @Override
-    public synchronized void reconcileDemand(final Supplier<Set<TableScope>> currentDemand) {
-        if (closed) {
-            return;
+    public void reconcileDemand(final Supplier<Set<TableScope>> currentDemand) {
+        synchronized (monitor) {
+            if (closed) {
+                return;
+            }
+            applyDemanded(currentDemand.get());
+            reconcile();
         }
-        applyDemanded(currentDemand.get());
-        reconcile();
     }
 
     /**
@@ -467,24 +482,28 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     }
 
     @Override
-    public synchronized void onActivate(final Plugin instance) {
-        if (closed) {
-            return;
+    public void onActivate(final Plugin instance) {
+        synchronized (monitor) {
+            if (closed) {
+                return;
+            }
+            // A fresh instance: any stream still mapped belongs to the prior (now-stopped) instance, so fence
+            // and drop it (onDeactivate already did in the normal path) and re-open against the new one.
+            fenceAndDrop();
+            active = instance;
+            reconcile();
         }
-        // A fresh instance: any stream still mapped belongs to the prior (now-stopped) instance, so fence
-        // and drop it (onDeactivate already did in the normal path) and re-open against the new one.
-        fenceAndDrop();
-        active = instance;
-        reconcile();
     }
 
     @Override
-    public synchronized void onDeactivate() {
-        // The instance is being stopped; fence its bridges so a hung instance that keeps ticking is
-        // dropped, and forget the handles (its stop() closes the streams — closing here would be a
-        // plugin-SPI call under the supervisor monitor). Fencing is the correctness guard, not the close.
-        fenceAndDrop();
-        active = null;
+    public void onDeactivate() {
+        synchronized (monitor) {
+            // The instance is being stopped; fence its bridges so a hung instance that keeps ticking is
+            // dropped, and forget the handles (its stop() closes the streams — closing here would be a
+            // plugin-SPI call under the supervisor monitor). Fencing is the correctness guard, not the close.
+            fenceAndDrop();
+            active = null;
+        }
     }
 
     /**
@@ -492,8 +511,10 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      *
      * @return the active instance, or empty while restarting, stopped or not yet activated
      */
-    public synchronized Optional<Plugin> activePlugin() {
-        return Optional.ofNullable(active);
+    public Optional<Plugin> activePlugin() {
+        synchronized (monitor) {
+            return Optional.ofNullable(active);
+        }
     }
 
     /**
@@ -516,40 +537,44 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      *
      * @param newConfig the patched config, passed to the live instance's {@code reconfigure}
      */
-    public synchronized void reconfigure(final Config newConfig) {
-        if (closed || active == null) {
-            return;
+    public void reconfigure(final Config newConfig) {
+        synchronized (monitor) {
+            if (closed || active == null) {
+                return;
+            }
+            final Plugin reconfiguring = active;
+            PluginCall.run(reconfiguring, () -> reconfiguring.reconfigure(newConfig));
         }
-        final Plugin reconfiguring = active;
-        PluginCall.run(reconfiguring, () -> reconfiguring.reconfigure(newConfig));
     }
 
     /** Close open subscriptions and deregister snapshot providers. Idempotent. */
     @Override
-    public synchronized void close() {
-        if (closed) {
-            return;
-        }
-        closed = true;
-        demanded.clear();
-        // onDeactivate (via the supervisor's stop()) normally fenced and dropped the streams already, so
-        // open is empty here; close anything left defensively — on the stopSource path the instance may
-        // still be alive, in which case these are real demand-drop closes.
-        for (final OpenStream stream : new ArrayList<>(open.values())) {
-            stream.fence();
-            stream.close();
-        }
-        open.clear();
-        // A closed runtime holds nothing, so it must SAY nothing: leaving the scope states behind
-        // would answer a reader after the rows are gone, and would let an answer still inside a
-        // plugin write one afterwards — the entry's absence is what refuses it (see `record`).
-        // Closed and released are the same fact from a reader's side, so they leave the same trace.
-        scopeStates.clear();
-        materialised.clear();
-        active = null;
-        for (final Table table : tables.values()) {
-            table.deregisterSnapshotProvider();
-            table.closePublisher();
+    public void close() {
+        synchronized (monitor) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            demanded.clear();
+            // onDeactivate (via the supervisor's stop()) normally fenced and dropped the streams already, so
+            // open is empty here; close anything left defensively — on the stopSource path the instance may
+            // still be alive, in which case these are real demand-drop closes.
+            for (final OpenStream stream : new ArrayList<>(open.values())) {
+                stream.fence();
+                stream.close();
+            }
+            open.clear();
+            // A closed runtime holds nothing, so it must SAY nothing: leaving the scope states behind
+            // would answer a reader after the rows are gone, and would let an answer still inside a
+            // plugin write one afterwards — the entry's absence is what refuses it (see `record`).
+            // Closed and released are the same fact from a reader's side, so they leave the same trace.
+            scopeStates.clear();
+            materialised.clear();
+            active = null;
+            for (final Table table : tables.values()) {
+                table.deregisterSnapshotProvider();
+                table.closePublisher();
+            }
         }
     }
 

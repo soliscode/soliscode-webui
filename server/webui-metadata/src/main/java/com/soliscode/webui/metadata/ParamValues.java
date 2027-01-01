@@ -233,7 +233,7 @@ public final class ParamValues {
                 case "float64" -> text.length() > MAX_FLOAT_TEXT && !(raw instanceof Number)
                         ? null
                         : finiteOrNull(raw instanceof final Number number
-                                ? number.doubleValue() : Double.valueOf(text.trim()));
+                                ? number.doubleValue() : Double.parseDouble(text.trim()));
                 case "decimal" -> boundedDecimal(text.trim());
                 case "bool" -> exactBool(raw, text);
                 default -> text;

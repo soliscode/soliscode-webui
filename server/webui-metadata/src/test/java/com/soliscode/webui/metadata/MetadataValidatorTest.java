@@ -5,10 +5,14 @@
 
 package com.soliscode.webui.metadata;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -1688,6 +1692,21 @@ class MetadataValidatorTest {
     }
 
     // --- ADR-0027 / #145: an event class becomes a `sound.<event>` setting id -----------------------
+
+    @Test
+    void aLongDottedSoundEventIsCheckedWithoutOverflowingTheStack() {
+        // The event has no length limit, so the identifier rule must not recurse per segment (#402).
+        final List<String> errors = new ArrayList<>();
+        final String event = "a" + ".a".repeat(200_000);
+
+        AssetRef.checkSounds(JsonNodeFactory.instance.arrayNode().add(JsonNodeFactory.instance.objectNode()
+                .put("event", event).put("default", "sounds/x.mp3")), (path, message) -> errors.add(path));
+        assertEquals(List.of(), errors);
+
+        AssetRef.checkSounds(JsonNodeFactory.instance.arrayNode().add(JsonNodeFactory.instance.objectNode()
+                .put("event", event + "!").put("default", "sounds/x.mp3")), (path, message) -> errors.add(path));
+        assertEquals(List.of("/sounds/0/event"), errors);
+    }
 
     @Test
     void aSoundEventClassThatCouldNotBeASettingIdIsRejected() {

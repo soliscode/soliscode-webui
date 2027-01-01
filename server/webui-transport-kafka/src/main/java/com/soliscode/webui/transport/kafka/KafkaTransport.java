@@ -170,7 +170,7 @@ public final class KafkaTransport implements Transport {
     private volatile @Nullable Admin admin;
 
     private final ConcurrentHashMap<String, Boolean> ensuredTopics = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, AtomicLong[]> seqByTable = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, PartitionSeq[]> seqByTable = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<KafkaSubscription> subscriptions = new CopyOnWriteArrayList<>();
     /** The per-(ui server) demand, materialized by {@link DemandConsumer} from the compacted topic. */
     private final ConcurrentHashMap<String, Set<String>> demandByServer = new ConcurrentHashMap<>();
@@ -285,11 +285,16 @@ public final class KafkaTransport implements Transport {
         return namespace.isEmpty() ? "swp.records." + tableId : namespace + ".swp.records." + tableId;
     }
 
-    private AtomicLong[] seqArray(final String tableId) {
+    /** One partition's seq counter, and the monitor that orders seq assignment with the enqueue. */
+    private static final class PartitionSeq {
+        private final AtomicLong value = new AtomicLong();
+    }
+
+    private PartitionSeq[] seqArray(final String tableId) {
         return seqByTable.computeIfAbsent(tableId, t -> {
-            final AtomicLong[] arr = new AtomicLong[PARTITIONS];
+            final PartitionSeq[] arr = new PartitionSeq[PARTITIONS];
             for (int i = 0; i < PARTITIONS; i++) {
-                arr[i] = new AtomicLong(0);
+                arr[i] = new PartitionSeq();
             }
             return arr;
         });
@@ -367,7 +372,7 @@ public final class KafkaTransport implements Transport {
     @Override
     public RecordPublisher recordPublisher(final String tableId) {
         ensureTopic(tableId);
-        final AtomicLong[] seqs = seqArray(tableId);
+        final PartitionSeq[] seqs = seqArray(tableId);
         final String topic = topicFor(tableId);
         return new RecordPublisher() {
             @Override
@@ -398,7 +403,7 @@ public final class KafkaTransport implements Transport {
                 // Serialize seq assignment + enqueue per (table, partition) so concurrent same-key
                 // publishes get a single monotonic order on the wire (mirrors InProcTransport).
                 synchronized (seqs[partition]) {
-                    final long seq = seqs[partition].incrementAndGet();
+                    final long seq = seqs[partition].value.incrementAndGet();
                     send(topic, partition, key.value(), BusRecordCodec.encode(delta),
                             deltaHeaders(seq, srcTimestampMicros, leaseEpoch));
                 }
@@ -717,11 +722,11 @@ public final class KafkaTransport implements Transport {
      * provider fed on the publish path reflects every record up to the watermark.
      */
     private Map<Integer, Long> watermarkOf(final String tableId) {
-        final AtomicLong[] seqs = seqArray(tableId);
+        final PartitionSeq[] seqs = seqArray(tableId);
         final Map<Integer, Long> watermark = new HashMap<>(PARTITIONS);
         for (int p = 0; p < PARTITIONS; p++) {
             synchronized (seqs[p]) {
-                watermark.put(p, seqs[p].get());
+                watermark.put(p, seqs[p].value.get());
             }
         }
         return watermark;
@@ -1033,10 +1038,10 @@ public final class KafkaTransport implements Transport {
     }
 
     /** Packs the current per-partition seqs into {@value #PARTITIONS} big-endian longs (partition order). */
-    private static byte[] packWatermark(final AtomicLong[] seqs) {
+    private static byte[] packWatermark(final PartitionSeq[] seqs) {
         final long[] values = new long[PARTITIONS];
         for (int p = 0; p < PARTITIONS; p++) {
-            values[p] = seqs[p].get();
+            values[p] = seqs[p].value.get();
         }
         return packWatermark(values);
     }

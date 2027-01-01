@@ -65,6 +65,20 @@ final class ActionControlsTest {
                 errors);
     }
 
+    /** An action's name has no length limit, so the identifier rule must not recurse per segment (#402). */
+    @Test
+    void aLongDottedNameIsCheckedWithoutOverflowingTheStack() {
+        final Site global19 = new Site(Scope.GLOBAL, null, null, true, false);
+        final String name = "a" + ".a".repeat(200_000);
+
+        check("{\"name\":\"" + name + "\",\"target\":{\"command\":\"c\"}}", global19, "[{\"id\":\"c\"}]");
+        assertEquals(List.of(), errors);
+
+        check("{\"name\":\"" + name + "!\",\"target\":{\"command\":\"c\"}}", global19, "[{\"id\":\"c\"}]");
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0).startsWith("/a/name: an action name must be a namespaced identifier"));
+    }
+
     @Test
     void nullControlParamAndIconsReadAsAbsentOnAButton() {
         // A null `control` is a button, and a null `target.param` or `icons` is not a declaration, so none

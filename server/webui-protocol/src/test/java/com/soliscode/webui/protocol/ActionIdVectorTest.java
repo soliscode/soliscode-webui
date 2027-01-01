@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 
 import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -50,6 +51,26 @@ class ActionIdVectorTest {
                     () -> assertUnformattable(c)));
         }
         return tests;
+    }
+
+    /**
+     * A client names the action, so its length is the client's choice (up to the frame limit). Java runs a
+     * repeated group by recursion unless it is possessive: one of these ids used to overflow the stack (#402).
+     */
+    @Test
+    void readsALongDottedIdWithoutOverflowingTheStack() {
+        final String ident = "a" + ".a".repeat(200_000);
+
+        final ActionId.Parsed view = ActionId.parse("view:" + ident + "/" + ident + "#" + ident);
+        assertNotNull(view);
+        assertEquals(ident, view.panelId());
+        assertEquals(ident, view.viewId());
+        assertEquals(ident, view.name());
+        assertNotNull(ActionId.parse("panel:" + ident + "#" + ident));
+        assertNotNull(ActionId.parse("global:#" + ident));
+        assertNull(ActionId.parse("global:#" + ident + "."));
+        assertEquals("global:#" + ident, ActionId.format(ActionId.Kind.GLOBAL, "", "", ident));
+        assertNull(ActionId.format(ActionId.Kind.GLOBAL, "", "", ident + "!"));
     }
 
     private static void assertCase(final JsonNode c) {

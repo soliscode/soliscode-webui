@@ -16,7 +16,7 @@
   <name>SolisCode WebUI — Repository SPI</name>
   <description>Persistence-facing interfaces (ADR-0010; repository-and-audit.md): the AuditSink + its
     AuditEvent model now, the workspace/settings/metadata/theme repository interfaces as those land.
-    Framework-light — depends only on webui-common — so callers (e.g. the command-audit bridge) depend
+    Framework-light — no dependencies — so callers (e.g. the command-audit bridge) depend
     on the contract without dragging the SQL implementation.</description>
 
   <properties>
@@ -25,12 +25,6 @@
   </properties>
 
   <dependencies>
-    <dependency>
-      <groupId>com.soliscode.webui</groupId>
-      <artifactId>webui-common</artifactId>
-      <version>${project.version}</version>
-    </dependency>
-
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>

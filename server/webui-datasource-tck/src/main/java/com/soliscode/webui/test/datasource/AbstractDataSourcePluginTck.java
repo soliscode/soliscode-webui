@@ -398,8 +398,9 @@ public abstract class AbstractDataSourcePluginTck {
 
     @Test
     void executeMakesExactlyOneTerminalCall() throws InterruptedException {
-        final CommandRequest command = commandRequest();
-        assumeTrue(plugin.descriptor().supports(Capability.COMMAND) && command != null, "no COMMAND");
+        final CommandRequest supplied = commandRequest();
+        assumeTrue(plugin.descriptor().supports(Capability.COMMAND) && supplied != null, "no COMMAND");
+        final CommandRequest command = Objects.requireNonNull(supplied, "assumed above");
         plugin.init(context);
         plugin.start();
         final TckCommandCallback callback = new TckCommandCallback();
@@ -448,8 +449,9 @@ public abstract class AbstractDataSourcePluginTck {
      */
     @Test
     void refusalsDoNotDiscriminateAmongThemselves() {
-        final List<FieldMap> cases = indistinguishableRefusals();
-        assumeTrue(cases != null && cases.size() >= 2, "plugin supplies no refusal pair");
+        final List<FieldMap> supplied = indistinguishableRefusals();
+        assumeTrue(supplied != null && supplied.size() >= 2, "plugin supplies no refusal pair");
+        final List<FieldMap> cases = Objects.requireNonNull(supplied, "assumed above");
         plugin.init(context);
         plugin.start();
 

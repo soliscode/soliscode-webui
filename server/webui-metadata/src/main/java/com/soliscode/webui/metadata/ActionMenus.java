@@ -298,7 +298,8 @@ final class ActionMenus {
     private static void checkRowFlat(final List<Entry> members, final String surface,
             final BiConsumer<String, String> err) {
         for (final Entry member : members) {
-            if (member.path() != null && member.path().size() != 1
+            final List<String> path = member.path();
+            if (path != null && path.size() != 1
                     && member.scope() != ActionControls.Scope.ROW) {
                 err.accept(member.base() + "/menuLocation", "a 'context' action reaching the row menu of "
                         + surface + " needs a single-segment 'menuLocation' — a row context menu is flat "

@@ -273,20 +273,24 @@ public final class SqlPlugin implements DataSourcePlugin {
         Connection connection = null;
         PreparedStatement statement = null;
         ResultSet rs = null;
+        SqlQueryCursor cursor = null;
         try {
             connection = connect();
             statement = connection.prepareStatement(bound.sql());
             applyParams(statement, bound.params(), spec.params());
             rs = statement.executeQuery();
-            final SqlQueryCursor cursor = new SqlQueryCursor(connection, statement, rs, spec.pageSize(),
+            cursor = new SqlQueryCursor(connection, statement, rs, spec.pageSize(),
                     openCursors::remove);
             openCursors.add(cursor);
             return cursor;   // ownership of the JDBC resources transfers to the cursor
         } catch (final SQLException e) {
-            closeQuietly(rs);
-            closeQuietly(statement);
-            closeQuietly(connection);
             throw new IllegalStateException("sql query '" + spec.queryRef() + "' failed", e);
+        } finally {
+            if (cursor == null) {   // whatever was thrown, a driver's RuntimeException included
+                closeQuietly(rs);
+                closeQuietly(statement);
+                closeQuietly(connection);
+            }
         }
     }
 

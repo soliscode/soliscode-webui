@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 import java.util.Set;
@@ -143,7 +144,7 @@ public final class PluginDiscovery {
                     : "plugin directory does not exist: " + pluginDir);
         }
         try (Stream<Path> entries = Files.list(pluginDir)) {
-            return entries.filter(p -> p.getFileName().toString().endsWith(".jar")).sorted().toList();
+            return entries.filter(p -> name(p).endsWith(".jar")).sorted().toList();
         } catch (final IOException e) {
             throw new PluginLoadException("could not list plugin directory " + pluginDir, e);
         }
@@ -154,13 +155,15 @@ public final class PluginDiscovery {
             final Map<String, DiscoveredPlugin> byId, final Map<String, Path> jarById,
             final List<ChildFirstClassLoader> loaders) {
         final JarGates gates = readGates(jar);
-        if (gates.dataSpi() != null && !gates.dataSpi().isLoadableOn(hostSpiVersion)) {
-            throw new PluginLoadException(name(jar) + ": SPI version " + gates.dataSpi()
+        final Version dataSpi = gates.dataSpi();
+        if (dataSpi != null && !dataSpi.isLoadableOn(hostSpiVersion)) {
+            throw new PluginLoadException(name(jar) + ": SPI version " + dataSpi
                     + " is not loadable on host SPI " + hostSpiVersion
                     + " (need same major and host minor ≥ plugin minor)");
         }
-        if (gates.actionSpi() != null && !gates.actionSpi().isLoadableOn(hostActionVersion)) {
-            throw new PluginLoadException(name(jar) + ": action SPI version " + gates.actionSpi()
+        final Version actionSpi = gates.actionSpi();
+        if (actionSpi != null && !actionSpi.isLoadableOn(hostActionVersion)) {
+            throw new PluginLoadException(name(jar) + ": action SPI version " + actionSpi
                     + " is not loadable on host action SPI " + hostActionVersion
                     + " (need same major and host minor ≥ plugin minor)");
         }
@@ -379,6 +382,6 @@ public final class PluginDiscovery {
     }
 
     private static String name(final Path jar) {
-        return jar.getFileName().toString();
+        return Objects.requireNonNull(jar.getFileName(), "a listed jar has a name").toString();
     }
 }

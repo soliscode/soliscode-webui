@@ -49,8 +49,12 @@ public final class ActionId {
      * malformed id they were meant to catch was already caught by an identifier check further down.
      * Redundant guards look exactly like working ones, and reasoning about which are load-bearing is
      * exactly the reasoning a grammar makes unnecessary.
+     *
+     * <p>Every quantifier is possessive, which the TypeScript half has no need of: Java repeats any other
+     * group by recursion, and a client's id of some 16 KB overflowed the stack (#402). The language is the
+     * same, because nothing that may follow an identifier can also continue one.
      */
-    private static final String IDENT = "[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*";
+    private static final String IDENT = "[A-Za-z][A-Za-z0-9]*+(?:[._-][A-Za-z0-9]++)*+";
 
     /** {@code global:#name} */
     private static final Pattern GLOBAL_ID = Pattern.compile("^global:#(" + IDENT + ")$");

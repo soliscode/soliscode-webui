@@ -256,25 +256,27 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     private final Set<SubscriptionListener> blotterListeners = ConcurrentHashMap.newKeySet();
     private final AtomicLong orderSeq = new AtomicLong();
 
-    private @Nullable PluginContext ctx;   // null until init()
-    private int instrumentCount;
-    private int ticksPerSecond;
-    // Volatile: the only hot-patchable key (O7) — the tick loop reads it each tick, so reconfigure() takes
+    // The settings are volatile because init() writes them on the host's thread, and the scheduler's and the
+    // command callers' threads read them.
+    private volatile @Nullable PluginContext ctx;   // null until init()
+    private volatile int instrumentCount;
+    private volatile int ticksPerSecond;
+    // The only hot-patchable key (O7) — the tick loop reads it each tick, so reconfigure() takes
     // effect on the next tick without a restart or reschedule.
     private volatile int updatesPerTick;
-    private long seed;
-    private int fillsPerOrder;
-    private int fillDelayMs;
-    private int maxBlotterOrders;
+    private volatile long seed;
+    private volatile int fillsPerOrder;
+    private volatile int fillDelayMs;
+    private volatile int maxBlotterOrders;
     // OHLC bar bucket width (issue #55). Read at init (not hot-patchable): each ohlc-bars subscription
     // captures it, so a mid-bar interval change would split bars inconsistently — a restart is cleaner.
-    private int barIntervalMs;
-    private int bookDepth;
-    private int tradeHistory;
-    private int bookEventsPerTick;
-    private int bookInstruments;
-    private int bookTicksPerSecond;
-    private BigDecimal tickSize = DEFAULT_TICK_SIZE;   // init() replaces it with the configured tick
+    private volatile int barIntervalMs;
+    private volatile int bookDepth;
+    private volatile int tradeHistory;
+    private volatile int bookEventsPerTick;
+    private volatile int bookInstruments;
+    private volatile int bookTicksPerSecond;
+    private volatile BigDecimal tickSize = DEFAULT_TICK_SIZE;   // init() replaces it with the configured tick
     // Built on the first book/trades subscription (or, with pricesFromBook, prices/ohlc-bars subscription
     // or model-priced fill), not at init: a load config of 10k instruments that
     // never reads the book should not hold one. Guarded by marketLock.
@@ -283,7 +285,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     /** Set by {@code stop()}: a fill scheduled before it must not build a new feed after it (#302). */
     private boolean marketStopped;
     // #302: prices, ohlc-bars and market-order fills for the modelled symbols come from the model.
-    private boolean pricesFromBook;
+    private volatile boolean pricesFromBook;
     /** The modelled symbols, by exact name, to their model index: a client's symbol is matched exactly. */
     private final Map<String, Integer> modelledSymbols = new HashMap<>();
 
@@ -358,11 +360,12 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
                 context.config().getInt("bookInstruments", Math.min(instrumentCount, DEFAULT_BOOK_INSTRUMENTS))));
         this.bookTicksPerSecond = ticksPerSecond; // the book ticks at the clamped ticksPerSecond (#303)
         checkBookBudget(bookInstruments, bookDepth, tradeHistory, bookTicksPerSecond, bookEventsPerTick);
-        this.pricesFromBook = strictBool("pricesFromBook", context.config().getString("pricesFromBook", "false"));
         modelledSymbols.clear();
         for (int i = 0; i < bookInstruments; i++) {
             modelledSymbols.put(symbol(i), i);
         }
+        // Last: this volatile write also publishes modelledSymbols, which is read only once it is true.
+        this.pricesFromBook = strictBool("pricesFromBook", context.config().getString("pricesFromBook", "false"));
     }
 
     /**

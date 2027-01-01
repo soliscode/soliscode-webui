@@ -142,6 +142,19 @@ class AsyncNotificationHistoryTest {
     }
 
     @Test
+    void aMissingOrUnknownSeverityReadsAsInfo() throws Exception {
+        final FakeRepository repo = new FakeRepository();
+        repo.appended.add(new NotificationRecord("n-none", "", "", APP,
+                "{\"title\":\"T\",\"body\":\"B\",\"eventClass\":\"e.c\"}", 1L));
+        repo.appended.add(new NotificationRecord("n-new", "", "", APP,
+                "{\"severity\":\"FATAL\",\"title\":\"T\",\"body\":\"B\",\"eventClass\":\"e.c\"}", 2L));
+        try (var history = new AsyncNotificationHistory(repo, new SimpleMeterRegistry())) {
+            assertEquals(List.of(Severity.INFO, Severity.INFO), history.recent("u-1", Set.of(), APP, 10).stream()
+                    .map(NotificationEvent::severity).toList());
+        }
+    }
+
+    @Test
     void recentSkipsAnUnreadableRow() throws Exception {
         final FakeRepository repo = new FakeRepository();
         repo.appended.add(new NotificationRecord("n-bad", "", "", APP, "{not json", 1L));

@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -80,7 +81,7 @@ public final class OperatorPacks {
         try (Stream<Path> children = Files.list(base)) {
             // Dot directories (.git, an editor's scratch) are not packs.
             children.filter(Files::isDirectory)
-                    .filter(d -> !d.getFileName().toString().startsWith("."))
+                    .filter(d -> !directoryName(d).startsWith("."))
                     .sorted()
                     .forEach(dirs::add);
         } catch (final IOException e) {
@@ -91,6 +92,11 @@ public final class OperatorPacks {
             byId.put(pack.id(), pack);
         }
         return new OperatorPacks(byId);
+    }
+
+    /** The name of a directory listed in {@code webui.packs.dir}; only a root has none, and no listing holds one. */
+    private static String directoryName(final Path listed) {
+        return Objects.requireNonNull(listed.getFileName(), "a listed directory has a name").toString();
     }
 
     private static Pack readPack(final Path packDir) {
@@ -104,7 +110,7 @@ public final class OperatorPacks {
         } catch (final IOException e) {
             throw new IllegalStateException("cannot read the panel pack declaration " + origin, e);
         }
-        final String id = packDir.getFileName().toString();
+        final String id = directoryName(packDir);
         final String declared = declaration.path("id").asText("");
         if (!id.equals(declared)) {
             throw new IllegalStateException("the panel pack in " + packDir + " declares the id '" + declared
