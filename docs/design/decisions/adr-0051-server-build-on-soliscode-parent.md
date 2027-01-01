@@ -92,7 +92,9 @@ Surefire keeps `failIfNoTests` as a property (#215). Failsafe and shade stay web
 **D3. Versions.** webui keeps its own `dependencyManagement`: the `testcontainers-bom` import before
 `spring-boot-dependencies` (#144), and its pins for protobuf, Jackson, CEL, Nimbus, PostgreSQL,
 WireMock, OSHI, ICU4J, jqwik and ArchUnit (*from 0.1.9, #354, ArchUnit is the parent's: its guard
-refuses a child's version, and webui's pin is gone*). The parent manages seven libraries; webui uses
+refuses a child's version, and webui's pin is gone; from #372, Jackson 2 is too, at the parent's
+`jackson.version`, with `jackson-bom` imported before `spring-boot-dependencies` and a
+`requireSameVersions` rule on databind and core*). The parent manages seven libraries; webui uses
 about thirty it doesn't. Adding each to the parent would make them every SolisCode library's versions, which isn't
 this task's decision. market does the same. The parent's enforcer (`dependencyConvergence`,
 `banDuplicateClasses`) passes on today's graph. Comparing `dependency:list -DincludeScope=test`

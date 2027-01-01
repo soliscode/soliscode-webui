@@ -91,6 +91,10 @@ Since 0.1.19 the parent also refuses (ADR-0056 D3):
   stands in. A new Spring dependency needs the same exclusion;
 - JUnit 4, Log4j 1, Joda-Time and the old `javax.*` APIs (Rules 8 to 11), and version ranges (Rule 6).
 
+Jackson 2 is at the parent's `jackson.version` (#372): `jackson-bom` is imported before Spring Boot's BOM, and
+`webui-enforcer` fails when core and databind differ. Never set `jackson.version` in a webui POM; it would
+override the parent's.
+
 ## Licences (ADR-0056 D4)
 
 The parent's gate is the policy, in every `mvn verify`: OSI-approved in every scope, and no strong copyleft at

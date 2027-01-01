@@ -94,10 +94,11 @@ soliscode-webui/
 - What `webui-parent` adds, in executions whose ids don't start with `soliscode-`:
   `webui-checkstyle` (`config/checkstyle/checkstyle.xml`), `webui-branch-coverage` (branch ≥
   `jacoco.branch.min`: 0.90 in protocol, conflation, expr and view-engine), ErrorProne on test
-  code (`default-testCompile`), `webui-enforcer` (`requireSameVersions` on Testcontainers,
+  code (`default-testCompile`), `webui-enforcer` (`requireSameVersions` on Testcontainers and on Jackson 2's core and databind,
   `banDuplicatePomDependencyVersions`), `ban-native-deps` and `ban-test-frameworks-outside-test-scope`.
   It keeps its own `dependencyManagement` (the
-  `testcontainers-bom`, `slf4j-bom` and `prometheus-metrics-bom` imports before Spring Boot 4's BOM, #144 and ADR-0056 D3),
+  `testcontainers-bom`, `slf4j-bom`, `prometheus-metrics-bom` and `jackson-bom` imports before Spring Boot 4's BOM, #144,
+  ADR-0056 D3 and #372),
   `failIfNoTests` for Surefire and for the modules with integration tests, and shade. `webui-bom` and `tools/plugin-template` have no parent.
 - Module dependency rule (enforced by ArchUnit + Maven): `*-spi` modules depend only on
   `webui-common`; assemblies (`*-app`) are the only modules that depend on Spring Boot

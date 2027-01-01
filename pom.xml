@@ -89,9 +89,6 @@
     <spring-boot.version>4.1.0</spring-boot.version>
     <!-- Keep in lockstep with the pinned buf protocolbuffers/java plugin (buf.gen.yaml). -->
     <protobuf.version>4.35.1</protobuf.version>
-    <!-- Overrides soliscode-parent's jackson.version (2.23.0 since 0.1.11), deliberately for now: Boot's
-         jackson-2-bom gives core and annotations 2.21, so neither value lines databind up with them (#372). -->
-    <jackson.version>2.19.0</jackson.version>
     <testcontainers.version>2.0.5</testcontainers.version>
     <slf4j.version>2.0.19</slf4j.version>
     <prometheus-client.version>1.7.0</prometheus-client.version>
@@ -186,6 +183,18 @@
         <type>pom</type>
         <scope>import</scope>
       </dependency>
+      <!-- Before Boot's BOM, so that all of Jackson 2 is at soliscode-parent's jackson.version (#372). The parent
+           manages jackson-databind there, and Boot 4.1.0's jackson-2-bom would put core and annotations at 2.21.
+           Don't set jackson.version here: the property would override the parent's. Boot's own JSON is Jackson 3
+           (tools.jackson), which shares only jackson-annotations with Jackson 2. Held by requireSameVersions
+           below. -->
+      <dependency>
+        <groupId>com.fasterxml.jackson</groupId>
+        <artifactId>jackson-bom</artifactId>
+        <version>${jackson.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
       <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-dependencies</artifactId>
@@ -232,11 +241,6 @@
         <groupId>com.google.protobuf</groupId>
         <artifactId>protobuf-java-util</artifactId>
         <version>${protobuf.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>com.fasterxml.jackson.core</groupId>
-        <artifactId>jackson-databind</artifactId>
-        <version>${jackson.version}</version>
       </dependency>
       <!-- Converges the protobuf-java-util → {gson, direct} diamond (enforcer), at the parent's ErrorProne
            version. JSpecify is the parent's (one of its seven managed libraries). -->
@@ -518,6 +522,14 @@
                 <requireSameVersions>
                   <dependencies>
                     <dependency>org.testcontainers:*</dependency>
+                  </dependencies>
+                </requireSameVersions>
+                <!-- #372: the same for Jackson 2, whose databind and core once resolved at 2.19.0 and 2.21.4.
+                     jackson-annotations is left out: its versions have no patch number (2.23, not 2.23.0). -->
+                <requireSameVersions>
+                  <dependencies>
+                    <dependency>com.fasterxml.jackson.core:jackson-core</dependency>
+                    <dependency>com.fasterxml.jackson.core:jackson-databind</dependency>
                   </dependencies>
                 </requireSameVersions>
               </rules>
